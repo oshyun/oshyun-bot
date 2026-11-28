@@ -2321,7 +2321,7 @@ function populateAgentConfigForm(targetAgentId = null) {
   if (resetBtn) resetBtn.style.display = isBuiltin ? 'inline-flex' : 'none';
 
   const delBtn = document.getElementById('btn-agent-cfg-delete-custom');
-  if (delBtn) delBtn.style.display = isCustomExisting ? 'inline-flex' : 'none';
+  if (delBtn) delBtn.style.display = (editingAgentId && editingAgentId !== CORE_ROOM_ID) ? 'inline-flex' : 'none';
 
   const saveBtn = document.getElementById('btn-agent-cfg-save');
   if (saveBtn) saveBtn.textContent = editingAgentId ? '설정 저장' : '새 에이전트 생성';
@@ -2595,8 +2595,8 @@ async function resetCurrentBuiltinAgentConfig() {
 async function deleteCurrentCustomAgentConfig() {
   if (!editingAgentId) return;
   const cfg = getAgentConfigById(editingAgentId);
-  if (!cfg || cfg.builtin) {
-    showToast('기본 내장 에이전트는 삭제할 수 없습니다.');
+  if (!cfg || editingAgentId === CORE_ROOM_ID) {
+    showToast('마스터 에이전트(__core__)는 삭제할 수 없습니다.');
     return;
   }
   const targetId = editingAgentId;

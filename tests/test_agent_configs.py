@@ -148,9 +148,14 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIn("이번 달 카드값 합계 계산해줘", preview["assembledChildUserPrompt"])
         self.assertIn(f"--parent {custom_id}", preview["spawnCliExample"])
 
-        # 기본 에이전트는 삭제 불가
+        # 최상위 마스터(__core__)만 삭제 불가
         with self.assertRaises(ValueError):
             agent_configs.delete_custom_agent_config("__core__")
+
+        # 비-마스터 기본 에이전트(__expert_general__) 및 커스텀 에이전트 모두 삭제 가능
+        agent_configs.upsert_agent_config({"id": "__expert_general__", "name": "일반 대화"})
+        self.assertTrue(agent_configs.delete_custom_agent_config("__expert_general__"))
+        self.assertIsNone(agent_configs.get_agent_config("__expert_general__"))
 
         # 커스텀 에이전트 삭제 확인
         deleted = agent_configs.delete_custom_agent_config(custom_id)
