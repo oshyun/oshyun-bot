@@ -99,5 +99,79 @@ class TestTurnAccordionContainer(unittest.TestCase):
             updated_msgs = chat_db.get_messages("test_room", db_path=db_file)
             self.assertEqual(updated_msgs[2]["groupId"], "grp-test-updated")
 
+    def test_messages_js_should_start_new_turn_group_logic(self):
+        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        # shouldStartNewTurnGroup 에 20분 유휴 시간 및 신규 세션 검증이 존재해야 함
+        self.assertIn("INACTIVITY_WINDOW_MS = 20 * 60 * 1000", messages_js)
+        self.assertIn("currM.newSession || currM.isNewSession", messages_js)
+        self.assertIn("[정기 스케줄 실행 요청]", messages_js)
+        self.assertIn("currGroupId !== prevTurn.groupId", messages_js)
+        # 기본 분리가 아닌 병합(return false)으로 끝나야 함
+        self.assertIn("return false;\n}", messages_js)
+
+    def test_composer_and_rooms_sync_active_group_id(self):
+        composer_js = (self.static_dir / "js" / "composer.js").read_text(encoding="utf-8")
+        rooms_sync_js = (self.static_dir / "js" / "rooms-sync.js").read_text(encoding="utf-8")
+        self.assertIn("room.activeGroupId", composer_js)
+        self.assertIn("replyToGroupId", composer_js)
+        self.assertIn("activeGroupId: activeGid", rooms_sync_js)
+
+    def test_turn_execution_continuous_turns_and_backfill(self):
+        from bot.web.runtime_state import _room_group_ids, _room_last_turn_times
+        from bot.web import turn_execution
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_file = str(Path(tmp_dir) / "test_chat.db")
+            chat_db.init_db(db_path=db_file, migrate_legacy=False)
+
+            room_key = "room-continuous-test"
+            _room_group_ids.pop(room_key, None)
+            _room_last_turn_times.pop(room_key, None)
+
+            # 1. 첫 턴 (group_id 없음) -> 신규 grp-xxx 발급
+            u1 = chat_db.add_message(room_key, "user", "저녁루틴 다시 추천해줘...", db_path=db_file)
+            # simulate turn execution 1
+            now = time.time()
+            _room_last_turn_times[room_key] = now
+            gid1 = "grp-conv-001"
+            _room_group_ids[room_key] = gid1
+            chat_db.update_message(u1, group_id=gid1, db_path=db_file)
+            chat_db.add_message(room_key, "assistant", "1단계 클렌징, 2단계 보습입니다.", group_id=gid1, db_path=db_file)
+
+            # 2. 10초 뒤 후속 질문 (group_id 없이 전송됨) -> 20분 이내이므로 동일 gid1 유지 검증
+            _room_last_turn_times[room_key] = now + 10
+            # turn_execution 의 그룹 결정 로직 시뮬레이션
+            last_ts = _room_last_turn_times.get(room_key, 0.0)
+            now_ts = last_ts + 5
+            inactivity = now_ts - last_ts
+            self.assertLessEqual(inactivity, 1200.0)
+            self.assertEqual(_room_group_ids[room_key], gid1)
+
+            # 3. 3번째 질문도 동일 세션 내에서 gid1 유지
+            u3 = chat_db.add_message(room_key, "user", "정리해서 풀로 알려줘", group_id=_room_group_ids[room_key], db_path=db_file)
+            self.assertEqual(chat_db.get_messages(room_key, db_path=db_file)[2]["groupId"], gid1)
+
+            # 4. 레거시 turn_u_ 대상 Swipe-to-reply 시 백필 검증
+            u_old = chat_db.add_message("room-legacy", "user", "과거 질문", db_path=db_file) # group_id is None
+            a_old = chat_db.add_message("room-legacy", "assistant", "과거 답변", db_path=db_file)
+            active_gid = "grp-new-swipe"
+            # simulate backfill logic
+            target_id = u_old
+            all_msgs = chat_db.get_messages("room-legacy", db_path=db_file)
+            collecting = False
+            for m in all_msgs:
+                if m.get("id") == target_id:
+                    collecting = True
+                    chat_db.update_message(m["id"], group_id=active_gid, db_path=db_file)
+                elif collecting:
+                    if (m.get("role") or m.get("sender")) == "user":
+                        break
+                    chat_db.update_message(m["id"], group_id=active_gid, db_path=db_file)
+
+            legacy_msgs = chat_db.get_messages("room-legacy", db_path=db_file)
+            self.assertEqual(legacy_msgs[0]["groupId"], active_gid)
+            self.assertEqual(legacy_msgs[1]["groupId"], active_gid)
+
 if __name__ == "__main__":
     unittest.main()

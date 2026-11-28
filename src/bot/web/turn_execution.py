@@ -127,6 +127,7 @@ async def execute_chat_turn(
     slash_commands: bool = False,
     orchestrator: bool | None = None,
     group_id: str | None = None,
+    reply_to_group_id: str | None = None,
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
 ) -> dict[str, Any]:
     """단일 대화방(AGY 세션)의 1턴 질의응답을 실행하고 실시간 스트림을 브로드캐스트한다."""
@@ -135,8 +136,11 @@ async def execute_chat_turn(
     agent_cfg = agent_configs.get_agent_config(room_key) if is_orchestrator else None
     is_coding = get_coding_mode() or (room_key == EXPERT_CODING_ROOM_ID)
 
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+
     # ── 동일 맥락 연속 대화 묶음(대화 세트) ID 결정 ──
     client_group_id = str(group_id or "").strip() or None
+    explicit_reply_gid = str(reply_to_group_id or "").strip() or None
     now_ts = time.time()
     last_turn_ts = _room_last_turn_times.get(room_key, 0.0)
     inactivity_gap = now_ts - last_turn_ts if last_turn_ts > 0 else 0.0
@@ -147,12 +151,57 @@ async def execute_chat_turn(
     elif client_group_id:
         active_group_id = client_group_id
         _room_group_ids[room_key] = active_group_id
+    elif (
+        room_key in _room_group_ids
+        and _room_group_ids[room_key]
+        and (last_turn_ts <= 0 or inactivity_gap <= 1200.0)
+    ):
+        # 20분 이내 동일 세션 연속 발화는 동일 대화 세트(group_id)로 묶어 유지
+        active_group_id = _room_group_ids[room_key]
     else:
-        # 명시적 이어서 답장(client_group_id)이 없으면 매 질문마다 독립된 새 턴 그룹으로 시작
-        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
+        # DB의 직전 메시지 group_id 확인 (서버 재시작 직후 메모리 _room_group_ids 부재 시 fallback)
+        last_db_gid = None
+        if current_chat_db and not is_new_session:
+            try:
+                recent_msgs = current_chat_db.get_messages(room_key)
+                if recent_msgs:
+                    last_m = recent_msgs[-1]
+                    m_created = last_m.get("createdAt") or 0
+                    if isinstance(m_created, str):
+                        try:
+                            from bot.core.chat_db import parse_iso_to_unix
+                            m_created = parse_iso_to_unix(m_created)
+                        except Exception:
+                            m_created = 0
+                    if m_created <= 0 or (now_ts - m_created <= 1200.0):
+                        last_db_gid = last_m.get("groupId") or last_m.get("group_id")
+            except Exception:
+                pass
+
+        if last_db_gid:
+            active_group_id = str(last_db_gid).strip()
+        else:
+            active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id
 
     _room_last_turn_times[room_key] = now_ts
+
+    if client_group_id and client_group_id.startswith("turn_u_") and current_chat_db:
+        # 레거시 턴 대상 메시지들을 active_group_id 로 백필하여 영구적으로 동일 그룹으로 묶음
+        try:
+            target_id = int(client_group_id.split("turn_u_", 1)[1])
+            all_msgs = current_chat_db.get_messages(room_key) or []
+            collecting = False
+            for m in all_msgs:
+                if m.get("id") == target_id:
+                    collecting = True
+                    current_chat_db.update_message(m["id"], group_id=active_group_id)
+                elif collecting:
+                    if (m.get("role") or m.get("sender")) == "user":
+                        break
+                    current_chat_db.update_message(m["id"], group_id=active_group_id)
+        except Exception as bf_err:
+            logger.debug("[turn_execution] turn_u_ 백필 생략: %s", bf_err)
     if room_key == CORE_ORCHESTRATOR_ROOM_ID:
         session_namespace = "core_"
     elif room_key == EXPERT_GENERAL_ROOM_ID:
@@ -298,9 +347,12 @@ async def execute_chat_turn(
     cur_room_rec = current_chat_db.get_room(room_key) if current_chat_db else None
     parent_agent_id = cur_room_rec.get("parentAgentId") if cur_room_rec else None
 
-    if client_group_id and not raw_prompt and current_chat_db:
+    reply_target_gid = explicit_reply_gid or (
+        client_group_id if (client_group_id and client_group_id.startswith("turn_u_")) else None
+    )
+    if reply_target_gid and not raw_prompt and current_chat_db:
         try:
-            reply_ctx = _build_reply_group_context(current_chat_db, room_key, client_group_id)
+            reply_ctx = _build_reply_group_context(current_chat_db, room_key, reply_target_gid)
             if reply_ctx:
                 effective_prompt = f"{reply_ctx}\n\n[현재 후속 질문]\n{effective_prompt}"
         except Exception as rc_err:

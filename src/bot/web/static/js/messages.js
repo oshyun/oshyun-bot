@@ -1664,14 +1664,51 @@ function shouldStartNewTurnGroup(prevTurn, currentEntry, entryIdx) {
     return false;
   }
 
-  // 1. 명시적 groupId 비교 (백엔드/소켓에서 발급된 단일 진실 원천)
+  // 1. 명시적 groupId 비교 (둘 다 유효한 groupId가 있고 서로 다르면 분리)
   const currGroupId = currM.groupId || currM.group_id;
   if (currGroupId && prevTurn.groupId) {
     return currGroupId !== prevTurn.groupId;
   }
 
-  // 명시적 groupId가 일치하지 않으면 기본적으로 1질문 = 1턴 카드로 분리
-  return true;
+  // 2. 명시적 신규 세션 플래그
+  if (currM.newSession || currM.isNewSession) {
+    return true;
+  }
+
+  // 3. 정기 스케줄 실행 요청이나 시스템 이벤트는 별도 독립 턴 카드로 분리
+  const text = String(currM.text || '').trim();
+  if (text.startsWith('[정기 스케줄 실행 요청]') || text.startsWith('[System Event]')) {
+    return true;
+  }
+
+  // 4. 이전 턴의 첫 질문이 정기 스케줄 요청이었던 경우, 이후 사용자 질문은 새 카드로 시작
+  const prevFirstUserText = prevTurn.userEntry && prevTurn.userEntry.m ? String(prevTurn.userEntry.m.text || '').trim() : '';
+  if (prevFirstUserText.startsWith('[정기 스케줄 실행 요청]')) {
+    return true;
+  }
+
+  // 5. 세션 ID 불일치 검증
+  const prevSessionId = prevTurn.sessionId;
+  const currSessionId = currM.sessionId || currM.session_id;
+  if (prevSessionId && currSessionId && prevSessionId !== currSessionId) {
+    return true;
+  }
+
+  // 6. 유휴 시간(Inactivity Window) 검증
+  // 직전 턴의 마지막 메시지 생성 시각과 현재 유저 메시지 시각 사이의 간격이 20분(1200초)을 초과하면 새 주제로 분리
+  const prevTimeMs = typeof parseTimestampMs === 'function'
+    ? parseTimestampMs(prevTurn.lastCreatedAt || prevTurn.createdAt)
+    : (prevTurn.lastCreatedAt || prevTurn.createdAt);
+  const currTimeMs = typeof parseTimestampMs === 'function'
+    ? parseTimestampMs(currM.createdAt)
+    : (currM.createdAt || Date.now());
+  const INACTIVITY_WINDOW_MS = 20 * 60 * 1000;
+  if (prevTimeMs && currTimeMs && (currTimeMs - prevTimeMs) > INACTIVITY_WINDOW_MS) {
+    return true;
+  }
+
+  // 위 분리 조건에 해당하지 않는 동일 세션 내 연속 발화는 동일 턴 컨테이너에 누적 병합
+  return false;
 }
 
 function groupEntriesIntoTurns(activeEntries) {
@@ -1698,6 +1735,10 @@ function groupEntriesIntoTurns(activeEntries) {
       if (m.isError) currentTurn.hasError = true;
       if (m.turnTitle) currentTurn.turnTitle = m.turnTitle;
       if (m.sessionId || m.session_id) currentTurn.sessionId = m.sessionId || m.session_id;
+      if (!currentTurn.groupId && gid) {
+        currentTurn.groupId = gid;
+        turnByKey.set(gid, currentTurn);
+      }
       currentTurn.lastCreatedAt = m.createdAt || Date.now();
       return;
     }

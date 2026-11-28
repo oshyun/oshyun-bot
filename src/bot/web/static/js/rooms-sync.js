@@ -521,6 +521,16 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
         else if (canonId === EXPERT_GENERAL_ROOM_ID) title = EXPERT_GENERAL_TITLE;
         else if (canonId === EXPERT_VAULT_ROOM_ID) title = EXPERT_VAULT_TITLE;
         else if (canonId === EXPERT_CODING_ROOM_ID) title = EXPERT_CODING_TITLE;
+        let activeGid = (prevMeta && prevMeta.activeGroupId) || null;
+        if (!activeGid && msgs.length > 0) {
+          for (let i = msgs.length - 1; i >= 0; i--) {
+            const mg = msgs[i];
+            if (mg && (mg.groupId || mg.group_id)) {
+              activeGid = mg.groupId || mg.group_id;
+              break;
+            }
+          }
+        }
         newChatRooms.push({
           id: canonId,
           roomId: canonId,
@@ -531,6 +541,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
           messages: msgs,
           sessionId: sSessionId || null,
           isNewSession: sSessionId ? false : Boolean(sRoom.isNewSession),
+          activeGroupId: activeGid,
           isOrchestratorChild: Boolean(
             sRoom.isOrchestratorChild ||
             sRoom.lastChannel === 'orchestrator' ||

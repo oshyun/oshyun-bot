@@ -376,7 +376,25 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   const targetSessionId = room ? (room.sessionId || null) : null;
   const isNew = Boolean(!room || room.isNewSession || !targetSessionId);
   const replyCtx = (typeof window !== 'undefined' && window._replyContext) ? window._replyContext : null;
-  const targetGroupId = (!isNew && replyCtx && replyCtx.groupId) ? replyCtx.groupId : null;
+  const isExplicitReply = Boolean(!isNew && replyCtx && replyCtx.groupId);
+  let targetGroupId = null;
+  if (!isNew) {
+    if (isExplicitReply) {
+      targetGroupId = replyCtx.groupId;
+    } else if (room && room.activeGroupId) {
+      targetGroupId = room.activeGroupId;
+    } else if (room && Array.isArray(room.messages) && room.messages.length > 0) {
+      for (let i = room.messages.length - 1; i >= 0; i--) {
+        const gm = room.messages[i];
+        const gid = gm && (gm.groupId || gm.group_id);
+        if (gid) {
+          targetGroupId = gid;
+          room.activeGroupId = gid;
+          break;
+        }
+      }
+    }
+  }
   if (targetGroupId && room && typeof setTurnCollapsed === 'function') {
     setTurnCollapsed(room.id, (replyCtx && replyCtx.turnId) || `turn_g_${targetGroupId}`, false);
   }
@@ -454,7 +472,8 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       voiceMode: isVoice,
       roomId: targetRoomId,
       sessionId: targetSessionId,
-      groupId: targetGroupId,
+      groupId: targetGroupId || undefined,
+      replyToGroupId: isExplicitReply ? targetGroupId : undefined,
       newSession: isNew,
       attachments: uploadedFiles,
       attachedFiles: attachedPaths,

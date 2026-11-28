@@ -411,6 +411,8 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         extra_turn_kwargs["orchestrator"] = bool(incoming.get("orchestrator"))
                     if incoming.get("groupId"):
                         extra_turn_kwargs["group_id"] = str(incoming["groupId"]).strip() or None
+                    if incoming.get("replyToGroupId"):
+                        extra_turn_kwargs["reply_to_group_id"] = str(incoming["replyToGroupId"]).strip() or None
                     await enqueue_turn_fn(
                         room_id=room_id,
                         user_text=user_text,
