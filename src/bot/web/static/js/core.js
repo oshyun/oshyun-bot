@@ -460,6 +460,7 @@ const STORAGE_KEY_TTS_MODE = 'oshyun_tts_mode_v2';
 const STORAGE_KEY_TTS_VOICE = 'oshyun_tts_voice_v1';
 const STORAGE_KEY_STT_TIMEOUT = 'oshyun_stt_timeout_ms_v1';
 const STORAGE_KEY_MOBILE_AUTOFOCUS = 'oshyun_mobile_autofocus_v1';
+const STORAGE_KEY_SHOW_RAW_PROMPT = 'oshyun_show_raw_prompt_v1';
 const STORAGE_KEY_UI_FONT_SIZE = 'oshyun_ui_font_size_v1';
 const STORAGE_KEY_FONT_SIZE = 'oshyun_font_size_v1';
 
@@ -558,6 +559,39 @@ function onMobileAutofocusChange() {
     const enabled = selectEl.value === 'true';
     setMobileAutofocus(enabled);
     showToast(enabled ? '모바일 대화창 선택 시 키보드가 자동으로 올라옵니다.' : '모바일 대화창 선택 시 키보드가 올라오지 않도록 설정되었습니다.');
+  }
+}
+
+// ─── 주입된 전체 프롬프트 (Raw Prompt) 표시 설정 ───
+function isShowRawPromptEnabled() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_SHOW_RAW_PROMPT);
+    if (saved !== null) return saved === 'true';
+  } catch (_) {}
+  return false;
+}
+
+function setShowRawPromptEnabled(enabled) {
+  try {
+    localStorage.setItem(STORAGE_KEY_SHOW_RAW_PROMPT, enabled ? 'true' : 'false');
+  } catch (_) {}
+  updateShowRawPromptUi();
+}
+
+function updateShowRawPromptUi() {
+  const selectEl = document.getElementById('select-show-raw-prompt');
+  if (selectEl) selectEl.value = isShowRawPromptEnabled() ? 'true' : 'false';
+}
+
+function onShowRawPromptChange() {
+  const selectEl = document.getElementById('select-show-raw-prompt');
+  if (selectEl) {
+    const enabled = selectEl.value === 'true';
+    setShowRawPromptEnabled(enabled);
+    showToast(enabled ? '주입된 전체 프롬프트(Raw Prompt)가 표시됩니다.' : '주입된 전체 프롬프트(Raw Prompt)가 숨김 처리되었습니다.');
+    if (typeof renderMessagesForCurrentRoom === 'function') {
+      renderMessagesForCurrentRoom();
+    }
   }
 }
 

@@ -1284,6 +1284,7 @@ function handleWsEvent(data) {
           channel: data.channel || 'web',
           groupId: data.groupId || targetRoom.activeGroupId || undefined,
           sessionId: data.sessionId || undefined,
+          rawPrompt: data.rawPrompt || undefined,
           createdAt: Date.now()
         }, { clearQueued: true, beforeQueued: true });
       } else {
@@ -1293,6 +1294,7 @@ function handleWsEvent(data) {
         if (qIdx === -1) qIdx = targetRoom.messages.findIndex(m => m && m.queued);
         if (qIdx !== -1) {
           if (data.userMsgId) targetRoom.messages[qIdx].id = data.userMsgId;
+          if (data.rawPrompt) targetRoom.messages[qIdx].rawPrompt = data.rawPrompt;
           delete targetRoom.messages[qIdx].queued;
           delete targetRoom.messages[qIdx].queuePos;
           delete targetRoom.messages[qIdx]._localPendingAt;
@@ -1318,6 +1320,7 @@ function handleWsEvent(data) {
     liveState.steps = [];
     liveState.streamText = '';
     liveState.startedAt = data.startedAt || Date.now();
+    if (data.rawPrompt) liveState.rawPrompt = data.rawPrompt;
     if (data.model) liveState.model = data.model;
     if (data.effort) liveState.effort = data.effort;
     syncLiveElapsedTimer();
@@ -1748,6 +1751,7 @@ function handleWsEvent(data) {
       effort: data.effort,
       groupId: data.groupId || targetRoom.activeGroupId || undefined,
       sessionId: data.sessionId || undefined,
+      rawPrompt: data.rawPrompt || liveState.rawPrompt || undefined,
       elapsedSeconds: data.elapsedSeconds,
       createdAt: data.createdAt || Date.now()
     }, { beforeQueued: true, updateTimestamp: !data.inPlaceHydrated });

@@ -330,6 +330,24 @@ async def execute_chat_turn(
             if "[런타임 작업 메타데이터]" not in effective_prompt:
                 effective_prompt = f"{meta_header}\n\n{effective_prompt}"
 
+    is_core = (room_key == CORE_ORCHESTRATOR_ROOM_ID)
+    is_expert_vault = (room_key == EXPERT_VAULT_ROOM_ID)
+    is_expert_coding = (room_key == EXPERT_CODING_ROOM_ID)
+    is_custom_agent = bool(is_orchestrator and not is_core and not is_expert_vault and not is_expert_coding)
+    use_orchestrator = is_core if orchestrator is None else bool(orchestrator)
+
+    from bot.engine.agent_engine import get_full_raw_prompt
+    full_raw_prompt = get_full_raw_prompt(
+        effective_prompt,
+        slash_commands=slash_commands,
+        orchestrator=use_orchestrator,
+        expert_vault=is_expert_vault,
+        expert_coding=is_expert_coding,
+        coding=is_coding,
+        web=not use_orchestrator and not is_expert_vault and not is_coding and not is_custom_agent,
+        agent_id=room_key if is_custom_agent else None,
+    )
+
     # 대화방 전용 저장소에 유저/서브에이전트 보고 메시지 영속 기록 (명시적 user_msg_id 기반으로 중복 저장 원천 방지)
     actual_user_msg_id: int | None = user_msg_id if user_msg_id is not None else None
     has_existing_user_msg = False
@@ -359,7 +377,13 @@ async def execute_chat_turn(
             "createdAt": now_iso,
             "sessionId": current_session_id,
             "groupId": active_group_id,
+            "rawPrompt": full_raw_prompt,
         })
+    elif actual_user_msg_id is not None:
+        try:
+            current_chat_db.update_message(actual_user_msg_id, raw_prompt=full_raw_prompt)
+        except Exception:
+            pass
 
     cur_room_info = current_chat_db.get_room(room_key)
     existing_title = (cur_room_info.get("title") or "").strip() if cur_room_info else ""
@@ -425,6 +449,7 @@ async def execute_chat_turn(
         "model": active_model,
         "effort": active_effort,
         "task_id": task_id,
+        "raw_prompt": full_raw_prompt,
     })
 
     collected_steps: list[dict] = []
@@ -437,6 +462,7 @@ async def execute_chat_turn(
         "sessionId": current_session_id,
         "groupId": active_group_id,
         "userText": user_text,
+        "rawPrompt": full_raw_prompt,
         "attachments": attachments or [],
         "attachedFiles": attached_paths,
         "channel": channel,
@@ -478,6 +504,7 @@ async def execute_chat_turn(
             "sessionId": current_session_id,
             "groupId": active_group_id,
             "userText": user_text,
+            "rawPrompt": full_raw_prompt,
             "userMsgId": actual_user_msg_id,
             "clientMsgId": client_msg_id,
             "asstMsgId": asst_msg_id,
@@ -492,12 +519,6 @@ async def execute_chat_turn(
         }
     )
 
-    is_core = (room_key == CORE_ORCHESTRATOR_ROOM_ID)
-    is_expert_vault = (room_key == EXPERT_VAULT_ROOM_ID)
-    is_expert_coding = (room_key == EXPERT_CODING_ROOM_ID)
-    is_custom_agent = bool(is_orchestrator and not is_core and not is_expert_vault and not is_expert_coding)
-
-    use_orchestrator = is_core if orchestrator is None else bool(orchestrator)
     spawn_kwargs: dict[str, Any] = {
         "workdir": target_workdir,
         "out_file": out_file_path,
@@ -949,6 +970,7 @@ async def execute_chat_turn(
                 cost=agent_output.get("cost"),
                 session_id=resolved_session_id,
                 group_id=active_group_id,
+                raw_prompt=full_raw_prompt,
                 created_at=completed_at,
                 update_preview=True,
             )
@@ -964,6 +986,7 @@ async def execute_chat_turn(
                 "cost": agent_output.get("cost"),
                 "sessionId": resolved_session_id,
                 "groupId": active_group_id,
+                "rawPrompt": full_raw_prompt,
                 "createdAt": completed_at,
             })
 
@@ -1094,6 +1117,7 @@ async def execute_chat_turn(
         "steps": collected_steps,
         "sessionId": resolved_session_id,
         "groupId": active_group_id,
+        "rawPrompt": full_raw_prompt,
         "model": asst_model,
         "effort": asst_effort,
         "engine": get_engine(),

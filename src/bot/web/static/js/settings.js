@@ -51,6 +51,9 @@ function applyStatusPayload(data) {
 
   updateTtsUi();
   updateMobileAutofocusUi();
+  if (typeof updateShowRawPromptUi === 'function') {
+    updateShowRawPromptUi();
+  }
   updateUiFontSizeUi();
   updateFontSizeUi();
   if (typeof renderTopbarSettingsManager === 'function') {
