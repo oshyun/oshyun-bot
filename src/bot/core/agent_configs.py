@@ -519,14 +519,14 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
     raw_agents = stored.get("agents") if isinstance(stored.get("agents"), dict) else {}
 
     agents: dict[str, dict[str, Any]] = {}
-    # 최상위 루트(__core__)는 항상 보장; 나머지 기본 에이전트는 초기 빈 상태일 때만 시드
-    seed_ids = BUILTIN_AGENT_IDS if not raw_agents else (CORE_ORCHESTRATOR_ROOM_ID,)
-    for b_id in seed_ids:
-        raw_rec = raw_agents.get(b_id) if isinstance(raw_agents.get(b_id), dict) else {}
-        agents[b_id] = _normalize_agent_record(b_id, raw_rec, defaults_map, all_agents_raw=raw_agents)
+    # 최상위 루트(__core__)만 항상 보장하며, 나머지 에이전트는 data 저장소 기반으로만 로드(시드 없음)
+    raw_core = raw_agents.get(CORE_ORCHESTRATOR_ROOM_ID) if isinstance(raw_agents.get(CORE_ORCHESTRATOR_ROOM_ID), dict) else {}
+    agents[CORE_ORCHESTRATOR_ROOM_ID] = _normalize_agent_record(
+        CORE_ORCHESTRATOR_ROOM_ID, raw_core, defaults_map, all_agents_raw=raw_agents
+    )
 
     for b_id in BUILTIN_AGENT_IDS:
-        if b_id in agents or b_id not in raw_agents or not isinstance(raw_agents.get(b_id), dict):
+        if b_id == CORE_ORCHESTRATOR_ROOM_ID or b_id not in raw_agents or not isinstance(raw_agents.get(b_id), dict):
             continue
         agents[b_id] = _normalize_agent_record(b_id, raw_agents[b_id], defaults_map, all_agents_raw=raw_agents)
 

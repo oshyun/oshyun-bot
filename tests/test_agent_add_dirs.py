@@ -25,8 +25,10 @@ class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
             pass
 
     def test_builtin_defaults_add_dirs(self):
-        """기본 내장 에이전트들의 addDirs 가 올바르게 사전 정의되어 있는지 검증."""
+        """기본 마스터(__core__) 및 등록된 전문가 에이전트들의 addDirs 가 올바르게 정의되어 있는지 검증."""
         core = agent_configs.get_agent_config(agent_configs.CORE_ORCHESTRATOR_ROOM_ID)
+        agent_configs.upsert_agent_config({"id": agent_configs.EXPERT_VAULT_ROOM_ID, "name": "세컨브레인"})
+        agent_configs.upsert_agent_config({"id": agent_configs.EXPERT_CODING_ROOM_ID, "name": "봇개발"})
         vault = agent_configs.get_agent_config(agent_configs.EXPERT_VAULT_ROOM_ID)
         coding = agent_configs.get_agent_config(agent_configs.EXPERT_CODING_ROOM_ID)
 

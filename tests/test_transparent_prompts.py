@@ -62,6 +62,10 @@ class TestTransparentSystemPrompts(AioHTTPTestCase):
 
     async def test_list_all_prompt_layers(self) -> None:
         """전체 프롬프트 레이어(공통/채널/에이전트) 목록 조회가 정상 동작하는지 검증."""
+        import bot.core.agent_configs as agent_configs
+        agent_configs.upsert_agent_config({"id": "__expert_vault__", "name": "세컨브레인"})
+        agent_configs.upsert_agent_config({"id": "__expert_coding__", "name": "봇개발"})
+
         resp = await self.client.get("/api/prompts")
         self.assertEqual(resp.status, 200)
         data = await resp.json()
@@ -128,6 +132,8 @@ class TestTransparentSystemPrompts(AioHTTPTestCase):
 
     async def test_custom_save_and_reset_agent_instruction(self) -> None:
         """에이전트 지침(__expert_coding__) 수정 저장 및 초기화 검증."""
+        import bot.core.agent_configs as agent_configs
+        agent_configs.upsert_agent_config({"id": "__expert_coding__", "name": "봇개발"})
         custom_agent_sys = "# 봇개발 전용 커스텀 지침\n- 워크트리 규칙을 철저히 준수하라."
         custom_child_tpl = "[하위 워커 지침]\n1. 테스트 전수 통과 확인"
         save_resp = await self.client.post(

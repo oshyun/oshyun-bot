@@ -110,7 +110,10 @@ class TestExpertAgentsPersistence(unittest.TestCase):
         self.assertIsNone(room.get("sessionId"))
 
     def test_hidden_rooms_self_healing_and_save_guard(self):
-        """hidden_chat_rooms.json 에 전문가 룸이 있어도 _load_hidden_rooms 에서 self-healing 되고 _save_hidden_rooms 에서 원천 차단되는지 검증."""
+        """hidden_chat_rooms.json 에 에이전트 룸이 있어도 _load_hidden_rooms 에서 self-healing 되고 _save_hidden_rooms 에서 원천 차단되는지 검증."""
+        import bot.core.agent_configs as agent_configs
+        agent_configs.upsert_agent_config({"id": chat_db.EXPERT_VAULT_ROOM_ID, "name": "세컨브레인"})
+        agent_configs.upsert_agent_config({"id": chat_db.EXPERT_CODING_ROOM_ID, "name": "봇개발"})
         # 파일에 강제로 전문가 룸 오염 기록
         with open(self.hidden_file, "w", encoding="utf-8") as f:
             json.dump([

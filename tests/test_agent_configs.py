@@ -62,10 +62,8 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
     def test_builtin_agents_loaded_and_customizable(self):
         configs = agent_configs.list_agent_configs()
         ids = [c["id"] for c in configs]
-        self.assertIn("__core__", ids)
-        self.assertIn("__expert_general__", ids)
-        self.assertIn("__expert_vault__", ids)
-        self.assertIn("__expert_coding__", ids)
+        # 초기 빈 상태에서는 __core__만 자동 생성되고 나머지 에이전트 시드는 없음
+        self.assertEqual(ids, ["__core__"])
 
         # 세컨브레인 하위 프롬프트 템플릿 및 모델 수정
         updated = agent_configs.upsert_agent_config(
