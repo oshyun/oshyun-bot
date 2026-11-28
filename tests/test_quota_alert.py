@@ -79,9 +79,9 @@ class TestQuotaAlertInjection(unittest.TestCase):
                 web=True,
             )
             sp_idx = inv_web["cmd"].index("--append-system-prompt")
-            self.assertIn(fake_alert, inv_web["cmd"][sp_idx + 1])
+            self.assertEqual(inv_web["cmd"][sp_idx + 1], fake_alert)
 
-            # 오케스트레이터에는 주입하지 않음
+            # 오케스트레이터에는 주입하지 않음 (정적 지침 주입 전면 배제)
             inv_orch = engine.build_cmd(
                 "전체 상태 요약",
                 session_id=None,
@@ -94,8 +94,7 @@ class TestQuotaAlertInjection(unittest.TestCase):
                 coding=False,
                 orchestrator=True,
             )
-            sp_orch_idx = inv_orch["cmd"].index("--append-system-prompt")
-            self.assertNotIn(fake_alert, inv_orch["cmd"][sp_orch_idx + 1])
+            self.assertNotIn("--append-system-prompt", inv_orch["cmd"])
 
     def test_agy_inject_quota_alert_for_workers_only(self):
         fake_alert = "[QUOTA ALERT] 테스트 알림"

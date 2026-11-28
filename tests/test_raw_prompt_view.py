@@ -55,7 +55,7 @@ class TestRawPromptView(unittest.TestCase):
         self.assertEqual(rec_updated["rawPrompt"], updated_raw)
 
     def test_get_full_raw_prompt_assembly(self) -> None:
-        """get_full_raw_prompt가 시스템 프롬프트 및 사용자/컨텍스트 프롬프트를 온전하게 결합하는지 검증."""
+        """get_full_raw_prompt가 정적 시스템 프롬프트를 배제하고 동적 메모리/메타데이터 및 사용자 프롬프트를 온전하게 반환하는지 검증."""
         effective_prompt = "[런타임 작업 메타데이터]\n• 작업 ID: t-123\n\n실제 질의 내용입니다."
         full_raw = get_full_raw_prompt(
             effective_prompt,
@@ -63,11 +63,8 @@ class TestRawPromptView(unittest.TestCase):
         )
         self.assertIn("실제 질의 내용입니다.", full_raw)
         self.assertIn("[런타임 작업 메타데이터]", full_raw)
-        # 시스템 프롬프트 헤더가 주입되었는지 확인
-        self.assertTrue(
-            "[시스템 프롬프트 (System Prompt)]" in full_raw
-            or "실제 질의 내용입니다." in full_raw
-        )
+        # AGENTS.md 네이티브 로드 개편에 따라 정적 시스템 프롬프트 헤더([시스템 프롬프트 (System Prompt)])는 전면 배제됨
+        self.assertNotIn("[시스템 프롬프트 (System Prompt)]", full_raw)
 
     def test_frontend_static_assets_contain_raw_prompt_support(self) -> None:
         """프론트엔드 static 파일에 Raw Prompt 토글 옵션, DOM 빌더, CSS가 정상 포함되었는지 검증."""

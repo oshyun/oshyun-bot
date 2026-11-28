@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, AGY_MODEL_CANDIDATES, AGY_MODELS, CODING_SYSTEM_PROMPT, DEFAULT_ENGINE, DEFAULT_MODEL, EFFORT_LEVELS, ENGINE_LABELS, ENGINE_REGISTRY, ENGINES, MODEL_CANDIDATES, MODEL_LABELS, ORCHESTRATOR_SYSTEM_PROMPT, AGYEngine, BaseEngine, ClaudeEngine, ProgressCb, _LEGACY_AGY_MODEL_ALIASES, get_engine_instance, get_instruction_dir, get_quota_alert_prompt
+from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, AGY_MODEL_CANDIDATES, AGY_MODELS, DEFAULT_ENGINE, DEFAULT_MODEL, EFFORT_LEVELS, ENGINE_LABELS, ENGINE_REGISTRY, ENGINES, MODEL_CANDIDATES, MODEL_LABELS, AGYEngine, BaseEngine, ClaudeEngine, ProgressCb, _LEGACY_AGY_MODEL_ALIASES, get_engine_instance, get_instruction_dir, get_quota_alert_prompt
 from bot.engine.engine_sandbox import SANDBOX_ENABLED, _resolve_agy_model_effort, _resolve_claude_bin, _sandbox_prefix, _seed_claude_home, sandbox_placement_warnings
 from bot.engine.engine_settings import _DEFAULTS, _load_settings, _save_settings, _settings, check_and_reset_if_idle, clear_session, delete_session_files, get_coding_mode, get_effort, get_engine, get_last_activity, get_model, get_model_candidates, get_model_labels, get_session, get_supported_efforts, get_verbose, set_coding_mode, set_effort, set_engine, set_model, set_session, set_verbose, update_last_activity
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, _append_session_log, _clip, _event_feed_lines, _filter_stderr, _parse_stream, _tool_label
@@ -175,8 +175,11 @@ def get_full_raw_prompt(
     web: bool = False,
     agent_id: str | None = None,
 ) -> str:
-    """사용자 프롬프트 앞뒤로 주입되는 시스템 지침, 쿼터/컨설트 헤더, 컨텍스트 전체를 조립한 원문 반환."""
-    from bot.engine.engine_drivers import _resolve_system_prompt
+    """사용자 프롬프트 앞뒤로 주입되는 실시간 가변 메모리(HOT/WARM), 쿼터 알림, 컨텍스트 전체를 조립한 원문 반환.
+
+    AGENTS.md가 네이티브 로드되므로 정적 시스템 프롬프트([시스템 프롬프트 (System Prompt)])는 전면 제외하고,
+    오직 실시간 가변 메모리(HOT/WARM)와 쿼터 알림만 최소한으로 남기도록 반환한다.
+    """
     injected_user_prompt = _inject_quota_alert_for_agy(
         prompt,
         slash_commands=slash_commands,
@@ -185,16 +188,16 @@ def get_full_raw_prompt(
         expert_coding=expert_coding,
         agent_id=agent_id,
     )
-    sys_prompt = _resolve_system_prompt(
-        orchestrator=orchestrator,
-        expert_vault=expert_vault,
-        expert_coding=expert_coding,
-        coding=coding,
-        web=web,
-        agent_id=agent_id,
-    )
-    if sys_prompt:
-        return f"[시스템 프롬프트 (System Prompt)]\n{sys_prompt}\n\n[주입된 프롬프트 & 컨텍스트]\n{injected_user_prompt}"
+    if (
+        get_engine_instance().name != "agy"
+        and not orchestrator
+        and agent_id != "__core__"
+        and not slash_commands
+        and not injected_user_prompt.lstrip().startswith(("/", "[GEMINI CONSULT", "[QUOTA ALERT]"))
+    ):
+        quota_alert = get_quota_alert_prompt()
+        if quota_alert:
+            return f"{quota_alert}\n\n{injected_user_prompt}"
     return injected_user_prompt
 
 

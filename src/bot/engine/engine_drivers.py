@@ -426,32 +426,15 @@ class ClaudeEngine(BaseEngine):
         ]
         if not slash_commands:
             cmd += ["--disable-slash-commands"]
-        system_prompt = _resolve_system_prompt(
-            orchestrator=orchestrator,
-            expert_vault=expert_vault,
-            expert_coding=expert_coding,
-            coding=coding,
-            web=web,
-            agent_id=agent_id,
-        )
-        # workdir에 AGENTS.md가 존재하여 네이티브 자동 로드되는 경우(마스터 오케스트레이터, 화장품 전용 폴더 등),
-        # CLI 인자(--append-system-prompt)를 통한 정적 시스템 프롬프트 중복 주입을 생략한다.
-        native_md_exists = bool(workdir and os.path.isfile(os.path.join(workdir, "AGENTS.md")))
-        is_native_loaded = bool(orchestrator or agent_id == "__core__" or native_md_exists)
-
+        # AGENTS.md가 네이티브 로드되므로 불필요한 정적 지침(WEB_SYSTEM_PROMPT, CODING_SYSTEM_PROMPT 등) 주입을 전면 배제한다.
+        # 오케스트레이터(__core__)를 제외한 일반/실무 워커에 한해서만 쿼터 알림([GEMINI CONSULT ...])을 최소한으로 주입한다.
         if not orchestrator and agent_id != "__core__":
             quota_alert = get_quota_alert_prompt()
         else:
             quota_alert = ""
 
-        if is_native_loaded:
-            if quota_alert:
-                cmd += ["--append-system-prompt", quota_alert]
-        else:
-            if quota_alert:
-                system_prompt = f"{system_prompt}\n\n{quota_alert}" if system_prompt else quota_alert
-            if system_prompt:
-                cmd += ["--append-system-prompt", system_prompt]
+        if quota_alert:
+            cmd += ["--append-system-prompt", quota_alert]
         if session_id:
             cmd += ["--resume", session_id]
         if model:
