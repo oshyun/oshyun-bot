@@ -384,21 +384,30 @@ async def handle_fallback_dashboard(request: web.Request) -> web.Response:
 
 
 async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) -> None:
-    """정기 작업 시점 도래/수동 실행 시 마스터 에이전트(__core__) 턴을 명시적으로 트리거한다."""
+    """정기 작업 시점 도래/수동 실행 시 지정된 에이전트(기본: 마스터 __core__) 턴을 트리거한다."""
     if not master_prompt:
         return
+    import bot.core.agent_configs as agent_configs
+    target_room_id = str(schedule_entry.get("target_agent") or "").strip() or CORE_ROOM_ID
+    agent_cfg = agent_configs.get_agent_config(target_room_id)
+    if not agent_cfg and target_room_id != CORE_ROOM_ID:
+        target_room_id = CORE_ROOM_ID
+        agent_cfg = agent_configs.get_agent_config(CORE_ROOM_ID)
+    room_title = (agent_cfg.get("name") if agent_cfg else None) or "총괄 에이전트 (Core)"
+    ns = (agent_cfg.get("sessionNamespace") if agent_cfg else None) or "core_"
+
     chat_db.get_or_create_room(
-        CORE_ROOM_ID,
-        session_id=CORE_ROOM_ID,
-        title="총괄 에이전트 (Core)",
+        target_room_id,
+        session_id=target_room_id,
+        title=room_title,
         channel="orchestrator",
     )
-    core_sid = _room_session_ids.get(CORE_ROOM_ID) or get_session(ns="core_")
+    target_sid = _room_session_ids.get(target_room_id) or get_session(ns=ns)
     await enqueue_room_turn(
-        room_id=CORE_ROOM_ID,
+        room_id=target_room_id,
         user_text=master_prompt,
         is_voice_mode=False,
-        client_session_id=core_sid,
+        client_session_id=target_sid,
         is_new_session=False,
         channel=scheduler.SCHEDULE_TRIGGER_CHANNEL,
     )
@@ -407,9 +416,9 @@ async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) 
     try:
         await broadcast_ws_json({
             "type": "scheduler_notice",
-            "roomId": CORE_ROOM_ID,
+            "roomId": target_room_id,
             "scheduleId": sid,
-            "text": f"🔔 스케줄 [{desc}] → 마스터(__core__) 트리거",
+            "text": f"🔔 스케줄 [{desc}] → {room_title}({target_room_id}) 트리거",
         })
     except Exception:
         pass

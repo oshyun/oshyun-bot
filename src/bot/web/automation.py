@@ -73,6 +73,7 @@ def _format_schedule_view(entry: dict[str, Any]) -> dict[str, Any]:
         "description": entry.get("description") or entry.get("prompt", ""),
         "model": entry.get("model") or "",
         "effort": entry.get("effort") or "",
+        "targetAgent": entry.get("target_agent") or "__core__",
         "kind": kind,
         "kindLabel": kind_labels.get(kind, "스케줄"),
         "enabled": enabled,
@@ -144,6 +145,7 @@ async def handle_schedules_create(request: web.Request) -> web.Response:
     description = str(body.get("description") or "").strip()
     model = str(body.get("model") or "").strip() or None
     effort = str(body.get("effort") or "").strip() or None
+    target_agent = str(body.get("targetAgent") or body.get("target_agent") or "").strip() or None
     kind = str(body.get("kind") or "prompt").strip()
 
     if natural_text:
@@ -181,13 +183,14 @@ async def handle_schedules_create(request: web.Request) -> web.Response:
         description=description or prompt_text[:50],
         model=model,
         effort=effort,
+        target_agent=target_agent,
         kind=kind,
     )
     await _broadcast_automation_update("schedules")
     return web.json_response({"status": "ok", "item": _format_schedule_view(entry)})
 
 
-_SCHEDULE_PATCH_FIELDS = ("cron", "prompt", "description", "model", "effort", "enabled")
+_SCHEDULE_PATCH_FIELDS = ("cron", "prompt", "description", "model", "effort", "targetAgent", "target_agent", "enabled")
 
 
 async def handle_schedules_update(request: web.Request) -> web.Response:
@@ -225,6 +228,9 @@ async def handle_schedules_update(request: web.Request) -> web.Response:
 
     if "effort" in body:
         updates["effort"] = str(body.get("effort") or "").strip()
+
+    if "targetAgent" in body or "target_agent" in body:
+        updates["target_agent"] = str(body.get("targetAgent") or body.get("target_agent") or "").strip()
 
     if "enabled" in body:
         updates["enabled"] = bool(body["enabled"])

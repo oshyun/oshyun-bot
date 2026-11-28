@@ -98,6 +98,39 @@
     return options.join('');
   }
 
+  function getAvailableAgents() {
+    const fallback = [
+      { id: '__core__', name: '마스터 오케스트레이터' },
+      { id: '__expert_general__', name: '일반 대화' },
+      { id: '__expert_vault__', name: '세컨브레인' },
+      { id: '__expert_coding__', name: '봇개발' },
+    ];
+    if (typeof agentConfigs !== 'undefined' && Array.isArray(agentConfigs) && agentConfigs.length > 0) {
+      return agentConfigs.filter(a => a && a.id);
+    }
+    return fallback;
+  }
+
+  function getAgentLabel(agentId) {
+    const target = String(agentId || '__core__').trim() || '__core__';
+    const found = getAvailableAgents().find(a => a.id === target);
+    return (found && found.name) ? found.name : target;
+  }
+
+  function buildAgentOptionsHtml(selectedAgentId) {
+    const sel = String(selectedAgentId || '__core__').trim() || '__core__';
+    const list = getAvailableAgents();
+    const seen = new Set();
+    const options = list.map(a => {
+      seen.add(a.id);
+      return `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.name || a.id)}</option>`;
+    });
+    if (!seen.has(sel)) {
+      options.push(`<option value="${esc(sel)}" selected>${esc(sel)}</option>`);
+    }
+    return options.join('');
+  }
+
   function buildEffortOptionsHtml(selectedEffort) {
     const seen = new Set();
     const options = EFFORT_OPTIONS.map((opt) => {
@@ -128,6 +161,7 @@
           <div class="auto-card" style="margin-bottom: 10px;">
             <div class="auto-row">
               <span class="auto-badge ${item.enabled ? 'on' : ''}">${esc(item.statusLabel)}</span>
+              <span class="auto-badge">${esc(getAgentLabel(item.targetAgent))}</span>
               <span class="auto-mono">${esc(item.cron)}</span>
               ${item.model ? `<span class="auto-badge">${esc(item.model)}</span>` : ''}
               ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}
@@ -161,6 +195,10 @@
           <input id="auto-desc-input" class="auto-input" placeholder="설명 (선택)">
           <textarea id="auto-prompt-input" class="auto-textarea" rows="3" placeholder="에이전트 실행 프롬프트"></textarea>
         `}
+        <div class="auto-field-group">
+          <label class="auto-field-label" for="auto-target-agent">실행 / 보고 에이전트</label>
+          <select id="auto-target-agent" class="auto-select">${buildAgentOptionsHtml('__core__')}</select>
+        </div>
         <div class="auto-row" style="justify-content: flex-end;">
           <button class="auto-btn primary" onclick="submitNewSchedule()">등록</button>
         </div>
@@ -193,6 +231,10 @@
           <div class="auto-field-group">
             <label class="auto-field-label" for="edit-sched-prompt">실행 프롬프트</label>
             <textarea id="edit-sched-prompt" class="auto-textarea" rows="4" placeholder="에이전트에게 시킬 작업 지시">${esc(item.prompt)}</textarea>
+          </div>
+          <div class="auto-field-group">
+            <label class="auto-field-label" for="edit-sched-target-agent">실행 / 보고 에이전트</label>
+            <select id="edit-sched-target-agent" class="auto-select">${buildAgentOptionsHtml(item.targetAgent || '__core__')}</select>
           </div>
           <div class="auto-grid-2">
             <div class="auto-field-group">
@@ -248,6 +290,7 @@
     const prompt = (document.getElementById('edit-sched-prompt')?.value || '').trim();
     const model = (document.getElementById('edit-sched-model')?.value || '').trim();
     const effort = (document.getElementById('edit-sched-effort')?.value || '').trim();
+    const targetAgent = (document.getElementById('edit-sched-target-agent')?.value || '__core__').trim();
     const enabled = Boolean(document.getElementById('edit-sched-enabled')?.checked);
 
     if (!cron || !prompt) {
@@ -260,7 +303,7 @@
     try {
       await apiJson(`/api/schedules/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        body: JSON.stringify({ description, cron, prompt, model, effort, enabled }),
+        body: JSON.stringify({ description, cron, prompt, model, effort, targetAgent, enabled }),
       });
       editingScheduleId = null;
       showAutoToast('스케줄이 수정되었습니다.');
@@ -276,12 +319,17 @@
 
   window.submitNewSchedule = async function () {
     try {
+      const targetAgent = (document.getElementById('auto-target-agent')?.value || '__core__').trim();
       const payload = scheduleNlMode
-        ? { naturalText: (document.getElementById('auto-nl-input')?.value || '').trim() }
+        ? {
+            naturalText: (document.getElementById('auto-nl-input')?.value || '').trim(),
+            targetAgent,
+          }
         : {
             cron: (document.getElementById('auto-cron-input')?.value || '').trim(),
             description: (document.getElementById('auto-desc-input')?.value || '').trim(),
             prompt: (document.getElementById('auto-prompt-input')?.value || '').trim(),
+            targetAgent,
           };
       await apiJson('/api/schedules', { method: 'POST', body: JSON.stringify(payload) });
       showScheduleForm = false;

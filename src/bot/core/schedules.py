@@ -25,6 +25,7 @@ def add(
     description: str,
     model: str | None = None,
     effort: str | None = None,
+    target_agent: str | None = None,
     *,
     kind: str = "prompt",
 ) -> dict:
@@ -44,6 +45,8 @@ def add(
         entry["model"] = model
     if effort:
         entry["effort"] = effort
+    if target_agent:
+        entry["target_agent"] = str(target_agent).strip()
     items.append(entry)
     write_json_atomic(SCHEDULES_FILE, items, indent=2)
     return entry
@@ -60,7 +63,7 @@ def remove(sched_id: str) -> bool:
 
 
 _UPDATABLE_STR_FIELDS = ("cron", "prompt", "description")
-_OPTIONAL_STR_FIELDS = ("model", "effort")
+_OPTIONAL_STR_FIELDS = ("model", "effort", "target_agent")
 
 
 def update_schedule(sched_id: str, **fields) -> dict | None:
