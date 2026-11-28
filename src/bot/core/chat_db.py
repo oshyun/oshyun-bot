@@ -166,6 +166,13 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
             pass
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(group_id);")
 
+        # messages 테이블 raw_prompt 컬럼 누락 시 하위 호환 추가
+        try:
+            conn.execute("ALTER TABLE messages ADD COLUMN raw_prompt TEXT DEFAULT NULL;")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS turn_titles (
@@ -716,6 +723,7 @@ def add_message(
     cost: float | None = None,
     session_id: str | None = None,
     group_id: str | None = None,
+    raw_prompt: str | None = None,
     created_at: float | None = None,
     db_path: str | None = None,
 ) -> int:
@@ -730,6 +738,7 @@ def add_message(
     )
     clean_sid = str(session_id).strip() if session_id else None
     clean_gid = str(group_id).strip() if group_id else None
+    clean_raw_prompt = str(raw_prompt) if raw_prompt is not None else None
     resolved_role = _resolve_message_role(role, channel, text)
 
     # 방이 없으면 자동 생성 또는 기존 매칭 방 조회
@@ -740,10 +749,10 @@ def add_message(
         cur = conn.cursor()
         cur.execute(
             """
-            INSERT INTO messages (room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT INTO messages (room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at, raw_prompt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
-            (actual_rid, resolved_role, channel, text, steps_json, attachments_json, model, effort, cost, clean_sid, clean_gid, now),
+            (actual_rid, resolved_role, channel, text, steps_json, attachments_json, model, effort, cost, clean_sid, clean_gid, now, clean_raw_prompt),
         )
         msg_id = cur.lastrowid
 
@@ -798,6 +807,7 @@ def update_message(
     cost: float | None = None,
     session_id: str | None = None,
     group_id: str | None = None,
+    raw_prompt: str | None = None,
     created_at: float | None = None,
     update_preview: bool = True,
     db_path: str | None = None,
@@ -828,6 +838,9 @@ def update_message(
     if group_id is not None:
         updates.append("group_id = ?")
         params.append(group_id)
+    if raw_prompt is not None:
+        updates.append("raw_prompt = ?")
+        params.append(str(raw_prompt))
     if created_at is not None:
         updates.append("created_at = ?")
         params.append(_parse_timestamp(created_at, default=time.time()))
@@ -1351,7 +1364,7 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, created_at
+            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at, raw_prompt
             FROM messages
             WHERE id = ?;
             """,
@@ -1387,6 +1400,8 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
             "effort": row["effort"] if "effort" in row.keys() else None,
             "cost": row["cost"],
             "sessionId": row["session_id"],
+            "groupId": row["group_id"] if "group_id" in row.keys() else None,
+            "rawPrompt": row["raw_prompt"] if "raw_prompt" in row.keys() else None,
             "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
         }
 
@@ -1411,7 +1426,7 @@ def get_messages(
         limit_clause = f"LIMIT {int(limit)}" if limit and limit > 0 else ""
         cur.execute(
             f"""
-            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at
+            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at, raw_prompt
             FROM messages
             WHERE room_id = ?
             ORDER BY id ASC
@@ -1455,6 +1470,7 @@ def get_messages(
                 "cost": row["cost"],
                 "sessionId": row["session_id"],
                 "groupId": gid,
+                "rawPrompt": row["raw_prompt"] if "raw_prompt" in row.keys() else None,
                 "createdAt": row["created_at"],
             }
             if gid and gid in turn_titles_map:

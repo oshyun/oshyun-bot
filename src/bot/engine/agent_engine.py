@@ -164,6 +164,40 @@ def _inject_quota_alert_for_agy(
     return f"{quota_alert}\n\n{prompt}"
 
 
+def get_full_raw_prompt(
+    prompt: str,
+    *,
+    slash_commands: bool = False,
+    orchestrator: bool = False,
+    expert_vault: bool = False,
+    expert_coding: bool = False,
+    coding: bool = False,
+    web: bool = False,
+    agent_id: str | None = None,
+) -> str:
+    """사용자 프롬프트 앞뒤로 주입되는 시스템 지침, 쿼터/컨설트 헤더, 컨텍스트 전체를 조립한 원문 반환."""
+    from bot.engine.engine_drivers import _resolve_system_prompt
+    injected_user_prompt = _inject_quota_alert_for_agy(
+        prompt,
+        slash_commands=slash_commands,
+        orchestrator=orchestrator,
+        expert_vault=expert_vault,
+        expert_coding=expert_coding,
+        agent_id=agent_id,
+    )
+    sys_prompt = _resolve_system_prompt(
+        orchestrator=orchestrator,
+        expert_vault=expert_vault,
+        expert_coding=expert_coding,
+        coding=coding,
+        web=web,
+        agent_id=agent_id,
+    )
+    if sys_prompt:
+        return f"[시스템 프롬프트 (System Prompt)]\n{sys_prompt}\n\n[주입된 프롬프트 & 컨텍스트]\n{injected_user_prompt}"
+    return injected_user_prompt
+
+
 def spawn_agent(
     prompt: str,
     session_id: str | None,
