@@ -409,6 +409,117 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(sub_db.get("model"))
         self.assertIsNone(sub_db.get("effort"))
 
+    def test_master_and_cosmetics_native_agents_md_and_prompt_isolation(self):
+        """마스터 에이전트의 인자 기반 정적 시스템 프롬프트 중복 주입 제거 및
+        화장품 에이전트의 볼트 하위 전용 디렉토리(개인/생활정보/화장품/AGENTS.md) 네이티브 로드를 검증한다.
+        """
+        import bot.engine.engine_drivers as engine_drivers
+        from bot.core.paths import INSTRUCTIONS_DIR, WORKDIR
+
+        # 1. 마스터 에이전트 기본 workdir가 전용 인스트럭션 디렉토리인지 확인
+        core_cfg = agent_configs.get_agent_config(agent_configs.CORE_ORCHESTRATOR_ROOM_ID)
+        self.assertIsNotNone(core_cfg)
+        orch_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
+        self.assertEqual(core_cfg.get("workdir"), orch_dir)
+
+        # 2. ClaudeEngine에서 마스터 에이전트 실행 시 --append-system-prompt 정적 지침 주입이 제외되는지 확인
+        claude_engine = engine_drivers.ClaudeEngine()
+        master_cmd = claude_engine.build_cmd(
+            "오늘의 일정과 대화 요약을 알려줘",
+            session_id=None,
+            workdir=orch_dir,
+            model="gemini-3.8-flash",
+            effort="medium",
+            extra_args=None,
+            slash_commands=False,
+            sandbox=False,
+            coding=False,
+            orchestrator=True,
+            agent_id=agent_configs.CORE_ORCHESTRATOR_ROOM_ID,
+        )
+        self.assertNotIn("--append-system-prompt", master_cmd["cmd"])
+
+        # 3. 화장품 에이전트 볼트 전용 디렉토리 및 AGENTS.md 보장 검증
+        cosm_dir = agent_configs.ensure_cosmetics_agent_directory()
+        self.assertTrue(os.path.isdir(cosm_dir))
+        agents_md_path = os.path.join(cosm_dir, "AGENTS.md")
+        self.assertTrue(os.path.isfile(agents_md_path))
+        with open(agents_md_path, "r", encoding="utf-8") as f:
+            md_text = f.read()
+        self.assertIn("맞춤형 스킨케어", md_text)
+
+        # 4. 화장품 에이전트 설정 등록 및 workdir 자동 지정 확인
+        cosm_agent = agent_configs.upsert_agent_config({
+            "name": "화장품",
+            "emoji": "💄",
+            "parentAgentId": "__expert_vault__",
+            "roleDescription": "맞춤 스킨케어 전문 에이전트",
+            "childModel": "gemini-3.8-flash",
+            "childEffort": "medium",
+        })
+        cosm_id = cosm_agent["id"]
+        self.assertEqual(cosm_agent.get("workdir"), cosm_dir)
+
+        # 5. get_runtime_instruction_dir 및 get_effective_agent_system_prompt 검증
+        rt_dir = agent_configs.get_runtime_instruction_dir(cosm_id)
+        self.assertEqual(rt_dir, cosm_dir)
+        eff_prompt = agent_configs.get_effective_agent_system_prompt(cosm_id)
+        self.assertIn("맞춤형 스킨케어", eff_prompt)
+
+        # 6. 화장품 에이전트 실행 시 ClaudeEngine에서 정적 지침이 --append-system-prompt에 중복 주입되지 않는지 확인
+        cosm_cmd = claude_engine.build_cmd(
+            "오늘 저녁 루틴 추천해줘",
+            session_id=None,
+            workdir=cosm_dir,
+            model="gemini-3.8-flash",
+            effort="medium",
+            extra_args=None,
+            slash_commands=False,
+            sandbox=False,
+            coding=False,
+            agent_id=cosm_id,
+        )
+        prompt_indices = [i for i, arg in enumerate(cosm_cmd["cmd"]) if arg == "--append-system-prompt"]
+        if prompt_indices:
+            injected_arg = cosm_cmd["cmd"][prompt_indices[0] + 1]
+            self.assertNotIn("맞춤형 스킨케어", injected_arg)
+            self.assertNotIn("session-ctl spawn", injected_arg)
+
+        # 7. AGYEngine에서 workdir가 cosm_dir로 설정되고 정상 기동되는지 확인
+        agy_engine = engine_drivers.AGYEngine()
+        agy_cmd = agy_engine.build_cmd(
+            "오늘 저녁 루틴 추천해줘",
+            session_id=None,
+            workdir=cosm_dir,
+            model="gemini-3.8-flash",
+            effort="medium",
+            extra_args=None,
+            slash_commands=False,
+            sandbox=False,
+            coding=False,
+            agent_id=cosm_id,
+        )
+        self.assertEqual(agy_cmd["workdir"], cosm_dir)
+        self.assertIn("--add-dir", agy_cmd["cmd"])
+        # 마스터 에이전트는 거대 볼트 디렉토리를 workdir로 마운트하지 않음을 재확인
+        master_agy_cmd = agy_engine.build_cmd(
+            "마스터 브리핑",
+            session_id=None,
+            workdir=orch_dir,
+            model="gemini-3.8-flash",
+            effort="medium",
+            extra_args=None,
+            slash_commands=False,
+            sandbox=False,
+            coding=False,
+            orchestrator=True,
+            agent_id=agent_configs.CORE_ORCHESTRATOR_ROOM_ID,
+        )
+        self.assertEqual(master_agy_cmd["workdir"], orch_dir)
+        master_add_dir_indices = [i for i, arg in enumerate(master_agy_cmd["cmd"]) if arg == "--add-dir"]
+        master_mounted = [master_agy_cmd["cmd"][i + 1] for i in master_add_dir_indices]
+        self.assertNotIn(WORKDIR, master_mounted)
+
 
 if __name__ == "__main__":
     unittest.main()

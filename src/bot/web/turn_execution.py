@@ -27,7 +27,7 @@ from bot.core.bot_logger import logger, vault_log
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL
 import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
-from bot.core.paths import CODEDIR, DEFAULT_SSL_CERT_FILE, JOBS_DIR, WORKDIR, child_default_workdir
+from bot.core.paths import CODEDIR, DEFAULT_SSL_CERT_FILE, INSTRUCTIONS_DIR, JOBS_DIR, WORKDIR, child_default_workdir
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extract_agy_transcript_final_response
 from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
 
@@ -217,13 +217,18 @@ async def execute_chat_turn(
     mod = sys.modules.get("bot.web.server")
     curr_workdir = getattr(mod, "WORKDIR", WORKDIR) if mod else WORKDIR
     curr_codedir = getattr(mod, "CODEDIR", CODEDIR) if mod else CODEDIR
-    if agent_cfg and agent_cfg.get("workdir"):
+    orch_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
+    if room_key == CORE_ORCHESTRATOR_ROOM_ID:
+        # 마스터(오케스트레이터)는 볼트를 직접 읽지 않고 하위 에이전트에 위임하므로
+        # 거대한 볼트 대신 전용 지침 디렉토리(src/bot/instructions/orchestrator)를 워크스페이스(cwd)로 사용하여 I/O 오버헤드 차단 및 AGENTS.md 네이티브 자동 로드
+        cfg_w = str(agent_cfg.get("workdir") or "").strip() if agent_cfg else ""
+        if cfg_w and cfg_w != curr_workdir and os.path.isdir(cfg_w):
+            target_workdir = cfg_w
+        else:
+            target_workdir = orch_dir if os.path.isdir(orch_dir) else (curr_codedir or curr_workdir)
+    elif agent_cfg and agent_cfg.get("workdir"):
         target_workdir = str(agent_cfg["workdir"]).strip() or curr_workdir
     elif room_key == EXPERT_CODING_ROOM_ID:
-        target_workdir = curr_codedir or curr_workdir
-    elif room_key == CORE_ORCHESTRATOR_ROOM_ID:
-        # 마스터(오케스트레이터)는 볼트를 직접 읽지 않고 하위 에이전트에 위임하므로
-        # 거대한 볼트 대신 봇 작업 디렉토리를 워크스페이스로 사용하여 I/O 오버헤드 차단
         target_workdir = curr_codedir or curr_workdir
     elif room_key in (EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID):
         target_workdir = curr_workdir

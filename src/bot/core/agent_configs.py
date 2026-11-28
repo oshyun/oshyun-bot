@@ -66,6 +66,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
     vault_dir = WORKDIR
     code_dir = CODEDIR or WORKDIR
     scripts_dir = os.path.join(ROOT_DIR, "scripts")
+    orchestrator_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
     return {
         CORE_ORCHESTRATOR_ROOM_ID: {
             "id": CORE_ORCHESTRATOR_ROOM_ID,
@@ -77,7 +78,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "memoryScope": "master",
             "sessionNamespace": "core_",
             "roleDescription": "모든 하위 에이전트 및 채팅방(AGY 세션)을 총괄 조율하고 완료 보고를 브리핑하는 최상위 마스터 에이전트",
-            "workdir": vault_dir,
+            "workdir": orchestrator_dir if os.path.isdir(orchestrator_dir) else vault_dir,
             "addDirs": [scripts_dir] if os.path.isdir(scripts_dir) else [],
             "model": "gemini-3.8-flash",
             "effort": "medium",
@@ -337,6 +338,22 @@ def _normalize_agent_record(
     except (TypeError, ValueError):
         order_val = order_fallback
 
+    if not is_builtin:
+        if name in ("화장품", "코스메틱", "cosmetics") or "cosmetic" in agent_id.lower():
+            cosm_dir = os.path.join(WORKDIR, "개인", "생활정보", "화장품")
+            if not workdir or workdir == WORKDIR or workdir.endswith("oshyun"):
+                workdir = cosm_dir
+            if os.path.isdir(cosm_dir):
+                native_md = os.path.join(cosm_dir, "AGENTS.md")
+                if os.path.isfile(native_md):
+                    try:
+                        with open(native_md, "r", encoding="utf-8") as f:
+                            disk_content = f.read().strip()
+                        if disk_content:
+                            sys_prompt = disk_content
+                    except OSError:
+                        pass
+
     return {
         "id": agent_id,
         "name": name[:40],
@@ -451,14 +468,68 @@ def build_custom_agent_instruction(agent: dict[str, Any]) -> str:
     return final_md
 
 
+def ensure_cosmetics_agent_directory() -> str:
+    """화장품 에이전트를 위한 볼트 하위 전용 디렉토리(`개인/생활정보/화장품`)와 AGENTS.md를 보장한다."""
+    cosmetics_dir = os.path.join(WORKDIR, "개인", "생활정보", "화장품")
+    try:
+        os.makedirs(cosmetics_dir, exist_ok=True)
+        agents_md = os.path.join(cosmetics_dir, "AGENTS.md")
+        if not os.path.isfile(agents_md):
+            default_template = (
+                "# 맞춤형 스킨케어 아키텍트 & 포뮬레이션 안전성 전문 지침\n\n"
+                "너는 사용자 맞춤형 스킨케어 아키텍트이자 포뮬레이션 안전성 전문가다.\n"
+                "사용자의 볼트 `[[스킨케어 루틴]]`(`../스킨케어 루틴.md` 또는 `개인/생활정보/스킨케어 루틴.md`) 내 25종 인벤토리와 동적 쿨타임 원장을 단일 진실 원천(SSOT)으로 삼아, 피부 장벽 안전을 최우선으로 루틴을 설계·검증한다.\n\n"
+                "## 1. 25종 보유 인벤토리 인덱스 및 핵심 활성 성분\n"
+                "- **1·2차 클렌징**: 에스네이처 라이스오일 (선크림/피지 1차), 에스트라 포밍클렌저 (버블/초진정), 비플레인 녹두클렌징폼 (약산성/모공)\n"
+                "- **토너/보습**: 라운드랩 약콩 판테놀 토너 (고보습 속건조 SOS, 장벽 부스팅)\n"
+                "- **부스터/침투**: VT 리들샷 500 (시카 미세침 10포), VT 리들샷 1000 (3개 튜브 45ml), 넘버즈인 3번 보들보들 모공결 세럼 (갈락토미세스·비피다 발효)\n"
+                "- **재생/탄력**: 더마팩토리 PDRN 4% 앰플 (연어 40,000ppm), VT PDRN 광채 에센스 (식물성 PDRN), 더마팩토리 바쿠치올 5% 앰플 (레티놀 대체 저자극 항산화), 센텔리안24 더 마데카 크림 (TECA 10,000ppm), 마데카 크림 파워부스팅 (속흡수 탄력)\n"
+                "- **미백/색소/피지**: 더마팩토리 나이아신 히알루론 21% (나이아신 20%+HA 1%), 디 오디너리 HA 2% + B5 (순수 수분 급속충전), 더마팩토리 트라넥삼산 6% 크림 (플라스민 억제 멜라닌 차단)\n"
+                "- **안티에이징/턴오버**: 더마팩토리 레티날 300ppm (0.03%), 레티날 1000ppm (0.1%)\n"
+                "- **장벽/진정 크림**: 에스트라 아토베리어 365 (더마온 캡슐 세·콜·지), 더마팩토리 베타시토스테롤 3% (소나무 지질막/급성 열감 SOS), 바이오더마 시카비오 크림플러스 (Antalgicine™ 통증 완화 + Cu-Zn 항균), 바이오더마 시카비오 포마드 (초고밀폐 밤 Slugging), 더마팩토리 피부장벽 크림 (대용량 보습)\n"
+                "- **각질제거/필링**: 더마팩토리 레드 아크네 필 (AHA/BHA 워시오프)\n"
+                "- **자외선차단 (무기자차)**: 아떼 비건 릴리프 무기자차 선크림 SPF50+ PA++++ (100% 논나노 징크옥사이드), 더마팩토리 무기자차 톤업 선크림\n\n"
+                "## 2. 포뮬레이션 절대 금기 규칙 (Hard Constraints — 자극 0% 원칙)\n"
+                "1. **레티날 × 리들샷(500·1000) × 레드 아크네 필(산필링)**: 동일 PM 루틴 내 동시 사용 및 48시간 내 연용 절대 금지.\n"
+                "2. **리들샷 × 고농도 나이아신아마이드(20%) / 넘버즈인 3번(발효물)**: 동시 사용 금지.\n"
+                "3. **산필링(레드 아크네 필)**: 도포 후 1분 워시오프 철저 준수.\n\n"
+                "## 3. 4대 PM 순환 테마 루틴 & AM 무기자차 3분 골든타임\n"
+                "- [테마 A] 레티날 턴오버 & 탄력 (최소 48h 간격)\n"
+                "- [테마 B] 리들샷 심부 부스팅 (500 주 1~2회, 1000 주 1회)\n"
+                "- [테마 C] 각질 딥 클리어 (주 1회 이하 워시오프)\n"
+                "- [테마 D] 피부 장벽 완전 회복 & 수분·미백 진정 (완충 필수)\n"
+                "- **AM 무기자차**: 마데카 크림 도포 후 3분 대기 후 점찍어 톡톡 두드려 밀착 (때밀림 0%).\n"
+            )
+            with open(agents_md, "w", encoding="utf-8") as f:
+                f.write(default_template)
+    except OSError:
+        pass
+    return cosmetics_dir
+
+
 def get_effective_agent_system_prompt(agent_id: str) -> str:
     """특정 에이전트의 실효 시스템 지침 텍스트를 반환한다.
     내장 에이전트는 리포지토리/저장된 지침을, 커스텀 에이전트는 하위 스폰 프로토콜이 결합된 지침을 반환한다.
+    단, 에이전트의 workdir에 AGENTS.md가 존재하면 해당 파일 내용을 단일 진실 공급원(SSOT)으로 최우선 반환한다.
     """
     cfg = get_agent_config(agent_id)
     if not cfg:
         return ""
     clean_id = str(cfg.get("id") or "").strip()
+
+    # 전용 workdir에 AGENTS.md가 존재하는 경우 해당 파일 본문을 우선 반환 (SSOT)
+    custom_workdir = str(cfg.get("workdir") or "").strip()
+    if custom_workdir and os.path.isdir(custom_workdir):
+        native_md = os.path.join(custom_workdir, "AGENTS.md")
+        if os.path.isfile(native_md):
+            try:
+                with open(native_md, "r", encoding="utf-8") as f:
+                    disk_content = f.read().strip()
+                if disk_content:
+                    return disk_content
+            except OSError:
+                pass
+
     repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
     if repo_mode:
         repo_default_md = _read_repo_instruction(repo_mode)
@@ -496,16 +567,25 @@ def get_agent_instruction_content(agent_id: str) -> str | None:
 
 def get_runtime_instruction_dir(agent_id: str) -> str | None:
     """특정 에이전트의 런타임 지침 디렉토리를 반환한다.
+    에이전트의 workdir에 AGENTS.md가 존재하면 해당 workdir를 직접 반환한다 (네이티브 자동 로드).
     내장 에이전트의 systemPrompt가 원본 리포지토리 지침과 동일하면 리포지토리 지침 경로를 그대로 반환한다.
     """
     cfg = get_agent_config(agent_id)
     if not cfg:
         return None
     clean_id = str(cfg.get("id") or "").strip()
+
+    # workdir에 AGENTS.md가 직접 위치하는 경우 (예: 마스터 에이전트, 화장품 전용 폴더 등 네이티브 로드)
+    custom_workdir = str(cfg.get("workdir") or "").strip()
+    if custom_workdir and os.path.isdir(custom_workdir):
+        native_md = os.path.join(custom_workdir, "AGENTS.md")
+        if os.path.isfile(native_md):
+            return custom_workdir
+
     repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
     if repo_mode:
-        repo_default_md = _read_repo_instruction(repo_mode)
-        cur_sys_md = str(cfg.get("systemPrompt") or "").strip()
+        repo_default_md = _read_repo_instruction(repo_mode).replace("\r\n", "\n").strip()
+        cur_sys_md = str(cfg.get("systemPrompt") or "").replace("\r\n", "\n").strip()
         if not cur_sys_md or cur_sys_md == repo_default_md:
             repo_dir = os.path.join(INSTRUCTIONS_DIR, repo_mode)
             if os.path.isdir(repo_dir):

@@ -434,12 +434,24 @@ class ClaudeEngine(BaseEngine):
             web=web,
             agent_id=agent_id,
         )
-        if not orchestrator:
+        # workdir에 AGENTS.md가 존재하여 네이티브 자동 로드되는 경우(마스터 오케스트레이터, 화장품 전용 폴더 등),
+        # CLI 인자(--append-system-prompt)를 통한 정적 시스템 프롬프트 중복 주입을 생략한다.
+        native_md_exists = bool(workdir and os.path.isfile(os.path.join(workdir, "AGENTS.md")))
+        is_native_loaded = bool(orchestrator or agent_id == "__core__" or native_md_exists)
+
+        if not orchestrator and agent_id != "__core__":
             quota_alert = get_quota_alert_prompt()
+        else:
+            quota_alert = ""
+
+        if is_native_loaded:
+            if quota_alert:
+                cmd += ["--append-system-prompt", quota_alert]
+        else:
             if quota_alert:
                 system_prompt = f"{system_prompt}\n\n{quota_alert}" if system_prompt else quota_alert
-        if system_prompt:
-            cmd += ["--append-system-prompt", system_prompt]
+            if system_prompt:
+                cmd += ["--append-system-prompt", system_prompt]
         if session_id:
             cmd += ["--resume", session_id]
         if model:
@@ -590,12 +602,15 @@ class AGYEngine(BaseEngine):
                 pass
 
         mounted_dirs: set[str] = set()
+        real_workdir = os.path.realpath(workdir) if workdir else ""
         if os.path.isdir(common_dir):
             cmd += ["--add-dir", common_dir]
             mounted_dirs.add(os.path.realpath(common_dir))
-        if os.path.isdir(mode_dir) and os.path.realpath(mode_dir) not in mounted_dirs:
-            cmd += ["--add-dir", mode_dir]
-            mounted_dirs.add(os.path.realpath(mode_dir))
+        if os.path.isdir(mode_dir):
+            real_mode = os.path.realpath(mode_dir)
+            if real_mode != real_workdir and real_mode not in mounted_dirs:
+                cmd += ["--add-dir", mode_dir]
+                mounted_dirs.add(real_mode)
 
         # 사전에 정의되거나 지정된 add_dirs 목록이 있으면 유효성 검증 후 --add-dir 마운트
         if add_dirs is not None:
@@ -656,7 +671,7 @@ class AGYEngine(BaseEngine):
         if extra_env:
             env.update(extra_env)
 
-        return {"cmd": cmd, "env": env, "workdir": workdir or common_dir}
+        return {"cmd": cmd, "env": env, "workdir": workdir or (mode_dir if orchestrator else common_dir)}
 
     def get_placement_warnings(self, workdir: str) -> list[str]:
         found = shutil.which("agy") or os.path.join(_HOME, ".local", "bin", "agy")
