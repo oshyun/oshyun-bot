@@ -173,17 +173,15 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
 
 
 def _sanitize_agent_id(raw_id: str | None, name: str = "") -> str:
-    """커스텀 에이전트 ID를 `__custom_<slug>__` 형식으로 정규화한다."""
+    """커스텀 에이전트 ID를 정규화한다. 사용자가 직접 ID를 입력하면 그대로 보존한다."""
     clean = str(raw_id or "").strip()
     if clean in BUILTIN_AGENT_IDS:
         return clean
-    if clean.startswith("__custom_") and clean.endswith("__") and len(clean) > 11:
-        inner = re.sub(r"[^a-zA-Z0-9_\-]", "", clean[9:-2]).strip("_-").lower()
-        if inner:
-            return f"__custom_{inner}__"
-    slug = re.sub(r"[^a-zA-Z0-9_\-]", "", clean).strip("_-").lower()
-    if not slug and name:
-        slug = re.sub(r"[^a-zA-Z0-9_\-]", "", name).strip("_-").lower()
+    if clean:
+        safe = re.sub(r"[^a-zA-Z0-9_\-]", "", clean)
+        if safe:
+            return safe[:48]
+    slug = re.sub(r"[^a-zA-Z0-9_\-]", "", name).strip("_-").lower() if name else ""
     if not slug:
         slug = uuid.uuid4().hex[:8]
     return f"__custom_{slug[:32]}__"

@@ -2262,6 +2262,11 @@ function populateAgentConfigForm(targetAgentId = null) {
   };
 
   setVal('agent-cfg-id', formVals.id);
+  const idInput = document.getElementById('agent-cfg-id');
+  if (idInput) {
+    idInput.value = formVals.id || '';
+    idInput.readOnly = Boolean(editingAgentId);
+  }
   setVal('agent-cfg-name', formVals.name);
   setVal('agent-cfg-role', formVals.roleDescription);
   setVal('agent-cfg-workdir', formVals.workdir);
@@ -2286,8 +2291,7 @@ function populateAgentConfigForm(targetAgentId = null) {
 
       (agentConfigs || []).forEach(a => {
         if (!a || !a.id || a.id === CORE_ROOM_ID || forbiddenIds.has(a.id)) return;
-        const icon = a.emoji || (a.id === EXPERT_VAULT_ROOM_ID ? '🧠' : (a.id === EXPERT_CODING_ROOM_ID ? '💻' : '🤖'));
-        const label = `${icon} ${a.name || a.id} 산하 (${a.id})`;
+        const label = `${a.name || a.id} 산하 (${a.id})`;
         parentOptions.push(`<option value="${escapeHtml(a.id)}">${escapeHtml(label)}</option>`);
       });
 

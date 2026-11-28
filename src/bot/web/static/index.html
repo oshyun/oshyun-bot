@@ -1334,20 +1334,23 @@
       <div class="modal-body agent-cfg-body">
         <!-- [탭 1] 설정 편집 폼 -->
         <div id="agent-cfg-pane-edit">
-          <input type="hidden" id="agent-cfg-id">
           <div class="agent-cfg-grid-2">
             <div class="field">
               <label for="agent-cfg-name">에이전트 이름 <span style="color:var(--danger);">*</span></label>
               <input type="text" id="agent-cfg-name" class="input" placeholder="예: 가계부 분석가, 독서 비서" oninput="onAgentConfigFieldInput()">
             </div>
             <div class="field">
-              <label for="agent-cfg-parent">상위 소속 (계층)</label>
-              <select id="agent-cfg-parent" class="select" onchange="onAgentConfigFieldInput()">
-                <option value="__core__">마스터 직속 (__core__)</option>
-                <option value="__expert_vault__">세컨브레인 산하 (__expert_vault__)</option>
-                <option value="__expert_coding__">봇개발 산하 (__expert_coding__)</option>
-              </select>
+              <label for="agent-cfg-id">에이전트 ID <span style="font-weight:400;color:var(--text-3);">(영문/숫자/_/-)</span></label>
+              <input type="text" id="agent-cfg-id" class="input mono" placeholder="예: cosmetics (미입력 시 자동 생성)" oninput="onAgentConfigFieldInput()">
             </div>
+          </div>
+          <div class="field">
+            <label for="agent-cfg-parent">상위 소속 (계층)</label>
+            <select id="agent-cfg-parent" class="select" onchange="onAgentConfigFieldInput()">
+              <option value="__core__">마스터 직속 (__core__)</option>
+              <option value="__expert_vault__">세컨브레인 산하 (__expert_vault__)</option>
+              <option value="__expert_coding__">봇개발 산하 (__expert_coding__)</option>
+            </select>
           </div>
 
           <div class="field">
@@ -1643,7 +1646,7 @@
   <div id="toast"></div>
 
   <script src="/js/core.js?v=26"></script>
-  <script src="/js/rooms-sync.js?v=27"></script>
+  <script src="/js/rooms-sync.js?v=28"></script>
   <script src="/js/master-memory.js?v=25"></script>
   <script src="/js/ws.js?v=27"></script>
   <script src="/js/markdown.js?v=25"></script>
