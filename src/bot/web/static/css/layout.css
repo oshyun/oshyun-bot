@@ -382,7 +382,10 @@
 .sb-core-tree:empty { display: none; }
 
 /* 대화 아이템 공통 가로선/세로선 */
-.sb-core-tree .sb-tree-item::before {
+.sb-core-tree .sb-tree-item-wrap {
+  overflow: visible;
+}
+.sb-core-tree .sb-tree-item-wrap::before {
   content: '';
   position: absolute;
   left: -12px;
@@ -390,8 +393,9 @@
   width: 10px;
   height: 1.5px;
   background: rgba(59, 130, 246, 0.4);
+  pointer-events: none;
 }
-.sb-core-tree .sb-tree-item::after {
+.sb-core-tree .sb-tree-item-wrap::after {
   content: '';
   position: absolute;
   left: -12px;
@@ -399,13 +403,14 @@
   bottom: -2px;
   width: 1.5px;
   background: rgba(59, 130, 246, 0.4);
+  pointer-events: none;
 }
-.sb-core-tree .sb-tree-item:first-child::after {
+.sb-core-tree .sb-tree-item-wrap:first-child::after {
   top: -6px;
 }
 
 /* 대화목록의 마지막 아이템: 기본적으로 깔끔한 L자(└─) 종료 */
-.sb-core-tree .sb-tree-item:last-child::before {
+.sb-core-tree .sb-tree-item-wrap:last-child::before {
   content: '';
   position: absolute;
   left: -12px;
@@ -417,25 +422,25 @@
   border-bottom-left-radius: 4px;
   background: transparent;
 }
-.sb-core-tree .sb-tree-item:only-child::before {
+.sb-core-tree .sb-tree-item-wrap:only-child::before {
   top: -6px;
   height: calc(50% + 6px);
 }
-.sb-core-tree .sb-tree-item:last-child::after {
+.sb-core-tree .sb-tree-item-wrap:last-child::after {
   display: none;
 }
 
 /* 🌟 버그 해결 핵심: 뒤에 하위 에이전트 컨테이너가 비어있지 않으면, 마지막 chat item은 L자가 아닌 직진 통과선(├─) 유지! */
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item:last-child::before,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item:last-child::before {
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:last-child::before,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:last-child::before {
   top: 50%;
   height: 1.5px;
   border: none;
   border-radius: 0;
   background: rgba(59, 130, 246, 0.4);
 }
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item:last-child::after,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item:last-child::after {
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:last-child::after,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:last-child::after {
   display: block;
   content: '';
   position: absolute;
@@ -445,16 +450,16 @@
   width: 1.5px;
   background: rgba(59, 130, 246, 0.4);
 }
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item:only-child::before,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item:only-child::before {
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:only-child::before,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:only-child::before {
   top: 50%;
   height: 1.5px;
   border: none;
   border-radius: 0;
   background: rgba(59, 130, 246, 0.4);
 }
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item:only-child::after,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item:only-child::after {
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:only-child::after,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:only-child::after {
   display: block;
   content: '';
   position: absolute;
@@ -468,6 +473,8 @@
 /* 서브태스크 아이템 공통 스타일 */
 .sb-tree-item {
   position: relative;
+  z-index: 2;
+  background: var(--bg-sidebar);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -476,12 +483,26 @@
   cursor: pointer;
   font-size: calc(12.5px * var(--ui-scale, 1));
   color: var(--text-2);
-  transition: background .12s, color .12s;
+  touch-action: pan-y;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  transition: background .12s, color .12s, transform .2s cubic-bezier(0.16, 1, 0.3, 1);
   min-width: 0;
 }
-.sb-tree-item:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+.sb-tree-item.swiped-open {
+  transform: translateX(-72px) !important;
+}
+.sb-tree-item.swiping {
+  transition: none !important;
+}
+.sb-tree-item.pressing {
+  transform: scale(0.975);
+  background: var(--bg-active);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sb-tree-item:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
 .sb-tree-item.active {
   background: var(--bg-active);
@@ -547,8 +568,10 @@
   background: transparent; border: none;
   cursor: pointer; margin-left: auto; flex-shrink: 0;
 }
-.sb-tree-item:hover .sb-tree-del-btn { display: inline-flex; }
-.sb-tree-del-btn:hover { background: var(--bg-hover); color: #ef4444; }
+@media (hover: hover) and (pointer: fine) {
+  .sb-tree-item:hover .sb-tree-del-btn { display: inline-flex; }
+  .sb-tree-del-btn:hover { background: var(--bg-hover); color: #ef4444; }
+}
 .sb-core-divider {
   height: 1px;
   background: var(--border);
@@ -782,7 +805,9 @@
 }
 .room-item-wrap.swipe-active .room-swipe-actions,
 .room-item-wrap:has(.room-item.swiping) .room-swipe-actions,
-.room-item-wrap:has(.room-item.swiped-open) .room-swipe-actions {
+.room-item-wrap:has(.room-item.swiped-open) .room-swipe-actions,
+.room-item-wrap:has(.sb-tree-item.swiping) .room-swipe-actions,
+.room-item-wrap:has(.sb-tree-item.swiped-open) .room-swipe-actions {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -831,7 +856,9 @@
 .room-item.swiping {
   transition: none !important;
 }
-.room-item:hover { background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .room-item:hover { background: var(--bg-hover); }
+}
 .room-item.active {
   background: var(--bg-active);
   font-weight: 500;

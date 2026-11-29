@@ -82,12 +82,12 @@
   </script>
   <link rel="stylesheet" href="/css/automation.css?v=21">
   <link rel="stylesheet" href="/css/base.css?v=23">
-  <link rel="stylesheet" href="/css/layout.css?v=21">
+  <link rel="stylesheet" href="/css/layout.css?v=22">
   <link rel="stylesheet" href="/css/chat.css?v=28">
   <link rel="stylesheet" href="/css/views-modals.css?v=24">
   <link rel="stylesheet" href="/css/responsive.css?v=22">
   <link rel="stylesheet" href="/css/master-inspector.css?v=21">
-  <link rel="stylesheet" href="/css/prompts-center.css?v=22">
+  <link rel="stylesheet" href="/css/prompts-center.css?v=23">
 </head>
 <body>
   <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeRoomDrawer()"></div>
@@ -162,9 +162,6 @@
               <div class="core-agent-sub" id="core-agent-sub">대기</div>
             </div>
           </div>
-          <button type="button" class="core-agent-cfg-btn" id="btn-core-agent-cfg" onclick="openAgentConfigModal('__core__', event)" title="마스터 에이전트 지침 및 하위 프롬프트 설정">
-            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
           <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '__core__')" title="마스터 에이전트 대화 및 세션 초기화">
             <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
@@ -191,9 +188,6 @@
                     <div class="core-agent-sub" id="expert-general-sub">대기</div>
                   </div>
                 </div>
-                <button type="button" class="core-agent-cfg-btn expert-cfg-btn" id="btn-expert-general-cfg" onclick="openAgentConfigModal('__expert_general__', event)" title="일반 대화 에이전트 설정">
-                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                </button>
                 <button type="button" class="core-agent-reset-btn expert-reset-btn" id="btn-expert-general-reset" onclick="resetCoreOrchestratorRoom(event, '__expert_general__')" title="일반 대화 에이전트 세션 초기화">
                   <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 </button>
@@ -229,9 +223,6 @@
                     <div class="core-agent-sub" id="expert-vault-sub">대기</div>
                   </div>
                 </div>
-                <button type="button" class="core-agent-cfg-btn expert-cfg-btn" id="btn-expert-vault-cfg" onclick="openAgentConfigModal('__expert_vault__', event)" title="세컨브레인 에이전트 설정">
-                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                </button>
                 <button type="button" class="core-agent-reset-btn expert-reset-btn" id="btn-expert-vault-reset" onclick="resetCoreOrchestratorRoom(event, '__expert_vault__')" title="세컨브레인 에이전트 세션 초기화">
                   <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 </button>
@@ -256,9 +247,6 @@
                     <div class="core-agent-sub" id="expert-coding-sub">대기</div>
                   </div>
                 </div>
-                <button type="button" class="core-agent-cfg-btn expert-cfg-btn" id="btn-expert-coding-cfg" onclick="openAgentConfigModal('__expert_coding__', event)" title="봇개발 에이전트 설정">
-                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                </button>
                 <button type="button" class="core-agent-reset-btn expert-reset-btn" id="btn-expert-coding-reset" onclick="resetCoreOrchestratorRoom(event, '__expert_coding__')" title="봇개발 에이전트 세션 초기화">
                   <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 </button>
@@ -357,7 +345,7 @@
               </button>
             </div>
             <button class="icon-btn" id="btn-topbar-agent-config" data-action-id="agent-config" style="display:none;" onclick="openCurrentRoomAgentConfigModal()" title="현재 에이전트 지침 및 하위 채팅 전달 프롬프트 설정">
-              <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M6 15V9l2.5 3L11 9v6"/><path d="M16.5 9v6"/><polyline points="14 12.5 16.5 15 19 12.5"/></svg>
             </button>
             <button class="icon-btn" id="btn-topbar-shortcut" data-action-id="shortcut" onclick="openRoomShortcutModal()" title="홈 화면 바로가기 / 딥링크 (PWA)">
               <svg class="i" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3" ry="3"/><line x1="12" y1="18" x2="12.01" y2="18"/><polyline points="9 8 12 5 15 8"/><line x1="12" y1="5" x2="12" y2="13"/></svg>
@@ -760,13 +748,15 @@
               <!-- 시스템 프롬프트 & 인스트럭션 센터 바로가기 배너 -->
               <div class="settings-prompts-banner-card" onclick="openPromptsCenterModal()" style="cursor:pointer;" title="시스템 프롬프트 & 인스트럭션 센터 열기">
                 <div class="settings-prompts-banner-left">
-                  <div class="settings-prompts-banner-icon">⚡</div>
+                  <div class="settings-prompts-banner-icon">
+                    <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                  </div>
                   <div>
                     <div class="settings-prompts-banner-title">시스템 프롬프트 &amp; 인스트럭션 센터</div>
                     <div class="settings-prompts-banner-desc">공통 시스템 지침, 채널별 기본 원칙 및 에이전트별 런타임 지침을 투명하게 확인하고 수정합니다</div>
                   </div>
                 </div>
-                <button type="button" class="btn sm accent" onclick="event.stopPropagation(); openPromptsCenterModal()">열기</button>
+                <button type="button" class="btn sm" onclick="event.stopPropagation(); openPromptsCenterModal()">열기</button>
               </div>
 
               <div class="settings-card">
@@ -1690,12 +1680,12 @@
   <div id="toast"></div>
 
   <script src="/js/core.js?v=27"></script>
-  <script src="/js/rooms-sync.js?v=30"></script>
+  <script src="/js/rooms-sync.js?v=31"></script>
   <script src="/js/master-memory.js?v=26"></script>
   <script src="/js/ws.js?v=28"></script>
   <script src="/js/markdown.js?v=25"></script>
   <script src="/js/composer.js?v=28"></script>
-  <script src="/js/rooms-ui.js?v=26"></script>
+  <script src="/js/rooms-ui.js?v=27"></script>
   <script src="/js/messages.js?v=35"></script>
   <script src="/js/gestures.js?v=26"></script>
   <script src="/js/voice.js?v=25"></script>

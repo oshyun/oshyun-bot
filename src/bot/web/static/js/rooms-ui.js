@@ -185,7 +185,7 @@ const TOPBAR_ACTION_ITEMS = [
   { id: 'usage', label: 'AI 사용량 배지', icon: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 6 12 12 16 14"/></svg>' },
   { id: 'workdir', label: '작업 폴더', icon: '<svg class="i" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' },
   { id: 'model', label: '모델·추론강도', icon: '<svg class="i" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>' },
-  { id: 'agent-config', label: '에이전트 지침', icon: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>' },
+  { id: 'agent-config', label: '에이전트 지침 (MD)', icon: '<svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M6 15V9l2.5 3L11 9v6"/><path d="M16.5 9v6"/><polyline points="14 12.5 16.5 15 19 12.5"/></svg>' },
   { id: 'shortcut', label: '바로가기 (PWA)', icon: '<svg class="i" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3" ry="3"/><line x1="12" y1="18" x2="12.01" y2="18"/><polyline points="9 8 12 5 15 8"/><line x1="12" y1="5" x2="12" y2="13"/></svg>' },
   { id: 'cli', label: 'CLI 명령어 복사', icon: '<svg class="i" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>' },
   { id: 'memory', label: '마스터 메모리', icon: '<svg class="i" viewBox="0 0 24 24"><polygon points="12 2 2 6 12 10 22 6 12 2"/><polyline points="2 10 12 14 22 10"/><polyline points="2 14 12 18 22 14"/><polyline points="2 18 12 22 22 18"/></svg>' }
@@ -1001,12 +1001,20 @@ function renderMasterSubtaskTree(masterChildRooms) {
         isUnread ? 'unread' : '',
       ].filter(Boolean).join(' ');
       return `
-        <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || fallbackLabel)}">
-          <svg class="i sb-tree-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span class="sb-tree-title">${escapeHtml(r.title || fallbackLabel)}</span>
-          ${relTime ? `<span class="sb-tree-time">${escapeHtml(relTime)}</span>` : ''}
-          ${isRunning ? '<span class="run-label">실행 중</span><span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
-          <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
+        <div class="room-item-wrap sb-tree-item-wrap" data-room-id="${safeId}">
+          <div class="room-swipe-actions">
+            <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제">
+              ${ICONS.trash}
+              <span>삭제</span>
+            </button>
+          </div>
+          <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || fallbackLabel)}">
+            <svg class="i sb-tree-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="sb-tree-title">${escapeHtml(r.title || fallbackLabel)}</span>
+            ${relTime ? `<span class="sb-tree-time">${escapeHtml(relTime)}</span>` : ''}
+            ${isRunning ? '<span class="run-label">실행 중</span><span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
+            <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
+          </div>
         </div>
       `;
     }).join('');
@@ -1316,8 +1324,8 @@ function bindRoomLongPressEvents() {
     if (!e.touches || e.touches.length !== 1) return;
     lastTouchTime = Date.now();
     resetClickSuppression();
-    if (e.target.closest('.room-actions-inline') || e.target.closest('.room-check') || e.target.closest('.room-swipe-del-btn')) return;
-    const item = e.target.closest('.room-item');
+    if (e.target.closest('.room-actions-inline') || e.target.closest('.room-check') || e.target.closest('.room-swipe-del-btn') || e.target.closest('.sb-tree-del-btn')) return;
+    const item = e.target.closest('.room-item, .sb-tree-item');
     if (!item) return;
 
     if (isEditableElement(document.activeElement)) {
@@ -1356,8 +1364,8 @@ function bindRoomLongPressEvents() {
     if (e.button !== 0) return;
     if (Date.now() - lastTouchTime < 600) return;
     resetClickSuppression();
-    if (e.target.closest('.room-actions-inline') || e.target.closest('.room-check') || e.target.closest('.room-swipe-del-btn')) return;
-    const item = e.target.closest('.room-item');
+    if (e.target.closest('.room-actions-inline') || e.target.closest('.room-check') || e.target.closest('.room-swipe-del-btn') || e.target.closest('.sb-tree-del-btn')) return;
+    const item = e.target.closest('.room-item, .sb-tree-item');
     if (!item) return;
     startGesture(item, e.clientX, e.clientY, true);
   });
@@ -1373,7 +1381,7 @@ function bindRoomLongPressEvents() {
   });
 
   sidebarEl.addEventListener('contextmenu', (e) => {
-    const item = e.target.closest('.room-item');
+    const item = e.target.closest('.room-item, .sb-tree-item');
     if (!item) return;
     e.preventDefault();
     clearTimers();
