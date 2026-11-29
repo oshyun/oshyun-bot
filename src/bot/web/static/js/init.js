@@ -1,3 +1,15 @@
+// ─── 키보드 입력 시 마우스오버 hover 잔상 해제 (터치·키보드 UX 개선) ───
+window.addEventListener('keydown', (e) => {
+  if (!e.isComposing && ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+  document.body.classList.add('kb-typing');
+}, true);
+
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse' && document.body.classList.contains('kb-typing')) {
+    document.body.classList.remove('kb-typing');
+  }
+}, { passive: true });
+
 // ─── 전역 단축키 ───
 window.addEventListener('keydown', (e) => {
   const confirmModal = document.getElementById('modal-confirm');

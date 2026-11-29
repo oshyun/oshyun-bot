@@ -1794,10 +1794,19 @@ body.app-ready #sb-initial-skeleton {
   transition: all 0.15s ease;
 }
 
-.btn-turn-accordion-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-  border-color: var(--border-strong);
+.btn-turn-accordion-toggle:focus:not(:focus-visible) {
+  outline: none;
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  body:not(.kb-typing) .btn-turn-accordion-toggle:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
 }
 
 .btn-turn-accordion-toggle svg {
@@ -1819,8 +1828,10 @@ body.app-ready #sb-initial-skeleton {
   transition: background-color 0.15s ease;
 }
 
-.turn-collapsed-summary:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  body:not(.kb-typing) .turn-collapsed-summary:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .turn-summary-content {

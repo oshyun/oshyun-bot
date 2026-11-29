@@ -1707,6 +1707,9 @@ function toggleTurnAccordion(roomId, turnId) {
       btn.setAttribute('aria-label', next ? '대화 펼치기' : '대화 접기');
       const chevIcon = next ? (ICONS.chevDown || '▼') : (ICONS.chevUp || '▲');
       btn.innerHTML = chevIcon;
+      if (document.activeElement === btn && !btn.matches(':focus-visible')) {
+        btn.blur();
+      }
     }
   }
 }
