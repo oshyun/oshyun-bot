@@ -80,9 +80,9 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "roleDescription": "모든 하위 에이전트 및 채팅방(AGY 세션)을 총괄 조율하고 완료 보고를 브리핑하는 최상위 마스터 에이전트",
             "workdir": orchestrator_dir if os.path.isdir(orchestrator_dir) else vault_dir,
             "addDirs": [scripts_dir] if os.path.isdir(scripts_dir) else [],
-            "model": "gemini-3.8-flash",
+            "model": None,
             "effort": "medium",
-            "childModel": "gemini-3.8-flash",
+            "childModel": None,
             "childEffort": "low",
             "systemPrompt": _read_repo_instruction("orchestrator"),
             "childPromptTemplate": (
@@ -106,9 +106,9 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "roleDescription": "특정 도메인 제약 없이 빠르고 자유롭게 대화하는 순수 범용 비서",
             "workdir": vault_dir,
             "addDirs": [],
-            "model": "gemini-3.8-flash",
+            "model": None,
             "effort": "medium",
-            "childModel": "gemini-3.8-flash",
+            "childModel": None,
             "childEffort": "low",
             "systemPrompt": "",
             "childPromptTemplate": "",
@@ -127,10 +127,10 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "sessionNamespace": "vault_",
             "roleDescription": "Obsidian 볼트 지식 탐색 및 5대 도메인(건강, 할일, 식재료, 금융, 차량) 동기화 전담 전문가 에이전트",
             "workdir": vault_dir,
-            "addDirs": [vault_dir] if os.path.isdir(vault_dir) else [],
-            "model": "gemini-3.8-flash",
+            "addDirs": [],
+            "model": None,
             "effort": "medium",
-            "childModel": "gemini-3.8-flash",
+            "childModel": None,
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_vault"),
             "childPromptTemplate": (
@@ -155,9 +155,9 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "roleDescription": "oshyun-bot 소스코드 개발, 버그 수정, 웹 UI 개선, 단위 테스트 및 배포 총괄 전문가 에이전트",
             "workdir": code_dir,
             "addDirs": [p for p in (code_dir, scripts_dir) if p and os.path.isdir(p)],
-            "model": "gemini-3.8-flash",
+            "model": None,
             "effort": "medium",
-            "childModel": "gemini-3.8-flash",
+            "childModel": None,
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_coding"),
             "childPromptTemplate": (
@@ -252,9 +252,9 @@ def _normalize_agent_record(
         "roleDescription": "사용자 정의 전문 에이전트",
         "workdir": WORKDIR,
         "addDirs": [],
-        "model": "gemini-3.8-flash",
+        "model": None,
         "effort": "medium",
-        "childModel": "gemini-3.8-flash",
+        "childModel": None,
         "childEffort": "medium",
         "systemPrompt": "",
         "childPromptTemplate": "",
@@ -286,14 +286,17 @@ def _normalize_agent_record(
     raw_workdir = raw.get("workdir")
     workdir = _resolve_workdir_path(raw_workdir, fallback=base["workdir"]) if raw_workdir else base["workdir"]
 
-    model = str(raw.get("model") if raw.get("model") is not None else base["model"]).strip() or base["model"]
-    effort = str(raw.get("effort") if raw.get("effort") is not None else base["effort"]).strip() or base["effort"]
-    child_model = str(
-        raw.get("childModel") if raw.get("childModel") is not None else base["childModel"]
-    ).strip() or model
-    child_effort = str(
-        raw.get("childEffort") if raw.get("childEffort") is not None else base["childEffort"]
-    ).strip() or effort
+    raw_model = raw.get("model") if "model" in raw else base.get("model")
+    model = str(raw_model).strip() if (raw_model and str(raw_model).strip()) else None
+
+    raw_effort = raw.get("effort") if "effort" in raw else base.get("effort")
+    effort = str(raw_effort).strip() if (raw_effort and str(raw_effort).strip()) else (base.get("effort") or "medium")
+
+    raw_child_model = raw.get("childModel") if "childModel" in raw else base.get("childModel")
+    child_model = str(raw_child_model).strip() if (raw_child_model and str(raw_child_model).strip()) else None
+
+    raw_child_effort = raw.get("childEffort") if "childEffort" in raw else base.get("childEffort")
+    child_effort = str(raw_child_effort).strip() if (raw_child_effort and str(raw_child_effort).strip()) else (base.get("childEffort") or effort)
 
     sys_prompt = (
         str(raw["systemPrompt"]).strip()
@@ -421,9 +424,10 @@ def build_custom_agent_instruction(agent: dict[str, Any]) -> str:
     child_tpl = str(agent.get("childPromptTemplate") or "").strip()
     user_sys_prompt = str(agent.get("systemPrompt") or "").strip()
 
+    model_flag = f"--model {child_model} " if child_model else ""
     spawn_cmd = (
         f'session-ctl spawn "<작업제목>" "<핵심 과업 목표 및 요구사항>" '
-        f'--parent {agent_id} --model {child_model} --effort {child_effort}'
+        f'--parent {agent_id} {model_flag}--effort {child_effort}'
     )
 
     protocol_lines = [
@@ -694,6 +698,42 @@ def get_agent_add_dirs(agent_id: str | None) -> list[str]:
     return []
 
 
+def resolve_agent_model(
+    agent_id_or_cfg: str | dict[str, Any] | None,
+    default_model: str | None = None,
+    *,
+    for_child: bool = False,
+) -> str:
+    """에이전트 설정의 모델 정책을 평가하여 최종 실행 모델을 반환한다.
+    에이전트에 설정된 모델이 없거나 빈 문자열/None(글로벌 따름)이면 기본 글로벌 모델을 반환한다.
+    """
+    if isinstance(agent_id_or_cfg, dict):
+        cfg = agent_id_or_cfg
+    elif isinstance(agent_id_or_cfg, str) and agent_id_or_cfg.strip():
+        cfg = get_agent_config(agent_id_or_cfg.strip())
+    else:
+        cfg = None
+
+    fallback = default_model
+    if not fallback:
+        try:
+            from bot.engine.engine_settings import get_model
+            fallback = get_model()
+        except Exception:
+            fallback = "gemini-3.8-flash"
+
+    if not cfg:
+        return fallback
+
+    if for_child:
+        m = cfg.get("childModel") or cfg.get("model")
+    else:
+        m = cfg.get("model")
+
+    clean_m = str(m).strip() if (m and str(m).strip()) else None
+    return clean_m or fallback
+
+
 def upsert_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
     """기존 에이전트 설정을 수정하거나 신규 커스텀 에이전트를 생성·저장한다."""
     if not isinstance(payload, dict):
@@ -709,6 +749,9 @@ def upsert_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
         if raw_id in agents:
             target_id = raw_id
             existing = agents[target_id]
+        elif raw_id in defaults_map:
+            target_id = raw_id
+            existing = copy.deepcopy(defaults_map[target_id])
         else:
             if not raw_name:
                 raise ValueError("신규 에이전트 이름(name)을 입력해주세요.")
@@ -726,6 +769,7 @@ def upsert_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
             "parentAgentId",
             "roleDescription",
             "workdir",
+            "addDirs",
             "model",
             "effort",
             "childModel",
@@ -735,8 +779,10 @@ def upsert_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
             "injectChildTemplate",
             "order",
         ):
-            if field in payload and payload[field] is not None:
+            if field in payload:
                 merged_raw[field] = payload[field]
+        if "add_dirs" in payload:
+            merged_raw["addDirs"] = payload["add_dirs"]
 
         merged_raw["updatedAt"] = time.time()
         normalized = _normalize_agent_record(
@@ -847,7 +893,9 @@ def build_agent_prompt_preview(
     child_tpl = str(cfg.get("childPromptTemplate") or "").strip()
     inject_enabled = bool(cfg.get("injectChildTemplate", True))
     workdir = str(cfg.get("workdir") or WORKDIR).strip()
-    child_model = str(cfg.get("childModel") or cfg.get("model") or "gemini-3.8-flash").strip()
+    raw_child_model = cfg.get("childModel") or cfg.get("model")
+    child_model = str(raw_child_model).strip() if (raw_child_model and str(raw_child_model).strip()) else None
+    effective_child_model = child_model or "글로벌 모델 따름"
     child_effort = str(cfg.get("childEffort") or cfg.get("effort") or "medium").strip()
 
     sample = str(sample_task or "").strip() or "예시: 최근 데이터 확인 및 요약 보고서를 작성해줘."
@@ -856,14 +904,16 @@ def build_agent_prompt_preview(
     else:
         assembled_child_message = sample
 
+    model_cli_flag = f"--model {child_model} " if child_model else ""
     spawn_cmd_preview = (
         f'session-ctl spawn "<작업제목>" "<작업지시>" '
-        f'--parent {cfg["id"]} --model {child_model} --effort {child_effort}'
+        f'--parent {cfg["id"]} {model_cli_flag}--effort {child_effort}'
     )
     add_dirs = cfg.get("addDirs") or []
     add_dirs_flags = "".join(f' --add-dir {d}' for d in add_dirs)
+    model_agy_flag = f"--model {child_model} " if child_model else ""
     agy_child_cli_preview = (
-        f'agy -p "<조립된_하위_프롬프트>" --model {child_model} --effort {child_effort} '
+        f'agy -p "<조립된_하위_프롬프트>" {model_agy_flag}--effort {child_effort} '
         f'--add-dir {os.path.join(INSTRUCTIONS_DIR, "common")} '
         f'--add-dir {os.path.join(INSTRUCTIONS_DIR, "web")}'
         f'{add_dirs_flags}'

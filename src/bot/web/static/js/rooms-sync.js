@@ -2095,7 +2095,6 @@ async function loadAgentConfigsFromServer() {
 
 function getModelOptionsHtmlForAgentConfig(selectedModel) {
   const serverModel = (serverStatus && serverStatus.model) || 'gemini-3.8-flash';
-  const curVal = selectedModel || serverModel;
   let modelsList = [];
   if (serverStatus && Array.isArray(serverStatus.availableModels) && serverStatus.availableModels.length > 0) {
     modelsList = serverStatus.availableModels;
@@ -2105,15 +2104,25 @@ function getModelOptionsHtmlForAgentConfig(selectedModel) {
       { id: 'gemini-4-argon', label: 'Gemini 4 Argon' }
     ];
   }
-  let html = '';
-  let found = false;
+
+  const currentGlobalLabel = (() => {
+    const foundGlobal = modelsList.find(m => m.id === serverModel);
+    return foundGlobal ? (foundGlobal.label || foundGlobal.id) : serverModel;
+  })();
+
+  const cleanSel = (selectedModel !== undefined && selectedModel !== null) ? String(selectedModel).trim() : '';
+  const isGlobalInherit = !cleanSel;
+
+  let html = `<option value="" ${isGlobalInherit ? 'selected' : ''}>글로벌 모델 따름 (${escapeHtml(currentGlobalLabel)})</option>`;
+  let found = isGlobalInherit;
+
   for (const m of modelsList) {
-    const isSel = m.id === curVal;
+    const isSel = !isGlobalInherit && (m.id === cleanSel);
     if (isSel) found = true;
     html += `<option value="${escapeHtml(m.id)}" ${isSel ? 'selected' : ''}>${escapeHtml(m.label || m.id)}</option>`;
   }
-  if (curVal && !found) {
-    html += `<option value="${escapeHtml(curVal)}" selected>${escapeHtml(curVal)}</option>`;
+  if (!isGlobalInherit && !found && cleanSel) {
+    html += `<option value="${escapeHtml(cleanSel)}" selected>${escapeHtml(cleanSel)}</option>`;
   }
   return html;
 }
@@ -2205,9 +2214,9 @@ function populateAgentConfigForm(targetAgentId = null) {
     roleDescription: cfg.roleDescription || '',
     workdir: cfg.workdir || defaultVaultDir,
     addDirs: Array.isArray(cfg.addDirs) ? cfg.addDirs : [],
-    model: cfg.model || 'gemini-3.8-flash',
+    model: cfg.model || '',
     effort: cfg.effort || 'medium',
-    childModel: cfg.childModel || cfg.model || 'gemini-3.8-flash',
+    childModel: cfg.childModel || '',
     childEffort: cfg.childEffort || cfg.effort || 'medium',
     injectChildTemplate: cfg.injectChildTemplate !== false,
     childPromptTemplate: cfg.childPromptTemplate || '',
@@ -2220,9 +2229,9 @@ function populateAgentConfigForm(targetAgentId = null) {
     roleDescription: '',
     workdir: defaultVaultDir,
     addDirs: [],
-    model: 'gemini-3.8-flash',
+    model: '',
     effort: 'medium',
-    childModel: 'gemini-3.8-flash',
+    childModel: '',
     childEffort: 'medium',
     injectChildTemplate: true,
     childPromptTemplate: `[하위 워커 동작 규칙]\n1. 지정된 작업 디렉토리 내에서 요청된 과업을 정확하고 신속하게 수행하라.\n2. 결론과 핵심 수치를 첫 줄에 두괄식으로 요약하여 보고하라.`,
@@ -2431,9 +2440,9 @@ function collectAgentConfigFormDraft() {
   const workdirVal = (document.getElementById('agent-cfg-workdir')?.value || '').trim();
   const addDirsRaw = (document.getElementById('agent-cfg-add-dirs')?.value || '');
   const addDirsList = addDirsRaw.split('\n').map(s => s.trim()).filter(s => s.length > 0 && !s.startsWith('#'));
-  const modelVal = (document.getElementById('agent-cfg-model')?.value || 'gemini-3.8-flash').trim();
+  const modelVal = (document.getElementById('agent-cfg-model')?.value || '').trim();
   const effortVal = (document.getElementById('agent-cfg-effort')?.value || 'medium').trim();
-  const childModelVal = (document.getElementById('agent-cfg-child-model')?.value || modelVal).trim();
+  const childModelVal = (document.getElementById('agent-cfg-child-model')?.value || '').trim();
   const childEffortVal = (document.getElementById('agent-cfg-child-effort')?.value || effortVal).trim();
   const injectChild = Boolean(document.getElementById('agent-cfg-inject-child')?.checked);
   const childPrompt = document.getElementById('agent-cfg-child-prompt')?.value || '';
@@ -2447,9 +2456,9 @@ function collectAgentConfigFormDraft() {
     roleDescription: roleVal,
     workdir: workdirVal,
     addDirs: addDirsList,
-    model: modelVal,
+    model: modelVal || null,
     effort: effortVal,
-    childModel: childModelVal,
+    childModel: childModelVal || null,
     childEffort: childEffortVal,
     injectChildTemplate: injectChild,
     childPromptTemplate: childPrompt,

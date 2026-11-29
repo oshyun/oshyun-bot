@@ -520,6 +520,51 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         master_mounted = [master_agy_cmd["cmd"][i + 1] for i in master_add_dir_indices]
         self.assertNotIn(WORKDIR, master_mounted)
 
+    def test_global_model_inheritance_and_add_dirs_deletion(self):
+        """에이전트 기본 모델이 None(글로벌 따름)으로 상속되고, addDirs 수정 및 빈 배열 저장이 정상 동작하는지 검증."""
+        # 1. 초기 기본값 검증: model과 childModel은 None
+        cfg = agent_configs.get_agent_config(agent_configs.CORE_ORCHESTRATOR_ROOM_ID)
+        self.assertIsNone(cfg.get("model"))
+        self.assertIsNone(cfg.get("childModel"))
+
+        # resolve_agent_model이 글로벌 모델(기본 fallback)을 반환하는지 확인
+        resolved = agent_configs.resolve_agent_model(agent_configs.CORE_ORCHESTRATOR_ROOM_ID, default_model="gemini-3.8-flash")
+        self.assertEqual(resolved, "gemini-3.8-flash")
+
+        # 2. 세컨브레인 addDirs 추가 및 삭제 검증
+        test_dir1 = str(self.vault_dir / "sub1")
+        os.makedirs(test_dir1, exist_ok=True)
+        updated = agent_configs.upsert_agent_config({
+            "id": agent_configs.EXPERT_VAULT_ROOM_ID,
+            "addDirs": [test_dir1, test_dir1],  # 중복 포함
+        })
+        # 중복 제거 확인
+        self.assertEqual(updated["addDirs"], [test_dir1])
+
+        # addDirs 빈 배열 전달 시 정상 삭제 확인
+        cleared = agent_configs.upsert_agent_config({
+            "id": agent_configs.EXPERT_VAULT_ROOM_ID,
+            "addDirs": [],
+        })
+        self.assertEqual(cleared["addDirs"], [])
+        reloaded = agent_configs.get_agent_config(agent_configs.EXPERT_VAULT_ROOM_ID)
+        self.assertEqual(reloaded["addDirs"], [])
+
+        # 3. 모델을 명시적으로 설정 후 다시 빈 문자열/None 전달 시 '글로벌 모델 따름'(None)으로 복원 확인
+        with_model = agent_configs.upsert_agent_config({
+            "id": agent_configs.EXPERT_VAULT_ROOM_ID,
+            "model": "gemini-4-argon",
+        })
+        self.assertEqual(with_model["model"], "gemini-4-argon")
+
+        back_to_global = agent_configs.upsert_agent_config({
+            "id": agent_configs.EXPERT_VAULT_ROOM_ID,
+            "model": "",
+            "childModel": None,
+        })
+        self.assertIsNone(back_to_global["model"])
+        self.assertIsNone(back_to_global["childModel"])
+
 
 if __name__ == "__main__":
     unittest.main()
