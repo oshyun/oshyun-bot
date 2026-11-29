@@ -28,6 +28,28 @@ EXPERT_CODING_ROOM_ID = "__expert_coding__"
 PROTECTED_ROOM_IDS = {CORE_ORCHESTRATOR_ROOM_ID, EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID}
 
 
+def is_valid_session_id(session_id: Any, room_id: str | None = None) -> bool:
+    """방 ID나 특수 예약어가 아닌 정상적인 엔진 세션 식별자인지 검증한다."""
+    if not session_id or not isinstance(session_id, str):
+        return False
+    clean = session_id.strip()
+    if not clean or clean == "__default__":
+        return False
+    # orchestrator id (__core__, __expert_general__, __custom_*__) 또는 room-* 형태는 세션 ID가 될 수 없음
+    if clean.startswith("room-") or (clean.startswith("__") and clean.endswith("__")):
+        return False
+    if room_id and clean == str(room_id).strip():
+        return False
+    return True
+
+
+def sanitize_session_id(session_id: Any, room_id: str | None = None) -> str | None:
+    """유효한 세션 ID만 반환하고 방 식별자나 오염된 값은 None으로 정제한다."""
+    if is_valid_session_id(session_id, room_id=room_id):
+        return str(session_id).strip()
+    return None
+
+
 def _is_protected_room_id(room_id: str | None) -> bool:
     clean = str(room_id or "").strip()
     if not clean:
@@ -263,6 +285,29 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
                   OR LTRIM(text) LIKE '[하위 작업 완료 보고]%'
                   OR LTRIM(text) LIKE '[하위 작업 중단/오류 보고]%'
                   OR LTRIM(text) LIKE '[System Event] 서브 태스크%'
+              );
+        """)
+        # 방 식별자(room_id, orchestrator_id, room-* 등)가 session_id로 잘못 오염된 레코드 자정 정제
+        conn.execute("""
+            UPDATE rooms
+            SET session_id = NULL
+            WHERE session_id IS NOT NULL
+              AND (
+                  session_id = id
+                  OR session_id LIKE 'room-%'
+                  OR (session_id LIKE '__%__' AND session_id != '')
+                  OR session_id = '__default__'
+              );
+        """)
+        conn.execute("""
+            UPDATE messages
+            SET session_id = NULL
+            WHERE session_id IS NOT NULL
+              AND (
+                  session_id = room_id
+                  OR session_id LIKE 'room-%'
+                  OR (session_id LIKE '__%__' AND session_id != '')
+                  OR session_id = '__default__'
               );
         """)
         conn.commit()
@@ -509,7 +554,7 @@ def get_or_create_room(
     """방 ID 또는 세션 ID로 대화방을 조회하고, 없으면 생성하여 반환한다."""
     now = time.time()
     clean_rid = str(room_id).strip()
-    clean_sid = str(session_id).strip() if session_id else None
+    clean_sid = sanitize_session_id(session_id, room_id=clean_rid)
     clean_model = str(model).strip() if model else None
     clean_effort = str(effort).strip() if effort else None
     clean_workdir = str(workdir).strip() if workdir else None
@@ -527,7 +572,7 @@ def get_or_create_room(
         cur = conn.cursor()
         cur.execute(
             "SELECT * FROM rooms WHERE id = ? OR (session_id IS NOT NULL AND session_id = ?) ORDER BY (id = ?) DESC LIMIT 1;",
-            (clean_rid, clean_sid or clean_rid, clean_rid),
+            (clean_rid, clean_sid or "", clean_rid),
         )
         row = cur.fetchone()
         if row:
@@ -618,7 +663,7 @@ def update_room(
         return
     now = _parse_timestamp(updated_at, default=time.time())
     clean_target = str(room_id).strip()
-    clean_sid = str(session_id).strip() if session_id else None
+    clean_sid = sanitize_session_id(session_id, room_id=clean_target)
 
     with get_connection(db_path) as conn:
         cur = conn.cursor()
@@ -736,7 +781,7 @@ def add_message(
     attachments_json = (
         json.dumps(attachments, ensure_ascii=False) if isinstance(attachments, list) else "[]"
     )
-    clean_sid = str(session_id).strip() if session_id else None
+    clean_sid = sanitize_session_id(session_id, room_id=clean_rid)
     clean_gid = str(group_id).strip() if group_id else None
     clean_raw_prompt = str(raw_prompt) if raw_prompt is not None else None
     resolved_role = _resolve_message_role(role, channel, text)
@@ -834,7 +879,7 @@ def update_message(
         params.append(cost)
     if session_id is not None:
         updates.append("session_id = ?")
-        params.append(session_id)
+        params.append(sanitize_session_id(session_id))
     if group_id is not None:
         updates.append("group_id = ?")
         params.append(group_id)

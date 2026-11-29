@@ -340,20 +340,24 @@ async def execute_chat_turn(
     if is_new_session:
         current_session_id = None
     elif client_session_id is not None:
-        current_session_id = client_session_id.strip() or None
+        raw_csid = client_session_id.strip() or None
+        current_session_id = raw_csid if current_chat_db.is_valid_session_id(raw_csid, room_key) else None
     elif is_orchestrator:
-        current_session_id = (
+        raw_orch_sid = (
             _room_session_ids.get(room_key)
             or current_get_session(ns=session_namespace)
         )
-        if not current_session_id:
+        if current_chat_db.is_valid_session_id(raw_orch_sid, room_key):
+            current_session_id = raw_orch_sid
+        else:
             core_room = current_chat_db.get_room(room_key)
-            if core_room and core_room.get("sessionId"):
-                current_session_id = core_room["sessionId"]
+            db_sid = core_room.get("sessionId") if core_room else None
+            current_session_id = db_sid if current_chat_db.is_valid_session_id(db_sid, room_key) else None
     elif room_id is not None:
         current_session_id = None
     else:
-        current_session_id = current_get_session(ns=session_namespace)
+        raw_sid = current_get_session(ns=session_namespace)
+        current_session_id = raw_sid if current_chat_db.is_valid_session_id(raw_sid, room_key) else None
 
     # 첨부 파일 목록 정규화
     attached_paths: list[str] = list(attached_files or [])

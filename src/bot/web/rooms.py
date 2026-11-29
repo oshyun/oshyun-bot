@@ -322,17 +322,8 @@ def _load_chat_rooms_index() -> list[dict]:
             else:
                 canonical_id = root
 
-        valid_sids = [s for s in group_sids if s and s != canonical_id and not s.startswith("room-")]
-        if valid_sids:
-            canonical_sid = valid_sids[0]
-        else:
-            non_room_sids = [s for s in group_sids if s and not s.startswith("room-")]
-            if non_room_sids:
-                canonical_sid = non_room_sids[0]
-            elif canonical_id not in all_orch_ids_set and not canonical_id.startswith("room-"):
-                canonical_sid = canonical_id
-            else:
-                canonical_sid = None
+        valid_sids = [s for s in group_sids if chat_db.is_valid_session_id(s, canonical_id)]
+        canonical_sid = valid_sids[0] if valid_sids else None
 
         merged: dict = {
             "id": canonical_id,
@@ -502,9 +493,9 @@ def _update_room_metadata(
     if not room_id:
         return
     clean_rid = str(room_id).strip()
-    clean_sid = str(session_id).strip() if session_id else None
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
+    clean_sid = current_chat_db.sanitize_session_id(session_id, clean_rid) if session_id else None
 
     is_orch = _is_orchestrator_room_id(clean_rid)
     if not is_orch:
@@ -747,11 +738,12 @@ async def handle_api_rename_room(request: web.Request) -> web.Response:
 
     new_title = new_title[:80]
     current_chat_db = _get_mod_attr("chat_db", chat_db)
+    clean_sid = current_chat_db.sanitize_session_id(session_id, target_key) if session_id else None
 
     try:
-        current_chat_db.update_room(room_id=target_key, title=new_title, session_id=session_id, force_title=True)
-        if session_id and session_id != target_key:
-            current_chat_db.update_room(room_id=session_id, title=new_title, session_id=session_id, force_title=True)
+        current_chat_db.update_room(room_id=target_key, title=new_title, session_id=clean_sid, force_title=True)
+        if clean_sid and clean_sid != target_key:
+            current_chat_db.update_room(room_id=clean_sid, title=new_title, session_id=clean_sid, force_title=True)
     except Exception as exc:
         logger.warning("[chat_db] 대화방 이름 변경 실패 (%s): %s", target_key, exc)
 
@@ -801,10 +793,11 @@ async def handle_api_room_settings(request: web.Request) -> web.Response:
     if "addDirs" in payload or "add_dirs" in payload:
         update_kwargs["add_dirs"] = payload.get("addDirs") if "addDirs" in payload else payload.get("add_dirs")
 
+    clean_sid = current_chat_db.sanitize_session_id(session_id, target_key) if session_id is not None else None
     try:
-        current_chat_db.update_room(room_id=target_key, session_id=session_id, **update_kwargs)
-        if session_id and session_id != target_key:
-            current_chat_db.update_room(room_id=session_id, session_id=session_id, **update_kwargs)
+        current_chat_db.update_room(room_id=target_key, session_id=clean_sid, **update_kwargs)
+        if clean_sid and clean_sid != target_key:
+            current_chat_db.update_room(room_id=clean_sid, session_id=clean_sid, **update_kwargs)
     except Exception as exc:
         logger.warning("[chat_db] 대화방 설정 변경 실패 (%s): %s", target_key, exc)
         return web.json_response({"ok": False, "error": str(exc)}, status=500)

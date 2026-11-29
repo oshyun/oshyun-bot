@@ -398,11 +398,12 @@ async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) 
 
     chat_db.get_or_create_room(
         target_room_id,
-        session_id=target_room_id,
+        session_id=None,
         title=room_title,
         channel="orchestrator",
     )
-    target_sid = _room_session_ids.get(target_room_id) or get_session(ns=ns)
+    raw_sid = _room_session_ids.get(target_room_id) or get_session(ns=ns)
+    target_sid = raw_sid if chat_db.is_valid_session_id(raw_sid, target_room_id) else None
     await enqueue_room_turn(
         room_id=target_room_id,
         user_text=master_prompt,
@@ -431,7 +432,7 @@ async def _notify_web_chat(_bot: Any, _chat_id: Any, text: str) -> None:
     try:
         chat_db.get_or_create_room(
             CORE_ROOM_ID,
-            session_id=CORE_ROOM_ID,
+            session_id=None,
             title="총괄 에이전트 (Core)",
             channel="orchestrator",
         )
@@ -440,7 +441,7 @@ async def _notify_web_chat(_bot: Any, _chat_id: Any, text: str) -> None:
             role="assistant",
             text=text,
             channel="scheduler",
-            session_id=CORE_ROOM_ID,
+            session_id=None,
         )
     except Exception as exc:
         logger.warning("[scheduler] 웹 DB 기록 실패: %s", exc)

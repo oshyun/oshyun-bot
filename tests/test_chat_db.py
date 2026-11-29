@@ -597,6 +597,77 @@ class TestSessionContinuityAndSync(unittest.TestCase):
         self.assertEqual(active_msg["text"], "")
         self.assertTrue(active_msg["steps"][0]["isSlotPlaceholder"])
 
+    def test_session_id_validation_and_sanitization(self):
+        """방 식별자(room_id, orchestrator_id, room-*)가 session_id로 오염되지 않는지 검증."""
+        # 1. 무효한 세션 식별자들 검증
+        self.assertFalse(chat_db.is_valid_session_id("__expert_general__"))
+        self.assertFalse(chat_db.is_valid_session_id("__core__"))
+        self.assertFalse(chat_db.is_valid_session_id("__expert_vault__"))
+        self.assertFalse(chat_db.is_valid_session_id("__expert_coding__"))
+        self.assertFalse(chat_db.is_valid_session_id("__custom_agent__"))
+        self.assertFalse(chat_db.is_valid_session_id("room-173286782-abcd"))
+        self.assertFalse(chat_db.is_valid_session_id("__default__"))
+        self.assertFalse(chat_db.is_valid_session_id("my_room", room_id="my_room"))
+        self.assertFalse(chat_db.is_valid_session_id(None))
+        self.assertFalse(chat_db.is_valid_session_id(""))
+
+        # 2. 정상적인 세션 식별자들 검증
+        valid_uuid = "591d68a8-e51b-4754-a515-e37f89da55a7"
+        self.assertTrue(chat_db.is_valid_session_id(valid_uuid))
+        self.assertTrue(chat_db.is_valid_session_id("sess-osaka-1"))
+        self.assertEqual(chat_db.sanitize_session_id("__expert_general__"), None)
+        self.assertEqual(chat_db.sanitize_session_id(valid_uuid), valid_uuid)
+
+        # 3. get_or_create_room 에 방 ID를 session_id로 넘겨도 오염 방지 확인
+        room = chat_db.get_or_create_room(
+            "__expert_general__",
+            session_id="__expert_general__",
+            title="일반 대화",
+            db_path=self.db_path,
+        )
+        self.assertIsNone(room.get("sessionId"))
+        self.assertIsNone(room.get("session_id"))
+
+        # 4. add_message 에 방 ID를 session_id로 넘겨도 오염 방지 확인
+        mid = chat_db.add_message(
+            room_id="__expert_general__",
+            role="user",
+            text="테스트 질문",
+            session_id="__expert_general__",
+            db_path=self.db_path,
+        )
+        msg = chat_db.get_message(mid, db_path=self.db_path)
+        self.assertIsNone(msg.get("sessionId"))
+
+    def test_session_id_self_healing_migration(self):
+        """기존 DB에 남아있는 오염된 session_id 레코드가 init_db 시 자동으로 None 정제되는지 검증."""
+        with chat_db.get_connection(self.db_path) as conn:
+            # 강제로 오염된 session_id 직접 삽입
+            conn.execute(
+                "INSERT OR REPLACE INTO rooms (id, session_id, title, preview, created_at, updated_at, last_channel, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+                ("__expert_general__", "__expert_general__", "일반 대화", "오염 테스트", time.time(), time.time(), "web", 0),
+            )
+            conn.execute(
+                "INSERT INTO messages (room_id, role, channel, text, steps_json, model, cost, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                ("__expert_general__", "assistant", "web", "오류 메시지", "[]", "model", 0.0, "__expert_general__", time.time()),
+            )
+            conn.commit()
+
+        # 삽입 확인
+        room = chat_db.get_room("__expert_general__", db_path=self.db_path)
+        self.assertEqual(room.get("sessionId"), "__expert_general__")
+
+        # init_db 재실행 (자정 마이그레이션 발동)
+        chat_db.init_db(self.db_path, migrate_legacy=False)
+
+        # 자정 정제 검증: session_id 가 NULL 로 초기화되어야 함
+        cleaned_room = chat_db.get_room("__expert_general__", db_path=self.db_path)
+        self.assertIsNone(cleaned_room.get("sessionId"))
+
+        msgs = chat_db.get_messages("__expert_general__", db_path=self.db_path)
+        self.assertTrue(len(msgs) > 0)
+        self.assertIsNone(msgs[-1].get("sessionId"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1350,7 +1350,7 @@ async function submitRenameRoom() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       roomId: room.id,
-      sessionId: room.sessionId || room.id,
+      sessionId: room.sessionId || null,
       title: newTitle
     })
   }).catch(() => {});

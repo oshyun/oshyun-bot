@@ -138,6 +138,11 @@
   border-color: rgba(122, 162, 247, .28);
   color: #7AA2F7;
 }
+.assistant-avatar.is-general {
+  background: rgba(100, 116, 139, 0.15);
+  border-color: rgba(100, 116, 139, 0.35);
+  color: #64748b;
+}
 .assistant-avatar.is-vault {
   background: rgba(217, 119, 6, 0.15);
   border-color: rgba(217, 119, 6, 0.35);

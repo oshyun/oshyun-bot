@@ -917,6 +917,11 @@ function openSubSessionChip(targetIdOrTitle, displayTitle = '') {
   }
 }
 
+function safeAvatarIcon(icon) {
+  if (icon && typeof icon === 'string') return icon;
+  return (typeof ICONS !== 'undefined' && (ICONS.spark || ICONS.chat)) || '';
+}
+
 /**
  * 말풍선 좌측 어시스턴트 발화자 표시 정보(역할/이름/아바타/뱃지)를 결정한다.
  * 마스터, 세컨브레인, 봇개발 전문가 및 하위 에이전트의 실제 역할/이름을 매핑한다.
@@ -939,7 +944,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       fullName: explicitName,
       role: 'custom',
       avatarCls: 'is-subtask',
-      avatarIcon: ICONS.spark,
+      avatarIcon: (typeof ICONS !== 'undefined' && ICONS.spark) || '',
       roleBadgeHtml: ''
     };
   }
@@ -951,7 +956,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       fullName: '마스터 에이전트 (Core Orchestrator)',
       role: 'master',
       avatarCls: 'is-master',
-      avatarIcon: ICONS.spark,
+      avatarIcon: (typeof ICONS !== 'undefined' && ICONS.spark) || '',
       roleBadgeHtml: ''
     };
   }
@@ -963,7 +968,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       fullName: '일반 대화 어시스턴트',
       role: 'expert_general',
       avatarCls: 'is-general',
-      avatarIcon: ICONS.bot,
+      avatarIcon: (typeof ICONS !== 'undefined' && (ICONS.bot || ICONS.chat || ICONS.spark)) || '',
       roleBadgeHtml: ''
     };
   }
@@ -1461,7 +1466,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     const avatarTitleAttr = avatarMetaText ? ` title="${escapeHtml(avatarMetaText)}"` : '';
     const avatarClickAttr = avatarMetaText ? ` onclick="event.stopPropagation(); if (typeof showToast === 'function') showToast(this.getAttribute('title'), 'info');" style="cursor:pointer;"` : '';
 
-    head.innerHTML = `<span class="assistant-avatar ${agentInfo.avatarCls}"${avatarTitleAttr}${avatarClickAttr}>${agentInfo.avatarIcon}</span><span class="assistant-name" title="${escapeHtml(agentInfo.fullName)}">${escapeHtml(agentInfo.name)}</span>${agentInfo.roleBadgeHtml}${slotStatusPillHtml}${buildMsgTimeHtml(m.createdAt)}${threadBtnHtml}`;
+    head.innerHTML = `<span class="assistant-avatar ${agentInfo.avatarCls || ''}"${avatarTitleAttr}${avatarClickAttr}>${safeAvatarIcon(agentInfo.avatarIcon)}</span><span class="assistant-name" title="${escapeHtml(agentInfo.fullName)}">${escapeHtml(agentInfo.name)}</span>${agentInfo.roleBadgeHtml}${slotStatusPillHtml}${buildMsgTimeHtml(m.createdAt)}${threadBtnHtml}`;
     row.appendChild(head);
 
     const toolSteps = filterToolSteps(m.steps);
@@ -1997,7 +2002,7 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
   const liveAgentInfo = getAssistantDisplayInfo(room, null);
   liveRow.innerHTML = `
     <div class="assistant-head">
-      <span class="assistant-avatar ${liveAgentInfo.avatarCls}">${liveAgentInfo.avatarIcon}</span>
+      <span class="assistant-avatar ${liveAgentInfo.avatarCls || ''}">${safeAvatarIcon(liveAgentInfo.avatarIcon)}</span>
       <span class="assistant-name" title="${escapeHtml(liveAgentInfo.fullName)}">${escapeHtml(liveAgentInfo.name)}</span>
       ${liveAgentInfo.roleBadgeHtml}
       ${modelBadgeHtml}
