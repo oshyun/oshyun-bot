@@ -381,16 +381,49 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   if (!isNew) {
     if (isExplicitReply) {
       targetGroupId = replyCtx.groupId;
-    } else if (room && room.activeGroupId) {
-      targetGroupId = room.activeGroupId;
-    } else if (room && Array.isArray(room.messages) && room.messages.length > 0) {
-      for (let i = room.messages.length - 1; i >= 0; i--) {
-        const gm = room.messages[i];
-        const gid = gm && (gm.groupId || gm.group_id);
-        if (gid) {
-          targetGroupId = gid;
-          room.activeGroupId = gid;
-          break;
+    } else {
+      // 20분 유휴 시간(Inactivity Window) 및 정기 스케줄/시스템 턴 분리 검증
+      const lastMsg = (room && Array.isArray(room.messages) && room.messages.length > 0)
+        ? room.messages[room.messages.length - 1]
+        : null;
+      const lastMsgTime = lastMsg
+        ? (typeof parseTimestampMs === 'function' ? parseTimestampMs(lastMsg.createdAt) : (lastMsg.createdAt || 0))
+        : 0;
+      const INACTIVITY_LIMIT_MS = 20 * 60 * 1000;
+      const isExpired = !lastMsgTime || (now - lastMsgTime) > INACTIVITY_LIMIT_MS;
+
+      // 이전 턴이 정기 스케줄 요청이었는지 확인
+      let isLastTurnScheduled = false;
+      if (room && Array.isArray(room.messages)) {
+        for (let i = room.messages.length - 1; i >= 0; i--) {
+          const gm = room.messages[i];
+          if (!gm) continue;
+          const txt = String(gm.text || '').trim();
+          if (txt.startsWith('[정기 스케줄 실행 요청]') || txt.startsWith('[System Event]')) {
+            isLastTurnScheduled = true;
+            break;
+          }
+          const role = gm.sender || gm.role || '';
+          if (role === 'user') {
+            break;
+          }
+        }
+      }
+
+      if (isExpired || isLastTurnScheduled) {
+        targetGroupId = null;
+        if (room) room.activeGroupId = null;
+      } else if (room && room.activeGroupId) {
+        targetGroupId = room.activeGroupId;
+      } else if (lastMsg) {
+        for (let i = room.messages.length - 1; i >= 0; i--) {
+          const gm = room.messages[i];
+          const gid = gm && (gm.groupId || gm.group_id);
+          if (gid) {
+            targetGroupId = gid;
+            room.activeGroupId = gid;
+            break;
+          }
         }
       }
     }

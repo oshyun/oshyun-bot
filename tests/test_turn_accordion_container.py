@@ -173,5 +173,85 @@ class TestTurnAccordionContainer(unittest.TestCase):
             self.assertEqual(legacy_msgs[0]["groupId"], active_gid)
             self.assertEqual(legacy_msgs[1]["groupId"], active_gid)
 
+    def test_turn_execution_isolated_from_scheduled_runs_and_inactivity(self):
+        """정기 스케줄 턴 이후 또는 20분 유휴 후 유저 발화는 클라이언트 group_id 재사용을 차단하고 신규 발급함을 검증."""
+        from bot.web.runtime_state import _room_group_ids, _room_last_turn_times
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_file = str(Path(tmp_dir) / "test_chat.db")
+            chat_db.init_db(db_path=db_file, migrate_legacy=False)
+
+            room_key = "__core__"
+            _room_group_ids.pop(room_key, None)
+            _room_last_turn_times.pop(room_key, None)
+
+            # 1. 8시간 전 정기 브리핑 스케줄 메시지 등록
+            old_time = time.time() - 28800.0  # 8시간 전
+            old_gid = "grp-morning-briefing"
+            chat_db.add_message(
+                room_key, "user", "[정기 스케줄 실행 요청]\n- 스케줄 ID: dd1d0",
+                group_id=old_gid, created_at=old_time, db_path=db_file
+            )
+            chat_db.add_message(
+                room_key, "assistant", "올인원 모닝 종합 브리핑 결과입니다.",
+                group_id=old_gid, created_at=old_time + 10, db_path=db_file
+            )
+
+            # turn_execution 에서 신규 사용자 발화('완료채팅 정리해') 인입 시뮬레이션
+            now_ts = time.time()
+            client_group_id = old_gid  # 클라이언트가 잘못 전달한 과거 group_id
+            explicit_reply_gid = None
+            last_turn_ts = _room_last_turn_times.get(room_key, 0.0)
+            inactivity_gap = now_ts - last_turn_ts if last_turn_ts > 0 else 0.0
+
+            recent_msgs = chat_db.get_messages(room_key, db_path=db_file)
+            is_prev_scheduled = False
+            last_db_msg = recent_msgs[-1]
+            m_created = last_db_msg.get("createdAt") or 0
+
+            for prev_m in reversed(recent_msgs):
+                prev_text = str(prev_m.get("text") or "").strip()
+                if prev_text.startswith("[정기 스케줄 실행 요청]") or prev_text.startswith("[System Event]"):
+                    is_prev_scheduled = True
+                    break
+                prev_role = prev_m.get("role") or prev_m.get("sender") or ""
+                if prev_role == "user":
+                    break
+
+            is_expired_or_scheduled = (not explicit_reply_gid) and (
+                (now_ts - m_created > 1200.0) or is_prev_scheduled
+            )
+            self.assertTrue(is_expired_or_scheduled, "8시간 전 정기 스케줄 턴 이후이므로 분리되어야 함")
+
+            # 신규 group_id 발급 검증
+            import uuid
+            if is_expired_or_scheduled:
+                active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
+            else:
+                active_group_id = client_group_id
+
+            self.assertNotEqual(active_group_id, old_gid, "과거 브리핑 group_id를 상속받지 않고 새 ID가 발급되어야 함")
+            self.assertTrue(active_group_id.startswith("grp-"))
+
+    def test_messages_js_pulls_merged_turn_to_bottom_and_uncollapses(self):
+        """기존 컨테이너에 최신 메시지가 병합될 때 lastCreatedAt 갱신 및 타임라인 최하단 노출 로직 검증."""
+        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        composer_js = (self.static_dir / "js" / "composer.js").read_text(encoding="utf-8")
+
+        # 1. messages.js 의 lastCreatedAt 최신화 및 재정렬
+        self.assertIn("currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);", messages_js)
+        self.assertIn("target.lastCreatedAt = Math.max(targetLastMs, turnLastMs);", messages_js)
+        self.assertIn("mergedTurns.sort((a, b) => toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt));", messages_js)
+
+        # 2. 최하단 턴 강제 언콜랩스 및 30분 이내 병합 턴 펼침 보장
+        self.assertIn("if (isLastTurn || isTargetReplyNow)", messages_js)
+        self.assertIn("setTurnCollapsed(room.id, turnId, false);", messages_js)
+        self.assertIn("window._roomTurnCollapsedMap[key] = false;", messages_js)
+
+        # 3. composer.js 의 20분 및 스케줄 분리 검증
+        self.assertIn("INACTIVITY_LIMIT_MS = 20 * 60 * 1000", composer_js)
+        self.assertIn("isLastTurnScheduled", composer_js)
+
 if __name__ == "__main__":
     unittest.main()

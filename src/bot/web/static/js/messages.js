@@ -1665,16 +1665,21 @@ const TURN_AUTO_COLLAPSE_MS = 30 * 60 * 1000;
 function isTurnCollapsed(roomId, turnId, lastCreatedAt = null) {
   if (!roomId || !turnId) return false;
   const key = `${roomId}__${turnId}`;
+  const lastMs = typeof parseTimestampMs === 'function'
+    ? parseTimestampMs(lastCreatedAt)
+    : Number(lastCreatedAt);
+  const isRecent = (lastMs > 0 && (Date.now() - lastMs) < TURN_AUTO_COLLAPSE_MS);
+
   if (Object.prototype.hasOwnProperty.call(window._roomTurnCollapsedMap, key)) {
+    // 최근(30분 이내) 메시지가 인입/병합된 턴인 경우, 과거 접힘 캐시가 있더라도 펼침으로 리셋
+    if (isRecent && window._roomTurnCollapsedMap[key] === true) {
+      window._roomTurnCollapsedMap[key] = false;
+      return false;
+    }
     return Boolean(window._roomTurnCollapsedMap[key]);
   }
-  if (lastCreatedAt) {
-    const lastMs = typeof parseTimestampMs === 'function'
-      ? parseTimestampMs(lastCreatedAt)
-      : Number(lastCreatedAt);
-    if (lastMs > 0 && (Date.now() - lastMs) >= TURN_AUTO_COLLAPSE_MS) {
-      return true;
-    }
+  if (lastMs > 0 && (Date.now() - lastMs) >= TURN_AUTO_COLLAPSE_MS) {
+    return true;
   }
   return false;
 }
@@ -1831,7 +1836,13 @@ function groupEntriesIntoTurns(activeEntries) {
         currentTurn.groupId = gid;
         turnByKey.set(gid, currentTurn);
       }
-      currentTurn.lastCreatedAt = m.createdAt || Date.now();
+      const prevMs = typeof parseTimestampMs === 'function'
+        ? parseTimestampMs(currentTurn.lastCreatedAt || currentTurn.createdAt)
+        : (Number(currentTurn.lastCreatedAt || currentTurn.createdAt) || 0);
+      const entryMs = typeof parseTimestampMs === 'function'
+        ? parseTimestampMs(m.createdAt)
+        : (Number(m.createdAt) || Date.now());
+      currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);
       return;
     }
 
@@ -1884,7 +1895,13 @@ function groupEntriesIntoTurns(activeEntries) {
         currentTurn.groupId = gid;
         turnByKey.set(gid, currentTurn);
       }
-      currentTurn.lastCreatedAt = m.createdAt || Date.now();
+      const prevMs = typeof parseTimestampMs === 'function'
+        ? parseTimestampMs(currentTurn.lastCreatedAt || currentTurn.createdAt)
+        : (Number(currentTurn.lastCreatedAt || currentTurn.createdAt) || 0);
+      const entryMs = typeof parseTimestampMs === 'function'
+        ? parseTimestampMs(m.createdAt)
+        : (Number(m.createdAt) || Date.now());
+      currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);
     }
   });
 
@@ -1928,6 +1945,13 @@ function mergeTurnsByChildRoom(turns) {
       target.subAgentSlots.push(...turn.subAgentSlots);
       target.hasError = target.hasError || turn.hasError;
       target.mergedCount = (target.mergedCount || 1) + 1;
+      const targetLastMs = typeof parseTimestampMs === 'function'
+        ? parseTimestampMs(target.lastCreatedAt || target.createdAt)
+        : (Number(target.lastCreatedAt || target.createdAt) || 0);
+      const turnLastMs = typeof parseTimestampMs === 'function'
+        ? parseTimestampMs(turn.lastCreatedAt || turn.createdAt)
+        : (Number(turn.lastCreatedAt || turn.createdAt) || 0);
+      target.lastCreatedAt = Math.max(targetLastMs, turnLastMs);
       return;
     }
     merged.push(turn);
@@ -2218,11 +2242,14 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     const isLastTurn = (turnIdx === turns.length - 1);
     const turnId = turn.turnId;
     let isCollapsed = isTurnCollapsed(room.id, turnId, turn.lastCreatedAt);
-    // 현재 답변 생성 중인 마지막 턴 또는 답장 대상 턴은 접지 않고 강제 펼침
+    // 현재 답변 생성 중인 턴, 답장 대상 턴, 또는 타임라인 최하단 마지막 턴은 접지 않고 강제 펼침
     const replyTargetGid = liveState && liveState.replyGroupId ? liveState.replyGroupId : null;
     const isTargetReplyNow = Boolean(replyTargetGid && (turn.groupId === replyTargetGid || turn.turnId === replyTargetGid));
-    if ((isLastTurn || isTargetReplyNow) && liveState.isRunning) {
-      isCollapsed = false;
+    if (isLastTurn || isTargetReplyNow || liveState.isRunning) {
+      if (isLastTurn || isTargetReplyNow) {
+        isCollapsed = false;
+        setTurnCollapsed(room.id, turnId, false);
+      }
     }
 
     const turnContainer = document.createElement('div');
@@ -2236,8 +2263,16 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
     // 1. 헤더 요약 텍스트 (Gemini 요약 제목 우선, 없으면 첫 질문 미리보기)
     const userMsgText = turn.userEntry && turn.userEntry.m ? String(turn.userEntry.m.text || '').trim() : '';
-    const fallbackPreview = userMsgText
-      ? (userMsgText.length > 45 ? userMsgText.slice(0, 45) + '…' : userMsgText)
+    let primaryUserText = userMsgText;
+    if (turn.userEntries && turn.userEntries.length > 1) {
+      const latestUserEntry = turn.userEntries[turn.userEntries.length - 1];
+      const latestUserText = latestUserEntry && latestUserEntry.m ? String(latestUserEntry.m.text || '').trim() : '';
+      if (latestUserText && (primaryUserText.startsWith('[정기 스케줄 실행 요청]') || primaryUserText.startsWith('[System Event]'))) {
+        primaryUserText = latestUserText;
+      }
+    }
+    const fallbackPreview = primaryUserText
+      ? (primaryUserText.length > 45 ? primaryUserText.slice(0, 45) + '…' : primaryUserText)
       : (turnIdx === 0 ? '시작 대화' : `대화 #${turnIdx + 1}`);
     const savedTitle = turn.turnTitle || (room.turnTitles && turn.groupId ? room.turnTitles[turn.groupId] : null);
     const userPreview = savedTitle || fallbackPreview;

@@ -145,10 +145,55 @@ async def execute_chat_turn(
     last_turn_ts = _room_last_turn_times.get(room_key, 0.0)
     inactivity_gap = now_ts - last_turn_ts if last_turn_ts > 0 else 0.0
 
-    if is_new_session:
+    # 직전 턴의 메시지 정보 조회 (Inactivity gap 및 스케줄/시스템 턴 여부 검증용)
+    last_db_msg = None
+    last_db_gid = None
+    is_prev_scheduled = False
+    if current_chat_db and not is_new_session:
+        try:
+            recent_msgs = current_chat_db.get_messages(room_key)
+            if recent_msgs:
+                last_db_msg = recent_msgs[-1]
+                m_created = last_db_msg.get("createdAt") or 0
+                if isinstance(m_created, str):
+                    try:
+                        from bot.core.chat_db import parse_iso_to_unix
+                        m_created = parse_iso_to_unix(m_created)
+                    except Exception:
+                        m_created = 0
+                # DB 마지막 메시지 기준 경과 시간 보정
+                if m_created > 0:
+                    db_gap = now_ts - m_created
+                    if last_turn_ts <= 0 or db_gap > inactivity_gap:
+                        inactivity_gap = db_gap
+
+                # 이전 턴이 정기 스케줄 요청이나 시스템 이벤트였는지 확인
+                for prev_m in reversed(recent_msgs):
+                    prev_text = str(prev_m.get("text") or "").strip()
+                    if prev_text.startswith("[정기 스케줄 실행 요청]") or prev_text.startswith("[System Event]"):
+                        is_prev_scheduled = True
+                        break
+                    prev_role = prev_m.get("role") or prev_m.get("sender") or ""
+                    if prev_role == "user":
+                        break
+
+                if m_created <= 0 or (now_ts - m_created <= 1200.0):
+                    last_db_gid = last_db_msg.get("groupId") or last_db_msg.get("group_id")
+        except Exception as e:
+            logger.debug("[turn_execution] 직전 메시지 검증 실패: %s", e)
+
+    # 신규 세션이거나, 20분 초과 유휴 상태이거나, 이전 턴이 정기 스케줄인 경우 (명시적 swipe-to-reply 제외)
+    is_expired_or_scheduled = (not explicit_reply_gid) and (
+        (last_turn_ts > 0 and inactivity_gap > 1200.0) or is_prev_scheduled
+    )
+
+    if is_new_session or is_expired_or_scheduled:
         active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id
-    elif client_group_id:
+    elif explicit_reply_gid:
+        active_group_id = explicit_reply_gid
+        _room_group_ids[room_key] = active_group_id
+    elif client_group_id and not is_expired_or_scheduled:
         active_group_id = client_group_id
         _room_group_ids[room_key] = active_group_id
     elif (
@@ -158,30 +203,11 @@ async def execute_chat_turn(
     ):
         # 20분 이내 동일 세션 연속 발화는 동일 대화 세트(group_id)로 묶어 유지
         active_group_id = _room_group_ids[room_key]
+    elif last_db_gid and not is_prev_scheduled:
+        active_group_id = str(last_db_gid).strip()
+        _room_group_ids[room_key] = active_group_id
     else:
-        # DB의 직전 메시지 group_id 확인 (서버 재시작 직후 메모리 _room_group_ids 부재 시 fallback)
-        last_db_gid = None
-        if current_chat_db and not is_new_session:
-            try:
-                recent_msgs = current_chat_db.get_messages(room_key)
-                if recent_msgs:
-                    last_m = recent_msgs[-1]
-                    m_created = last_m.get("createdAt") or 0
-                    if isinstance(m_created, str):
-                        try:
-                            from bot.core.chat_db import parse_iso_to_unix
-                            m_created = parse_iso_to_unix(m_created)
-                        except Exception:
-                            m_created = 0
-                    if m_created <= 0 or (now_ts - m_created <= 1200.0):
-                        last_db_gid = last_m.get("groupId") or last_m.get("group_id")
-            except Exception:
-                pass
-
-        if last_db_gid:
-            active_group_id = str(last_db_gid).strip()
-        else:
-            active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
+        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id
 
     _room_last_turn_times[room_key] = now_ts
