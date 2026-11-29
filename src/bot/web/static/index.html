@@ -84,7 +84,7 @@
   <link rel="stylesheet" href="/css/base.css?v=23">
   <link rel="stylesheet" href="/css/layout.css?v=21">
   <link rel="stylesheet" href="/css/chat.css?v=28">
-  <link rel="stylesheet" href="/css/views-modals.css?v=23">
+  <link rel="stylesheet" href="/css/views-modals.css?v=24">
   <link rel="stylesheet" href="/css/responsive.css?v=22">
   <link rel="stylesheet" href="/css/master-inspector.css?v=21">
   <link rel="stylesheet" href="/css/prompts-center.css?v=22">
@@ -609,95 +609,15 @@
           <div class="page narrow">
             <div class="page-head"><div><h1>설정</h1></div></div>
 
-            <div class="settings-group" id="settings-group-usage">
-              <div class="settings-group-head">
-                <div class="settings-group-title">모델 사용량</div>
-                <button type="button" class="btn ghost sm js-usage-refresh-btn" onclick="refreshAllModelsUsage()">새로고침</button>
-              </div>
-              <div class="settings-card" id="settings-usage-list">
-                <div class="setting-row"><div class="setting-desc">사용량 정보를 불러오는 중...</div></div>
-              </div>
+            <div class="settings-tabs-bar" id="settings-tabs-bar" role="tablist" aria-label="설정 분류">
+              <button type="button" class="settings-tab-btn active" role="tab" aria-selected="true" data-settings-tab="general" onclick="switchSettingsTab('general')">일반 · 화면</button>
+              <button type="button" class="settings-tab-btn" role="tab" aria-selected="false" data-settings-tab="agent" onclick="switchSettingsTab('agent')">에이전트 · 음성</button>
+              <button type="button" class="settings-tab-btn" role="tab" aria-selected="false" data-settings-tab="integrations" onclick="switchSettingsTab('integrations')">연동 · 데이터</button>
+              <button type="button" class="settings-tab-btn" role="tab" aria-selected="false" data-settings-tab="system" onclick="switchSettingsTab('system')">사용량 · 시스템</button>
             </div>
 
-            <div class="settings-group">
-              <div class="settings-group-title">에이전트 및 프롬프트 체계</div>
-              <!-- 시스템 프롬프트 & 인스트럭션 센터 바로가기 배너 -->
-              <div class="settings-prompts-banner-card" onclick="openPromptsCenterModal()" style="cursor:pointer;" title="시스템 프롬프트 & 인스트럭션 센터 열기">
-                <div class="settings-prompts-banner-left">
-                  <div class="settings-prompts-banner-icon">⚡</div>
-                  <div>
-                    <div class="settings-prompts-banner-title">시스템 프롬프트 &amp; 인스트럭션 센터</div>
-                    <div class="settings-prompts-banner-desc">공통 시스템 지침, 채널별 기본 원칙 및 에이전트별 런타임 지침을 투명하게 확인하고 수정합니다</div>
-                  </div>
-                </div>
-                <button type="button" class="btn sm accent" onclick="event.stopPropagation(); openPromptsCenterModal()">열기</button>
-              </div>
-
-              <div class="settings-card">
-                <div class="setting-row">
-                  <div><div class="setting-label">엔진</div><div class="setting-desc">질문을 처리할 에이전트</div></div>
-                  <div class="ctrl">
-                    <select id="select-engine" class="select" onchange="onSettingEngineChange()">
-                      <option value="agy">AGY (Google Antigravity)</option>
-                      <option value="claude">Claude Code</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div><div class="setting-label">모델</div></div>
-                  <div class="ctrl"><select id="select-model" class="select" onchange="saveSettings()"></select></div>
-                </div>
-                <div class="setting-row">
-                  <div><div class="setting-label">추론 강도</div><div class="setting-desc">높을수록 깊게 생각하지만 느려집니다</div></div>
-                  <div class="ctrl">
-                    <select id="select-effort" class="select" onchange="saveSettings()">
-                      <option value="low">Low · 빠른 응답</option>
-                      <option value="medium">Medium · 균형</option>
-                      <option value="high">High · 심층 추론</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="settings-group">
-              <div class="settings-group-title">음성</div>
-              <div class="settings-card">
-                <div class="setting-row">
-                  <div><div class="setting-label">답변 낭독 (TTS)</div><div class="setting-desc">답변을 음성으로 읽어줄 시점</div></div>
-                  <div class="ctrl">
-                    <select id="select-tts-mode" class="select" onchange="onTtsModeChange()">
-                      <option value="off" selected>사용 안 함</option>
-                      <option value="voice_only">음성으로 질문했을 때만</option>
-                      <option value="always">항상</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="setting-row" id="tts-voice-group">
-                  <div><div class="setting-label">목소리</div></div>
-                  <div class="ctrl">
-                    <select id="select-tts-voice" class="select" onchange="saveSettings()"></select>
-                    <button type="button" class="icon-btn" onclick="testTtsVoice()" title="미리듣기">
-                      <svg class="i" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                    </button>
-                  </div>
-                </div>
-                <div class="setting-row" id="stt-timeout-group">
-                  <div><div class="setting-label">말 끝 감지 대기</div><div class="setting-desc">말을 멈춘 뒤 자동 전송까지 기다리는 시간</div></div>
-                  <div class="ctrl">
-                    <select id="select-stt-timeout" class="select" onchange="onSttTimeoutChange()">
-                      <option value="1500">1.5초 · 빠르게</option>
-                      <option value="2000">2초</option>
-                      <option value="2500">2.5초</option>
-                      <option value="3000" selected>3초 · 기본</option>
-                      <option value="4000">4초</option>
-                      <option value="5000">5초 · 여유롭게</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </div>
-
+            <!-- 탭 1: 일반 · 화면 -->
+            <div class="settings-tab-panel active" data-settings-tab="general">
             <div class="settings-group">
               <div class="settings-group-title">화면 및 대화</div>
               <div class="settings-card">
@@ -738,6 +658,19 @@
                   </div>
                   <div class="msg user"><div class="bubble">글자 크기 미리보기 메시지입니다.</div></div>
                   <div class="msg assistant"><div class="md"><p>슬라이더를 움직이면 UI와 대화 본문 크기가 <code>실시간</code>으로 반영됩니다.</p></div></div>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">당겨서 새로고침 거리</div>
+                    <div class="setting-desc">모바일 터치 환경에서 화면 상단·하단을 당겨 새로고침할 때 필요한 드래그 거리를 조절합니다. (140px ~ 540px · 기본 240px)</div>
+                  </div>
+                  <div class="ctrl font-size-ctrl">
+                    <span class="font-size-bound">140</span>
+                    <input type="range" id="range-ptr-threshold" class="font-size-slider" min="140" max="540" step="20" value="240" oninput="onPtrThresholdInput(this.value)" onchange="onPtrThresholdChange(this.value)" aria-label="당겨서 새로고침 거리">
+                    <span class="font-size-bound">540</span>
+                    <span id="ptr-threshold-value" class="font-size-badge">240px</span>
+                    <button type="button" class="btn sm ghost" id="btn-ptr-threshold-reset" onclick="resetPtrThreshold()" title="기본값(240px)으로 초기화">기본값</button>
+                  </div>
                 </div>
                 <div class="setting-row">
                   <div>
@@ -818,26 +751,92 @@
                 </div>
               </div>
             </div>
+            </div>
 
-            <div class="settings-group" id="pwa-install-card">
-              <div class="settings-group-title">앱</div>
+            <!-- 탭 2: 에이전트 · 음성 -->
+            <div class="settings-tab-panel" data-settings-tab="agent">
+            <div class="settings-group">
+              <div class="settings-group-title">에이전트 및 프롬프트 체계</div>
+              <!-- 시스템 프롬프트 & 인스트럭션 센터 바로가기 배너 -->
+              <div class="settings-prompts-banner-card" onclick="openPromptsCenterModal()" style="cursor:pointer;" title="시스템 프롬프트 & 인스트럭션 센터 열기">
+                <div class="settings-prompts-banner-left">
+                  <div class="settings-prompts-banner-icon">⚡</div>
+                  <div>
+                    <div class="settings-prompts-banner-title">시스템 프롬프트 &amp; 인스트럭션 센터</div>
+                    <div class="settings-prompts-banner-desc">공통 시스템 지침, 채널별 기본 원칙 및 에이전트별 런타임 지침을 투명하게 확인하고 수정합니다</div>
+                  </div>
+                </div>
+                <button type="button" class="btn sm accent" onclick="event.stopPropagation(); openPromptsCenterModal()">열기</button>
+              </div>
+
               <div class="settings-card">
-                <div class="setting-row" id="pwa-status-installed" style="display:none;">
-                  <div><div class="setting-label">앱으로 실행 중</div><div class="setting-desc">홈 화면에 설치된 독립형 앱(PWA)입니다.</div></div>
+                <div class="setting-row">
+                  <div><div class="setting-label">엔진</div><div class="setting-desc">질문을 처리할 에이전트</div></div>
+                  <div class="ctrl">
+                    <select id="select-engine" class="select" onchange="onSettingEngineChange()">
+                      <option value="agy">AGY (Google Antigravity)</option>
+                      <option value="claude">Claude Code</option>
+                    </select>
+                  </div>
                 </div>
-                <div class="setting-row" id="pwa-status-installable" style="display:none;">
-                  <div><div class="setting-label">홈 화면에 설치</div><div class="setting-desc">주소창 없이 전체 화면 앱처럼 사용합니다.</div></div>
-                  <div class="ctrl"><button type="button" class="btn" id="btn-pwa-install" onclick="triggerPwaInstall()">설치</button></div>
+                <div class="setting-row">
+                  <div><div class="setting-label">모델</div></div>
+                  <div class="ctrl"><select id="select-model" class="select" onchange="saveSettings()"></select></div>
                 </div>
-                <div class="notice" id="pwa-status-ios" style="display:none;">
-                  <b>iOS 홈 화면 추가</b><br>Safari 하단의 공유 버튼 → <b>홈 화면에 추가</b>를 선택하면 전체 화면 앱으로 등록됩니다.
-                </div>
-                <div class="notice warn" id="pwa-status-insecure" style="display:none;">
-                  사설 IP(HTTP) 접속에서는 원클릭 설치가 제한됩니다. PC는 <b>http://localhost:8765</b>, 모바일은 HTTPS로 접속하세요.
+                <div class="setting-row">
+                  <div><div class="setting-label">추론 강도</div><div class="setting-desc">높을수록 깊게 생각하지만 느려집니다</div></div>
+                  <div class="ctrl">
+                    <select id="select-effort" class="select" onchange="saveSettings()">
+                      <option value="low">Low · 빠른 응답</option>
+                      <option value="medium">Medium · 균형</option>
+                      <option value="high">High · 심층 추론</option>
+                    </select>
+                  </div>
                 </div>
               </div>
             </div>
 
+            <div class="settings-group">
+              <div class="settings-group-title">음성</div>
+              <div class="settings-card">
+                <div class="setting-row">
+                  <div><div class="setting-label">답변 낭독 (TTS)</div><div class="setting-desc">답변을 음성으로 읽어줄 시점</div></div>
+                  <div class="ctrl">
+                    <select id="select-tts-mode" class="select" onchange="onTtsModeChange()">
+                      <option value="off" selected>사용 안 함</option>
+                      <option value="voice_only">음성으로 질문했을 때만</option>
+                      <option value="always">항상</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="setting-row" id="tts-voice-group">
+                  <div><div class="setting-label">목소리</div></div>
+                  <div class="ctrl">
+                    <select id="select-tts-voice" class="select" onchange="saveSettings()"></select>
+                    <button type="button" class="icon-btn" onclick="testTtsVoice()" title="미리듣기">
+                      <svg class="i" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="setting-row" id="stt-timeout-group">
+                  <div><div class="setting-label">말 끝 감지 대기</div><div class="setting-desc">말을 멈춘 뒤 자동 전송까지 기다리는 시간</div></div>
+                  <div class="ctrl">
+                    <select id="select-stt-timeout" class="select" onchange="onSttTimeoutChange()">
+                      <option value="1500">1.5초 · 빠르게</option>
+                      <option value="2000">2초</option>
+                      <option value="2500">2.5초</option>
+                      <option value="3000" selected>3초 · 기본</option>
+                      <option value="4000">4초</option>
+                      <option value="5000">5초 · 여유롭게</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+            </div>
+
+            <!-- 탭 3: 연동 · 데이터 -->
+            <div class="settings-tab-panel" data-settings-tab="integrations">
             <div class="settings-group" id="settings-group-google">
               <div class="settings-group-title">구글 서비스 연동 (Gmail / Calendar)</div>
               <div class="settings-card">
@@ -918,6 +917,38 @@
                 </div>
               </div>
             </div>
+            </div>
+
+            <!-- 탭 4: 사용량 · 시스템 -->
+            <div class="settings-tab-panel" data-settings-tab="system">
+            <div class="settings-group" id="settings-group-usage">
+              <div class="settings-group-head">
+                <div class="settings-group-title">모델 사용량</div>
+                <button type="button" class="btn ghost sm js-usage-refresh-btn" onclick="refreshAllModelsUsage()">새로고침</button>
+              </div>
+              <div class="settings-card" id="settings-usage-list">
+                <div class="setting-row"><div class="setting-desc">사용량 정보를 불러오는 중...</div></div>
+              </div>
+            </div>
+
+            <div class="settings-group" id="pwa-install-card">
+              <div class="settings-group-title">앱</div>
+              <div class="settings-card">
+                <div class="setting-row" id="pwa-status-installed" style="display:none;">
+                  <div><div class="setting-label">앱으로 실행 중</div><div class="setting-desc">홈 화면에 설치된 독립형 앱(PWA)입니다.</div></div>
+                </div>
+                <div class="setting-row" id="pwa-status-installable" style="display:none;">
+                  <div><div class="setting-label">홈 화면에 설치</div><div class="setting-desc">주소창 없이 전체 화면 앱처럼 사용합니다.</div></div>
+                  <div class="ctrl"><button type="button" class="btn" id="btn-pwa-install" onclick="triggerPwaInstall()">설치</button></div>
+                </div>
+                <div class="notice" id="pwa-status-ios" style="display:none;">
+                  <b>iOS 홈 화면 추가</b><br>Safari 하단의 공유 버튼 → <b>홈 화면에 추가</b>를 선택하면 전체 화면 앱으로 등록됩니다.
+                </div>
+                <div class="notice warn" id="pwa-status-insecure" style="display:none;">
+                  사설 IP(HTTP) 접속에서는 원클릭 설치가 제한됩니다. PC는 <b>http://localhost:8765</b>, 모바일은 HTTPS로 접속하세요.
+                </div>
+              </div>
+            </div>
 
             <div class="settings-group">
               <div class="settings-group-title">접속 정보</div>
@@ -940,6 +971,7 @@
                   </div>
                 </div>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -1657,18 +1689,18 @@
 
   <div id="toast"></div>
 
-  <script src="/js/core.js?v=26"></script>
+  <script src="/js/core.js?v=27"></script>
   <script src="/js/rooms-sync.js?v=30"></script>
-  <script src="/js/master-memory.js?v=25"></script>
+  <script src="/js/master-memory.js?v=26"></script>
   <script src="/js/ws.js?v=28"></script>
   <script src="/js/markdown.js?v=25"></script>
   <script src="/js/composer.js?v=28"></script>
   <script src="/js/rooms-ui.js?v=26"></script>
   <script src="/js/messages.js?v=35"></script>
-  <script src="/js/gestures.js?v=25"></script>
+  <script src="/js/gestures.js?v=26"></script>
   <script src="/js/voice.js?v=25"></script>
   <script src="/js/vault.js?v=25"></script>
-  <script src="/js/settings.js?v=25"></script>
+  <script src="/js/settings.js?v=26"></script>
   <script src="/js/prompts-center.js?v=27"></script>
   <script src="/js/init.js?v=26"></script>
   <script src="/js/automation.js?v=26"></script>

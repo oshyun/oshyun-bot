@@ -56,6 +56,9 @@ function applyStatusPayload(data) {
   }
   updateUiFontSizeUi();
   updateFontSizeUi();
+  if (typeof updatePtrThresholdUi === 'function') {
+    updatePtrThresholdUi();
+  }
   if (typeof renderTopbarSettingsManager === 'function') {
     renderTopbarSettingsManager();
   }
@@ -881,4 +884,33 @@ function renderTopbarSettingsManager() {
 
     container.appendChild(row);
   });
+}
+
+// ─── 설정 화면 탭 전환 ───
+const STORAGE_KEY_SETTINGS_TAB = 'oshyun_settings_tab';
+const SETTINGS_VALID_TABS = ['general', 'agent', 'integrations', 'system'];
+
+function switchSettingsTab(tabName) {
+  const target = SETTINGS_VALID_TABS.includes(tabName) ? tabName : 'general';
+  document.querySelectorAll('#settings-tabs-bar .settings-tab-btn').forEach(btn => {
+    const active = btn.getAttribute('data-settings-tab') === target;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('#view-settings .settings-tab-panel').forEach(panel => {
+    const active = panel.getAttribute('data-settings-tab') === target;
+    panel.classList.toggle('active', active);
+  });
+  try {
+    localStorage.setItem(STORAGE_KEY_SETTINGS_TAB, target);
+  } catch (_) {}
+}
+
+function initSettingsTabs() {
+  let saved = 'general';
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SETTINGS_TAB);
+    if (raw && SETTINGS_VALID_TABS.includes(raw)) saved = raw;
+  } catch (_) {}
+  switchSettingsTab(saved);
 }

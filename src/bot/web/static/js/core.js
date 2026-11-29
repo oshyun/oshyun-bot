@@ -760,3 +760,68 @@ function resetAllFontSizes() {
   setFontSize(FONT_SIZE_DEFAULT, true);
   showToast(`UI(${formatFontSize(UI_FONT_SIZE_DEFAULT)})와 채팅방 본문(${formatFontSize(FONT_SIZE_DEFAULT)}) 글자 크기가 모두 초기화되었습니다.`);
 }
+
+// ─── 당겨서 새로고침(Pull-to-Refresh) 임계 거리 설정 ───
+const STORAGE_KEY_PTR_THRESHOLD = 'oshyun_ptr_threshold_px';
+const PTR_THRESHOLD_MIN = 140;
+const PTR_THRESHOLD_MAX = 540;
+const PTR_THRESHOLD_DEFAULT = 240;
+
+function normalizePtrThreshold(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return PTR_THRESHOLD_DEFAULT;
+  const clamped = Math.min(PTR_THRESHOLD_MAX, Math.max(PTR_THRESHOLD_MIN, Math.round(num / 20) * 20));
+  return clamped;
+}
+
+function getPtrTriggerThresholdPx() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_PTR_THRESHOLD);
+    if (saved !== null && saved !== '') {
+      return normalizePtrThreshold(saved);
+    }
+  } catch (_) {}
+  return PTR_THRESHOLD_DEFAULT;
+}
+
+function getPtrDeadzonePx(thresholdPx) {
+  const t = thresholdPx !== undefined ? thresholdPx : getPtrTriggerThresholdPx();
+  return Math.min(80, Math.max(40, Math.round(t * 0.3)));
+}
+
+function updatePtrThresholdUi(val) {
+  const current = val !== undefined ? normalizePtrThreshold(val) : getPtrTriggerThresholdPx();
+  const rangeEl = document.getElementById('range-ptr-threshold');
+  if (rangeEl) rangeEl.value = String(current);
+  const valueEl = document.getElementById('ptr-threshold-value');
+  if (valueEl) valueEl.textContent = `${current}px`;
+  const resetEl = document.getElementById('btn-ptr-threshold-reset');
+  if (resetEl) resetEl.disabled = (current === PTR_THRESHOLD_DEFAULT);
+}
+
+function setPtrTriggerThresholdPx(val, persist = true) {
+  const normalized = normalizePtrThreshold(val);
+  if (persist) {
+    try {
+      localStorage.setItem(STORAGE_KEY_PTR_THRESHOLD, String(normalized));
+    } catch (_) {}
+  }
+  updatePtrThresholdUi(normalized);
+}
+
+function onPtrThresholdInput(val) {
+  setPtrTriggerThresholdPx(val, true);
+}
+
+function onPtrThresholdChange(val) {
+  const rangeEl = document.getElementById('range-ptr-threshold');
+  const targetVal = val !== undefined ? val : (rangeEl ? rangeEl.value : PTR_THRESHOLD_DEFAULT);
+  const normalized = normalizePtrThreshold(targetVal);
+  setPtrTriggerThresholdPx(normalized, true);
+  showToast(`당겨서 새로고침 거리가 ${normalized}px로 설정되었습니다.`);
+}
+
+function resetPtrThreshold() {
+  setPtrTriggerThresholdPx(PTR_THRESHOLD_DEFAULT, true);
+  showToast(`당겨서 새로고침 거리가 기본값(${PTR_THRESHOLD_DEFAULT}px)으로 초기화되었습니다.`);
+}

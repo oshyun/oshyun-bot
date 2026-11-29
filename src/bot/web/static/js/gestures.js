@@ -212,8 +212,6 @@ function initSwipeToReplyGestures() {
 }
 
 // ─── 모바일 당겨서 새로고침 (Pull to Refresh - 상단 당김 & 하단 당김 지원) ───
-const PTR_DEADZONE_PX = 100;          // 인디케이터가 나타나고 스크롤 차단이 시작되는 최소 당김 거리 (의도치 않은 당김 방지)
-const PTR_TRIGGER_THRESHOLD_PX = 540; // 새로고침이 실제로 트리거되는 당김 임계값 (충분히 당겼을 때만 작동, 기존 180px의 3배)
 const PTR_MAX_VISUAL_PX = 68;         // 인디케이터 최대 시각적 이동 한계
 const PTR_DAMPING_K = 480;            // 지수 감쇠(Asymptotic Rubber-band) 저항 계수 (유효 드래그 증가에 맞춘 비례 감쇠)
 
@@ -463,14 +461,17 @@ function initPullToRefresh() {
       return;
     }
 
-    // 데드존(PTR_DEADZONE_PX = 80px)을 넘기 전까지는 절대 e.preventDefault()를 호출하거나 방향을 잠그지 않음
+    const thresholdPx = typeof getPtrTriggerThresholdPx === 'function' ? getPtrTriggerThresholdPx() : 240;
+    const deadzonePx = typeof getPtrDeadzonePx === 'function' ? getPtrDeadzonePx(thresholdPx) : 72;
+
+    // 데드존을 넘기 전까지는 절대 e.preventDefault()를 호출하거나 방향을 잠그지 않음
     if (!pullDirection) {
-      if (startedAtTop && nowAtTop && totalDy >= PTR_DEADZONE_PX && totalDy > totalDx * 1.6) {
+      if (startedAtTop && nowAtTop && totalDy >= deadzonePx && totalDy > totalDx * 1.6) {
         pullDirection = 'top';
         ptrIndicator.classList.remove('from-bottom', 'returning');
         ptrIndicator.style.top = '';
         ptrIndicator.style.bottom = '';
-      } else if (startedAtBottom && nowAtBottom && -totalDy >= PTR_DEADZONE_PX && -totalDy > totalDx * 1.6) {
+      } else if (startedAtBottom && nowAtBottom && -totalDy >= deadzonePx && -totalDy > totalDx * 1.6) {
         pullDirection = 'bottom';
         ptrIndicator.classList.remove('returning');
         ptrIndicator.classList.add('from-bottom');
@@ -485,7 +486,7 @@ function initPullToRefresh() {
     const signedDy = isBottom ? -totalDy : totalDy;
 
     // 당기던 중 다시 데드존 이하로 손가락을 되돌리면 인디케이터를 숨기고 잠금 해제
-    if (signedDy < PTR_DEADZONE_PX) {
+    if (signedDy < deadzonePx) {
       if (isPulling) {
         isPulling = false;
         ptrIndicator.classList.remove('pulling', 'ready');
@@ -496,19 +497,19 @@ function initPullToRefresh() {
       return;
     }
 
-    // 데드존(80px)을 확실히 넘어 인디케이터가 노출되는 시점부터만 네이티브 바운스 차단
+    // 데드존을 확실히 넘어 인디케이터가 노출되는 시점부터만 네이티브 바운스 차단
     if (e.cancelable) e.preventDefault();
     restoreScrollerAnchor();
 
     isPulling = true;
     ptrIndicator.classList.add('pulling');
-    const effectiveDy = signedDy - PTR_DEADZONE_PX;
+    const effectiveDy = signedDy - deadzonePx;
     const pullDist = calcDampedPullDist(effectiveDy);
     const offsetY = isBottom ? (50 - pullDist) : (pullDist - 50);
     ptrIndicator.style.transform = `translate3d(0, ${offsetY}px, 0)`;
     ptrIndicator.style.opacity = String(Math.min(effectiveDy / 50, 1));
 
-    if (signedDy >= PTR_TRIGGER_THRESHOLD_PX) {
+    if (signedDy >= thresholdPx) {
       if (!ptrIndicator.classList.contains('ready')) {
         ptrIndicator.classList.add('ready');
         ptrText.innerText = '놓아서 새로고침';
