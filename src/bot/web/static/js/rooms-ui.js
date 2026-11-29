@@ -1003,9 +1003,8 @@ function renderMasterSubtaskTree(masterChildRooms) {
       return `
         <div class="room-item-wrap sb-tree-item-wrap" data-room-id="${safeId}">
           <div class="room-swipe-actions">
-            <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제">
+            <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제" aria-label="대화 삭제">
               ${ICONS.trash}
-              <span>삭제</span>
             </button>
           </div>
           <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || fallbackLabel)}">
@@ -1131,9 +1130,8 @@ function renderRoomList() {
         return `
           <div class="room-item-wrap" data-room-id="${safeId}">
             <div class="room-swipe-actions">
-              <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제">
+              <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제" aria-label="대화 삭제">
                 ${ICONS.trash}
-                <span>삭제</span>
               </button>
             </div>
             <div class="room-item ${r.id === currentRoomId ? 'active' : ''}" style="padding:6px 10px;min-height:38px;" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')">
