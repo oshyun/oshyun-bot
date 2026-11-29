@@ -1706,7 +1706,7 @@ function toggleTurnAccordion(roomId, turnId) {
       btn.setAttribute('aria-expanded', String(!next));
       btn.setAttribute('aria-label', next ? '대화 펼치기' : '대화 접기');
       const chevIcon = next ? (ICONS.chevDown || '▼') : (ICONS.chevUp || '▲');
-      btn.innerHTML = `${chevIcon}<span class="turn-toggle-text">${next ? '펼치기' : '접기'}</span>`;
+      btn.innerHTML = chevIcon;
     }
   }
 }
@@ -1735,7 +1735,7 @@ function toggleAllTurnsInCurrentRoom(collapseAll) {
       btn.setAttribute('aria-expanded', String(!collapseAll));
       btn.setAttribute('aria-label', collapseAll ? '대화 펼치기' : '대화 접기');
       const chevIcon = collapseAll ? (ICONS.chevDown || '▼') : (ICONS.chevUp || '▲');
-      btn.innerHTML = `${chevIcon}<span class="turn-toggle-text">${collapseAll ? '펼치기' : '접기'}</span>`;
+      btn.innerHTML = chevIcon;
     }
   });
 }
@@ -2310,7 +2310,6 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
         <span class="turn-summary-pill">${queryCount > 1 ? `최종 응답 (대화 ${queryCount}건)` : '답변 요약'}</span>
         <span class="turn-summary-text">${escapeHtml(responseSummary)}</span>
       </div>
-      <span class="turn-summary-hint">클릭하여 전체 보기 ↗</span>
     `;
 
     const turnBody = document.createElement('div');
