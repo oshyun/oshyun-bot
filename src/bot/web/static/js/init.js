@@ -120,6 +120,15 @@ function setupDragAndDropAndPaste() {
 
   function insertPlainTextAtCursor(text) {
     if (!text) return;
+    // 브라우저 네이티브 Undo 스택(Cmd+Z) 보존을 위해 execCommand('insertText')를 우선 사용
+    let inserted = false;
+    try {
+      inserted = document.execCommand('insertText', false, text);
+    } catch (_) {
+      inserted = false;
+    }
+    if (inserted) return;
+
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0) {
       const range = sel.getRangeAt(0);
@@ -130,8 +139,6 @@ function setupDragAndDropAndPaste() {
       range.collapse(true);
       sel.removeAllRanges();
       sel.addRange(range);
-    } else {
-      document.execCommand('insertText', false, text);
     }
   }
 
@@ -166,20 +173,18 @@ function setupDragAndDropAndPaste() {
         }
         const curPlain = (chatInput.textContent || '').replace(/\u200B/g, '');
         if (!curPlain && !chatInput.querySelector('img')) {
-          chatInput.textContent = normalized;
+          // 빈 상태 유지용 \u200B나 <br>을 덮어쓰면서 Undo 스택에 기록되도록 전체 선택 후 insertText 실행
           try {
             const sel = window.getSelection();
             if (sel) {
               const range = document.createRange();
               range.selectNodeContents(chatInput);
-              range.collapse(false);
               sel.removeAllRanges();
               sel.addRange(range);
             }
           } catch (_) {}
-        } else {
-          insertPlainTextAtCursor(normalized);
         }
+        insertPlainTextAtCursor(normalized);
         onChatInput();
       } else {
         // iOS Safari 등에서 clipboardData 없이 <img> 노드를 직접 삽입하는 경우 대비
