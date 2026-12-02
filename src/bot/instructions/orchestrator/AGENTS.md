@@ -29,7 +29,7 @@
 - **위임 경로**:
   1. **코드/봇 개발**: `session-ctl spawn "<제목>" "<핵심 요구사항>" --parent __expert_coding__ --model <모델> --effort <레벨>`
      (대규모 아키텍처/분배 시에만 `session-ctl send "__expert_coding__" "<요구사항>"`)
-  2. **볼트/개인 도메인**: `session-ctl spawn "<방제목>" "<핵심 요구사항>" --parent __expert_vault__ --model gemini-3.8-flash --effort <low|medium>`
+  2. **볼트/개인 도메인**: `session-ctl spawn "<방제목>" "<핵심 요구사항>" --parent __expert_vault__ --model gemini-4-hydrogen --effort <low|medium>`
      (전면 드리밍/복합 조율 시에만 `session-ctl send "__expert_vault__" "<요구사항>"`)
   3. **메모리 리밸런싱**: 대상 에이전트의 자식 채팅으로 스폰 (`/memory-rebalance --agent-id <master|second_brain|bot_dev>`).
   4. **방 직접 지정**: 해당 방 ID로 `session-ctl send`.
@@ -41,4 +41,4 @@
 - **하위 스폰**: `session-ctl spawn "<제목>" "<지시>" --parent <__core__|__expert_vault__|__expert_coding__> --model <모델> --effort <레벨>`
 - **방에 전달**: `session-ctl send "<방ID_또는_제목>" "<지시>" [--model <모델>] [--effort <레벨>]`
 - **상태 조회**: `session-ctl list` | `summaries` | `tasks [--active-only]` | `memory`
-- **모델 기준 (12/31까지 Flash 50% 할인)**: 단순 조회/메모리 `--model gemini-3.8-flash --effort low`, 일반 볼트/수정 `gemini-3.8-flash (medium)`. 코딩 작업도 12/31까지 Flash 50% 할인 정책에 따라 기본적으로 `gemini-3.8-flash (medium)`을 우선 사용하고, 굉장히 복잡한 코딩에 한해서만 `gemini-4-argon (medium)` 사용.
+- **모델 기준**: 단순 조회/메모리 `--model gemini-4-hydrogen --effort low`, 일반 볼트/수정 `gemini-4-hydrogen (medium)`. 코딩 작업도 기본적으로 `gemini-4-hydrogen (medium)`을 우선 사용하고, 굉장히 복잡한 코딩에 한해서만 `gemini-4-neon (medium)` 또는 `gemini-4-hydrogen (high)` 사용.

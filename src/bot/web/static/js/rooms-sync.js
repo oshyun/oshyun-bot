@@ -2091,14 +2091,15 @@ async function loadAgentConfigsFromServer() {
 }
 
 function getModelOptionsHtmlForAgentConfig(selectedModel) {
-  const serverModel = (serverStatus && serverStatus.model) || 'gemini-3.8-flash';
+  const serverModel = (serverStatus && serverStatus.model) || 'gemini-4-hydrogen';
   let modelsList = [];
   if (serverStatus && Array.isArray(serverStatus.availableModels) && serverStatus.availableModels.length > 0) {
     modelsList = serverStatus.availableModels;
   } else {
     modelsList = [
-      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
-      { id: 'gemini-4-argon', label: 'Gemini 4 Argon' }
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon' }
     ];
   }
 

@@ -79,7 +79,7 @@ class TestModelInjection(unittest.TestCase):
     def test_build_invocation_injects_model_and_effort_when_omitted(self):
         """model과 effort가 빈 문자열/None으로 전달되어도 get_model()과 get_effort()가 주입된다."""
         agent_engine.set_engine("agy")
-        agent_engine.set_model("gemini-3.8-flash")
+        agent_engine.set_model("gemini-4-hydrogen")
         agent_engine.set_effort("medium")
 
         invocation = agent_engine._build_invocation(
@@ -95,7 +95,7 @@ class TestModelInjection(unittest.TestCase):
         )
         cmd = invocation["cmd"]
         self.assertIn("--model", cmd)
-        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-3.8-flash")
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-4-hydrogen")
         self.assertIn("--effort", cmd)
         self.assertEqual(cmd[cmd.index("--effort") + 1], "medium")
 
@@ -140,16 +140,16 @@ class TestModelInjection(unittest.TestCase):
     def test_set_model_validates_against_engine_candidates(self):
         """현재 엔진에서 지원하지 않는 엉뚱한 모델은 set_model에서 무시된다."""
         agent_engine.set_engine("agy")
-        agent_engine.set_model("gemini-3.8-flash")
+        agent_engine.set_model("gemini-4-hydrogen")
         # 지원되지 않는 임의의 모델명 입력
         agent_engine.set_model("nonexistent-invalid-model-xyz")
         # 여전히 기존 모델 유지
-        self.assertEqual(agent_engine.get_model(), "gemini-3.8-flash")
+        self.assertEqual(agent_engine.get_model(), "gemini-4-hydrogen")
 
     def test_execute_chat_turn_passes_model_and_effort_to_spawn_agent(self):
         """web_server.execute_chat_turn 실행 시 spawn_agent에 model과 effort가 주입된다."""
         agent_engine.set_engine("agy")
-        agent_engine.set_model("gemini-4-argon")
+        agent_engine.set_model("gemini-4-neon")
         agent_engine.set_effort("high")
 
         mock_proc = MagicMock()
@@ -177,14 +177,14 @@ class TestModelInjection(unittest.TestCase):
         asyncio.run(run_turn())
 
         self.assertIn("model", captured_kwargs)
-        self.assertEqual(captured_kwargs["model"], "gemini-4-argon")
+        self.assertEqual(captured_kwargs["model"], "gemini-4-neon")
         self.assertIn("effort", captured_kwargs)
         self.assertEqual(captured_kwargs["effort"], "high")
 
     def test_room_level_model_and_effort_precedence(self):
         """방에 설정된 model과 effort가 전역 기본값보다 우선하여 spawn_agent에 주입된다."""
         agent_engine.set_engine("agy")
-        agent_engine.set_model("gemini-3.8-flash")
+        agent_engine.set_model("gemini-4-hydrogen")
         agent_engine.set_effort("medium")
 
         mock_proc = MagicMock()
@@ -410,7 +410,7 @@ class TestModelInjection(unittest.TestCase):
                 "parent": "__core__",
                 "title": "메모리 리밸런싱",
                 "prompt": "/memory-rebalance",
-                "model": "gemini-3.8-flash",
+                "model": "gemini-4-hydrogen",
                 "effort": "low",
                 "forceNew": True,
                 "rawPrompt": True,
@@ -438,7 +438,7 @@ class TestModelInjection(unittest.TestCase):
                 self.assertTrue(enqueue_kwargs.get("raw_prompt"))
                 self.assertTrue(enqueue_kwargs.get("slash_commands"))
                 self.assertTrue(enqueue_kwargs.get("orchestrator"))
-                self.assertEqual(enqueue_kwargs.get("model"), "gemini-3.8-flash")
+                self.assertEqual(enqueue_kwargs.get("model"), "gemini-4-hydrogen")
                 self.assertEqual(enqueue_kwargs.get("effort"), "low")
 
                 broadcast_types = [c.args[0].get("type") for c in mock_broadcast.call_args_list]

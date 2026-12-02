@@ -2145,7 +2145,7 @@ async def handle_orchestrator_skill_post(request: web.Request) -> web.Response:
 
     args_str = str(payload.get("args") or "").strip()
     prompt = f"/{raw_skill} {args_str}".strip() if args_str else f"/{raw_skill}"
-    model = str(payload.get("model") or "gemini-3.8-flash").strip()
+    model = str(payload.get("model") or "gemini-4-hydrogen").strip()
     effort_raw = payload.get("effort")
     effort = str(effort_raw).strip() if effort_raw is not None and str(effort_raw).strip() else "low"
     wait_sync = bool(payload.get("wait"))

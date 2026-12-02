@@ -419,7 +419,7 @@ def build_custom_agent_instruction(agent: dict[str, Any]) -> str:
     name = str(agent.get("name") or agent_id).strip()
     role_desc = str(agent.get("roleDescription") or "전문 에이전트").strip()
     workdir = str(agent.get("workdir") or WORKDIR).strip()
-    child_model = str(agent.get("childModel") or agent.get("model") or "gemini-3.8-flash").strip()
+    child_model = str(agent.get("childModel") or agent.get("model") or "gemini-4-hydrogen").strip()
     child_effort = str(agent.get("childEffort") or agent.get("effort") or "medium").strip()
     child_tpl = str(agent.get("childPromptTemplate") or "").strip()
     user_sys_prompt = str(agent.get("systemPrompt") or "").strip()
@@ -720,7 +720,7 @@ def resolve_agent_model(
             from bot.engine.engine_settings import get_model
             fallback = get_model()
         except Exception:
-            fallback = "gemini-3.8-flash"
+            fallback = "gemini-4-hydrogen"
 
     if not cfg:
         return fallback

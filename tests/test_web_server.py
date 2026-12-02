@@ -2520,7 +2520,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertIn("session-ctl", orch_content)
         self.assertIn("즉시 하위 채팅 스폰/위임", orch_content)
         self.assertIn("즉시 비동기 위임", orch_content)
-        self.assertIn("--model gemini-3.8-flash --effort low", orch_content)
+        self.assertIn("--model gemini-4-hydrogen --effort low", orch_content)
 
         # common 지침 파일에 볼트 최우선 및 Gemini API 자문 원칙이 포함되어 있는지 검증
         common_agents_md = os.path.join(common_dir, "AGENTS.md")
@@ -3781,30 +3781,50 @@ class TestWebCrashRecovery(unittest.TestCase):
             self.assertIn("supportedEfforts", m_data, f"{m_id}에 supportedEfforts 누락")
             self.assertIsInstance(m_data["supportedEfforts"], list)
 
-        # Gemini 3.8 Flash는 low, medium, high만 지원해야 하며 max는 없어야 함
-        if "gemini-3.8-flash" in model_map:
-            efforts = model_map["gemini-3.8-flash"]["supportedEfforts"]
-            self.assertEqual(efforts, ["low", "medium", "high"])
-            self.assertNotIn("max", efforts)
+        # Gemini 4 Carbon은 low, medium, high만 지원해야 하며 xhigh/max는 없어야 함
+        self.assertIn("gemini-4-carbon", model_map)
+        efforts = model_map["gemini-4-carbon"]["supportedEfforts"]
+        self.assertEqual(efforts, ["low", "medium", "high"])
+        self.assertNotIn("xhigh", efforts)
+        self.assertNotIn("max", efforts)
 
-        # gpt-oss-120b는 medium만 지원해야 함
-        if "gpt-oss-120b" in model_map:
-            efforts = model_map["gpt-oss-120b"]["supportedEfforts"]
-            self.assertEqual(efforts, ["medium"])
-            self.assertNotIn("max", efforts)
+        # Gemini 4 Hydrogen 및 Neon은 low, medium, high, xhigh를 지원해야 함
+        for model_id in ("gemini-4-hydrogen", "gemini-4-neon"):
+            self.assertIn(model_id, model_map)
+            self.assertEqual(
+                model_map[model_id]["supportedEfforts"],
+                ["low", "medium", "high", "xhigh"],
+            )
 
-        # Gemini 4 Hydrogen은 low, medium, high, xhigh를 지원해야 함
-        self.assertIn("gemini-4-hydrogen", model_map)
+        # Orchestrator 모델들 포함 및 effort 미지원 검증
+        for orch_id in (
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-argon",
+        ):
+            self.assertIn(orch_id, model_map)
+            self.assertEqual(model_map[orch_id]["supportedEfforts"], [])
+
+    def test_agy_legacy_alias_resolution(self):
+        """제거된 레거시 AGY 모델명이 현행 모델로 안전하게 매핑되는지 검증."""
+        from bot.engine.engine_drivers import AGYEngine
+
+        eng = AGYEngine()
         self.assertEqual(
-            model_map["gemini-4-hydrogen"]["supportedEfforts"],
-            ["low", "medium", "high", "xhigh"],
+            eng.resolve_model_and_effort("gemini-3.8-flash", "medium"),
+            ("gemini-4-hydrogen", "medium"),
         )
-
-        # Orchestrator (Argon) 모델 포함 및 effort 미지원 검증
-        self.assertIn("gemini-pro-orchestrator-g1-pro", model_map)
         self.assertEqual(
-            model_map["gemini-pro-orchestrator-g1-pro"]["supportedEfforts"],
-            [],
+            eng.resolve_model_and_effort("gemini-4-argon", "high"),
+            ("gemini-4-hydrogen", "high"),
+        )
+        self.assertEqual(
+            eng.resolve_model_and_effort("gemini-pro-orchestrator-g1-pro", "medium"),
+            ("gemini-pro-orchestrator-argon", None),
+        )
+        self.assertEqual(
+            eng.resolve_model_and_effort("gpt-oss-120b", "medium"),
+            ("gemini-4-carbon", "medium"),
         )
 
     def test_agy_xhigh_suffix_stripping_and_resolution(self):

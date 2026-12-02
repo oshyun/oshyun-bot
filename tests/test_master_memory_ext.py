@@ -432,7 +432,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         existing_text = snap["addedItem"]["text"]
 
         async def fake_run_agy_cli(prompt, timeout_sec=20, extra_args=None, cwd=None, env=None):
-            self.assertIn("gemini-3.8-flash", extra_args)
+            self.assertIn("gemini-4-hydrogen", extra_args)
             self.assertIn("low", extra_args)
             return SimpleNamespace(
                 exit_status="NORMAL",
@@ -483,7 +483,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         id_warm_active = s_warm_active["addedItem"]["id"]
 
         async def fake_run_agy_cli(prompt, timeout_sec=30, extra_args=None, cwd=None, env=None):
-            self.assertIn("gemini-3.8-flash", extra_args)
+            self.assertIn("gemini-4-hydrogen", extra_args)
             self.assertIn("low", extra_args)
             payload = [
                 {

@@ -28,9 +28,14 @@ _MODEL_PRICING: dict[str, dict[str, float]] = {
     "deepseek-v4-pro":   {"input": 0.435, "output": 0.87,  "cache_write": 0.435, "cache_read": 0.003625},
     "deepseek-v4":       {"input": 0.14,  "output": 0.28,  "cache_write": 0.14,  "cache_read": 0.0028},  # fallback (flash 기준)
     # Google Gemini (AGY)
+    "gemini-4-neon":                  {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
+    "gemini-4-carbon":                {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
     "gemini-4-argon":                 {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
     "gemini-4-hydrogen":              {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
+    "gemini-pro-orchestrator-neon":   {"input": 1.25,  "output": 5.00,  "cache_write": 1.25,  "cache_read": 0.3125},
+    "gemini-pro-orchestrator-argon":  {"input": 1.25,  "output": 5.00,  "cache_write": 1.25,  "cache_read": 0.3125},
     "gemini-pro-orchestrator-g1-pro": {"input": 1.25,  "output": 5.00,  "cache_write": 1.25,  "cache_read": 0.3125},
+    "gemini-pro-orchestrator":        {"input": 1.25,  "output": 5.00,  "cache_write": 1.25,  "cache_read": 0.3125},
     "gemini-3.8-flash":               {"input": 0.15,  "output": 0.60,  "cache_write": 0.15,  "cache_read": 0.0375},
     "gemini-3.7-flash":  {"input": 0.15,  "output": 0.60,  "cache_write": 0.15,  "cache_read": 0.0375},
     "gemini-3.6-flash":  {"input": 0.15,  "output": 0.60,  "cache_write": 0.15,  "cache_read": 0.0375},

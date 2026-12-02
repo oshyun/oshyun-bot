@@ -552,15 +552,14 @@ function getSupportedEffortsForModel(modelId) {
     }
   }
   const m = targetId.toLowerCase();
-  if (m.includes('gpt-oss')) return ['medium'];
-  if (m.includes('hydrogen')) return ['low', 'medium', 'high', 'xhigh'];
+  if (m.includes('hydrogen') || m.includes('neon')) return ['low', 'medium', 'high', 'xhigh'];
   if (m.includes('orchestrator')) return [];
   if (m.includes('gemini') || m.includes('claude')) return ['low', 'medium', 'high'];
   return (serverStatus && Array.isArray(serverStatus.supportedEfforts)) ? serverStatus.supportedEfforts : ['low', 'medium', 'high'];
 }
 
 function getRoomEffectiveDefaultConfig(room) {
-  const serverModel = (serverStatus && serverStatus.model) || 'gemini-3.8-flash';
+  const serverModel = (serverStatus && serverStatus.model) || 'gemini-4-hydrogen';
   const serverEffort = (serverStatus && serverStatus.effort) || 'medium';
 
   if (!room) {

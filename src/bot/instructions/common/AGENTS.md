@@ -49,6 +49,6 @@
     2. 셸 커맨드라인 문자열을 직접 조합해야 할 때는 `shlex.quote()`로 인자를 안전하게 이스케이프한다.
     3. JSON 파일 생성 및 조작 시 셸의 비인용 `cat << EOF` 대신 전용 파일 도구(`write_file`/`edit_file`) 또는 파이썬 `json.dump()`를 사용한다.
 
-## 4. 모델 배정 기준 (12/31까지 Flash 50% 할인 정책)
-- **볼트/일반 실무**: 단순 조회 `gemini-3.8-flash (low)`, 일반 노트/동기화/수정 `gemini-3.8-flash (medium)`.
-- **코딩 작업**: 12/31까지 Flash 토큰 50% 할인 정책에 따라 기본적으로 **`gemini-3.8-flash (medium)`**을 우선 사용하고, **굉장히 복잡한 코딩에 한해서만 `gemini-4-argon (medium)`**을 사용한다.
+## 4. 모델 배정 기준
+- **볼트/일반 실무**: 단순 조회 `gemini-4-hydrogen (low)`, 일반 노트/동기화/수정 `gemini-4-hydrogen (medium)`.
+- **코딩 작업**: 기본적으로 **`gemini-4-hydrogen (medium)`**을 우선 사용하고, **복잡한 코딩에는 `gemini-4-neon (medium)` 또는 `gemini-4-hydrogen (high)`**을 사용한다.

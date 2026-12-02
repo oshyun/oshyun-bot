@@ -47,7 +47,7 @@ AUTO_SUMMARY_MAX_CHARS = 180
 AUTO_SUMMARY_TITLE_CHARS = 44
 AUTO_SUMMARY_KINDS: frozenset[str] = frozenset({"dispatch", "notify", "task_event", "turn"})
 
-LLM_SUMMARY_MODEL = os.environ.get("OSHYUN_BOT_MEMORY_LLM_MODEL", "gemini-3.8-flash")
+LLM_SUMMARY_MODEL = os.environ.get("OSHYUN_BOT_MEMORY_LLM_MODEL", "gemini-4-hydrogen")
 LLM_SUMMARY_EFFORT = os.environ.get("OSHYUN_BOT_MEMORY_LLM_EFFORT", "low")
 _llm_env = os.environ.get("OSHYUN_BOT_LLM_MEMORY_SUMMARY", "").strip().lower()
 if _llm_env in ("1", "true", "yes", "on"):
