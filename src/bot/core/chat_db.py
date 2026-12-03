@@ -172,6 +172,7 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_updated ON rooms(updated_at DESC);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_session ON rooms(session_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, id ASC);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room_created ON messages(room_id, created_at DESC);")
 
         # messages 테이블 attachments_json 컬럼 누락 시 하위 호환 추가
         try:
@@ -1188,6 +1189,7 @@ _ROOM_SELECT_COLS = """
     r.container_title AS containerTitle,
     r.container_meta AS containerMeta,
     (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
+    (SELECT MAX(m.created_at) FROM messages m WHERE m.room_id = r.id) AS lastMessageAt,
     (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild
 """
 

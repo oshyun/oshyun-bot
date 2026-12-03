@@ -437,6 +437,13 @@ async def execute_chat_turn(
     is_custom_agent = bool(is_orchestrator and not is_core and not is_expert_vault and not is_expert_coding)
     use_orchestrator = is_core if orchestrator is None else bool(orchestrator)
 
+    if is_expert_coding and not raw_prompt and channel != "task_report":
+        effective_prompt += (
+            "\n\n[⛔ 시스템 강제 제약: 너는 __expert_coding__ 순수 위임 오케스트레이터다. "
+            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command로 코드/테스트/배포)·gemini-consult 호출을 전면 금지한다. "
+            "단순 수정·질의 포함 예외 조항 0개. 오직 `session-ctl spawn --parent __expert_coding__` 위임(및 최소 `session-ctl` 상태 확인)만 허용된다.]"
+        )
+
     from bot.engine.agent_engine import get_full_raw_prompt
     full_raw_prompt = get_full_raw_prompt(
         effective_prompt,

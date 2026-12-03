@@ -1197,6 +1197,7 @@ function handleWsEvent(data) {
       targetRoom.preview = String(data.text).slice(0, 60);
       targetRoom.messageCount = targetRoom.messages.length;
       targetRoom.updatedAt = Date.now();
+      targetRoom.lastMessageAt = Date.now();
       targetRoom.byOrchestrator = true;
       targetRoom.isOrchestratorChild = true;
       sortChatRooms();
@@ -1248,6 +1249,7 @@ function handleWsEvent(data) {
         }, { beforeQueued: true });
         uiRoom.messageCount = uiRoom.messages.length;
         uiRoom.updatedAt = Date.now();
+        uiRoom.lastMessageAt = Date.now();
         saveChatRoomsToStorage();
         if (uiRoom.id === currentRoomId) {
           renderMessagesForCurrentRoom();
@@ -1779,6 +1781,7 @@ function handleWsEvent(data) {
     }, { beforeQueued: true, updateTimestamp: !data.inPlaceHydrated });
     targetRoom.messageCount = targetRoom.messages.length;
     targetRoom.updatedAt = Date.now();
+    targetRoom.lastMessageAt = data.createdAt || Date.now();
     if (targetRoom.id === currentRoomId) {
       targetRoom.unread = false;
       if (Array.isArray(latestMasterTasks)) {

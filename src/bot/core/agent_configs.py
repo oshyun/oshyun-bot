@@ -152,7 +152,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "parentAgentId": CORE_ORCHESTRATOR_ROOM_ID,
             "memoryScope": "bot_dev",
             "sessionNamespace": "coding_",
-            "roleDescription": "oshyun-bot 소스코드 개발, 버그 수정, 웹 UI 개선, 단위 테스트 및 배포 총괄 전문가 에이전트",
+            "roleDescription": "oshyun-bot 소스코드 개발·수정·테스트·배포를 하위 코딩 세션에 위임 총괄하는 봇개발 전문가 오케스트레이터",
             "workdir": code_dir,
             "addDirs": [p for p in (code_dir, scripts_dir) if p and os.path.isdir(p)],
             "model": None,
@@ -521,7 +521,15 @@ def get_effective_agent_system_prompt(agent_id: str) -> str:
         return ""
     clean_id = str(cfg.get("id") or "").strip()
 
-    # 전용 workdir에 AGENTS.md가 존재하는 경우 해당 파일 본문을 우선 반환 (SSOT)
+    repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
+    if repo_mode:
+        repo_default_md = _read_repo_instruction(repo_mode)
+        cur_sys_md = str(cfg.get("systemPrompt") or "").strip()
+        if not cur_sys_md or cur_sys_md == repo_default_md:
+            return repo_default_md
+        return cur_sys_md
+
+    # 전용 workdir에 AGENTS.md가 존재하는 경우 해당 파일 본문을 우선 반환 (SSOT, 커스텀 도메인 에이전트 전용)
     custom_workdir = str(cfg.get("workdir") or "").strip()
     if custom_workdir and os.path.isdir(custom_workdir):
         native_md = os.path.join(custom_workdir, "AGENTS.md")
@@ -533,14 +541,6 @@ def get_effective_agent_system_prompt(agent_id: str) -> str:
                     return disk_content
             except OSError:
                 pass
-
-    repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
-    if repo_mode:
-        repo_default_md = _read_repo_instruction(repo_mode)
-        cur_sys_md = str(cfg.get("systemPrompt") or "").strip()
-        if not cur_sys_md or cur_sys_md == repo_default_md:
-            return repo_default_md
-        return cur_sys_md
     return build_custom_agent_instruction(cfg)
 
 
@@ -579,13 +579,6 @@ def get_runtime_instruction_dir(agent_id: str) -> str | None:
         return None
     clean_id = str(cfg.get("id") or "").strip()
 
-    # workdir에 AGENTS.md가 직접 위치하는 경우 (예: 마스터 에이전트, 화장품 전용 폴더 등 네이티브 로드)
-    custom_workdir = str(cfg.get("workdir") or "").strip()
-    if custom_workdir and os.path.isdir(custom_workdir):
-        native_md = os.path.join(custom_workdir, "AGENTS.md")
-        if os.path.isfile(native_md):
-            return custom_workdir
-
     repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
     if repo_mode:
         repo_default_md = _read_repo_instruction(repo_mode).replace("\r\n", "\n").strip()
@@ -594,6 +587,14 @@ def get_runtime_instruction_dir(agent_id: str) -> str | None:
             repo_dir = os.path.join(INSTRUCTIONS_DIR, repo_mode)
             if os.path.isdir(repo_dir):
                 return repo_dir
+        return _sync_runtime_instruction_file(cfg)
+
+    # workdir에 AGENTS.md가 직접 위치하는 경우 (예: 화장품 전용 폴더 등 커스텀 도메인 에이전트 네이티브 로드)
+    custom_workdir = str(cfg.get("workdir") or "").strip()
+    if custom_workdir and os.path.isdir(custom_workdir):
+        native_md = os.path.join(custom_workdir, "AGENTS.md")
+        if os.path.isfile(native_md):
+            return custom_workdir
     return _sync_runtime_instruction_file(cfg)
 
 

@@ -42,7 +42,7 @@ CHAT_ROOMS_BACKUP_FILE = os.path.join(STATE_DIR, "chat_rooms_backup.json")
 
 # ── agent_engine 심볼 Re-export (테스트 mock 호환용) ──────────────────────
 import bot.engine.agent_engine as agent_engine
-from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_supported_efforts, get_cached_agy_usage, refresh_agy_quota_cache, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, run_agy_models_refresh_loop, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, spawn_agent, update_last_activity, watch_agent
 
 # ── 서브모듈 심볼 Re-export (100% 하위 호환성 보장) ───────────────────────
 from bot.web.auth import (
@@ -91,6 +91,7 @@ _master_supervisor_task: Any = None
 _scheduler_task: Any = None
 _burn_recover_task: Any = None
 _zombie_reaper_task: Any = None
+_agy_models_refresh_task: Any = None
 
 # ── 웹 서버 기본 설정 ─────────────────────────────────────────────────────
 WEB_ENABLED = os.getenv("WEB_ENABLED", os.getenv("VOICE_WEB_ENABLED", "1")).strip() != "0"
@@ -489,7 +490,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
         )
 
     async def _on_web_startup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task
         web_runtime_state.set_shutting_down(False)
         is_test_env = _is_test_runner_env()
         if not is_test_env:
@@ -510,6 +511,8 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             if _master_supervisor is not None:
                 _master_supervisor_task = asyncio.create_task(_master_supervisor.run_forever())
                 web_runtime_state._master_supervisor_task = _master_supervisor_task
+
+            _agy_models_refresh_task = asyncio.create_task(run_agy_models_refresh_loop())
 
         if not is_test_env and os.getenv("WEB_SCHEDULER_ENABLED", "1") != "0":
             try:
@@ -553,8 +556,8 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             logger.warning("[web_jobs] 종료 시 태스크 분리 경고: %s", exc)
 
     async def _on_web_cleanup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task
-        for task in (_master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task):
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task
+        for task in (_master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task):
             if task and not task.done():
                 task.cancel()
                 try:
@@ -565,6 +568,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
         _scheduler_task = None
         _burn_recover_task = None
         _zombie_reaper_task = None
+        _agy_models_refresh_task = None
         web_runtime_state._master_supervisor_task = None
         web_runtime_state._zombie_reaper_task = None
         web_runtime_state.set_shutting_down(False)

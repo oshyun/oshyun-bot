@@ -565,6 +565,31 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(back_to_global["model"])
         self.assertIsNone(back_to_global["childModel"])
 
+    def test_expert_coding_strict_delegation_overrides_repo_agents_md(self) -> None:
+        """__expert_coding__은 workdir(리포 루트)의 AGENTS.md가 아닌 전용 expert_coding 지침과 무예외 위임 원칙을 사용한다."""
+        import bot.core.agent_configs as agent_configs
+        import bot.engine.engine_drivers as engine_drivers
+
+        agent_configs.upsert_agent_config({
+            "id": agent_configs.EXPERT_CODING_ROOM_ID,
+            "name": "봇개발",
+        })
+
+        rt_dir = agent_configs.get_runtime_instruction_dir(agent_configs.EXPERT_CODING_ROOM_ID)
+        self.assertIsNotNone(rt_dir)
+        self.assertTrue(rt_dir.endswith(os.path.join("instructions", "expert_coding")))
+
+        eff_prompt = agent_configs.get_effective_agent_system_prompt(agent_configs.EXPERT_CODING_ROOM_ID)
+        self.assertIn("예외 조항 0개", eff_prompt)
+        self.assertIn("직접 파일 읽기·검색 전면 금지", eff_prompt)
+        self.assertIn("최종 출력 전 자기 검증", eff_prompt)
+        self.assertIn("session-ctl spawn", eff_prompt)
+
+        fallback_prompt = engine_drivers._FALLBACK_EXPERT_CODING_PROMPT
+        self.assertIn("예외 조항 0개", fallback_prompt)
+        self.assertIn("최종 재확인", fallback_prompt)
+        self.assertIn("--parent __expert_coding__", fallback_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
