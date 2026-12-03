@@ -334,6 +334,7 @@ def _load_chat_rooms_index() -> list[dict]:
             "messageCount": 0,
             "messages": [],
             "updatedAt": 0.0,
+            "lastMessageAt": None,
             "isNewSession": not bool(canonical_sid),
             "isArchived": False,
             "isOrchestratorChild": False,
@@ -401,6 +402,12 @@ def _load_chat_rooms_index() -> list[dict]:
             ru = _normalize_room_ts(r.get("updatedAt") or r.get("createdAt"))
             if ru > merged["updatedAt"]:
                 merged["updatedAt"] = ru
+
+            rma_raw = r.get("lastMessageAt")
+            if rma_raw is not None:
+                rma = _normalize_room_ts(rma_raw)
+                if rma > 0 and (merged["lastMessageAt"] is None or rma > merged["lastMessageAt"]):
+                    merged["lastMessageAt"] = rma
 
         if not merged["title"]:
             if canonical_id == CORE_ORCHESTRATOR_ROOM_ID:

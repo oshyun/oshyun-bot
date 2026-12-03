@@ -165,6 +165,7 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_updated ON rooms(updated_at DESC);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_session ON rooms(session_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, id ASC);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room_created ON messages(room_id, created_at DESC);")
 
         # messages 테이블 attachments_json 컬럼 누락 시 하위 호환 추가
         try:
@@ -1022,6 +1023,7 @@ def get_rooms(
                 r.active_job_id AS activeJobId,
                 r.run_updated_at AS runUpdatedAt,
                 (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
+                (SELECT MAX(m.created_at) FROM messages m WHERE m.room_id = r.id) AS lastMessageAt,
                 (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild
             FROM rooms r
             {where_sql}
@@ -1087,6 +1089,7 @@ def search_rooms(
                 r.active_job_id AS activeJobId,
                 r.run_updated_at AS runUpdatedAt,
                 (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
+                (SELECT MAX(m.created_at) FROM messages m WHERE m.room_id = r.id) AS lastMessageAt,
                 (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild,
                 (
                     SELECT m.text
@@ -1130,6 +1133,7 @@ _ROOM_SELECT_COLS = """
     r.active_job_id AS activeJobId,
     r.run_updated_at AS runUpdatedAt,
     (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
+    (SELECT MAX(m.created_at) FROM messages m WHERE m.room_id = r.id) AS lastMessageAt,
     (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild
 """
 
