@@ -660,6 +660,8 @@ async def handle_orchestrator_sessions(request: web.Request) -> web.Response:
             "isRunning": is_run,
             "queueSize": q_size,
             "liveFeed": live_feed,
+            "containerId": r.get("containerId"),
+            "containerTitle": r.get("containerTitle"),
             "agyCmd": f"agy --conversation {sid} --add-dir {WORKDIR}" if sid else f"agy -i --add-dir {WORKDIR}",
         })
         if len(sessions) >= limit:
@@ -774,6 +776,121 @@ def _merge_room_titles(existing_title: str, incoming_title: str, max_len: int = 
     return merged[:max_len - 1] + "…"
 
 
+def _collect_parent_spawn_candidates(parent_agent_id: str) -> list[dict]:
+    """동일 부모 에이전트 산하에서 재사용·분류 대상이 되는 유휴 활성 하위 채팅방 목록을 수집한다."""
+    candidates: list[dict] = []
+    for cand_r in _collect_orchestrator_candidate_rooms(exclude_orchestrators=True):
+        c_rid = str(cand_r.get("id") or cand_r.get("roomId") or "").strip()
+        if not c_rid or c_rid == CORE_ORCHESTRATOR_ROOM_ID or _is_orchestrator_room_id(c_rid):
+            continue
+        if cand_r.get("isArchived"):
+            continue
+        c_parent = str(cand_r.get("parentAgentId") or cand_r.get("parent_agent_id") or "").strip()
+        if parent_agent_id and parent_agent_id != CORE_ORCHESTRATOR_ROOM_ID:
+            if c_parent != parent_agent_id:
+                continue
+        elif c_parent and c_parent != CORE_ORCHESTRATOR_ROOM_ID:
+            continue
+        c_sid = str(cand_r.get("sessionId") or "").strip() or None
+        is_run, q_size, _ = _is_room_currently_running(c_rid, c_sid)
+        if is_run or q_size > 0:
+            continue
+        if int(cand_r.get("messageCount") or 0) <= 0 and not cand_r.get("messages"):
+            continue
+        candidates.append(cand_r)
+    return candidates
+
+
+async def _resolve_spawn_room_and_container(
+    payload: dict[str, Any],
+    room_title: str,
+    message: str,
+    *,
+    parent_agent_id: str,
+    force_new: bool,
+    current_chat_db: Any,
+) -> tuple[dict | None, float, str | None, str | None, dict[str, Any] | None]:
+    """스폰 요청에 대해 AI 기반 기존 방 재사용 여부 및 소속 주제 컨테이너를 판별한다."""
+    from bot.web.container_classifier import (
+        classify_room_container_sync,
+        fallback_room_container,
+        make_container_id,
+    )
+    from bot.web.turn_title import resolve_gemini_api_key
+
+    req_cid = str(payload.get("containerId") or payload.get("container_id") or "").strip() or None
+    req_ctitle = str(
+        payload.get("containerTitle") or payload.get("container_title") or payload.get("container") or ""
+    ).strip()[:40] or None
+    if req_ctitle and not req_cid:
+        req_cid = make_container_id(req_ctitle)
+
+    all_candidates = _collect_parent_spawn_candidates(parent_agent_id)
+    existing_containers: list[dict] = []
+    if hasattr(current_chat_db, "list_expert_containers"):
+        try:
+            existing_containers = current_chat_db.list_expert_containers(parent_agent_id=parent_agent_id, limit=20)
+        except Exception:
+            existing_containers = []
+
+    ai_cls: dict[str, Any] | None = None
+    if not (req_cid and force_new) and resolve_gemini_api_key():
+        try:
+            ai_cls = await asyncio.to_thread(
+                classify_room_container_sync,
+                room_title,
+                message,
+                parent_agent_id=parent_agent_id,
+                candidate_rooms=all_candidates,
+                existing_containers=existing_containers,
+                allow_room_reuse=not force_new,
+            )
+        except Exception as cls_exc:
+            logger.debug("[orchestrator] AI 컨테이너 분류 폴백: %s", cls_exc)
+
+    matched_room: dict | None = None
+    sim_score = 0.0
+    if not force_new:
+        if ai_cls and ai_cls.get("decision") == "reuse_room" and ai_cls.get("targetRoomId"):
+            matched_room = next(
+                (r for r in all_candidates if str(r.get("id") or r.get("roomId") or "").strip() == ai_cls["targetRoomId"]),
+                None,
+            )
+            if matched_room is not None:
+                sim_score = float(ai_cls.get("confidence") or 0.85)
+        if matched_room is None:
+            find_similar_fn = _get_mod_attr("_find_similar_orchestrator_room", _find_similar_orchestrator_room)
+            matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
+
+    assigned_cid: str | None = req_cid
+    assigned_ctitle: str | None = req_ctitle
+    assigned_cmeta: dict[str, Any] | None = {"source": "manual"} if (req_cid or req_ctitle) else None
+    if not assigned_cid and ai_cls and ai_cls.get("containerId"):
+        assigned_cid = ai_cls.get("containerId")
+        assigned_ctitle = ai_cls.get("containerTitle")
+        assigned_cmeta = {
+            "source": ai_cls.get("source", "ai"),
+            "confidence": ai_cls.get("confidence"),
+            "reason": ai_cls.get("reason"),
+        }
+    elif not assigned_cid and matched_room and matched_room.get("containerId"):
+        assigned_cid = matched_room.get("containerId")
+        assigned_ctitle = matched_room.get("containerTitle")
+        assigned_cmeta = matched_room.get("containerMeta")
+    elif not assigned_cid and existing_containers:
+        fb_ctr = fallback_room_container(room_title, message, existing_containers)
+        if fb_ctr:
+            assigned_cid = fb_ctr.get("containerId")
+            assigned_ctitle = fb_ctr.get("containerTitle")
+            assigned_cmeta = {
+                "source": "fallback",
+                "confidence": fb_ctr.get("confidence"),
+                "reason": fb_ctr.get("reason"),
+            }
+
+    return matched_room, sim_score, assigned_cid, assigned_ctitle, assigned_cmeta
+
+
 def _bind_existing_room_for_dispatch(
     matched: dict,
     current_chat_db: Any,
@@ -880,20 +997,43 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         raw_title = str(payload.get("title") or "").strip()
         room_title = (raw_title or message.splitlines()[0].strip())[:36] or "새 에이전트 세션"
 
-        matched_room: dict | None = None
-        sim_score = 0.0
-        if not force_new:
-            find_similar_fn = _get_mod_attr(
-                "_find_similar_orchestrator_room", _find_similar_orchestrator_room
-            )
-            matched_room, sim_score = find_similar_fn(
-                room_title, message, parent_agent_id=parent_agent_id
-            )
+        (
+            matched_room,
+            sim_score,
+            assigned_container_id,
+            assigned_container_title,
+            assigned_container_meta,
+        ) = await _resolve_spawn_room_and_container(
+            payload,
+            room_title,
+            message,
+            parent_agent_id=parent_agent_id,
+            force_new=force_new,
+            current_chat_db=current_chat_db,
+        )
 
         if matched_room is not None:
             room_id, session_id, existing_room_title = _bind_existing_room_for_dispatch(
                 matched_room, current_chat_db, clean_model, clean_effort
             )
+            if assigned_container_id and not matched_room.get("containerId"):
+                try:
+                    current_chat_db.update_room(
+                        room_id,
+                        container_id=assigned_container_id,
+                        container_title=assigned_container_title,
+                        container_meta=assigned_container_meta,
+                    )
+                    await current_broadcast({
+                        "type": "room_container_updated",
+                        "roomId": room_id,
+                        "parentAgentId": parent_agent_id,
+                        "containerId": assigned_container_id,
+                        "containerTitle": assigned_container_title,
+                        "containerMeta": assigned_container_meta,
+                    })
+                except Exception:
+                    pass
             # 기존 방 제목과 새 요청 제목을 아우르는 통합 제목 산출 및 갱신
             merged_title = _merge_room_titles(existing_room_title, room_title)
             room_title = merged_title
@@ -968,6 +1108,9 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
                     effort=clean_effort,
                     workdir=child_default_workdir(parent_agent_id),
                     parent_agent_id=parent_agent_id,
+                    container_id=assigned_container_id,
+                    container_title=assigned_container_title,
+                    container_meta=assigned_container_meta,
                 )
             except Exception as exc:
                 logger.warning("[orchestrator] 새 대화방 DB 생성 실패: %s", exc)
@@ -1004,11 +1147,17 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
                     "byOrchestrator": True,
                     "isOrchestratorChild": True,
                     "parentAgentId": parent_agent_id,
+                    "containerId": assigned_container_id,
+                    "containerTitle": assigned_container_title,
+                    "containerMeta": assigned_container_meta,
                     "channel": "orchestrator",
                 },
                 "byOrchestrator": True,
             })
     elif action == "send":
+        assigned_container_id = None
+        assigned_container_title = None
+        assigned_container_meta = None
         target = str(payload.get("target") or payload.get("roomId") or payload.get("sessionId") or "").strip()
         if not target:
             return web.json_response({"ok": False, "error": "target 식별자가 필요합니다."}, status=400)
@@ -1117,6 +1266,8 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         "effort": clean_effort,
         "wait": wait_for_result,
         "reused": reused_existing,
+        "containerId": assigned_container_id,
+        "containerTitle": assigned_container_title,
     }
     if matched_similarity is not None:
         dispatch_event["matchedSimilarity"] = matched_similarity
@@ -1184,6 +1335,8 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
             "title": room_title,
             "queuePosition": q_size,
             "serverOnComplete": True,
+            "containerId": assigned_container_id,
+            "containerTitle": assigned_container_title,
         }
         if matched_similarity is not None:
             resp_body["matchedSimilarity"] = matched_similarity
@@ -1232,6 +1385,8 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         "reply": turn_res.get("reply") or "",
         "elapsedSeconds": turn_res.get("elapsedSeconds") or 0,
         "steps": turn_res.get("steps") or [],
+        "containerId": assigned_container_id,
+        "containerTitle": assigned_container_title,
     }
     if matched_similarity is not None:
         done_body["matchedSimilarity"] = matched_similarity

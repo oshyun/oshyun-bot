@@ -6,6 +6,7 @@ agent_reporting → rooms 는 지연 import 로만 허용(방향 단일화).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -345,6 +346,9 @@ def _load_chat_rooms_index() -> list[dict]:
             "status": "idle",
             "activeJobId": None,
             "runUpdatedAt": None,
+            "containerId": None,
+            "containerTitle": None,
+            "containerMeta": None,
         }
 
         agent_cfg = agent_configs.get_agent_config(canonical_id) if canonical_id in all_orch_ids_set else None
@@ -380,6 +384,12 @@ def _load_chat_rooms_index() -> list[dict]:
                 merged["activeJobId"] = r["activeJobId"]
             if r.get("runUpdatedAt") and (not merged.get("runUpdatedAt") or r["runUpdatedAt"] > merged["runUpdatedAt"]):
                 merged["runUpdatedAt"] = r["runUpdatedAt"]
+            if r.get("containerId") and not merged.get("containerId"):
+                merged["containerId"] = str(r["containerId"]).strip()
+            if r.get("containerTitle") and not merged.get("containerTitle"):
+                merged["containerTitle"] = str(r["containerTitle"]).strip()
+            if r.get("containerMeta") and not merged.get("containerMeta"):
+                merged["containerMeta"] = r["containerMeta"]
             rtitle = str(r.get("title") or "").strip()
             if rtitle and rtitle not in ("새 대화", "대화방"):
                 if not merged["title"] or merged["title"] in ("새 대화", "대화방") or canonical_id in all_orch_ids_set:
@@ -847,6 +857,129 @@ async def handle_api_room_settings(request: web.Request) -> web.Response:
     if "workdir" in payload:
         resp_data["workdir"] = clean_workdir
     return web.json_response(resp_data)
+
+
+async def handle_api_room_container(request: web.Request) -> web.Response:
+    """POST /api/chat/room/container — 대화방의 소속 주제 컨테이너를 변경·고정하고 브로드캐스트한다."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "유효하지 않은 JSON 요청입니다."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"ok": False, "error": "JSON 객체가 필요합니다."}, status=400)
+
+    room_id = str(payload.get("roomId") or payload.get("id") or "").strip()
+    if not room_id:
+        return web.json_response({"ok": False, "error": "roomId 가 필요합니다."}, status=400)
+
+    raw_cid = payload.get("containerId")
+    raw_ctitle = payload.get("containerTitle")
+    clean_ctitle = str(raw_ctitle).strip()[:40] if isinstance(raw_ctitle, str) and raw_ctitle.strip() else None
+    clean_cid = str(raw_cid).strip() if isinstance(raw_cid, str) and raw_cid.strip() else None
+    if clean_ctitle and not clean_cid:
+        from bot.web.container_classifier import make_container_id
+        clean_cid = make_container_id(clean_ctitle)
+
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    existing = current_chat_db.get_room(room_id)
+    if not existing:
+        return web.json_response({"ok": False, "error": "대상 대화방을 찾을 수 없습니다."}, status=404)
+
+    meta = {"source": "manual", "updatedAt": time.time()} if (clean_cid or clean_ctitle) else None
+    current_chat_db.update_room(
+        room_id,
+        container_id=clean_cid,
+        container_title=clean_ctitle,
+        container_meta=meta,
+    )
+    broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
+    if broadcast_fn:
+        await broadcast_fn({
+            "type": "room_container_updated",
+            "roomId": room_id,
+            "parentAgentId": existing.get("parentAgentId"),
+            "containerId": clean_cid,
+            "containerTitle": clean_ctitle,
+            "containerMeta": meta,
+        })
+    return web.json_response({
+        "ok": True,
+        "roomId": room_id,
+        "containerId": clean_cid,
+        "containerTitle": clean_ctitle,
+        "containerMeta": meta,
+    })
+
+
+async def handle_api_containers_classify(request: web.Request) -> web.Response:
+    """POST /api/orchestrator/containers/classify — 미분류 전문가 하위 채팅방들을 AI 기반으로 컨테이너에 일괄 분배한다."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+
+    parent_agent_id = str(payload.get("parentAgentId") or payload.get("parent_agent_id") or "").strip() or None
+    force_all = bool(payload.get("forceAll"))
+    try:
+        limit = min(max(int(payload.get("limit", 12)), 1), 30)
+    except (TypeError, ValueError):
+        limit = 12
+
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    from bot.web.container_classifier import classify_room_container_sync
+
+    rooms = current_chat_db.get_rooms(limit=100, include_hidden=False, include_archived=False)
+    targets = [
+        r for r in rooms
+        if r.get("id")
+        and not _is_orchestrator_room_id(r.get("id"))
+        and (not parent_agent_id or r.get("parentAgentId") == parent_agent_id)
+        and (force_all or not r.get("containerId"))
+    ][:limit]
+
+    updated_rooms: list[dict[str, Any]] = []
+    broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
+
+    for r in targets:
+        rid = str(r["id"])
+        p_id = r.get("parentAgentId")
+        containers = current_chat_db.list_expert_containers(parent_agent_id=p_id, limit=24)
+        res = await asyncio.to_thread(
+            classify_room_container_sync,
+            str(r.get("title") or ""),
+            str(r.get("preview") or ""),
+            parent_agent_id=p_id,
+            candidate_rooms=[],
+            existing_containers=containers,
+            allow_room_reuse=False,
+        )
+        if not res or not res.get("containerId") or not res.get("containerTitle"):
+            continue
+        meta = {
+            "source": res.get("source", "ai"),
+            "confidence": res.get("confidence"),
+            "reason": res.get("reason"),
+        }
+        current_chat_db.update_room(
+            rid,
+            container_id=res["containerId"],
+            container_title=res["containerTitle"],
+            container_meta=meta,
+        )
+        info = {
+            "roomId": rid,
+            "parentAgentId": p_id,
+            "containerId": res["containerId"],
+            "containerTitle": res["containerTitle"],
+            "containerMeta": meta,
+        }
+        updated_rooms.append(info)
+        if broadcast_fn:
+            await broadcast_fn({"type": "room_container_updated", **info})
+
+    return web.json_response({"ok": True, "classifiedCount": len(updated_rooms), "rooms": updated_rooms})
 
 
 async def handle_get_attachment(request: web.Request) -> web.Response:

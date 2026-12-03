@@ -158,6 +158,8 @@ def cmd_list(args: argparse.Namespace) -> int:
         preview = (s.get("preview") or "").replace("\n", " ").strip()
         print(f"\n[{idx}] 제목: {title}")
         print(f"    • ID (roomId / sessionId): {rid}  (AGY Session: {sid})")
+        if s.get("containerTitle"):
+            print(f"    • 컨테이너: {s['containerTitle']} ({s.get('containerId') or '-'})")
         print(f"    • 상태: {status_str} | 메시지: {msg_cnt}개 | 최근 활동: {updated_str}")
         if summary and summary != preview:
             print(f"    • 📋 요약: {summary[:160]}")
@@ -284,6 +286,8 @@ def cmd_spawn(args: argparse.Namespace) -> int:
         payload["model"] = args.model.strip()
     if getattr(args, "force_new", False):
         payload["forceNew"] = True
+    if getattr(args, "container", None):
+        payload["containerTitle"] = args.container.strip()
     if parent_val:
         payload["parentAgentId"] = parent_val.strip()
     caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
@@ -304,15 +308,17 @@ def cmd_spawn(args: argparse.Namespace) -> int:
     room_id = res.get("roomId") or ""
     session_id = res.get("sessionId") or ""
     reused = bool(res.get("reused"))
+    container_title = res.get("containerTitle") or ""
+    container_info = f" [컨테이너: {container_title}]" if container_title else ""
     effort_info = f" [effort: {args.effort}]" if getattr(args, "effort", None) else ""
     if args.async_mode or res.get("status") != "completed":
         if reused:
             sim_str = res.get("matchedSimilarity", "-")
             print(
-                f"♻️ 유사한 기존 채팅방 [{room_title}] (Room ID: {room_id}, 유사도: {sim_str})을 찾아 이어서 작업을 시작했습니다.{effort_info}"
+                f"♻️ 유사한 기존 채팅방 [{room_title}] (Room ID: {room_id}, 유사도: {sim_str}){container_info}을 찾아 이어서 작업을 시작했습니다.{effort_info}"
             )
         else:
-            print(f"🚀 새 채팅방(AGY 세션) [{room_title}] (Room ID: {room_id})을 생성하고 백그라운드로 작업을 시작했습니다.{effort_info}")
+            print(f"🚀 새 채팅방(AGY 세션) [{room_title}] (Room ID: {room_id}){container_info}을 생성하고 백그라운드로 작업을 시작했습니다.{effort_info}")
         if getattr(args, "notify", False) or res.get("serverOnComplete"):
             print("🔔 서버 내장 완료 훅 활성: 작업 종료 시 부모 에이전트에게 자동 보고됩니다.")
         return 0
@@ -1370,6 +1376,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_spawn.add_argument("--effort", choices=["low", "medium", "high", "max"], help="신규 세션의 추론 강도 지정 (low|medium|high|max)")
     p_spawn.add_argument("--model", type=str, help="신규 세션의 모델명 지정 (선택)")
     p_spawn.add_argument("--force-new", action="store_true", help="유사한 기존 채팅방이 있어도 재사용하지 않고 무조건 새 세션 생성")
+    p_spawn.add_argument("--container", type=str, help="소속 주제 컨테이너 이름 명시 지정 (생략 시 AI 자동 분류)")
     p_spawn.add_argument("--async", dest="async_mode", action="store_true", help="응답 완료를 기다리지 않고 백그라운드로 즉시 위임 (기본값)")
     p_spawn.add_argument("--wait", dest="async_mode", action="store_false", help="새 세션이 첫 답변을 완료할 때까지 대기 후 결과 반환 (명시적 동기 대기)")
     p_spawn.add_argument("--notify", "-n", action="store_true", help="작업 완료 시 마스터 에이전트에게 자동으로 결과 보고를 전송하여 후속 작업 트리거")

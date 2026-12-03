@@ -142,7 +142,10 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
                 add_dirs TEXT DEFAULT NULL,
                 status TEXT DEFAULT 'idle',
                 active_job_id TEXT DEFAULT NULL,
-                run_updated_at REAL DEFAULT NULL
+                run_updated_at REAL DEFAULT NULL,
+                container_id TEXT DEFAULT NULL,
+                container_title TEXT DEFAULT NULL,
+                container_meta TEXT DEFAULT NULL
             );
         """)
         conn.execute("""
@@ -158,7 +161,11 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
                 effort TEXT,
                 cost REAL,
                 session_id TEXT,
+                group_id TEXT DEFAULT NULL,
+                group_locked INTEGER DEFAULT 0,
+                classification_meta TEXT DEFAULT NULL,
                 created_at REAL NOT NULL,
+                raw_prompt TEXT DEFAULT NULL,
                 FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE CASCADE
             );
         """)
@@ -267,9 +274,23 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
         except sqlite3.OperationalError:
             pass
 
+        for alter_sql in (
+            "ALTER TABLE rooms ADD COLUMN container_id TEXT DEFAULT NULL;",
+            "ALTER TABLE rooms ADD COLUMN container_title TEXT DEFAULT NULL;",
+            "ALTER TABLE rooms ADD COLUMN container_meta TEXT DEFAULT NULL;",
+            "ALTER TABLE messages ADD COLUMN group_locked INTEGER DEFAULT 0;",
+            "ALTER TABLE messages ADD COLUMN classification_meta TEXT DEFAULT NULL;",
+        ):
+            try:
+                conn.execute(alter_sql)
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass
+
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_archived ON rooms(is_archived, updated_at DESC);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_parent_agent ON rooms(parent_agent_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_status ON rooms(status);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_container ON rooms(parent_agent_id, container_id);")
 
         # 밀리초 단위(> 100억)로 저장된 기존 타임스탬프를 초 단위로 자동 정규화 (1회 보정)
         conn.execute("UPDATE rooms SET updated_at = updated_at / 1000.0 WHERE updated_at > 10000000000;")
@@ -549,6 +570,9 @@ def get_or_create_room(
     workdir: str | None = None,
     parent_agent_id: str | None = None,
     add_dirs: list[str] | str | None = None,
+    container_id: str | None = None,
+    container_title: str | None = None,
+    container_meta: dict | str | None = None,
     db_path: str | None = None,
 ) -> dict:
     """방 ID 또는 세션 ID로 대화방을 조회하고, 없으면 생성하여 반환한다."""
@@ -559,6 +583,9 @@ def get_or_create_room(
     clean_effort = str(effort).strip() if effort else None
     clean_workdir = str(workdir).strip() if workdir else None
     clean_parent = str(parent_agent_id).strip() if parent_agent_id else None
+    clean_container_id = str(container_id).strip() if container_id else None
+    clean_container_title = str(container_title).strip() if container_title else None
+    clean_container_meta = _serialize_json_meta(container_meta)
     clean_add_dirs = None
     if add_dirs is not None:
         if isinstance(add_dirs, (list, tuple)):
@@ -599,6 +626,15 @@ def get_or_create_room(
             if clean_add_dirs is not None:
                 updates.append("add_dirs = ?")
                 params.append(clean_add_dirs)
+            if clean_container_id is not None:
+                updates.append("container_id = ?")
+                params.append(clean_container_id)
+            if clean_container_title is not None:
+                updates.append("container_title = ?")
+                params.append(clean_container_title)
+            if clean_container_meta is not None:
+                updates.append("container_meta = ?")
+                params.append(clean_container_meta)
             if updates:
                 params.append(row["id"])
                 conn.execute(f"UPDATE rooms SET {', '.join(updates)} WHERE id = ?;", params)
@@ -610,10 +646,10 @@ def get_or_create_room(
         init_title = title or "새 대화"
         conn.execute(
             """
-            INSERT INTO rooms (id, session_id, title, preview, created_at, updated_at, last_channel, is_hidden, is_archived, model, effort, workdir, parent_agent_id, add_dirs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?);
+            INSERT INTO rooms (id, session_id, title, preview, created_at, updated_at, last_channel, is_hidden, is_archived, model, effort, workdir, parent_agent_id, add_dirs, container_id, container_title, container_meta)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
-            (clean_rid, clean_sid, init_title, "", now, now, channel, clean_model, clean_effort, clean_workdir, clean_parent, clean_add_dirs),
+            (clean_rid, clean_sid, init_title, "", now, now, channel, clean_model, clean_effort, clean_workdir, clean_parent, clean_add_dirs, clean_container_id, clean_container_title, clean_container_meta),
         )
         conn.commit()
         cur.execute("SELECT * FROM rooms WHERE id = ?;", (clean_rid,))
@@ -633,10 +669,38 @@ def get_or_create_room(
             "workdir": clean_workdir,
             "parent_agent_id": clean_parent,
             "add_dirs": clean_add_dirs,
+            "container_id": clean_container_id,
+            "container_title": clean_container_title,
+            "container_meta": clean_container_meta,
         }
 
 
 _UNSET = object()
+
+
+def _serialize_json_meta(meta: Any) -> str | None:
+    """딕셔너리/문자열 메타데이터를 JSON 문자열로 정규화한다."""
+    if meta is None or meta is _UNSET:
+        return None
+    if isinstance(meta, dict):
+        return json.dumps(meta, ensure_ascii=False)
+    if isinstance(meta, str):
+        clean = meta.strip()
+        return clean or None
+    return None
+
+
+def _parse_json_meta(raw: Any) -> dict | None:
+    """DB에 저장된 JSON 메타데이터 문자열을 안전하게 dict로 역직렬화한다."""
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
 
 
 def update_room(
@@ -653,6 +717,9 @@ def update_room(
     status: Any = _UNSET,
     active_job_id: Any = _UNSET,
     run_updated_at: Any = _UNSET,
+    container_id: Any = _UNSET,
+    container_title: Any = _UNSET,
+    container_meta: Any = _UNSET,
     is_archived: bool | None = None,
     updated_at: float | None = None,
     force_title: bool = True,
@@ -732,6 +799,17 @@ def update_room(
         if run_updated_at is not _UNSET:
             updates.append("run_updated_at = ?")
             params.append(_parse_timestamp(run_updated_at, default=now) if run_updated_at is not None else None)
+        if container_id is not _UNSET:
+            clean_cid = str(container_id).strip() if (container_id and str(container_id).strip()) else None
+            updates.append("container_id = ?")
+            params.append(clean_cid)
+        if container_title is not _UNSET:
+            clean_ctitle = str(container_title).strip() if (container_title and str(container_title).strip()) else None
+            updates.append("container_title = ?")
+            params.append(clean_ctitle)
+        if container_meta is not _UNSET:
+            updates.append("container_meta = ?")
+            params.append(_serialize_json_meta(container_meta))
         if is_archived is not None:
             updates.append("is_archived = ?")
             params.append(1 if is_archived else 0)
@@ -768,6 +846,8 @@ def add_message(
     cost: float | None = None,
     session_id: str | None = None,
     group_id: str | None = None,
+    group_locked: bool | int | None = None,
+    classification_meta: dict | str | None = None,
     raw_prompt: str | None = None,
     created_at: float | None = None,
     db_path: str | None = None,
@@ -783,6 +863,8 @@ def add_message(
     )
     clean_sid = sanitize_session_id(session_id, room_id=clean_rid)
     clean_gid = str(group_id).strip() if group_id else None
+    clean_locked = 1 if group_locked else 0
+    clean_cls_meta = _serialize_json_meta(classification_meta)
     clean_raw_prompt = str(raw_prompt) if raw_prompt is not None else None
     resolved_role = _resolve_message_role(role, channel, text)
 
@@ -794,10 +876,10 @@ def add_message(
         cur = conn.cursor()
         cur.execute(
             """
-            INSERT INTO messages (room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at, raw_prompt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT INTO messages (room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, group_locked, classification_meta, created_at, raw_prompt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
-            (actual_rid, resolved_role, channel, text, steps_json, attachments_json, model, effort, cost, clean_sid, clean_gid, now, clean_raw_prompt),
+            (actual_rid, resolved_role, channel, text, steps_json, attachments_json, model, effort, cost, clean_sid, clean_gid, clean_locked, clean_cls_meta, now, clean_raw_prompt),
         )
         msg_id = cur.lastrowid
 
@@ -852,6 +934,8 @@ def update_message(
     cost: float | None = None,
     session_id: str | None = None,
     group_id: str | None = None,
+    group_locked: bool | int | None = None,
+    classification_meta: dict | str | None = None,
     raw_prompt: str | None = None,
     created_at: float | None = None,
     update_preview: bool = True,
@@ -883,6 +967,12 @@ def update_message(
     if group_id is not None:
         updates.append("group_id = ?")
         params.append(group_id)
+    if group_locked is not None:
+        updates.append("group_locked = ?")
+        params.append(1 if group_locked else 0)
+    if classification_meta is not None:
+        updates.append("classification_meta = ?")
+        params.append(_serialize_json_meta(classification_meta))
     if raw_prompt is not None:
         updates.append("raw_prompt = ?")
         params.append(str(raw_prompt))
@@ -931,6 +1021,9 @@ def _normalize_room_dict_payload(d: dict) -> dict:
             d["addDirs"] = [p.strip() for p in raw_ad.splitlines() if p.strip()]
     elif not isinstance(raw_ad, list):
         d["addDirs"] = None
+    d["containerId"] = d.get("containerId") or d.get("container_id") or None
+    d["containerTitle"] = d.get("containerTitle") or d.get("container_title") or None
+    d["containerMeta"] = _parse_json_meta(d.get("containerMeta") if "containerMeta" in d else d.get("container_meta"))
     return d
 
 
@@ -1003,26 +1096,7 @@ def get_rooms(
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
         query = f"""
             SELECT
-                r.id,
-                r.id AS roomId,
-                r.session_id AS sessionId,
-                r.title,
-                r.preview,
-                r.created_at AS createdAt,
-                r.updated_at AS updatedAt,
-                r.last_channel AS lastChannel,
-                r.is_hidden AS isHidden,
-                COALESCE(r.is_archived, 0) AS isArchived,
-                r.model,
-                r.effort,
-                r.workdir,
-                r.parent_agent_id AS parentAgentId,
-                r.add_dirs AS addDirs,
-                COALESCE(r.status, 'idle') AS status,
-                r.active_job_id AS activeJobId,
-                r.run_updated_at AS runUpdatedAt,
-                (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
-                (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild
+                {_ROOM_SELECT_COLS}
             FROM rooms r
             {where_sql}
             ORDER BY r.updated_at DESC
@@ -1068,26 +1142,7 @@ def search_rooms(
         where_sql = f"WHERE {' AND '.join(where_clauses)}"
         sql = f"""
             SELECT
-                r.id,
-                r.id AS roomId,
-                r.session_id AS sessionId,
-                r.title,
-                r.preview,
-                r.created_at AS createdAt,
-                r.updated_at AS updatedAt,
-                r.last_channel AS lastChannel,
-                r.is_hidden AS isHidden,
-                COALESCE(r.is_archived, 0) AS isArchived,
-                r.model,
-                r.effort,
-                r.workdir,
-                r.parent_agent_id AS parentAgentId,
-                r.add_dirs AS addDirs,
-                COALESCE(r.status, 'idle') AS status,
-                r.active_job_id AS activeJobId,
-                r.run_updated_at AS runUpdatedAt,
-                (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
-                (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild,
+                {_ROOM_SELECT_COLS},
                 (
                     SELECT m.text
                     FROM messages m
@@ -1129,6 +1184,9 @@ _ROOM_SELECT_COLS = """
     COALESCE(r.status, 'idle') AS status,
     r.active_job_id AS activeJobId,
     r.run_updated_at AS runUpdatedAt,
+    r.container_id AS containerId,
+    r.container_title AS containerTitle,
+    r.container_meta AS containerMeta,
     (SELECT COUNT(*) FROM messages m WHERE m.room_id = r.id) AS messageCount,
     (r.parent_agent_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages m WHERE m.room_id = r.id AND m.channel = 'orchestrator')) AS isOrchestratorChild
 """
@@ -1409,7 +1467,7 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at, raw_prompt
+            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, group_locked, classification_meta, created_at, raw_prompt
             FROM messages
             WHERE id = ?;
             """,
@@ -1432,6 +1490,7 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
         except Exception:
             attachments = []
         resolved_role = _resolve_message_role(row["role"], row["channel"], row["text"])
+        keys = row.keys()
         return {
             "id": row["id"],
             "roomId": row["room_id"],
@@ -1442,11 +1501,13 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
             "steps": steps,
             "attachments": attachments,
             "model": row["model"],
-            "effort": row["effort"] if "effort" in row.keys() else None,
+            "effort": row["effort"] if "effort" in keys else None,
             "cost": row["cost"],
             "sessionId": row["session_id"],
-            "groupId": row["group_id"] if "group_id" in row.keys() else None,
-            "rawPrompt": row["raw_prompt"] if "raw_prompt" in row.keys() else None,
+            "groupId": row["group_id"] if "group_id" in keys else None,
+            "groupLocked": bool(row["group_locked"]) if "group_locked" in keys else False,
+            "classificationMeta": _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None,
+            "rawPrompt": row["raw_prompt"] if "raw_prompt" in keys else None,
             "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
         }
 
@@ -1471,7 +1532,7 @@ def get_messages(
         limit_clause = f"LIMIT {int(limit)}" if limit and limit > 0 else ""
         cur.execute(
             f"""
-            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, created_at, raw_prompt
+            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, group_locked, classification_meta, created_at, raw_prompt
             FROM messages
             WHERE room_id = ?
             ORDER BY id ASC
@@ -1501,7 +1562,8 @@ def get_messages(
             except Exception:
                 attachments = []
             resolved_role = _resolve_message_role(row["role"], row["channel"], row["text"])
-            gid = row["group_id"] if "group_id" in row.keys() else None
+            keys = row.keys()
+            gid = row["group_id"] if "group_id" in keys else None
             msg_dict = {
                 "id": row["id"],
                 "role": resolved_role,
@@ -1511,11 +1573,13 @@ def get_messages(
                 "steps": steps,
                 "attachments": attachments,
                 "model": row["model"],
-                "effort": row["effort"] if "effort" in row.keys() else None,
+                "effort": row["effort"] if "effort" in keys else None,
                 "cost": row["cost"],
                 "sessionId": row["session_id"],
                 "groupId": gid,
-                "rawPrompt": row["raw_prompt"] if "raw_prompt" in row.keys() else None,
+                "groupLocked": bool(row["group_locked"]) if "group_locked" in keys else False,
+                "classificationMeta": _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None,
+                "rawPrompt": row["raw_prompt"] if "raw_prompt" in keys else None,
                 "createdAt": row["created_at"],
             }
             if gid and gid in turn_titles_map:
@@ -1551,6 +1615,158 @@ def set_turn_title(
         conn.commit()
 
 
+def list_turn_groups(
+    room_id: str,
+    limit: int = 12,
+    exclude_group_id: str | None = None,
+    db_path: str | None = None,
+) -> list[dict]:
+    """대화방 내 기존 턴 컨테이너(group_id) 목록을 최신 활동순으로 요약 반환한다."""
+    clean_rid = str(room_id or "").strip()
+    if not clean_rid:
+        return []
+    room = get_room(clean_rid, db_path=db_path)
+    actual_rid = room["id"] if room else clean_rid
+    excl = str(exclude_group_id or "").strip() or None
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT
+                m.group_id AS groupId,
+                COUNT(*) AS messageCount,
+                MIN(m.created_at) AS createdAt,
+                MAX(m.created_at) AS lastCreatedAt,
+                MAX(m.id) AS lastMsgId,
+                (
+                    SELECT m_u.text FROM messages m_u
+                    WHERE m_u.room_id = m.room_id AND m_u.group_id = m.group_id AND m_u.role = 'user'
+                    ORDER BY m_u.id ASC LIMIT 1
+                ) AS firstUserText,
+                (
+                    SELECT m_l.text FROM messages m_l
+                    WHERE m_l.room_id = m.room_id AND m_l.group_id = m.group_id AND TRIM(COALESCE(m_l.text, '')) != ''
+                    ORDER BY m_l.id DESC LIMIT 1
+                ) AS lastText,
+                tt.title AS turnTitle
+            FROM messages m
+            LEFT JOIN turn_titles tt ON tt.group_id = m.group_id
+            WHERE m.room_id = ?
+              AND m.group_id IS NOT NULL
+              AND TRIM(m.group_id) != ''
+            GROUP BY m.group_id
+            ORDER BY lastCreatedAt DESC, lastMsgId DESC
+            LIMIT ?;
+            """,
+            (actual_rid, max(1, int(limit) + (1 if excl else 0))),
+        )
+        results: list[dict] = []
+        for row in cur.fetchall():
+            gid = str(row["groupId"] or "").strip()
+            if not gid or (excl and gid == excl):
+                continue
+            first_u = str(row["firstUserText"] or "").strip()
+            if first_u.startswith("[정기 스케줄 실행 요청]") or first_u.startswith("[System Event]"):
+                continue
+            results.append({
+                "groupId": gid,
+                "title": str(row["turnTitle"] or "").strip() or (first_u.splitlines()[0][:40] if first_u else gid),
+                "turnTitle": str(row["turnTitle"] or "").strip() or None,
+                "firstUserText": first_u[:200],
+                "lastText": str(row["lastText"] or "").strip()[:200],
+                "messageCount": int(row["messageCount"] or 0),
+                "createdAt": row["createdAt"],
+                "lastCreatedAt": row["lastCreatedAt"],
+            })
+            if len(results) >= limit:
+                break
+        return results
+
+
+def reassign_messages_group(
+    message_ids: list[int],
+    new_group_id: str,
+    *,
+    classification_meta: dict | str | None = None,
+    force_unlocked_only: bool = True,
+    db_path: str | None = None,
+) -> int:
+    """지정된 메시지 ID들의 소속 턴 컨테이너(group_id)를 원자적으로 재배치한다."""
+    clean_gid = str(new_group_id or "").strip()
+    valid_ids = [int(mid) for mid in (message_ids or []) if isinstance(mid, int) and mid > 0]
+    if not clean_gid or not valid_ids:
+        return 0
+    placeholders = ",".join("?" for _ in valid_ids)
+    meta_json = _serialize_json_meta(classification_meta)
+    lock_clause = " AND COALESCE(group_locked, 0) = 0" if force_unlocked_only else ""
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        if meta_json is not None:
+            cur.execute(
+                f"UPDATE messages SET group_id = ?, classification_meta = ? WHERE id IN ({placeholders}){lock_clause};",
+                [clean_gid, meta_json, *valid_ids],
+            )
+        else:
+            cur.execute(
+                f"UPDATE messages SET group_id = ? WHERE id IN ({placeholders}){lock_clause};",
+                [clean_gid, *valid_ids],
+            )
+        conn.commit()
+        return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+
+
+def list_expert_containers(
+    parent_agent_id: str | None = None,
+    limit: int = 24,
+    db_path: str | None = None,
+) -> list[dict]:
+    """전문가 에이전트 산하 활성 채팅방의 주제 컨테이너(container_id) 목록을 최신순으로 반환한다."""
+    clean_parent = str(parent_agent_id or "").strip() or None
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        where_parts = [
+            "is_hidden = 0",
+            "COALESCE(is_archived, 0) = 0",
+            "container_id IS NOT NULL",
+            "TRIM(container_id) != ''",
+        ]
+        params: list[Any] = []
+        if clean_parent:
+            where_parts.append("parent_agent_id = ?")
+            params.append(clean_parent)
+        params.append(max(1, int(limit)))
+        cur.execute(
+            f"""
+            SELECT
+                container_id AS containerId,
+                MAX(COALESCE(container_title, container_id)) AS containerTitle,
+                parent_agent_id AS parentAgentId,
+                COUNT(*) AS roomCount,
+                MAX(updated_at) AS lastUpdatedAt,
+                GROUP_CONCAT(title, ' | ') AS sampleTitles
+            FROM rooms
+            WHERE {' AND '.join(where_parts)}
+            GROUP BY parent_agent_id, container_id
+            ORDER BY lastUpdatedAt DESC
+            LIMIT ?;
+            """,
+            tuple(params),
+        )
+        rows = cur.fetchall()
+        return [
+            {
+                "containerId": row["containerId"],
+                "containerTitle": row["containerTitle"],
+                "parentAgentId": row["parentAgentId"],
+                "roomCount": int(row["roomCount"] or 0),
+                "lastUpdatedAt": row["lastUpdatedAt"],
+                "sampleTitles": str(row["sampleTitles"] or "")[:240],
+            }
+            for row in rows
+        ]
+
+
 def clear_room_messages(
     room_id_or_session_id: str,
     db_path: str | None = None,
@@ -1566,10 +1782,12 @@ def clear_room_messages(
     with get_connection(db_path) as conn:
         cursor = conn.execute("DELETE FROM messages WHERE room_id = ?;", (actual_room_id,))
         deleted_count = cursor.rowcount
+        conn.execute("DELETE FROM turn_titles WHERE room_id = ?;", (actual_room_id,))
         conn.execute(
             "UPDATE rooms SET session_id = NULL, updated_at = ? WHERE id = ?;",
             (time.time(), actual_room_id),
         )
+        conn.commit()
     return deleted_count
 
 

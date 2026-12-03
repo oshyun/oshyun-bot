@@ -1,0 +1,358 @@
+"""AI 기반 전문가 채팅 컨테이너·턴 그룹 소속 판별 및 분배 체계 단위 테스트."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aiohttp.test_utils import make_mocked_request
+
+from bot.core import chat_db
+from bot.web import container_classifier, orchestrator, rooms
+
+
+class TestChatDbContainers(unittest.TestCase):
+    def test_room_and_message_container_metadata_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "chat.db")
+            chat_db.init_db(db_path, migrate_legacy=False)
+
+            r1 = chat_db.get_or_create_room(
+                "room-ctr-1",
+                title="결제 웹훅 디버깅",
+                parent_agent_id="__expert_coding__",
+                container_id="ctr-pay001",
+                container_title="결제 모듈 개선",
+                container_meta={"source": "ai", "confidence": 0.91},
+                db_path=db_path,
+            )
+            self.assertEqual(r1.get("container_id"), "ctr-pay001")
+
+            chat_db.get_or_create_room(
+                "room-ctr-2",
+                title="멱등성 키 설계",
+                parent_agent_id="__expert_coding__",
+                container_id="ctr-pay001",
+                container_title="결제 모듈 개선",
+                db_path=db_path,
+            )
+            chat_db.add_message("room-ctr-1", "user", "웹훅 재시도 오류 확인", group_id="grp-1", db_path=db_path)
+            chat_db.add_message(
+                "room-ctr-2",
+                "user",
+                "멱등성 키 TTL 설정",
+                group_id="grp-2",
+                group_locked=True,
+                classification_meta={"source": "manual"},
+                db_path=db_path,
+            )
+
+            fetched = chat_db.get_room("room-ctr-1", db_path=db_path)
+            self.assertEqual(fetched["containerId"], "ctr-pay001")
+            self.assertEqual(fetched["containerTitle"], "결제 모듈 개선")
+            self.assertEqual(fetched["containerMeta"]["confidence"], 0.91)
+
+            all_rooms = chat_db.get_rooms(limit=20, db_path=db_path)
+            by_id = {r["id"]: r for r in all_rooms}
+            self.assertEqual(by_id["room-ctr-1"]["containerId"], "ctr-pay001")
+            self.assertEqual(by_id["room-ctr-2"]["containerTitle"], "결제 모듈 개선")
+
+            containers = chat_db.list_expert_containers(parent_agent_id="__expert_coding__", db_path=db_path)
+            self.assertEqual(len(containers), 1)
+            self.assertEqual(containers[0]["containerId"], "ctr-pay001")
+            self.assertEqual(containers[0]["roomCount"], 2)
+
+            msgs_2 = chat_db.get_messages("room-ctr-2", db_path=db_path)
+            self.assertTrue(msgs_2[0]["groupLocked"])
+            self.assertEqual(msgs_2[0]["classificationMeta"], {"source": "manual"})
+
+    def test_list_turn_groups_and_reassign_respects_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "chat.db")
+            chat_db.init_db(db_path, migrate_legacy=False)
+
+            rid = "__expert_vault__"
+            t0 = time.time() - 7200
+            chat_db.add_message(rid, "user", "스킨케어 루틴 정리해줘", group_id="grp-skin", created_at=t0, db_path=db_path)
+            chat_db.add_message(rid, "assistant", "저녁 루틴 안내입니다.", group_id="grp-skin", created_at=t0 + 5, db_path=db_path)
+            chat_db.set_turn_title("grp-skin", rid, "스킨케어 루틴 정리", db_path=db_path)
+
+            chat_db.add_message(rid, "user", "[정기 스케줄 실행 요청]\n일일 브리핑", group_id="grp-sched", created_at=t0 + 100, db_path=db_path)
+
+            u_unlock = chat_db.add_message(rid, "user", "세라마이드 크림 추가해도 돼?", group_id="grp-temp", created_at=t0 + 5000, db_path=db_path)
+            u_lock = chat_db.add_message(rid, "user", "고정된 답장", group_id="grp-fixed", group_locked=True, created_at=t0 + 5100, db_path=db_path)
+
+            groups = chat_db.list_turn_groups(rid, exclude_group_id="grp-temp", db_path=db_path)
+            gids = [g["groupId"] for g in groups]
+            self.assertIn("grp-skin", gids)
+            self.assertNotIn("grp-sched", gids)
+            self.assertNotIn("grp-temp", gids)
+
+            moved = chat_db.reassign_messages_group(
+                [u_unlock, u_lock],
+                "grp-skin",
+                classification_meta={"source": "ai", "confidence": 0.92},
+                force_unlocked_only=True,
+                db_path=db_path,
+            )
+            self.assertEqual(moved, 1)
+            m_unlock = chat_db.get_message(u_unlock, db_path=db_path)
+            m_lock = chat_db.get_message(u_lock, db_path=db_path)
+            self.assertEqual(m_unlock["groupId"], "grp-skin")
+            self.assertEqual(m_lock["groupId"], "grp-fixed")
+
+
+class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
+    def test_deterministic_guards(self):
+        self.assertTrue(container_classifier.is_short_continuation_text("응"))
+        self.assertTrue(container_classifier.is_short_continuation_text("계속해줘"))
+        self.assertFalse(container_classifier.is_short_continuation_text("스킨케어 루틴 다시 봐줘"))
+        self.assertTrue(container_classifier.should_skip_turn_classification("새 주제", is_new_session=True))
+        self.assertTrue(container_classifier.should_skip_turn_classification("답장", explicit_reply_gid="grp-1"))
+        self.assertTrue(container_classifier.should_skip_turn_classification("[정기 스케줄 실행 요청] 브리핑"))
+        self.assertFalse(container_classifier.should_skip_turn_classification("지난번 스킨케어 크림 성분 확인해줘"))
+
+    def test_classify_turn_container_mocked_attach_and_low_confidence_fallback(self):
+        candidates = [
+            {
+                "groupId": "grp-skin",
+                "title": "스킨케어 루틴 정리",
+                "firstUserText": "저녁 스킨케어 루틴 알려줘",
+                "lastText": "레티놀 후 보습 크림을 바르세요",
+                "lastCreatedAt": time.time() - 5400,
+            },
+            {
+                "groupId": "grp-tax",
+                "title": "연말정산 서류 확인",
+                "firstUserText": "연말정산 공제 항목 뭐야",
+                "lastText": "의료비 및 신용카드 공제",
+                "lastCreatedAt": time.time() - 600,
+            },
+        ]
+
+        # 1. 고신뢰도 attach -> 과거 grp-skin 컨테이너 매칭
+        attach_json = json.dumps({
+            "action": "attach",
+            "targetGroupId": "grp-skin",
+            "confidence": 0.91,
+            "suggestedTitle": "스킨케어 루틴 정리",
+            "reason": "동일 스킨케어 주제",
+        })
+        with mock.patch.object(
+            container_classifier,
+            "_call_gemini_flash_json",
+            return_value=json.loads(attach_json),
+        ):
+            res = container_classifier.classify_turn_container_sync(
+                "아까 말한 레티놀 크림 대체품 추천해줘",
+                candidates,
+                latest_group_id="grp-tax",
+                inactivity_gap=600.0,
+            )
+        self.assertIsNotNone(res)
+        self.assertEqual(res["action"], "attach")
+        self.assertEqual(res["targetGroupId"], "grp-skin")
+
+        # 2. 저신뢰도(<0.65) -> None 반환해 기존 시간순 폴백 유지
+        with mock.patch.object(
+            container_classifier,
+            "_call_gemini_flash_json",
+            return_value={"action": "attach", "targetGroupId": "grp-skin", "confidence": 0.42},
+        ):
+            res_low = container_classifier.classify_turn_container_sync("그거 다시 확인", candidates)
+        self.assertIsNone(res_low)
+
+        # 3. API 키 없음 -> None 폴백
+        with mock.patch.object(container_classifier, "resolve_gemini_api_key", return_value=None):
+            res_nokey = container_classifier.classify_turn_container_sync("레티놀 질문", candidates)
+        self.assertIsNone(res_nokey)
+
+    async def test_schedule_turn_container_classification_reanchors_db_and_broadcasts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "chat.db")
+            chat_db.init_db(db_path, migrate_legacy=False)
+
+            with mock.patch("bot.core.paths.CHAT_DB_FILE", db_path), \
+                 mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path):
+                rid = "__expert_vault__"
+                old_t = time.time() - 5000
+                chat_db.add_message(rid, "user", "스킨케어 루틴", group_id="grp-skin", created_at=old_t, db_path=db_path)
+                chat_db.set_turn_title("grp-skin", rid, "스킨케어 루틴", db_path=db_path)
+
+                u_id = chat_db.add_message(rid, "user", "레티놀 대체 크림 알려줘", group_id="grp-opt", db_path=db_path)
+                a_id = chat_db.add_message(rid, "assistant", "", group_id="grp-opt", db_path=db_path)
+
+                turn_group_state = {"group_id": "grp-opt", "locked": False}
+                room_group_ids = {rid: "grp-opt"}
+                live_snapshots = {rid: {"jobId": "job-1", "groupId": "grp-opt"}}
+                broadcasts = []
+
+                async def fake_broadcast(evt):
+                    broadcasts.append(evt)
+
+                with mock.patch.object(
+                    container_classifier,
+                    "classify_turn_container_sync",
+                    return_value={
+                        "action": "attach",
+                        "targetGroupId": "grp-skin",
+                        "confidence": 0.94,
+                        "reason": "스킨케어 주제 연결",
+                        "suggestedTitle": "스킨케어 루틴",
+                        "source": "ai",
+                    },
+                ):
+                    container_classifier.schedule_turn_container_classification(
+                        room_key=rid,
+                        user_text="레티놀 대체 크림 알려줘",
+                        optimistic_group_id="grp-opt",
+                        was_merged_into_latest=False,
+                        latest_existing_group_id="grp-skin",
+                        inactivity_gap=5000.0,
+                        user_msg_id=u_id,
+                        asst_msg_id=a_id,
+                        job_id="job-1",
+                        turn_group_state=turn_group_state,
+                        chat_db_mod=chat_db,
+                        broadcast_fn=fake_broadcast,
+                        room_group_ids_map=room_group_ids,
+                        live_snapshots_map=live_snapshots,
+                    )
+                    await asyncio.sleep(0.05)
+
+                self.assertEqual(turn_group_state["group_id"], "grp-skin")
+                self.assertEqual(room_group_ids[rid], "grp-skin")
+                self.assertEqual(live_snapshots[rid]["groupId"], "grp-skin")
+                self.assertEqual(chat_db.get_message(u_id, db_path=db_path)["groupId"], "grp-skin")
+                self.assertEqual(chat_db.get_message(a_id, db_path=db_path)["groupId"], "grp-skin")
+                self.assertTrue(any(e.get("type") == "turn_reanchored" and e.get("newGroupId") == "grp-skin" for e in broadcasts))
+
+    def test_classify_room_container_and_fallback(self):
+        containers = [
+            {"containerId": "ctr-auth", "containerTitle": "인증 및 OAuth", "sampleTitles": "Gmail 권한 추가"},
+        ]
+        # 1. AI 신규 컨테이너 생성
+        with mock.patch.object(
+            container_classifier,
+            "_call_gemini_flash_json",
+            return_value={
+                "decision": "new_container",
+                "containerTitle": "캘린더 일정 동기화",
+                "confidence": 0.89,
+                "reason": "신규 캘린더 주제",
+            },
+        ):
+            res = container_classifier.classify_room_container_sync(
+                "구글 캘린더 동기화 오류",
+                "iCal 파싱 실패 수정",
+                parent_agent_id="__expert_coding__",
+                existing_containers=containers,
+            )
+        self.assertEqual(res["decision"], "new_container")
+        self.assertTrue(res["containerId"].startswith("ctr-"))
+        self.assertEqual(res["containerTitle"], "캘린더 일정 동기화")
+
+        # 2. 키워드 폴백
+        fb = container_classifier.fallback_room_container("OAuth 인증 토큰 갱신", "인증 만료 오류", containers)
+        self.assertIsNotNone(fb)
+        self.assertEqual(fb["containerId"], "ctr-auth")
+        self.assertEqual(fb["source"], "fallback")
+
+
+class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestCase):
+    async def test_spawn_assigns_ai_container_and_manual_update_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "chat.db")
+            tasks_path = os.path.join(tmp, "tasks.json")
+            chat_db.init_db(db_path, migrate_legacy=False)
+
+            with mock.patch("bot.core.paths.CHAT_DB_FILE", db_path), \
+                 mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path), \
+                 mock.patch("bot.core.paths.MASTER_TASKS_FILE", tasks_path), \
+                 mock.patch("bot.master.master_tasks.MASTER_TASKS_FILE", tasks_path), \
+                 mock.patch("bot.web.orchestrator.chat_db", chat_db), \
+                 mock.patch("bot.web.rooms.chat_db", chat_db), \
+                 mock.patch("bot.web.rooms._append_room_message", return_value=1), \
+                 mock.patch("bot.web.room_queue.enqueue_room_turn", return_value={"already_running": False, "queue_size": 1}), \
+                 mock.patch("bot.web.turn_title.resolve_gemini_api_key", return_value="AIzaFakeKey12345678901234567890123"), \
+                 mock.patch(
+                     "bot.web.container_classifier.classify_room_container_sync",
+                     return_value={
+                         "decision": "new_container",
+                         "targetRoomId": None,
+                         "containerId": "ctr-ui-container",
+                         "containerTitle": "컨테이너 UI 개선",
+                         "confidence": 0.9,
+                         "reason": "ai_new_container",
+                         "source": "ai",
+                     },
+                 ):
+                payload = {
+                    "action": "spawn",
+                    "title": "사이드바 그룹 렌더링",
+                    "message": "전문가 하위 방을 주제 컨테이너별로 묶어 렌더링",
+                    "parentAgentId": "__expert_coding__",
+                    "wait": False,
+                }
+                req = make_mocked_request("POST", "/api/orchestrator/dispatch")
+                async def _json():
+                    return payload
+                req.json = _json
+
+                resp = await orchestrator.handle_orchestrator_dispatch(req)
+                self.assertEqual(resp.status, 200)
+                body = json.loads(resp.text)
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["containerId"], "ctr-ui-container")
+                self.assertEqual(body["containerTitle"], "컨테이너 UI 개선")
+
+                created_rid = body["roomId"]
+                db_room = chat_db.get_room(created_rid, db_path=db_path)
+                self.assertEqual(db_room["containerId"], "ctr-ui-container")
+
+                # 수동 컨테이너 변경 API 검증
+                req_upd = make_mocked_request("POST", "/api/chat/room/container")
+                async def _upd_json():
+                    return {"roomId": created_rid, "containerTitle": "수동 지정 컨테이너"}
+                req_upd.json = _upd_json
+                resp_upd = await rooms.handle_api_room_container(req_upd)
+                self.assertEqual(resp_upd.status, 200)
+                upd_body = json.loads(resp_upd.text)
+                self.assertEqual(upd_body["containerTitle"], "수동 지정 컨테이너")
+                self.assertTrue(upd_body["containerId"].startswith("ctr-"))
+
+
+class TestFrontendContainerRendering(unittest.TestCase):
+    def test_static_assets_have_ai_container_support_and_light_theme(self):
+        static_dir = Path(__file__).resolve().parent.parent / "src" / "bot" / "web" / "static"
+        ws_js = (static_dir / "js" / "ws.js").read_text(encoding="utf-8")
+        rooms_ui_js = (static_dir / "js" / "rooms-ui.js").read_text(encoding="utf-8")
+        rooms_sync_js = (static_dir / "js" / "rooms-sync.js").read_text(encoding="utf-8")
+        messages_js = (static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        layout_css = (static_dir / "css" / "layout.css").read_text(encoding="utf-8")
+        chat_css = (static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+
+        self.assertIn("data.type === 'turn_reanchored'", ws_js)
+        self.assertIn("data.type === 'room_container_updated'", ws_js)
+        self.assertIn("sb-topic-container", rooms_ui_js)
+        self.assertIn("toggleTopicContainerCollapsed", rooms_ui_js)
+        self.assertIn("containerId: sRoom.containerId", rooms_sync_js)
+        self.assertIn("turn-ai-badge", messages_js)
+        self.assertIn(".sb-topic-container", layout_css)
+        self.assertIn(".turn-ai-badge", chat_css)
+
+        topic_css = layout_css[layout_css.find("/* AI 주제 컨테이너 그룹"):]
+        ai_badge_css = chat_css[chat_css.find(".turn-ai-badge"):]
+        for dark in ("#18181b", "#09090b", "#121215", "#161B26"):
+            self.assertNotIn(dark.lower(), topic_css.lower())
+            self.assertNotIn(dark.lower(), ai_badge_css.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

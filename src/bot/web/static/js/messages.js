@@ -1813,6 +1813,16 @@ function shouldStartNewTurnGroup(prevTurn, currentEntry, entryIdx) {
   return false;
 }
 
+function isAiReanchoredMessage(m) {
+  return Boolean(
+    m &&
+    m.classificationMeta &&
+    m.classificationMeta.source === 'ai' &&
+    m.classificationMeta.optimisticGroupId &&
+    m.classificationMeta.finalGroupId !== m.classificationMeta.optimisticGroupId
+  );
+}
+
 function groupEntriesIntoTurns(activeEntries) {
   const turns = [];
   const turnByKey = new Map();
@@ -1836,6 +1846,9 @@ function groupEntriesIntoTurns(activeEntries) {
       if (isSubAgentSlotMessage(m)) currentTurn.subAgentSlots.push(entry);
       if (m.isError) currentTurn.hasError = true;
       if (m.turnTitle) currentTurn.turnTitle = m.turnTitle;
+      if (isAiReanchoredMessage(m)) {
+        currentTurn.isAiReanchored = true;
+      }
       if (m.sessionId || m.session_id) currentTurn.sessionId = m.sessionId || m.session_id;
       if (!currentTurn.groupId && gid) {
         currentTurn.groupId = gid;
@@ -1864,6 +1877,7 @@ function groupEntriesIntoTurns(activeEntries) {
         turnId,
         groupId: gid || null,
         turnTitle: m.turnTitle || null,
+        isAiReanchored: isAiReanchoredMessage(m),
         sessionId: m.sessionId || m.session_id || null,
         userEntry: isUser ? entry : null,
         userEntries: isUser ? [entry] : [],
@@ -1892,6 +1906,9 @@ function groupEntriesIntoTurns(activeEntries) {
       }
       if (m.turnTitle) {
         currentTurn.turnTitle = m.turnTitle;
+      }
+      if (isAiReanchoredMessage(m)) {
+        currentTurn.isAiReanchored = true;
       }
       if (m.sessionId || m.session_id) {
         currentTurn.sessionId = m.sessionId || m.session_id;
@@ -2288,6 +2305,9 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     const queryCountBadgeHtml = queryCount > 1
       ? `<span class="turn-query-count-badge" title="이 대화 세트의 연속 질문 ${queryCount}건">대화 ${queryCount}건</span>`
       : '';
+    const aiReanchoredBadgeHtml = turn.isAiReanchored
+      ? `<span class="turn-ai-badge" title="AI가 대화 주제를 판별해 동일 컨테이너로 연결했습니다">주제연결</span>`
+      : '';
 
     // 하위 보고 뱃지
     const subAgentCount = turn.subAgentSlots.length;
@@ -2335,6 +2355,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       <div class="turn-header-left">
         <span class="turn-query-preview">${escapeHtml(userPreview)}</span>
         ${queryCountBadgeHtml}
+        ${aiReanchoredBadgeHtml}
       </div>
       <div class="turn-header-right">
         ${turnStatusBadgeHtml}

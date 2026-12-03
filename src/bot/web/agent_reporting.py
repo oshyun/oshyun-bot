@@ -388,6 +388,13 @@ async def _notify_master_agent(
     # 2. 발주처(또는 부모) 방에 어시스턴트 메시지로 인플레이스 하이드레이션 또는 직접 삽입 (Bypass)
     msg_id = None
     in_place_hydrated = False
+    bypass_group_id: str | None = None
+    try:
+        from bot.web.runtime_state import _room_group_ids
+        bypass_group_id = _room_group_ids.get(target_ui_room_id)
+    except Exception:
+        bypass_group_id = None
+
     if current_chat_db:
         try:
             if slot_msg_id and hasattr(current_chat_db, "update_message"):
@@ -402,6 +409,10 @@ async def _notify_master_agent(
                 if updated:
                     msg_id = slot_msg_id
                     in_place_hydrated = True
+                    if hasattr(current_chat_db, "get_message"):
+                        slot_row = current_chat_db.get_message(slot_msg_id)
+                        if slot_row and slot_row.get("groupId"):
+                            bypass_group_id = slot_row["groupId"]
             if msg_id is None:
                 msg_id = current_chat_db.add_message(
                     room_id=target_ui_room_id,
@@ -411,6 +422,7 @@ async def _notify_master_agent(
                     steps=steps,
                     model=model,
                     effort=effort,
+                    group_id=bypass_group_id,
                     created_at=time.time(),
                 )
         except Exception as exc:
@@ -422,7 +434,7 @@ async def _notify_master_agent(
         if current_broadcast:
             active_runs_fn = _get_mod_attr("build_active_runs_payload", build_active_runs_payload)
             active_runs = active_runs_fn() if active_runs_fn else []
-            await current_broadcast({
+            bypass_payload: dict[str, Any] = {
                 "type": "result",
                 "roomId": target_ui_room_id,
                 "msgId": msg_id,
@@ -443,7 +455,10 @@ async def _notify_master_agent(
                 "isSuccess": is_success,
                 "activeRuns": active_runs,
                 "createdAt": time.time(),
-            })
+            }
+            if bypass_group_id:
+                bypass_payload["groupId"] = bypass_group_id
+            await current_broadcast(bypass_payload)
             poke_master_supervisor()
     except Exception as exc:
         logger.error("[web_jobs] 대상 방(%s) 바이패스 웹소켓 브로드캐스트 실패: %s", target_ui_room_id, exc)

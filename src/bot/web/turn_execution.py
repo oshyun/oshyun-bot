@@ -187,15 +187,23 @@ async def execute_chat_turn(
         (last_turn_ts > 0 and inactivity_gap > 1200.0) or is_prev_scheduled
     )
 
+    is_locked_group = bool(is_new_session or explicit_reply_gid)
+    was_merged_into_latest = False
+    latest_existing_gid = str(last_db_gid).strip() if last_db_gid else None
+    if not latest_existing_gid and room_key in _room_group_ids and _room_group_ids[room_key] and not is_prev_scheduled:
+        latest_existing_gid = _room_group_ids[room_key]
+
     if is_new_session or is_expired_or_scheduled:
         active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id
     elif explicit_reply_gid:
         active_group_id = explicit_reply_gid
         _room_group_ids[room_key] = active_group_id
+        was_merged_into_latest = True
     elif client_group_id and not is_expired_or_scheduled:
         active_group_id = client_group_id
         _room_group_ids[room_key] = active_group_id
+        was_merged_into_latest = True
     elif (
         room_key in _room_group_ids
         and _room_group_ids[room_key]
@@ -203,13 +211,19 @@ async def execute_chat_turn(
     ):
         # 20분 이내 동일 세션 연속 발화는 동일 대화 세트(group_id)로 묶어 유지
         active_group_id = _room_group_ids[room_key]
+        was_merged_into_latest = True
     elif last_db_gid and not is_prev_scheduled:
         active_group_id = str(last_db_gid).strip()
         _room_group_ids[room_key] = active_group_id
+        was_merged_into_latest = True
     else:
         active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id
 
+    turn_group_state: dict[str, Any] = {
+        "group_id": active_group_id,
+        "locked": is_locked_group,
+    }
     _room_last_turn_times[room_key] = now_ts
 
     if client_group_id and client_group_id.startswith("turn_u_") and current_chat_db:
@@ -464,11 +478,17 @@ async def execute_chat_turn(
             "createdAt": now_iso,
             "sessionId": current_session_id,
             "groupId": active_group_id,
+            "groupLocked": is_locked_group,
             "rawPrompt": full_raw_prompt,
         })
     elif actual_user_msg_id is not None:
         try:
-            current_chat_db.update_message(actual_user_msg_id, raw_prompt=full_raw_prompt)
+            current_chat_db.update_message(
+                actual_user_msg_id,
+                group_id=active_group_id,
+                group_locked=is_locked_group,
+                raw_prompt=full_raw_prompt,
+            )
         except Exception:
             pass
 
@@ -508,6 +528,7 @@ async def execute_chat_turn(
         cost=None,
         session_id=current_session_id,
         group_id=active_group_id,
+        group_locked=is_locked_group,
     )
 
     job_id = f"web-{uuid.uuid4().hex[:10]}"
@@ -605,6 +626,50 @@ async def execute_chat_turn(
             "startedAt": live_snapshot["startedAt"],
         }
     )
+
+    # 0ms 낙관적 발송 이후 백그라운드 AI 컨테이너 소속 판별 및 방 컨테이너 분류 실행
+    try:
+        from bot.web.container_classifier import (
+            schedule_room_container_classification,
+            schedule_turn_container_classification,
+            should_skip_turn_classification,
+        )
+        if (
+            not should_skip_turn_classification(
+                user_text,
+                is_new_session=is_new_session,
+                explicit_reply_gid=explicit_reply_gid,
+                channel=channel,
+            )
+            and not is_simple_greeting_fast_path(user_text)
+        ):
+            schedule_turn_container_classification(
+                room_key=room_key,
+                user_text=user_text,
+                optimistic_group_id=active_group_id,
+                was_merged_into_latest=was_merged_into_latest,
+                latest_existing_group_id=latest_existing_gid,
+                inactivity_gap=inactivity_gap,
+                user_msg_id=actual_user_msg_id,
+                asst_msg_id=asst_msg_id,
+                job_id=job_id,
+                turn_group_state=turn_group_state,
+                chat_db_mod=current_chat_db,
+                broadcast_fn=current_broadcast,
+                room_group_ids_map=_room_group_ids,
+                live_snapshots_map=_room_live_snapshots,
+            )
+        if not is_orchestrator and room_db and not room_db.get("containerId"):
+            schedule_room_container_classification(
+                room_id=room_key,
+                title=new_title,
+                message=user_text,
+                parent_agent_id=parent_agent_id,
+                chat_db_mod=current_chat_db,
+                broadcast_fn=current_broadcast,
+            )
+    except Exception as cls_err:
+        logger.debug("[turn_execution] 백그라운드 컨테이너 분류 예약 생략: %s", cls_err)
 
     spawn_kwargs: dict[str, Any] = {
         "workdir": target_workdir,
@@ -1046,6 +1111,7 @@ async def execute_chat_turn(
     asst_model = agent_output.get("model") or active_model or get_model()
     asst_effort = active_effort if active_effort is not None else get_effort()
     completed_at = time.time()
+    final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
     if not is_room_deleted:
         if asst_msg_id:
             current_chat_db.update_message(
@@ -1056,7 +1122,7 @@ async def execute_chat_turn(
                 effort=asst_effort,
                 cost=agent_output.get("cost"),
                 session_id=resolved_session_id,
-                group_id=active_group_id,
+                group_id=final_group_id,
                 raw_prompt=full_raw_prompt,
                 created_at=completed_at,
                 update_preview=True,
@@ -1072,7 +1138,7 @@ async def execute_chat_turn(
                 "effort": asst_effort,
                 "cost": agent_output.get("cost"),
                 "sessionId": resolved_session_id,
-                "groupId": active_group_id,
+                "groupId": final_group_id,
                 "rawPrompt": full_raw_prompt,
                 "createdAt": completed_at,
             })
@@ -1191,6 +1257,7 @@ async def execute_chat_turn(
         len(delegated_subagents),
     )
 
+    final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
     result_payload = {
         "type": "result",
         "jobId": job_id,
@@ -1203,7 +1270,7 @@ async def execute_chat_turn(
         "speechText": speech_text,
         "steps": collected_steps,
         "sessionId": resolved_session_id,
-        "groupId": active_group_id,
+        "groupId": final_group_id,
         "rawPrompt": full_raw_prompt,
         "model": asst_model,
         "effort": asst_effort,
@@ -1227,10 +1294,10 @@ async def execute_chat_turn(
             current_chat_db.update_room_status(room_key, final_turn_st, active_job_id=None, run_updated_at=completed_at)
         except Exception:
             pass
-    if active_group_id and not is_turn_error and reply_text.strip():
+    if final_group_id and not is_turn_error and reply_text.strip():
         try:
             from bot.web.turn_title import schedule_turn_title_update
-            schedule_turn_title_update(room_key, active_group_id, current_chat_db, current_broadcast)
+            schedule_turn_title_update(room_key, final_group_id, current_chat_db, current_broadcast)
         except Exception:
             pass
     await current_broadcast(result_payload)

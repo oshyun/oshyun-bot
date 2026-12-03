@@ -977,7 +977,47 @@ function isMasterSubtaskRoom(r) {
   return true; // 모든 대화방이 에이전트 계층 트리(일반대화/세컨브레인/봇개발/마스터/커스텀)에 일원화 렌더링됨
 }
 
+window._topicContainerCollapsedMap = window._topicContainerCollapsedMap || {};
+
+function toggleTopicContainerCollapsed(containerKey) {
+  if (!containerKey) return;
+  window._topicContainerCollapsedMap[containerKey] = !window._topicContainerCollapsedMap[containerKey];
+  renderRoomList();
+}
+
 function renderMasterSubtaskTree(masterChildRooms) {
+  const renderRoomItemHtml = (r, fallbackLabel) => {
+    const safeId = escapeHtml(r.id);
+    const live = roomLiveStates[r.id];
+    const isRunning = Boolean(live && live.isRunning);
+    const relTime = formatRelativeTime(r.updatedAt || r.createdAt);
+    const isCur = (r.id === currentRoomId);
+    const hasPendingTask = !isCur && Array.isArray(latestMasterTasks) && latestMasterTasks.some(t => t && t.roomId === r.id && isPendingMasterTask(t));
+    const isUnread = !isCur && Boolean(r.unread || hasPendingTask);
+    const cls = [
+      'sb-tree-item',
+      r.id === currentRoomId ? 'active' : '',
+      isRunning ? 'running' : '',
+      isUnread ? 'unread' : '',
+    ].filter(Boolean).join(' ');
+    return `
+      <div class="room-item-wrap sb-tree-item-wrap" data-room-id="${safeId}">
+        <div class="room-swipe-actions">
+          <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제" aria-label="대화 삭제">
+            ${ICONS.trash}
+          </button>
+        </div>
+        <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || fallbackLabel)}">
+          <svg class="i sb-tree-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="sb-tree-title">${escapeHtml(r.title || fallbackLabel)}</span>
+          ${relTime ? `<span class="sb-tree-time">${escapeHtml(relTime)}</span>` : ''}
+          ${isRunning ? '<span class="run-label">실행 중</span><span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
+          <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
+        </div>
+      </div>
+    `;
+  };
+
   const renderTree = (containerId, rooms, fallbackLabel = '직속 채팅') => {
     const treeEl = document.getElementById(containerId);
     if (!treeEl) return;
@@ -985,33 +1025,50 @@ function renderMasterSubtaskTree(masterChildRooms) {
       treeEl.innerHTML = '';
       return;
     }
-    treeEl.innerHTML = rooms.slice(0, 50).map(r => {
-      const safeId = escapeHtml(r.id);
-      const live = roomLiveStates[r.id];
-      const isRunning = Boolean(live && live.isRunning);
-      const relTime = formatRelativeTime(r.updatedAt || r.createdAt);
-      const isCur = (r.id === currentRoomId);
-      const hasPendingTask = !isCur && Array.isArray(latestMasterTasks) && latestMasterTasks.some(t => t && t.roomId === r.id && isPendingMasterTask(t));
-      const isUnread = !isCur && Boolean(r.unread || hasPendingTask);
-      const cls = [
-        'sb-tree-item',
-        r.id === currentRoomId ? 'active' : '',
-        isRunning ? 'running' : '',
-        isUnread ? 'unread' : '',
-      ].filter(Boolean).join(' ');
+    const visibleRooms = rooms.slice(0, 50);
+    const hasContainers = visibleRooms.some(r => r && r.containerId && r.containerTitle);
+    if (!hasContainers) {
+      treeEl.innerHTML = visibleRooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('');
+      return;
+    }
+
+    // AI 주제 컨테이너별 그룹핑 + 기존 시간순 정렬(최신 활동 블록 우선) 하이브리드 유지
+    const containerBlocks = new Map();
+    const orderedBlocks = [];
+    for (const r of visibleRooms) {
+      const cid = r && r.containerId ? String(r.containerId).trim() : '';
+      const ctitle = r && r.containerTitle ? String(r.containerTitle).trim() : '';
+      if (cid && ctitle) {
+        if (!containerBlocks.has(cid)) {
+          const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [] };
+          containerBlocks.set(cid, blk);
+          orderedBlocks.push(blk);
+        }
+        containerBlocks.get(cid).rooms.push(r);
+      } else {
+        orderedBlocks.push({ type: 'room', room: r });
+      }
+    }
+
+    treeEl.innerHTML = orderedBlocks.map(blk => {
+      if (blk.type === 'room') {
+        return renderRoomItemHtml(blk.room, fallbackLabel);
+      }
+      const cKey = `${containerId}__${blk.containerId}`;
+      const isCollapsed = Boolean(window._topicContainerCollapsedMap[cKey]);
+      const safeKey = escapeHtml(cKey);
+      const safeCid = escapeHtml(blk.containerId);
+      const hasActiveOrRunning = blk.rooms.some(r => r.id === currentRoomId || (roomLiveStates[r.id] && roomLiveStates[r.id].isRunning));
+      const effectiveCollapsed = isCollapsed && !hasActiveOrRunning;
       return `
-        <div class="room-item-wrap sb-tree-item-wrap" data-room-id="${safeId}">
-          <div class="room-swipe-actions">
-            <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제" aria-label="대화 삭제">
-              ${ICONS.trash}
-            </button>
+        <div class="sb-topic-container ${effectiveCollapsed ? 'is-collapsed' : ''}" data-container-id="${safeCid}">
+          <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}')" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건)">
+            <span class="sb-topic-chev">${effectiveCollapsed ? '▸' : '▾'}</span>
+            <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
+            <span class="sb-topic-count">${blk.rooms.length}</span>
           </div>
-          <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || fallbackLabel)}">
-            <svg class="i sb-tree-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span class="sb-tree-title">${escapeHtml(r.title || fallbackLabel)}</span>
-            ${relTime ? `<span class="sb-tree-time">${escapeHtml(relTime)}</span>` : ''}
-            ${isRunning ? '<span class="run-label">실행 중</span><span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
-            <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
+          <div class="sb-topic-items" style="${effectiveCollapsed ? 'display:none;' : ''}">
+            ${blk.rooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('')}
           </div>
         </div>
       `;

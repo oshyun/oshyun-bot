@@ -1066,6 +1066,18 @@ function handleWsEvent(data) {
     }
     return;
   }
+  if (data.type === 'room_container_updated') {
+    const targetId = String(data.roomId || '').trim();
+    const room = targetId ? getRoomById(targetId) : null;
+    if (room) {
+      room.containerId = data.containerId || null;
+      room.containerTitle = data.containerTitle || null;
+      room.containerMeta = data.containerMeta || null;
+      saveChatRoomsToStorage();
+      renderRoomList();
+    }
+    return;
+  }
   if (data.type === 'room_renamed') {
     const targetId = String(data.roomId || data.sessionId || '').trim();
     const newTitle = String(data.title || '').trim();
@@ -1098,6 +1110,9 @@ function handleWsEvent(data) {
         byOrchestrator: isChild,
         isOrchestratorChild: isChild,
         parentAgentId: resolvedParent,
+        containerId: sRoom.containerId || null,
+        containerTitle: sRoom.containerTitle || null,
+        containerMeta: sRoom.containerMeta || null,
         historyLoaded: false,
         updatedAt: Date.now(),
         createdAt: Date.now(),
@@ -1111,6 +1126,9 @@ function handleWsEvent(data) {
       if (sRoom.model) existing.model = sRoom.model;
       if (sRoom.effort) existing.effort = sRoom.effort;
       if (resolvedParent) existing.parentAgentId = resolvedParent;
+      if (sRoom.containerId) existing.containerId = sRoom.containerId;
+      if (sRoom.containerTitle) existing.containerTitle = sRoom.containerTitle;
+      if (sRoom.containerMeta) existing.containerMeta = sRoom.containerMeta;
       if (isChild) {
         existing.byOrchestrator = true;
         existing.isOrchestratorChild = true;
@@ -1145,6 +1163,8 @@ function handleWsEvent(data) {
         byOrchestrator: true,
         isOrchestratorChild: true,
         parentAgentId: dispatchParent,
+        containerId: data.containerId || null,
+        containerTitle: data.containerTitle || null,
         historyLoaded: false,
         updatedAt: Date.now(),
         createdAt: Date.now(),
@@ -1156,6 +1176,8 @@ function handleWsEvent(data) {
       if (data.model !== undefined && data.model !== null) targetRoom.model = data.model;
       if (data.effort !== undefined && data.effort !== null) targetRoom.effort = data.effort;
       if (dispatchParent) targetRoom.parentAgentId = dispatchParent;
+      if (data.containerId) targetRoom.containerId = data.containerId;
+      if (data.containerTitle) targetRoom.containerTitle = data.containerTitle;
       targetRoom.isOrchestratorChild = true;
     }
     if (targetRoom && data.text) {
@@ -1889,6 +1911,40 @@ function handleWsEvent(data) {
         const previewEl = el.querySelector('.turn-query-preview');
         if (previewEl) previewEl.textContent = data.title;
       });
+    }
+  } else if (data.type === 'turn_reanchored' && data.roomId && data.newGroupId) {
+    const tRoom = getRoomById(data.roomId);
+    const msgIdSet = new Set(Array.isArray(data.msgIds) ? data.msgIds : []);
+    if (tRoom) {
+      if (Array.isArray(tRoom.messages)) {
+        tRoom.messages.forEach(m => {
+          if (!m) return;
+          const mGid = m.groupId || m.group_id || null;
+          if ((m.id && msgIdSet.has(m.id)) || (data.oldGroupId && mGid === data.oldGroupId)) {
+            m.groupId = data.newGroupId;
+            if (data.classificationMeta) m.classificationMeta = data.classificationMeta;
+            if (data.turnTitle) m.turnTitle = data.turnTitle;
+          }
+        });
+      }
+      if (data.turnTitle) {
+        if (!tRoom.turnTitles) tRoom.turnTitles = {};
+        tRoom.turnTitles[data.newGroupId] = data.turnTitle;
+      }
+      if (!tRoom.activeGroupId || tRoom.activeGroupId === data.oldGroupId) {
+        tRoom.activeGroupId = data.newGroupId;
+      }
+      const tLive = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[tRoom.id] : null;
+      if (tLive && (!tLive.replyGroupId || tLive.replyGroupId === data.oldGroupId)) {
+        tLive.replyGroupId = data.newGroupId;
+      }
+      if (typeof setTurnCollapsed === 'function') {
+        setTurnCollapsed(tRoom.id, `turn_g_${data.newGroupId}`, false);
+      }
+      saveChatRoomsToStorage();
+    }
+    if (data.roomId === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
+      renderMessagesForCurrentRoom(false);
     }
   }
 }
