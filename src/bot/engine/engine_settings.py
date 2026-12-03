@@ -12,7 +12,7 @@ import re
 import shutil
 import time
 
-from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, AGY_MODEL_CANDIDATES, AGY_MODELS, DEFAULT_ENGINE, DEFAULT_MODEL, ENGINE_REGISTRY, ENGINES, MODEL_CANDIDATES, _LEGACY_AGY_MODEL_ALIASES, get_engine_instance, strip_agy_effort_suffix
+from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, DEFAULT_MODEL, ENGINE_REGISTRY, ENGINES, MODEL_CANDIDATES, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, strip_agy_effort_suffix
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import BOT_SETTINGS_FILE as _SETTINGS_FILE
 
@@ -56,11 +56,12 @@ def _normalize_settings(stored: dict | None) -> dict:
     if agy_m in _LEGACY_AGY_MODEL_ALIASES:
         agy_m = _LEGACY_AGY_MODEL_ALIASES[agy_m]
         settings["agy_model"] = agy_m
+    agy_models = get_agy_models()
     stripped = strip_agy_effort_suffix(agy_m)
-    if stripped != agy_m and stripped in AGY_MODELS:
+    if stripped != agy_m and stripped in agy_models:
         agy_m = stripped
         settings["agy_model"] = agy_m
-    if AGY_MODEL_CANDIDATES and settings.get("agy_model") not in AGY_MODEL_CANDIDATES:
+    if agy_models and settings.get("agy_model") not in agy_models:
         settings["agy_model"] = AGY_DEFAULT_MODEL
     if settings.get("engine") == "agy":
         settings["model"] = settings["agy_model"]
@@ -261,11 +262,7 @@ def set_model(model: str) -> None:
     inst = get_engine_instance(eng)
     avail_models = inst.get_models()
     if avail_models and clean_model not in avail_models:
-        base = (
-            clean_model.removesuffix("-high")
-            .removesuffix("-medium")
-            .removesuffix("-low")
-        )
+        base = strip_agy_effort_suffix(clean_model)
         if base in avail_models:
             clean_model = base
         else:

@@ -13,6 +13,14 @@ from typing import Awaitable, Callable
 
 from bot.engine.engine_sandbox import _AGENT_INSTALL_DIR, _HOME, SANDBOX_ENABLED, _resolve_claude_bin, _sandbox_prefix
 from bot.core.paths import AGENT_HOME_DIR as _AGENT_HOME_DIR, AGENT_TMP_DIR as _AGENT_TMP_DIR, INSTRUCTIONS_DIR as _INSTRUCTIONS_DIR, LOGS_DIR as _LOGS_DIR, ROOT_DIR as _ROOT_DIR
+from bot.engine.agy_models import (
+    FALLBACK_AGY_MODELS,
+    get_agy_models,
+    get_agy_supported_efforts,
+    refresh_agy_models_cache,
+    run_agy_models_refresh_loop,
+    strip_agy_effort_suffix,
+)
 from bot.engine.usage_pricing import _resolve_agy_bin, get_cached_agy_usage
 
 ProgressCb = Callable[[str], Awaitable[None]]
@@ -271,27 +279,8 @@ _LEGACY_AGY_MODEL_ALIASES: dict[str, str] = {
     "gemini-pro-orchestrator-g1-pro": "gemini-pro-orchestrator-argon",
     "gpt-oss-120b": "gemini-4-carbon",
 }
-_AGY_EFFORT_SUFFIXES = ("-xhigh", "-high", "-medium", "-low")
 
-
-def strip_agy_effort_suffix(model: str) -> str:
-    """AGY 모델 식별자 끝의 effort 접미사(-xhigh/-high/-medium/-low)를 제거한다."""
-    for sfx in _AGY_EFFORT_SUFFIXES:
-        if model.endswith(sfx):
-            return model[: -len(sfx)]
-    return model
-
-
-AGY_MODELS: dict[str, str] = {
-    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
-    "gemini-4-carbon": "Gemini 4 Carbon",
-    "gemini-4-neon": "Gemini 4 Neon",
-    "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
-    "gemini-pro-orchestrator": "Orchestrator (Carbon)",
-    "gemini-pro-orchestrator-argon": "Orchestrator (Argon)",
-    "claude-sonnet-5-5": "Claude Sonnet 5.5",
-    "claude-opus-5-5": "Claude Opus 5.5",
-}
+AGY_MODELS: dict[str, str] = FALLBACK_AGY_MODELS
 AGY_MODEL_CANDIDATES: tuple[str, ...] = tuple(AGY_MODELS.keys())
 AGY_DEFAULT_MODEL = _AGY_DEFAULT_MODEL_ENV or "gemini-4-hydrogen"
 
@@ -494,22 +483,13 @@ class AGYEngine(BaseEngine):
     label = "AGY"
 
     def get_models(self) -> dict[str, str]:
-        return AGY_MODELS
+        return get_agy_models()
 
     def get_default_model(self) -> str:
         return AGY_DEFAULT_MODEL
 
     def get_supported_efforts(self, model: str) -> tuple[str, ...]:
-        base = strip_agy_effort_suffix(model)
-        if base in ("gemini-4-hydrogen", "gemini-4-neon"):
-            return ("low", "medium", "high", "xhigh")
-        if base in (
-            "gemini-4-carbon",
-            "claude-sonnet-5-5",
-            "claude-opus-5-5",
-        ):
-            return ("low", "medium", "high")
-        return ()
+        return get_agy_supported_efforts(model)
 
     def resolve_model_and_effort(
         self, model: str, effort: str | None
