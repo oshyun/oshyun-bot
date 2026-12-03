@@ -42,6 +42,25 @@ class TestAgyModelsParsing(unittest.TestCase):
         self.assertEqual(efforts["gemini-pro-orchestrator-neon"], ())
         self.assertEqual(efforts["claude-sonnet-6-0"], ("medium", "high"))
 
+    def test_parse_tab_separated_non_tty_output(self) -> None:
+        raw = (
+            "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+            "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+            "gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
+        )
+        parsed = agy_models.parse_agy_models_output(raw)
+        self.assertIsNotNone(parsed)
+        models, efforts = parsed  # type: ignore[misc]
+        self.assertEqual(
+            models,
+            {
+                "gemini-4-neon": "Gemini 4 Neon",
+                "gemini-pro-orchestrator": "Orchestrator (Carbon)",
+            },
+        )
+        self.assertEqual(efforts["gemini-4-neon"], ("low", "high"))
+        self.assertEqual(efforts["gemini-pro-orchestrator"], ())
+
     def test_parse_empty_or_garbage_returns_none(self) -> None:
         self.assertIsNone(agy_models.parse_agy_models_output(""))
         self.assertIsNone(
