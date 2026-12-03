@@ -31,7 +31,8 @@ function ensureCoreRoom() {
         model: extra.model || null,
         effort: extra.effort || null,
         parentAgentId: extra.parentAgentId || null,
-        updatedAt: 0
+        updatedAt: 0,
+        lastMessageAt: null
       };
       chatRooms.push(room);
     } else {
@@ -104,6 +105,29 @@ function ensureCoreRoom() {
   return coreRoom;
 }
 
+function _resolveAgentSlotLastMessageTs(roomId) {
+  const room = chatRooms.find(r => r && r.id === roomId);
+  if (!room) return null;
+  if (room.lastMessageAt) return room.lastMessageAt;
+  if (Array.isArray(room.messages) && room.messages.length > 0) {
+    const lastMsg = room.messages[room.messages.length - 1];
+    if (lastMsg && lastMsg.createdAt) return lastMsg.createdAt;
+  }
+  if (room.messageCount > 0 && room.updatedAt) return room.updatedAt;
+  return null;
+}
+
+function _formatAgentSlotSubMeta(roomId, isRunning) {
+  const ts = _resolveAgentSlotLastMessageTs(roomId);
+  const relTime = ts ? formatRelativeTime(ts) : '';
+  const fullTime = (ts && typeof formatMessageFullDateTime === 'function') ? formatMessageFullDateTime(ts) : '';
+  const title = fullTime ? `마지막 메시지: ${fullTime}` : '';
+  if (isRunning) {
+    return { text: '작업 중', title };
+  }
+  return { text: relTime || '대기', title };
+}
+
 function updateCoreAgentSlotUi() {
   ensureCoreRoom();
   const updateSlot = (slotId, subId, roomId, titleId = null) => {
@@ -123,7 +147,10 @@ function updateCoreAgentSlotUi() {
     slot.classList.toggle('active', currentRoomId === roomId && currentView === 'chat');
     slot.classList.toggle('running', isRunning);
     if (subEl) {
-      subEl.textContent = isRunning ? '작업 중' : '대기';
+      const meta = _formatAgentSlotSubMeta(roomId, isRunning);
+      subEl.textContent = meta.text;
+      if (meta.title) subEl.title = meta.title;
+      else subEl.removeAttribute('title');
     }
   };
 
@@ -199,6 +226,7 @@ function updateCoreAgentSlotUi() {
 
       // 하위 에이전트 재귀 중첩 렌더링
       const subAgentsHtml = renderAgentBranch(agent.id);
+      const subMeta = _formatAgentSlotSubMeta(agent.id, isRunning);
 
       return `
         <div class="expert-agent-node" id="expert-node-${safeId}">
@@ -211,7 +239,7 @@ function updateCoreAgentSlotUi() {
                 <div class="core-agent-top">
                   <span class="core-agent-title" ${titleId ? `id="${titleId}"` : ''}>${name}</span>
                 </div>
-                <div class="core-agent-sub" id="${subId}">${isRunning ? '작업 중' : '대기'}</div>
+                <div class="core-agent-sub" id="${subId}"${subMeta.title ? ` title="${escapeHtml(subMeta.title)}"` : ''}>${escapeHtml(subMeta.text)}</div>
               </div>
             </div>
             <button type="button" class="core-agent-reset-btn expert-reset-btn" id="${resetBtnId}" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${name} 에이전트 세션 초기화">
@@ -274,6 +302,8 @@ function applyOrchestratorSessionResetLocal(targetRoomId, data = {}) {
     }
     room.sessionId = null;
     room.isNewSession = true;
+    room.lastMessageAt = null;
+    room.updatedAt = 0;
   }
   delete roomLiveStates[rid];
   if (rid === CORE_ROOM_ID && data && data.memory) {
@@ -534,7 +564,8 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
           title: title,
           preview: sRoom.preview || '',
           messageCount: Math.max(msgs.length, serverMsgCount),
-          updatedAt: sRoom.updatedAt || Date.now(),
+          updatedAt: sRoom.updatedAt || 0,
+          lastMessageAt: sRoom.lastMessageAt || (msgs.length > 0 ? (msgs[msgs.length - 1].createdAt || null) : null),
           messages: msgs,
           sessionId: sSessionId || null,
           isNewSession: sSessionId ? false : Boolean(sRoom.isNewSession),
@@ -897,6 +928,14 @@ async function loadChatHistoryFromServer(roomId, sessionId) {
         room.messages = deduplicateMessagesList([...serverMsgs, ...localExtra]);
         room.messageCount = room.messages.length;
         room.historyLoaded = true;
+        if (room.messages.length > 0) {
+          const lastM = room.messages[room.messages.length - 1];
+          if (lastM && lastM.createdAt) {
+            room.lastMessageAt = lastM.createdAt;
+          }
+        } else {
+          room.lastMessageAt = null;
+        }
         if (data.messages.length > 0) room.isNewSession = false;
         if (sessionId) room.sessionId = sessionId;
         if (data.model !== undefined) room.model = data.model;
@@ -1215,6 +1254,7 @@ function getFilteredUniqueRooms() {
         sessionId: sid,
         createdAt: sRoom.createdAt,
         updatedAt: sRoom.updatedAt,
+        lastMessageAt: sRoom.lastMessageAt || null,
         lastChannel: sRoom.lastChannel || 'web',
         isArchived: Boolean(sRoom.isArchived),
         isOrchestratorChild: Boolean(sRoom.isOrchestratorChild),

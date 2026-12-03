@@ -471,6 +471,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
     upsertRoomMessage(room, userMsg);
     room.messageCount = room.messages.length;
     room.updatedAt = now;
+    room.lastMessageAt = now;
     delete room.userCreatedEmpty;
     if (room.title === '새 대화' || !room.title) {
       const titleBase = text || (uploadedFiles.length ? `${uploadedFiles[0].name} 분석` : '사진 분석');
