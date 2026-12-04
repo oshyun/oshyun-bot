@@ -82,7 +82,7 @@
   </script>
   <link rel="stylesheet" href="/css/automation.css?v=22">
   <link rel="stylesheet" href="/css/base.css?v=24">
-  <link rel="stylesheet" href="/css/layout.css?v=25">
+  <link rel="stylesheet" href="/css/layout.css?v=26">
   <link rel="stylesheet" href="/css/chat.css?v=31">
   <link rel="stylesheet" href="/css/views-modals.css?v=26">
   <link rel="stylesheet" href="/css/responsive.css?v=23">
@@ -294,17 +294,15 @@
       </div>
 
       <div class="sb-footer">
-        <div class="sb-footer-top">
-          <span class="status-dot" id="avatar-status-dot"></span>
-          <div class="sb-footer-text">
-            <span class="sb-agent" id="avatar-agent-name">AGY</span>
-            <span class="sb-snippet" id="avatar-status-snippet">대기 중</span>
-          </div>
-          <button type="button" class="sb-footer-settings nav-item" id="tab-settings" onclick="event.stopPropagation(); switchView('settings')" title="설정">
-            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
+        <span class="status-dot" id="avatar-status-dot"></span>
+        <div class="sb-footer-text">
+          <span class="sb-agent" id="avatar-agent-name">AGY</span>
+          <span class="sb-snippet" id="avatar-status-snippet">대기 중</span>
         </div>
         <button type="button" class="avatar-usage-badge" id="avatar-usage-badge" style="display:none;" onclick="event.stopPropagation(); openAllUsageModal()" title="클릭하여 전체 모델 사용량 확인"></button>
+        <button type="button" class="sb-footer-settings nav-item" id="tab-settings" onclick="event.stopPropagation(); switchView('settings')" title="설정">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
       </div>
     </aside>
 
