@@ -372,6 +372,7 @@
 .core-agent-cfg-btn svg.i { width: 14px; height: 14px; flex-shrink: 0; display: block; }
 /* 💬 하위 직속 대화(채팅) 트리 컨테이너 */
 .sb-core-tree {
+  --sb-tree-line: rgba(59, 130, 246, 0.4);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -381,93 +382,109 @@
 }
 .sb-core-tree:empty { display: none; }
 
-/* 대화 아이템 공통 가로선/세로선 */
-.sb-core-tree .sb-tree-item-wrap {
+/* 대화 아이템 & 주제 컨테이너 공통 가로선/세로선 (직계 자식만 부모 브랜치에 연결) */
+.sb-core-tree > .sb-tree-item-wrap,
+.sb-topic-items > .sb-tree-item-wrap {
   overflow: visible;
+  margin-bottom: 0;
 }
-.sb-core-tree .sb-tree-item-wrap::before {
+.sb-core-tree > .sb-tree-item-wrap::before,
+.sb-core-tree > .sb-topic-container::before,
+.sb-topic-items > .sb-tree-item-wrap::before {
   content: '';
   position: absolute;
   left: -12px;
   top: 50%;
   width: 10px;
   height: 1.5px;
-  background: rgba(59, 130, 246, 0.4);
+  background: var(--sb-tree-line);
   pointer-events: none;
 }
-.sb-core-tree .sb-tree-item-wrap::after {
+.sb-core-tree > .sb-topic-container::before {
+  top: 15px;
+}
+.sb-core-tree > .sb-tree-item-wrap::after,
+.sb-core-tree > .sb-topic-container::after,
+.sb-topic-items > .sb-tree-item-wrap::after {
   content: '';
   position: absolute;
   left: -12px;
-  top: -2px;
-  bottom: -2px;
+  top: -1px;
+  bottom: -1px;
   width: 1.5px;
-  background: rgba(59, 130, 246, 0.4);
+  background: var(--sb-tree-line);
   pointer-events: none;
 }
-.sb-core-tree .sb-tree-item-wrap:first-child::after {
+.sb-core-tree > .sb-tree-item-wrap:first-child::after,
+.sb-core-tree > .sb-topic-container:first-child::after {
   top: -6px;
 }
 
-/* 대화목록의 마지막 아이템: 기본적으로 깔끔한 L자(└─) 종료 */
-.sb-core-tree .sb-tree-item-wrap:last-child::before {
+/* 직계 마지막 노드: 기본적으로 깔끔한 L자(└─) 종료 */
+.sb-core-tree > .sb-tree-item-wrap:last-child::before,
+.sb-core-tree > .sb-topic-container:last-child::before,
+.sb-topic-items > .sb-tree-item-wrap:last-child::before {
   content: '';
   position: absolute;
   left: -12px;
-  top: -2px;
-  height: calc(50% + 2px);
+  top: -1px;
+  height: calc(50% + 1px);
   width: 10px;
-  border-left: 1.5px solid rgba(59, 130, 246, 0.4);
-  border-bottom: 1.5px solid rgba(59, 130, 246, 0.4);
+  border-left: 1.5px solid var(--sb-tree-line);
+  border-bottom: 1.5px solid var(--sb-tree-line);
   border-bottom-left-radius: 4px;
   background: transparent;
 }
-.sb-core-tree .sb-tree-item-wrap:only-child::before {
+.sb-core-tree > .sb-topic-container:last-child::before {
+  height: 16px;
+}
+.sb-core-tree > .sb-tree-item-wrap:only-child::before {
   top: -6px;
   height: calc(50% + 6px);
 }
-.sb-core-tree .sb-tree-item-wrap:last-child::after {
+.sb-core-tree > .sb-topic-container:only-child::before {
+  top: -6px;
+  height: 21px;
+}
+.sb-core-tree > .sb-tree-item-wrap:last-child::after,
+.sb-core-tree > .sb-topic-container:last-child::after,
+.sb-topic-items > .sb-tree-item-wrap:last-child::after {
   display: none;
 }
 
-/* 🌟 버그 해결 핵심: 뒤에 하위 에이전트 컨테이너가 비어있지 않으면, 마지막 chat item은 L자가 아닌 직진 통과선(├─) 유지! */
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:last-child::before,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:last-child::before {
+/* 🌟 버그 해결 핵심: 뒤에 하위 에이전트 컨테이너가 비어있지 않으면, 마지막 직계 노드는 L자가 아닌 직진 통과선(├─) 유지! */
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-tree-item-wrap:last-child::before,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-tree-item-wrap:last-child::before,
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-topic-container:last-child::before,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-topic-container:last-child::before {
   top: 50%;
   height: 1.5px;
   border: none;
   border-radius: 0;
-  background: rgba(59, 130, 246, 0.4);
+  background: var(--sb-tree-line);
 }
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:last-child::after,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:last-child::after {
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-topic-container:last-child::before,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-topic-container:last-child::before {
+  top: 15px;
+}
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-tree-item-wrap:last-child::after,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-tree-item-wrap:last-child::after,
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-topic-container:last-child::after,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-topic-container:last-child::after {
   display: block;
   content: '';
   position: absolute;
   left: -12px;
-  top: -2px;
+  top: -1px;
   bottom: -6px;
   width: 1.5px;
-  background: rgba(59, 130, 246, 0.4);
+  background: var(--sb-tree-line);
 }
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:only-child::before,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:only-child::before {
-  top: 50%;
-  height: 1.5px;
-  border: none;
-  border-radius: 0;
-  background: rgba(59, 130, 246, 0.4);
-}
-.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) .sb-tree-item-wrap:only-child::after,
-.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) .sb-tree-item-wrap:only-child::after {
-  display: block;
-  content: '';
-  position: absolute;
-  left: -12px;
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-tree-item-wrap:only-child::after,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-tree-item-wrap:only-child::after,
+.sb-core-tree:has(~ .sb-subagents-container:not(:empty)) > .sb-topic-container:only-child::after,
+.sb-core-tree:has(~ .sb-agent-tree-container:not(:empty)) > .sb-topic-container:only-child::after {
   top: -6px;
-  bottom: -6px;
-  width: 1.5px;
-  background: rgba(59, 130, 246, 0.4);
 }
 
 /* AI 주제 컨테이너 그룹 (전문가 산하 하위 채팅 트리) */
@@ -476,7 +493,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 3px 0;
+  margin: 0;
   padding: 2px 0;
 }
 .sb-topic-header {
@@ -521,10 +538,25 @@
   border-radius: 10px;
 }
 .sb-topic-items {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-left: 10px;
+  padding-left: 16px;
+}
+.sb-topic-items > .sb-tree-item-wrap::before {
+  left: -10px;
+  width: 8px;
+}
+.sb-topic-items > .sb-tree-item-wrap::after {
+  left: -10px;
+}
+.sb-topic-items > .sb-tree-item-wrap:first-child::after {
+  top: -2px;
+}
+.sb-topic-items > .sb-tree-item-wrap:only-child::before {
+  top: -2px;
+  height: calc(50% + 2px);
 }
 
 /* 서브태스크 아이템 공통 스타일 */

@@ -345,6 +345,9 @@ class TestFrontendContainerRendering(unittest.TestCase):
         self.assertIn("containerId: sRoom.containerId", rooms_sync_js)
         self.assertIn("turn-ai-badge", messages_js)
         self.assertIn(".sb-topic-container", layout_css)
+        self.assertIn(".sb-core-tree > .sb-topic-container::before", layout_css)
+        self.assertIn(".sb-core-tree > .sb-topic-container::after", layout_css)
+        self.assertIn(".sb-topic-items > .sb-tree-item-wrap::before", layout_css)
         self.assertIn(".turn-ai-badge", chat_css)
 
         topic_css = layout_css[layout_css.find("/* AI 주제 컨테이너 그룹"):]
