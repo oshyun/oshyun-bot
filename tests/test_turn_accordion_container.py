@@ -105,7 +105,7 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn("INACTIVITY_WINDOW_MS = 20 * 60 * 1000", messages_js)
         self.assertIn("currM.newSession || currM.isNewSession", messages_js)
         self.assertIn("[정기 스케줄 실행 요청]", messages_js)
-        self.assertIn("currGroupId !== prevTurn.groupId", messages_js)
+        self.assertIn("currGroupId !== prevGroupId", messages_js)
         # 기본 분리가 아닌 병합(return false)으로 끝나야 함
         self.assertIn("return false;\n}", messages_js)
 
@@ -249,9 +249,9 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn("setTurnCollapsed(room.id, turnId, false);", messages_js)
         self.assertIn("window._roomTurnCollapsedMap[key] = false;", messages_js)
 
-        # 3. composer.js 의 20분 및 스케줄 분리 검증
-        self.assertIn("INACTIVITY_LIMIT_MS = 20 * 60 * 1000", composer_js)
-        self.assertIn("isLastTurnScheduled", composer_js)
+        # 3. composer.js 의 지연 병합(Lazy Grouping: 명시적 답장 외 null 시작) 검증
+        self.assertIn("groupId: targetGroupId || null", composer_js)
+        self.assertIn("containerId: targetGroupId || null", composer_js)
 
 if __name__ == "__main__":
     unittest.main()

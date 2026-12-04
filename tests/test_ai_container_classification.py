@@ -68,6 +68,25 @@ class TestChatDbContainers(unittest.TestCase):
             self.assertEqual(containers[0]["containerId"], "ctr-pay001")
             self.assertEqual(containers[0]["roomCount"], 2)
 
+            # 통합 컨테이너 API (containers 테이블 + list_containers + assign_container) 검증
+            u_lazy = chat_db.add_message("room-ctr-1", "user", "지연 병합 테스트", container_id=None, db_path=db_path)
+            self.assertIsNone(chat_db.get_message(u_lazy, db_path=db_path)["containerId"])
+            assigned_cnt = chat_db.assign_container(
+                "turn",
+                [u_lazy],
+                "grp-1",
+                owner_id="room-ctr-1",
+                title="결제 웹훅",
+                meta={"source": "ai", "confidence": 0.88},
+                db_path=db_path,
+            )
+            self.assertEqual(assigned_cnt, 1)
+            m_lazy = chat_db.get_message(u_lazy, db_path=db_path)
+            self.assertEqual(m_lazy["containerId"], "grp-1")
+            self.assertEqual(m_lazy["groupId"], "grp-1")
+            turn_ctrs = chat_db.list_containers("turn", "room-ctr-1", db_path=db_path)
+            self.assertTrue(any(c["containerId"] == "grp-1" and c["containerTitle"] == "결제 웹훅" for c in turn_ctrs))
+
             msgs_2 = chat_db.get_messages("room-ctr-2", db_path=db_path)
             self.assertTrue(msgs_2[0]["groupLocked"])
             self.assertEqual(msgs_2[0]["classificationMeta"], {"source": "manual"})
@@ -229,9 +248,86 @@ class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(turn_group_state["group_id"], "grp-skin")
                 self.assertEqual(room_group_ids[rid], "grp-skin")
                 self.assertEqual(live_snapshots[rid]["groupId"], "grp-skin")
+                self.assertEqual(live_snapshots[rid]["containerId"], "grp-skin")
                 self.assertEqual(chat_db.get_message(u_id, db_path=db_path)["groupId"], "grp-skin")
+                self.assertEqual(chat_db.get_message(u_id, db_path=db_path)["containerId"], "grp-skin")
                 self.assertEqual(chat_db.get_message(a_id, db_path=db_path)["groupId"], "grp-skin")
-                self.assertTrue(any(e.get("type") == "turn_reanchored" and e.get("newGroupId") == "grp-skin" for e in broadcasts))
+                self.assertTrue(
+                    any(
+                        e.get("type") == "container_assigned"
+                        and e.get("scope") == "turn"
+                        and e.get("newContainerId") == "grp-skin"
+                        and e.get("isMerge") is True
+                        for e in broadcasts
+                    )
+                )
+
+    async def test_lazy_grouping_starts_null_and_merges_in_background(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "chat.db")
+            chat_db.init_db(db_path, migrate_legacy=False)
+            rid = "__expert_vault__"
+            t0 = time.time() - 1800
+            chat_db.add_message(rid, "user", "스킨케어 루틴 정리해줘", group_id="grp-skin", created_at=t0, db_path=db_path)
+            chat_db.set_turn_title("grp-skin", rid, "스킨케어 루틴", db_path=db_path)
+
+            # 최초 인입 시 container_id/group_id = None 으로 즉시 저장
+            u_id = chat_db.add_message(rid, "user", "수분 크림도 같이 볼래?", group_id=None, db_path=db_path)
+            a_id = chat_db.add_message(rid, "assistant", "", group_id=None, db_path=db_path)
+            self.assertIsNone(chat_db.get_message(u_id, db_path=db_path)["containerId"])
+
+            broadcasts: list[dict] = []
+            async def fake_broadcast(ev: dict):
+                broadcasts.append(ev)
+
+            turn_group_state = {"group_id": None, "locked": False}
+            room_group_ids: dict[str, str] = {}
+            live_snapshots = {rid: {"jobId": "job-lazy-1", "groupId": None}}
+
+            with mock.patch("bot.core.paths.CHAT_DB_FILE", db_path), \
+                 mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path), \
+                 mock.patch.object(
+                     container_classifier,
+                     "classify_turn_container_sync",
+                     return_value={
+                         "action": "attach",
+                         "targetGroupId": "grp-skin",
+                         "confidence": 0.91,
+                         "reason": "같은 스킨케어 주제",
+                         "source": "ai",
+                     },
+                 ):
+                container_classifier.schedule_turn_container_classification(
+                    room_key=rid,
+                    user_text="수분 크림도 같이 볼래?",
+                    optimistic_group_id=None,
+                    was_merged_into_latest=False,
+                    latest_existing_group_id="grp-skin",
+                    inactivity_gap=1800.0,
+                    user_msg_id=u_id,
+                    asst_msg_id=a_id,
+                    job_id="job-lazy-1",
+                    turn_group_state=turn_group_state,
+                    chat_db_mod=chat_db,
+                    broadcast_fn=fake_broadcast,
+                    room_group_ids_map=room_group_ids,
+                    live_snapshots_map=live_snapshots,
+                )
+                await asyncio.sleep(0.05)
+
+            self.assertEqual(turn_group_state["group_id"], "grp-skin")
+            self.assertEqual(chat_db.get_message(u_id, db_path=db_path)["containerId"], "grp-skin")
+            self.assertEqual(chat_db.get_message(a_id, db_path=db_path)["containerId"], "grp-skin")
+            self.assertTrue(
+                any(
+                    e.get("type") == "container_assigned"
+                    and e.get("scope") == "turn"
+                    and e.get("oldContainerId") is None
+                    and e.get("newContainerId") == "grp-skin"
+                    and e.get("isMerge") is True
+                    for e in broadcasts
+                )
+            )
 
     def test_classify_room_container_and_fallback(self):
         containers = [
@@ -326,7 +422,7 @@ class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(updated[0]["containerId"], "ctr-net-1")
             self.assertIsNone(chat_db.get_room("__expert_vault__", db_path=db_path)["containerId"])
             self.assertEqual(chat_db.get_room("room-unclassified-1", db_path=db_path)["containerId"], "ctr-net-1")
-            self.assertTrue(any(e.get("type") == "room_container_updated" for e in broadcasts))
+            self.assertTrue(any(e.get("type") == "container_assigned" and e.get("scope") == "room_topic" for e in broadcasts))
 
 
 class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestCase):
@@ -373,12 +469,14 @@ class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestC
                 self.assertEqual(resp.status, 200)
                 body = json.loads(resp.text)
                 self.assertTrue(body["ok"])
-                self.assertEqual(body["containerId"], "ctr-ui-container")
-                self.assertEqual(body["containerTitle"], "컨테이너 UI 개선")
+                # 지연 병합: 스폰 즉시 응답에서는 containerId=None 이며 백그라운드 태스크가 분류를 완료한다
+                self.assertIsNone(body["containerId"])
 
+                await asyncio.sleep(0.08)
                 created_rid = body["roomId"]
                 db_room = chat_db.get_room(created_rid, db_path=db_path)
                 self.assertEqual(db_room["containerId"], "ctr-ui-container")
+                self.assertEqual(db_room["containerTitle"], "컨테이너 UI 개선")
 
                 # 수동 컨테이너 변경 API 검증
                 req_upd = make_mocked_request("POST", "/api/chat/room/container")
@@ -402,12 +500,17 @@ class TestFrontendContainerRendering(unittest.TestCase):
         layout_css = (static_dir / "css" / "layout.css").read_text(encoding="utf-8")
         chat_css = (static_dir / "css" / "chat.css").read_text(encoding="utf-8")
 
-        self.assertIn("data.type === 'turn_reanchored'", ws_js)
-        self.assertIn("data.type === 'room_container_updated'", ws_js)
+        self.assertIn("data.type === 'container_assigned'", ws_js)
+        self.assertIn("handleRoomTopicContainerAssigned", ws_js)
+        self.assertIn("handleTurnContainerAssigned", ws_js)
         self.assertIn("sb-topic-container", rooms_ui_js)
+        self.assertIn("is-merging-room", rooms_ui_js)
         self.assertIn("toggleTopicContainerCollapsed", rooms_ui_js)
         self.assertIn("containerId: sRoom.containerId", rooms_sync_js)
         self.assertIn("turn-ai-badge", messages_js)
+        self.assertIn("is-pending-container", messages_js)
+        self.assertIn("is-merging-container", messages_js)
+        self.assertIn("is-merging-msg", messages_js)
         self.assertIn(".sb-topic-container", layout_css)
         self.assertIn(".sb-core-tree > .sb-topic-container::before", layout_css)
         self.assertIn(".sb-core-tree > .sb-topic-container::after", layout_css)

@@ -1072,16 +1072,12 @@ function handleWsEvent(data) {
     }
     return;
   }
+  if (data.type === 'container_assigned' && (data.scope === 'room_topic' || (!data.scope && data.containerId && !data.newGroupId && !data.msgIds))) {
+    handleRoomTopicContainerAssigned(data);
+    return;
+  }
   if (data.type === 'room_container_updated') {
-    const targetId = String(data.roomId || '').trim();
-    const room = targetId ? getRoomById(targetId) : null;
-    if (room) {
-      room.containerId = data.containerId || null;
-      room.containerTitle = data.containerTitle || null;
-      room.containerMeta = data.containerMeta || null;
-      saveChatRoomsToStorage();
-      renderRoomList();
-    }
+    handleRoomTopicContainerAssigned(data);
     return;
   }
   if (data.type === 'room_renamed') {
@@ -1921,39 +1917,125 @@ function handleWsEvent(data) {
         if (previewEl) previewEl.textContent = data.title;
       });
     }
-  } else if (data.type === 'turn_reanchored' && data.roomId && data.newGroupId) {
-    const tRoom = getRoomById(data.roomId);
-    const msgIdSet = new Set(Array.isArray(data.msgIds) ? data.msgIds : []);
-    if (tRoom) {
-      if (Array.isArray(tRoom.messages)) {
-        tRoom.messages.forEach(m => {
-          if (!m) return;
-          const mGid = m.groupId || m.group_id || null;
-          if ((m.id && msgIdSet.has(m.id)) || (data.oldGroupId && mGid === data.oldGroupId)) {
-            m.groupId = data.newGroupId;
-            if (data.classificationMeta) m.classificationMeta = data.classificationMeta;
-            if (data.turnTitle) m.turnTitle = data.turnTitle;
+  } else if (data.type === 'container_assigned' && data.roomId && (data.scope === 'turn' || data.newContainerId || data.newGroupId || data.msgIds)) {
+    handleTurnContainerAssigned(data);
+  } else if (data.type === 'turn_reanchored' && data.roomId && (data.newGroupId || data.newContainerId)) {
+    handleTurnContainerAssigned(data);
+  }
+}
+
+function handleRoomTopicContainerAssigned(data) {
+  const targetId = String(data.roomId || '').trim();
+  const room = targetId ? getRoomById(targetId) : null;
+  if (!room) return;
+  const newCid = data.containerId || null;
+  room.containerId = newCid;
+  room.containerTitle = data.containerTitle || null;
+  room.containerMeta = data.containerMeta || data.classificationMeta || null;
+
+  // 접혀 있던 주제 컨테이너로 병합 시 자동 펼침 + 하이라이트 표시
+  if (newCid && typeof window !== 'undefined') {
+    if (window._topicContainerCollapsedMap) {
+      Object.keys(window._topicContainerCollapsedMap).forEach(k => {
+        if (k.endsWith(`__${newCid}`)) {
+          window._topicContainerCollapsedMap[k] = false;
+        }
+      });
+    }
+    window._justMergedSidebarRoom = {
+      roomId: targetId,
+      containerId: newCid,
+      isMerge: Boolean(data.isMerge),
+      at: Date.now(),
+    };
+  }
+  saveChatRoomsToStorage();
+  if (typeof scheduleSidebarRenderForContainer === 'function') {
+    scheduleSidebarRenderForContainer();
+  } else {
+    renderRoomList();
+  }
+}
+
+function handleTurnContainerAssigned(data) {
+  const newCid = data.newContainerId || data.newGroupId || data.containerId;
+  if (!data.roomId || !newCid) return;
+  const oldCid = data.oldContainerId || data.oldGroupId || null;
+  const resolvedTitle = data.containerTitle || data.turnTitle || null;
+  const tRoom = getRoomById(data.roomId);
+  const msgIdSet = new Set(Array.isArray(data.msgIds) ? data.msgIds : []);
+
+  let firstTop = null;
+  let hasExistingTarget = false;
+  if (data.roomId === currentRoomId && typeof document !== 'undefined') {
+    const existingTarget = document.querySelector(`.chat-turn-container[data-container-id="${newCid}"]`);
+    hasExistingTarget = Boolean(existingTarget);
+    let sourceEl = null;
+    if (msgIdSet.size > 0) {
+      for (const mid of msgIdSet) {
+        const msgNode = document.querySelector(`.msg[data-msg-id="${mid}"]`);
+        if (msgNode) {
+          sourceEl = msgNode;
+          break;
+        }
+      }
+    }
+    if (!sourceEl && oldCid) {
+      sourceEl = document.querySelector(`.chat-turn-container[data-container-id="${oldCid}"]`);
+    }
+    if (!sourceEl) {
+      sourceEl = document.querySelector('.chat-turn-container.is-pending-container:last-of-type');
+    }
+    if (sourceEl) {
+      firstTop = sourceEl.getBoundingClientRect().top;
+    }
+  }
+
+  if (tRoom) {
+    if (Array.isArray(tRoom.messages)) {
+      tRoom.messages.forEach(m => {
+        if (!m) return;
+        const mCid = m.containerId || m.groupId || m.group_id || null;
+        const matchById = Boolean(m.id && msgIdSet.has(m.id));
+        const matchByOldCid = Boolean(oldCid && mCid === oldCid);
+        const matchPendingLive = Boolean(!oldCid && !mCid && msgIdSet.size === 0);
+        if (matchById || matchByOldCid || matchPendingLive) {
+          m.groupId = newCid;
+          m.containerId = newCid;
+          if (data.classificationMeta) m.classificationMeta = data.classificationMeta;
+          if (resolvedTitle) {
+            m.turnTitle = resolvedTitle;
+            m.containerTitle = resolvedTitle;
           }
-        });
-      }
-      if (data.turnTitle) {
-        if (!tRoom.turnTitles) tRoom.turnTitles = {};
-        tRoom.turnTitles[data.newGroupId] = data.turnTitle;
-      }
-      if (!tRoom.activeGroupId || tRoom.activeGroupId === data.oldGroupId) {
-        tRoom.activeGroupId = data.newGroupId;
-      }
-      const tLive = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[tRoom.id] : null;
-      if (tLive && (!tLive.replyGroupId || tLive.replyGroupId === data.oldGroupId)) {
-        tLive.replyGroupId = data.newGroupId;
-      }
-      if (typeof setTurnCollapsed === 'function') {
-        setTurnCollapsed(tRoom.id, `turn_g_${data.newGroupId}`, false);
-      }
-      saveChatRoomsToStorage();
+        }
+      });
     }
-    if (data.roomId === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
-      renderMessagesForCurrentRoom(false);
+    if (resolvedTitle) {
+      if (!tRoom.turnTitles) tRoom.turnTitles = {};
+      tRoom.turnTitles[newCid] = resolvedTitle;
     }
+    if (!tRoom.activeGroupId || tRoom.activeGroupId === oldCid) {
+      tRoom.activeGroupId = newCid;
+    }
+    const tLive = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[tRoom.id] : null;
+    if (tLive && (!tLive.replyGroupId || tLive.replyGroupId === oldCid)) {
+      tLive.replyGroupId = newCid;
+    }
+    if (typeof setTurnCollapsed === 'function') {
+      setTurnCollapsed(tRoom.id, `turn_g_${newCid}`, false);
+    }
+    saveChatRoomsToStorage();
+  }
+  if (data.roomId === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
+    if (typeof window !== 'undefined') {
+      window._pendingContainerMergeAnim = {
+        roomId: data.roomId,
+        containerId: newCid,
+        msgIds: Array.from(msgIdSet),
+        firstTop,
+        isMerge: Boolean(data.isMerge || hasExistingTarget),
+      };
+    }
+    renderMessagesForCurrentRoom(false);
   }
 }

@@ -902,12 +902,14 @@ async def handle_api_room_container(request: web.Request) -> web.Response:
     broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
     if broadcast_fn:
         await broadcast_fn({
-            "type": "room_container_updated",
+            "type": "container_assigned",
+            "scope": "room_topic",
             "roomId": room_id,
             "parentAgentId": existing.get("parentAgentId"),
             "containerId": clean_cid,
             "containerTitle": clean_ctitle,
             "containerMeta": meta,
+            "classificationMeta": meta,
         })
     return web.json_response({
         "ok": True,

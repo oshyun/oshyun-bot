@@ -1690,6 +1690,69 @@ body.app-ready #sb-initial-skeleton {
   margin-bottom: 10px;
 }
 
+.chat-turn-container.is-pending-container {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: var(--bg);
+}
+
+.turn-pending-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+}
+
+.chat-turn-container.is-merging-container {
+  animation: containerMergePulse 1.05s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chat-turn-container.is-container-settled {
+  animation: containerSettleFlash 0.75s ease-out;
+}
+
+.msg.is-merging-msg {
+  animation: msgMergeHighlight 0.95s ease-out;
+}
+
+@keyframes containerMergePulse {
+  0% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  }
+  100% {
+    border-color: var(--border);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes containerSettleFlash {
+  0% {
+    border-color: var(--accent);
+    background: rgba(16, 185, 129, 0.04);
+  }
+  100% {
+    border-color: var(--border);
+    background: var(--bg);
+  }
+}
+
+@keyframes msgMergeHighlight {
+  0% {
+    background-color: rgba(16, 185, 129, 0.09);
+    border-radius: 10px;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
 .turn-header-bar {
   display: flex;
   align-items: center;

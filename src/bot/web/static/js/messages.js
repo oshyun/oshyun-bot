@@ -1217,6 +1217,9 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     + (isQueued ? ' queued' : '')
     + (!isSubAgent && (m.isError || (typeof m.text === 'string' && m.text.startsWith('⚠️'))) ? ' error' : '');
   row.setAttribute('data-msg-idx', String(idx));
+  if (m && m.id) {
+    row.setAttribute('data-msg-id', String(m.id));
+  }
 
   if (isSubAgent) {
     const parsed = parseSubAgentReport(m);
@@ -1766,10 +1769,17 @@ function shouldStartNewTurnGroup(prevTurn, currentEntry, entryIdx) {
     return false;
   }
 
-  // 1. 명시적 groupId 비교 (둘 다 유효한 groupId가 있고 서로 다르면 분리)
-  const currGroupId = currM.groupId || currM.group_id;
-  if (currGroupId && prevTurn.groupId) {
-    return currGroupId !== prevTurn.groupId;
+  // 1. 통합 containerId / groupId 비교 (지연 병합: null 인 유저 발화는 독립 대기 컨테이너로 분리)
+  const currGroupId = currM.containerId || currM.groupId || currM.group_id || null;
+  const prevGroupId = prevTurn.containerId || prevTurn.groupId || null;
+  if (!currGroupId && !prevGroupId) {
+    return true;
+  }
+  if (Boolean(currGroupId) !== Boolean(prevGroupId)) {
+    return true;
+  }
+  if (currGroupId && prevGroupId) {
+    return currGroupId !== prevGroupId;
   }
 
   // 2. 명시적 신규 세션 플래그
@@ -1833,7 +1843,7 @@ function groupEntriesIntoTurns(activeEntries) {
     if (!m) return;
     const role = m.sender || m.role || 'assistant';
     const isUser = (role === 'user');
-    const gid = m.groupId || m.group_id;
+    const gid = m.containerId || m.groupId || m.group_id || null;
     const existingByGid = (gid && turnByKey.has(gid)) ? turnByKey.get(gid) : null;
 
     if (existingByGid) {
@@ -1845,13 +1855,18 @@ function groupEntriesIntoTurns(activeEntries) {
       }
       if (isSubAgentSlotMessage(m)) currentTurn.subAgentSlots.push(entry);
       if (m.isError) currentTurn.hasError = true;
-      if (m.turnTitle) currentTurn.turnTitle = m.turnTitle;
+      if (m.containerTitle || m.turnTitle) {
+        currentTurn.turnTitle = m.containerTitle || m.turnTitle;
+        currentTurn.containerTitle = currentTurn.turnTitle;
+      }
       if (isAiReanchoredMessage(m)) {
         currentTurn.isAiReanchored = true;
       }
       if (m.sessionId || m.session_id) currentTurn.sessionId = m.sessionId || m.session_id;
       if (!currentTurn.groupId && gid) {
         currentTurn.groupId = gid;
+        currentTurn.containerId = gid;
+        currentTurn.isPendingContainer = false;
         turnByKey.set(gid, currentTurn);
       }
       const prevMs = typeof parseTimestampMs === 'function'
@@ -1876,7 +1891,10 @@ function groupEntriesIntoTurns(activeEntries) {
       currentTurn = {
         turnId,
         groupId: gid || null,
-        turnTitle: m.turnTitle || null,
+        containerId: gid || null,
+        isPendingContainer: !gid,
+        turnTitle: m.containerTitle || m.turnTitle || null,
+        containerTitle: m.containerTitle || m.turnTitle || null,
         isAiReanchored: isAiReanchoredMessage(m),
         sessionId: m.sessionId || m.session_id || null,
         userEntry: isUser ? entry : null,
@@ -2276,13 +2294,17 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     }
 
     const turnContainer = document.createElement('div');
-    turnContainer.className = 'chat-turn-container' + (isCollapsed ? ' is-collapsed' : '');
+    turnContainer.className = 'chat-turn-container'
+      + (isCollapsed ? ' is-collapsed' : '')
+      + (turn.isPendingContainer ? ' is-pending-container' : '');
     turnContainer.id = `turn-${turnId}`;
     turnContainer.setAttribute('data-turn-id', turnId);
     if (turn.lastCreatedAt) {
       turnContainer.setAttribute('data-last-created-at', String(turn.lastCreatedAt));
     }
-    turnContainer.setAttribute('data-group-id', turn.groupId || turnId);
+    const resolvedCidAttr = turn.containerId || turn.groupId || turnId;
+    turnContainer.setAttribute('data-group-id', resolvedCidAttr);
+    turnContainer.setAttribute('data-container-id', resolvedCidAttr);
 
     // 1. 헤더 요약 텍스트 (Gemini 요약 제목 우선, 없으면 첫 질문 미리보기)
     const userMsgText = turn.userEntry && turn.userEntry.m ? String(turn.userEntry.m.text || '').trim() : '';
@@ -2308,6 +2330,9 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       : '';
     const aiReanchoredBadgeHtml = turn.isAiReanchored
       ? `<span class="turn-ai-badge" title="AI가 대화 주제를 판별해 동일 컨테이너로 연결했습니다">주제연결</span>`
+      : '';
+    const pendingBadgeHtml = turn.isPendingContainer
+      ? `<span class="turn-pending-badge" title="백그라운드에서 대화 주제를 분류 중입니다">분류 중…</span>`
       : '';
 
     // 하위 보고 뱃지
@@ -2357,6 +2382,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
         <span class="turn-query-preview">${escapeHtml(userPreview)}</span>
         ${queryCountBadgeHtml}
         ${aiReanchoredBadgeHtml}
+        ${pendingBadgeHtml}
       </div>
       <div class="turn-header-right">
         ${turnStatusBadgeHtml}
@@ -2443,6 +2469,60 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
   container.innerHTML = '';
   container.appendChild(thread);
+
+  // 지연 병합(Lazy Merge) 시각적 전환 애니메이션 (FLIP + 컨테이너 하이라이트)
+  if (typeof window !== 'undefined' && window._pendingContainerMergeAnim) {
+    const anim = window._pendingContainerMergeAnim;
+    window._pendingContainerMergeAnim = null;
+    if (anim && anim.roomId === room.id && anim.containerId) {
+      const targetEl = container.querySelector(`.chat-turn-container[data-container-id="${anim.containerId}"]`);
+      if (targetEl) {
+        if (anim.isMerge) {
+          targetEl.classList.add('is-merging-container');
+          setTimeout(() => targetEl.classList.remove('is-merging-container'), 1100);
+          const msgIds = Array.isArray(anim.msgIds) ? anim.msgIds : [];
+          let targetRows = [];
+          if (msgIds.length > 0) {
+            targetRows = msgIds
+              .map(mid => targetEl.querySelector(`.msg[data-msg-id="${mid}"]`))
+              .filter(Boolean);
+          }
+          if (targetRows.length === 0) {
+            const allRows = targetEl.querySelectorAll('.turn-body > .msg');
+            if (allRows.length > 0) {
+              targetRows = [allRows[allRows.length - 1]];
+            }
+          }
+          targetRows.forEach(rowEl => {
+            rowEl.classList.add('is-merging-msg');
+            if (typeof anim.firstTop === 'number' && !isNaN(anim.firstTop)) {
+              const newTop = rowEl.getBoundingClientRect().top;
+              const deltaY = Math.max(-360, Math.min(360, anim.firstTop - newTop));
+              if (Math.abs(deltaY) > 4) {
+                rowEl.style.transform = `translateY(${deltaY}px)`;
+                rowEl.style.opacity = '0.72';
+                void rowEl.offsetHeight;
+                requestAnimationFrame(() => {
+                  rowEl.style.transition = 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease';
+                  rowEl.style.transform = '';
+                  rowEl.style.opacity = '';
+                });
+              }
+            }
+            setTimeout(() => {
+              rowEl.style.transition = '';
+              rowEl.style.transform = '';
+              rowEl.style.opacity = '';
+              rowEl.classList.remove('is-merging-msg');
+            }, 950);
+          });
+        } else {
+          targetEl.classList.add('is-container-settled');
+          setTimeout(() => targetEl.classList.remove('is-container-settled'), 850);
+        }
+      }
+    }
+  }
 
   if (forceScroll || wasPinned) {
     scrollToBottomIfNear(forceScroll);
