@@ -112,7 +112,8 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 ./scripts/start.sh     # 백그라운드 기동 (웹 서버 + 캘린더 사이드카)
 ./scripts/status.sh    # 가동 상태 및 PID 확인
 ```
-- 브라우저에서 **`http://127.0.0.1:8765/`** 로 접속하면 실시간 음성 비서, 세컨브레인 볼트 매니저, 대화방 목록을 바로 사용할 수 있다.
+- 운영 접속 주소: **`https://oshyun.duckdns.org:58392`** (포트 `58392`, HTTPS/TLS 활성화 — `.env`의 `WEB__PORT=58392`).
+- 로컬/브라우저 테스트 시 `http://127.0.0.1:8765`가 아니라 **`https://oshyun.duckdns.org:58392`** 를 사용한다. 접속 시 실시간 음성 비서, 세컨브레인 볼트 매니저, 대화방 목록을 바로 사용할 수 있다.
 
 ---
 
