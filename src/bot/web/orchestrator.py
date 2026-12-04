@@ -877,13 +877,18 @@ async def _resolve_spawn_room_and_container(
         assigned_cid = matched_room.get("containerId")
         assigned_ctitle = matched_room.get("containerTitle")
         assigned_cmeta = matched_room.get("containerMeta")
-    elif not assigned_cid and existing_containers:
-        fb_ctr = fallback_room_container(room_title, message, existing_containers)
+    elif not assigned_cid:
+        fb_ctr = fallback_room_container(
+            room_title,
+            message,
+            existing_containers,
+            allow_new_fallback=True,
+        )
         if fb_ctr:
             assigned_cid = fb_ctr.get("containerId")
             assigned_ctitle = fb_ctr.get("containerTitle")
             assigned_cmeta = {
-                "source": "fallback",
+                "source": fb_ctr.get("source", "fallback"),
                 "confidence": fb_ctr.get("confidence"),
                 "reason": fb_ctr.get("reason"),
             }

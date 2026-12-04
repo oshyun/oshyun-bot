@@ -122,7 +122,7 @@ def _call_gemini_flash_json(
     user_prompt: str,
     *,
     model: str = _DEFAULT_MODEL,
-    timeout: float = 3.5,
+    timeout: float = 5.0,
     max_output_tokens: int = 180,
     api_key: str | None = None,
 ) -> dict[str, Any] | None:
@@ -157,7 +157,7 @@ def _call_gemini_flash_json(
         raw_text = "".join(str(p.get("text") or "") for p in parts if not p.get("thought"))
         return _extract_json_object(raw_text)
     except Exception as exc:
-        logger.debug("[container_classifier] Gemini 분류 호출 실패: %s", exc)
+        logger.warning("[container_classifier] Gemini 분류 호출 실패: %s", exc)
         return None
 
 
@@ -378,40 +378,52 @@ def fallback_room_container(
     title: str,
     message: str,
     existing_containers: list[dict[str, Any]],
+    *,
+    allow_new_fallback: bool = False,
 ) -> dict[str, Any] | None:
-    """AI 미사용/실패 시 단순 토큰 겹침 기반으로 기존 컨테이너 매칭 폴백을 수행한다."""
-    if not existing_containers:
-        return None
+    """AI 미사용/실패 시 키워드 겹침 기반으로 기존 컨테이너 매칭 폴백을 수행하고 필요 시 신규 컨테이너를 생성한다."""
+    clean_title = _clean_title(str(title or ""))
     req_tokens = set(re.findall(r"[가-힣a-z0-9]{2,}", f"{title} {message[:200]}".lower()))
-    if not req_tokens:
-        return None
-    best_ctr = None
-    best_ratio = 0.0
-    for ctr in existing_containers:
-        cid = str(ctr.get("containerId") or "").strip()
-        ctitle = str(ctr.get("containerTitle") or "").strip()
-        if not cid or not ctitle:
-            continue
-        c_tokens = set(re.findall(r"[가-힣a-z0-9]{2,}", ctitle.lower()))
-        if not c_tokens:
-            continue
-        common = req_tokens & c_tokens
-        ratio = len(common) / min(len(req_tokens), len(c_tokens))
-        if len(common) >= 2 or ratio >= 0.65:
-            if ratio > best_ratio:
-                best_ratio = ratio
-                best_ctr = ctr
-    if not best_ctr:
-        return None
-    return {
-        "decision": "existing_container",
-        "targetRoomId": None,
-        "containerId": best_ctr["containerId"],
-        "containerTitle": best_ctr["containerTitle"],
-        "confidence": round(min(0.85, best_ratio), 3),
-        "reason": "keyword_fallback",
-        "source": "fallback",
-    }
+    if existing_containers and req_tokens:
+        best_ctr = None
+        best_ratio = 0.0
+        for ctr in existing_containers:
+            cid = str(ctr.get("containerId") or "").strip()
+            ctitle = str(ctr.get("containerTitle") or "").strip()
+            samples = str(ctr.get("sampleTitles") or "").strip()
+            if not cid or not ctitle:
+                continue
+            c_tokens = set(re.findall(r"[가-힣a-z0-9]{2,}", f"{ctitle} {samples}".lower()))
+            if not c_tokens:
+                continue
+            common = req_tokens & c_tokens
+            ratio = len(common) / min(len(req_tokens), len(c_tokens))
+            if len(common) >= 2 or ratio >= 0.65:
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                    best_ctr = ctr
+        if best_ctr:
+            return {
+                "decision": "existing_container",
+                "targetRoomId": None,
+                "containerId": best_ctr["containerId"],
+                "containerTitle": best_ctr["containerTitle"],
+                "confidence": round(min(0.85, best_ratio), 3),
+                "reason": "keyword_fallback",
+                "source": "fallback",
+            }
+    if allow_new_fallback and clean_title:
+        fb_title = clean_title[:24]
+        return {
+            "decision": "new_container",
+            "targetRoomId": None,
+            "containerId": make_container_id(fb_title),
+            "containerTitle": fb_title,
+            "confidence": 0.35,
+            "reason": "title_fallback_new",
+            "source": "fallback_new",
+        }
+    return None
 
 
 def classify_room_container_sync(
@@ -423,7 +435,7 @@ def classify_room_container_sync(
     existing_containers: list[dict[str, Any]] | None = None,
     allow_room_reuse: bool = True,
     api_key: str | None = None,
-    timeout: float = 2.5,
+    timeout: float = 5.0,
 ) -> dict[str, Any] | None:
     """전문가 산하 신규 채팅방 요청의 소속 컨테이너 및 기존 방 재사용 여부를 AI로 판별한다."""
     clean_title = str(title or "").strip()
@@ -466,8 +478,12 @@ def classify_room_container_sync(
     )
 
     parsed = _call_gemini_flash_json(_ROOM_SYSTEM_PROMPT, user_prompt, api_key=api_key, timeout=timeout)
+    if not parsed and (api_key or resolve_gemini_api_key()):
+        parsed = _call_gemini_flash_json(_ROOM_SYSTEM_PROMPT, user_prompt, api_key=api_key, timeout=timeout)
     if not parsed:
-        return fallback_room_container(clean_title, clean_msg, existing_containers or [])
+        return fallback_room_container(
+            clean_title, clean_msg, existing_containers or [], allow_new_fallback=True
+        )
 
     decision = str(parsed.get("decision") or "").strip().lower()
     target_rid = str(parsed.get("targetRoomId") or "").strip() or None
@@ -534,7 +550,97 @@ def classify_room_container_sync(
             "source": "ai",
         }
 
-    return fallback_room_container(clean_title, clean_msg, existing_containers or [])
+    return fallback_room_container(
+        clean_title, clean_msg, existing_containers or [], allow_new_fallback=True
+    )
+
+
+_reconcile_lock: asyncio.Lock | None = None
+_reconcile_failures: dict[str, tuple[int, float]] = {}
+_RECONCILE_MAX_FAILURES = 3
+_RECONCILE_FAILURE_COOLDOWN_SEC = 300.0
+
+
+def _get_reconcile_lock() -> asyncio.Lock:
+    global _reconcile_lock
+    if _reconcile_lock is None:
+        _reconcile_lock = asyncio.Lock()
+    return _reconcile_lock
+
+
+async def classify_and_assign_room_container(
+    room_id: str,
+    *,
+    title: str = "",
+    message: str = "",
+    parent_agent_id: str | None = None,
+    chat_db_mod: Any,
+    broadcast_fn: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
+    force: bool = False,
+) -> dict[str, Any] | None:
+    """단일 방에 대해 AI/폴백 컨테이너 분류를 수행하고 DB 저장 및 브로드캐스트한다."""
+    if not room_id or not chat_db_mod or not hasattr(chat_db_mod, "list_expert_containers"):
+        return None
+    existing_room = chat_db_mod.get_room(room_id)
+    if not existing_room:
+        return None
+    if not force and existing_room.get("containerId"):
+        return None
+
+    eff_parent = existing_room.get("parentAgentId") or parent_agent_id
+    eff_title = (title or str(existing_room.get("title") or "")).strip()
+    eff_msg = (message or str(existing_room.get("preview") or "")).strip()
+    if not eff_msg and hasattr(chat_db_mod, "get_messages"):
+        try:
+            msgs = chat_db_mod.get_messages(room_id, limit=4)
+            for m in msgs:
+                txt = str(m.get("text") or "").strip()
+                if txt and not txt.startswith("⚠️"):
+                    eff_msg = txt[:400]
+                    break
+        except Exception:
+            pass
+
+    containers = chat_db_mod.list_expert_containers(parent_agent_id=eff_parent, limit=24)
+    res = await asyncio.to_thread(
+        classify_room_container_sync,
+        eff_title,
+        eff_msg,
+        parent_agent_id=eff_parent,
+        candidate_rooms=[],
+        existing_containers=containers,
+        allow_room_reuse=False,
+    )
+    if not res or not res.get("containerId") or not res.get("containerTitle"):
+        return None
+
+    # 직전 체크 이후 다른 경로(실시간 분류 등)에서 이미 채워졌는지 재확인 (멱등성)
+    if not force:
+        latest_room = chat_db_mod.get_room(room_id)
+        if latest_room and latest_room.get("containerId"):
+            return None
+
+    meta = {
+        "source": res.get("source", "ai"),
+        "confidence": res.get("confidence"),
+        "reason": res.get("reason"),
+    }
+    chat_db_mod.update_room(
+        room_id,
+        container_id=res["containerId"],
+        container_title=res["containerTitle"],
+        container_meta=meta,
+    )
+    info = {
+        "roomId": room_id,
+        "parentAgentId": eff_parent,
+        "containerId": res["containerId"],
+        "containerTitle": res["containerTitle"],
+        "containerMeta": meta,
+    }
+    if broadcast_fn:
+        await broadcast_fn({"type": "room_container_updated", **info})
+    return info
 
 
 def schedule_room_container_classification(
@@ -554,46 +660,100 @@ def schedule_room_container_classification(
 
     async def _run() -> None:
         try:
-            existing_room = chat_db_mod.get_room(room_id)
-            if not existing_room or existing_room.get("containerId"):
-                return
-            eff_parent = existing_room.get("parentAgentId") or parent_agent_id
-            containers = chat_db_mod.list_expert_containers(parent_agent_id=eff_parent, limit=20)
-            res = await asyncio.to_thread(
-                classify_room_container_sync,
-                title or str(existing_room.get("title") or ""),
-                message,
-                parent_agent_id=eff_parent,
-                candidate_rooms=[],
-                existing_containers=containers,
-                allow_room_reuse=False,
-            )
-            if not res or not res.get("containerId") or not res.get("containerTitle"):
-                return
-            meta = {
-                "source": res.get("source", "ai"),
-                "confidence": res.get("confidence"),
-                "reason": res.get("reason"),
-            }
-            chat_db_mod.update_room(
+            await classify_and_assign_room_container(
                 room_id,
-                container_id=res["containerId"],
-                container_title=res["containerTitle"],
-                container_meta=meta,
+                title=title,
+                message=message,
+                parent_agent_id=parent_agent_id,
+                chat_db_mod=chat_db_mod,
+                broadcast_fn=broadcast_fn,
+                force=False,
             )
-            if broadcast_fn:
-                await broadcast_fn({
-                    "type": "room_container_updated",
-                    "roomId": room_id,
-                    "parentAgentId": eff_parent,
-                    "containerId": res["containerId"],
-                    "containerTitle": res["containerTitle"],
-                    "containerMeta": meta,
-                })
         except Exception as exc:
-            logger.debug("[container_classifier] 백그라운드 방 컨테이너 분류 오류: %s", exc)
+            logger.warning("[container_classifier] 백그라운드 방 컨테이너 분류 오류 (room=%s): %s", room_id, exc)
 
     try:
         asyncio.create_task(_run())
     except RuntimeError:
+        pass
+
+
+async def reconcile_unclassified_rooms_once(
+    *,
+    chat_db_mod: Any,
+    is_orchestrator_fn: Callable[[str | None], bool],
+    broadcast_fn: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """미분류 상태인 활성 전문가 하위 채팅방을 찾아 컨테이너로 자동 분류·반영한다."""
+    if not chat_db_mod or not hasattr(chat_db_mod, "get_rooms"):
+        return []
+    lock = _get_reconcile_lock()
+    if lock.locked():
+        return []
+    updated: list[dict[str, Any]] = []
+    now = time.time()
+    async with lock:
+        rooms = chat_db_mod.get_rooms(limit=200, include_hidden=False, include_archived=False)
+        targets = [
+            r for r in rooms
+            if r.get("id")
+            and not is_orchestrator_fn(r.get("id"))
+            and not r.get("containerId")
+        ][:limit]
+        for r in targets:
+            rid = str(r["id"])
+            fail_cnt, last_ts = _reconcile_failures.get(rid, (0, 0.0))
+            if fail_cnt >= _RECONCILE_MAX_FAILURES:
+                continue
+            if fail_cnt > 0 and (now - last_ts) < _RECONCILE_FAILURE_COOLDOWN_SEC:
+                continue
+            try:
+                info = await classify_and_assign_room_container(
+                    rid,
+                    title=str(r.get("title") or ""),
+                    message=str(r.get("preview") or ""),
+                    parent_agent_id=r.get("parentAgentId"),
+                    chat_db_mod=chat_db_mod,
+                    broadcast_fn=broadcast_fn,
+                    force=False,
+                )
+                if info:
+                    _reconcile_failures.pop(rid, None)
+                    updated.append(info)
+                else:
+                    _reconcile_failures[rid] = (fail_cnt + 1, time.time())
+            except Exception as exc:
+                _reconcile_failures[rid] = (fail_cnt + 1, time.time())
+                logger.warning("[container_classifier] 미분류 방 자동 복구 실패 (room=%s): %s", rid, exc)
+    if updated:
+        logger.info("[container_classifier] 미분류 하위 채팅방 %d건 자동 컨테이너 분류 완료", len(updated))
+    return updated
+
+
+async def run_container_reconcile_loop(
+    *,
+    chat_db_mod: Any,
+    is_orchestrator_fn: Callable[[str | None], bool],
+    broadcast_fn: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
+    interval: float = 300.0,
+    initial_delay: float = 3.0,
+) -> None:
+    """서버 기동 직후 및 주기적으로 미분류 하위 채팅방을 자동 분류하는 백그라운드 루프."""
+    try:
+        if initial_delay > 0:
+            await asyncio.sleep(initial_delay)
+        while True:
+            try:
+                await reconcile_unclassified_rooms_once(
+                    chat_db_mod=chat_db_mod,
+                    is_orchestrator_fn=is_orchestrator_fn,
+                    broadcast_fn=broadcast_fn,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("[container_classifier] 주기적 미분류 방 정리 루프 오류: %s", exc)
+            await asyncio.sleep(max(30.0, float(interval)))
+    except asyncio.CancelledError:
         pass

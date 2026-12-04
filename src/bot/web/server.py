@@ -91,6 +91,7 @@ _master_supervisor_task: Any = None
 _scheduler_task: Any = None
 _burn_recover_task: Any = None
 _zombie_reaper_task: Any = None
+_container_reconcile_task: Any = None
 _agy_models_refresh_task: Any = None
 
 # ── 웹 서버 기본 설정 ─────────────────────────────────────────────────────
@@ -490,7 +491,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
         )
 
     async def _on_web_startup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _container_reconcile_task
         web_runtime_state.set_shutting_down(False)
         is_test_env = _is_test_runner_env()
         if not is_test_env:
@@ -513,6 +514,15 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
                 web_runtime_state._master_supervisor_task = _master_supervisor_task
 
             _agy_models_refresh_task = asyncio.create_task(run_agy_models_refresh_loop())
+
+            from bot.web.container_classifier import run_container_reconcile_loop
+            _container_reconcile_task = asyncio.create_task(
+                run_container_reconcile_loop(
+                    chat_db_mod=chat_db,
+                    is_orchestrator_fn=web_runtime_state._is_orchestrator_room_id,
+                    broadcast_fn=web_runtime_state.broadcast_ws_json,
+                )
+            )
 
         if not is_test_env and os.getenv("WEB_SCHEDULER_ENABLED", "1") != "0":
             try:
@@ -556,8 +566,8 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             logger.warning("[web_jobs] 종료 시 태스크 분리 경고: %s", exc)
 
     async def _on_web_cleanup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task
-        for task in (_master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task):
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _container_reconcile_task
+        for task in (_master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _container_reconcile_task):
             if task and not task.done():
                 task.cancel()
                 try:
@@ -569,6 +579,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
         _burn_recover_task = None
         _zombie_reaper_task = None
         _agy_models_refresh_task = None
+        _container_reconcile_task = None
         web_runtime_state._master_supervisor_task = None
         web_runtime_state._zombie_reaper_task = None
         web_runtime_state.set_shutting_down(False)

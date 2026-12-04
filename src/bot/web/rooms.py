@@ -935,7 +935,7 @@ async def handle_api_containers_classify(request: web.Request) -> web.Response:
         limit = 12
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
-    from bot.web.container_classifier import classify_room_container_sync
+    from bot.web.container_classifier import classify_and_assign_room_container
 
     rooms = current_chat_db.get_rooms(limit=100, include_hidden=False, include_archived=False)
     targets = [
@@ -951,40 +951,17 @@ async def handle_api_containers_classify(request: web.Request) -> web.Response:
 
     for r in targets:
         rid = str(r["id"])
-        p_id = r.get("parentAgentId")
-        containers = current_chat_db.list_expert_containers(parent_agent_id=p_id, limit=24)
-        res = await asyncio.to_thread(
-            classify_room_container_sync,
-            str(r.get("title") or ""),
-            str(r.get("preview") or ""),
-            parent_agent_id=p_id,
-            candidate_rooms=[],
-            existing_containers=containers,
-            allow_room_reuse=False,
-        )
-        if not res or not res.get("containerId") or not res.get("containerTitle"):
-            continue
-        meta = {
-            "source": res.get("source", "ai"),
-            "confidence": res.get("confidence"),
-            "reason": res.get("reason"),
-        }
-        current_chat_db.update_room(
+        info = await classify_and_assign_room_container(
             rid,
-            container_id=res["containerId"],
-            container_title=res["containerTitle"],
-            container_meta=meta,
+            title=str(r.get("title") or ""),
+            message=str(r.get("preview") or ""),
+            parent_agent_id=r.get("parentAgentId"),
+            chat_db_mod=current_chat_db,
+            broadcast_fn=broadcast_fn,
+            force=force_all,
         )
-        info = {
-            "roomId": rid,
-            "parentAgentId": p_id,
-            "containerId": res["containerId"],
-            "containerTitle": res["containerTitle"],
-            "containerMeta": meta,
-        }
-        updated_rooms.append(info)
-        if broadcast_fn:
-            await broadcast_fn({"type": "room_container_updated", **info})
+        if info:
+            updated_rooms.append(info)
 
     return web.json_response({"ok": True, "classifiedCount": len(updated_rooms), "rooms": updated_rooms})
 

@@ -258,11 +258,75 @@ class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res["containerId"].startswith("ctr-"))
         self.assertEqual(res["containerTitle"], "캘린더 일정 동기화")
 
-        # 2. 키워드 폴백
+        # 2. 키워드 폴백 (sampleTitles 매칭 + 신규 폴백 생성)
         fb = container_classifier.fallback_room_container("OAuth 인증 토큰 갱신", "인증 만료 오류", containers)
         self.assertIsNotNone(fb)
         self.assertEqual(fb["containerId"], "ctr-auth")
         self.assertEqual(fb["source"], "fallback")
+
+        fb_sample = container_classifier.fallback_room_container(
+            "Gmail 권한 만료 확인",
+            "권한 갱신 필요",
+            containers,
+        )
+        self.assertIsNotNone(fb_sample)
+        self.assertEqual(fb_sample["containerId"], "ctr-auth")
+
+        fb_new = container_classifier.fallback_room_container(
+            "완전히 새로운 주제의 작업",
+            "기존 컨테이너와 무관한 내용",
+            containers,
+            allow_new_fallback=True,
+        )
+        self.assertIsNotNone(fb_new)
+        self.assertEqual(fb_new["decision"], "new_container")
+        self.assertEqual(fb_new["source"], "fallback_new")
+        self.assertTrue(fb_new["containerId"].startswith("ctr-"))
+
+    async def test_reconcile_unclassified_rooms_once_excludes_orchestrators(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "chat.db")
+            chat_db.init_db(db_path, migrate_legacy=False)
+            chat_db.get_or_create_room("__expert_vault__", title="세컨브레인 에이전트", parent_agent_id="__core__", db_path=db_path)
+            chat_db.get_or_create_room(
+                "room-unclassified-1",
+                title="인터넷 500메가 비용 조사",
+                parent_agent_id="__expert_vault__",
+                db_path=db_path,
+            )
+            chat_db.add_message("room-unclassified-1", "user", "국내 인터넷 500Mbps 요금 비교", db_path=db_path)
+
+            broadcasts: list[dict] = []
+            async def fake_broadcast(ev: dict):
+                broadcasts.append(ev)
+
+            with mock.patch("bot.core.paths.CHAT_DB_FILE", db_path), \
+                 mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path), \
+                 mock.patch.object(
+                     container_classifier,
+                     "classify_room_container_sync",
+                     return_value={
+                         "decision": "new_container",
+                         "targetRoomId": None,
+                         "containerId": "ctr-net-1",
+                         "containerTitle": "통신 및 인터넷 요금",
+                         "confidence": 0.91,
+                         "reason": "인터넷 요금 조사",
+                         "source": "ai",
+                     },
+                 ):
+                container_classifier._reconcile_failures.clear()
+                updated = await container_classifier.reconcile_unclassified_rooms_once(
+                    chat_db_mod=chat_db,
+                    is_orchestrator_fn=lambda rid: bool(rid and rid.startswith("__")),
+                    broadcast_fn=fake_broadcast,
+                )
+            self.assertEqual(len(updated), 1)
+            self.assertEqual(updated[0]["roomId"], "room-unclassified-1")
+            self.assertEqual(updated[0]["containerId"], "ctr-net-1")
+            self.assertIsNone(chat_db.get_room("__expert_vault__", db_path=db_path)["containerId"])
+            self.assertEqual(chat_db.get_room("room-unclassified-1", db_path=db_path)["containerId"], "ctr-net-1")
+            self.assertTrue(any(e.get("type") == "room_container_updated" for e in broadcasts))
 
 
 class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestCase):
