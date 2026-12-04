@@ -142,6 +142,7 @@ async def run_room_worker(r_key: str) -> None:
                         group_id=item.get("group_id"),
                         reply_to_group_id=item.get("reply_to_group_id"),
                         on_complete=item.get("on_complete"),
+                        user_created_at=item.get("queued_at"),
                     )
                 )
                 _active_watch_tasks[r_key] = turn_task
@@ -277,6 +278,7 @@ async def enqueue_room_turn(
                 "userMsgId": user_msg_id,
                 "queueSize": q.qsize(),
                 "position": q.qsize(),
+                "createdAt": queue_item["queued_at"],
             }
         )
 

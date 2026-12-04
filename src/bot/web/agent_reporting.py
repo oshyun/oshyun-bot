@@ -109,6 +109,7 @@ def cancel_slot_message_for_task(task_id: str, room_id: str, reason: str = "사�
                     _slot_id,
                     text=f"🛑 **[{_rec.get('title') or room_id}]** 하위 작업이 취소되었습니다.",
                     steps=_cancel_steps,
+                    created_at=_now_done,
                     update_preview=False,
                 )
         except Exception:
@@ -395,6 +396,7 @@ async def _notify_master_agent(
     except Exception:
         bypass_group_id = None
 
+    completed_at = time.time()
     if current_chat_db:
         try:
             if slot_msg_id and hasattr(current_chat_db, "update_message"):
@@ -404,6 +406,7 @@ async def _notify_master_agent(
                     steps=steps,
                     model=model,
                     effort=effort,
+                    created_at=completed_at,
                     update_preview=True,
                 )
                 if updated:
@@ -423,7 +426,7 @@ async def _notify_master_agent(
                     model=model,
                     effort=effort,
                     group_id=bypass_group_id,
-                    created_at=time.time(),
+                    created_at=completed_at,
                 )
         except Exception as exc:
             logger.error("[web_jobs] 대상 방(%s) 바이패스 메시지 저장 실패: %s", target_ui_room_id, exc)
@@ -454,7 +457,7 @@ async def _notify_master_agent(
                 "delegatedRooms": delegated_rooms,
                 "isSuccess": is_success,
                 "activeRuns": active_runs,
-                "createdAt": time.time(),
+                "createdAt": completed_at,
             }
             if bypass_group_id:
                 bypass_payload["groupId"] = bypass_group_id

@@ -289,6 +289,7 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
                 effort=job_effort,
                 cost=agent_output.get("cost"),
                 session_id=resolved_session_id,
+                created_at=time.time(),
                 update_preview=True,
             )
             _update_room_metadata(
@@ -422,6 +423,7 @@ async def _recover_startup_placeholders() -> int:
                     current_chat_db.update_message(
                         msg_id,
                         text="⚠️ 서버 재시작으로 답변이 중단되었습니다.",
+                        created_at=time.time(),
                         update_preview=True,
                     )
                     fixed_count += 1
@@ -572,6 +574,7 @@ async def reap_zombie_sessions(
                         asst_msg_id,
                         text=final_txt,
                         steps=steps if steps else None,
+                        created_at=now,
                         update_preview=True,
                     )
                 except Exception as db_err:

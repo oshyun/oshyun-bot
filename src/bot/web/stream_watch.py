@@ -679,6 +679,7 @@ async def _watch_and_finish_web_job(
         )
         job_model = agent_output.get("model") or rec.get("model") or get_model()
         job_effort = rec.get("effort") or get_effort()
+        completed_at = time.time()
         if msg_id and not is_room_deleted:
             try:
                 current_chat_db.update_message(
@@ -690,6 +691,7 @@ async def _watch_and_finish_web_job(
                     cost=agent_output.get("cost"),
                     session_id=resolved_session_id,
                     group_id=rec.get("group_id"),
+                    created_at=completed_at,
                     update_preview=True,
                 )
                 _update_room_metadata(
@@ -780,6 +782,7 @@ async def _watch_and_finish_web_job(
                 "engine": get_engine(),
                 "cost": agent_output.get("cost"),
                 "elapsedSeconds": int(time.time() - started_at),
+                "createdAt": completed_at,
                 "voiceMode": bool(rec.get("voice_mode", False)),
                 "channel": rec.get("channel", "web"),
                 "interrupted": bool(agent_output.get("interrupted")),
@@ -819,6 +822,7 @@ async def _watch_and_finish_web_job(
                         msg_id,
                         text=cancel_txt,
                         steps=steps,
+                        created_at=time.time(),
                         update_preview=True,
                     )
                 except Exception:

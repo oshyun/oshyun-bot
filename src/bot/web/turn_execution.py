@@ -129,6 +129,7 @@ async def execute_chat_turn(
     group_id: str | None = None,
     reply_to_group_id: str | None = None,
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
+    user_created_at: float | None = None,
 ) -> dict[str, Any]:
     """단일 대화방(AGY 세션)의 1턴 질의응답을 실행하고 실시간 스트림을 브로드캐스트한다."""
     room_key = room_id or "__default__"
@@ -459,6 +460,7 @@ async def execute_chat_turn(
     # 대화방 전용 저장소에 유저/서브에이전트 보고 메시지 영속 기록 (명시적 user_msg_id 기반으로 중복 저장 원천 방지)
     actual_user_msg_id: int | None = user_msg_id if user_msg_id is not None else None
     has_existing_user_msg = False
+    resolved_user_created_at: float | None = float(user_created_at) if user_created_at else None
     if actual_user_msg_id is not None:
         try:
             existing_rec = current_chat_db.get_message(actual_user_msg_id)
@@ -467,13 +469,22 @@ async def execute_chat_turn(
                 or existing_rec.get("sessionId") == room_key
             ):
                 has_existing_user_msg = True
+                if resolved_user_created_at is None and existing_rec.get("createdAt") is not None:
+                    try:
+                        from bot.core.chat_db import _parse_timestamp
+                        parsed_ts = _parse_timestamp(existing_rec.get("createdAt"))
+                        if parsed_ts > 0:
+                            resolved_user_created_at = parsed_ts
+                    except Exception:
+                        pass
             else:
                 actual_user_msg_id = None
         except Exception:
             has_existing_user_msg = True
 
     if not has_existing_user_msg:
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        user_ts = resolved_user_created_at if resolved_user_created_at is not None else time.time()
+        resolved_user_created_at = user_ts
         incoming_role = "sub-agent" if channel == "task_report" else "user"
         actual_user_msg_id = _append_room_message(room_key, {
             "type": incoming_role,
@@ -482,13 +493,15 @@ async def execute_chat_turn(
             "channel": channel,
             "attachments": attachments or [],
             "attachedFiles": attached_paths,
-            "createdAt": now_iso,
+            "createdAt": user_ts,
             "sessionId": current_session_id,
             "groupId": active_group_id,
             "groupLocked": is_locked_group,
             "rawPrompt": full_raw_prompt,
         })
     elif actual_user_msg_id is not None:
+        if resolved_user_created_at is None:
+            resolved_user_created_at = time.time()
         try:
             current_chat_db.update_message(
                 actual_user_msg_id,
@@ -587,6 +600,7 @@ async def execute_chat_turn(
         "effort": active_effort,
         "startTimestamp": start_timestamp,
         "startedAt": int(start_timestamp * 1000),
+        "userCreatedAt": resolved_user_created_at,
         "feed": "생각하는 중…",
         "steps": collected_steps,
         "streamText": "",
@@ -631,6 +645,7 @@ async def execute_chat_turn(
             "model": live_snapshot["model"],
             "effort": live_snapshot["effort"],
             "startedAt": live_snapshot["startedAt"],
+            "userCreatedAt": resolved_user_created_at,
         }
     )
 

@@ -735,7 +735,7 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true) {
         role: incomingRole,
         text: activeUserText,
         channel: run.channel || 'web',
-        createdAt: run.startedAt || Date.now()
+        createdAt: run.userCreatedAt || run.startedAt || Date.now()
       }, { clearQueued: true, beforeQueued: true });
     }
 
@@ -766,7 +766,7 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true) {
             channel: qm.channel || 'web',
             queued: true,
             queuePos: qm.queuePos || (idx + 1),
-            createdAt: Date.now()
+            createdAt: qm.createdAt || Date.now()
           });
         }
       });
@@ -1309,7 +1309,7 @@ function handleWsEvent(data) {
           groupId: data.groupId || targetRoom.activeGroupId || undefined,
           sessionId: data.sessionId || undefined,
           rawPrompt: data.rawPrompt || undefined,
-          createdAt: Date.now()
+          createdAt: data.userCreatedAt || Date.now()
         }, { clearQueued: true, beforeQueued: true });
       } else {
         let qIdx = data.clientMsgId
@@ -1383,7 +1383,7 @@ function handleWsEvent(data) {
           channel: data.channel || 'web',
           queued: true,
           queuePos: qPos,
-          createdAt: Date.now()
+          createdAt: data.createdAt || Date.now()
         });
       } else {
         for (let i = targetRoom.messages.length - 1; i >= 0; i--) {
@@ -1778,7 +1778,7 @@ function handleWsEvent(data) {
       rawPrompt: data.rawPrompt || liveState.rawPrompt || undefined,
       elapsedSeconds: data.elapsedSeconds,
       createdAt: data.createdAt || Date.now()
-    }, { beforeQueued: true, updateTimestamp: !data.inPlaceHydrated });
+    }, { beforeQueued: true, updateTimestamp: true });
     targetRoom.messageCount = targetRoom.messages.length;
     targetRoom.updatedAt = Date.now();
     targetRoom.lastMessageAt = data.createdAt || Date.now();

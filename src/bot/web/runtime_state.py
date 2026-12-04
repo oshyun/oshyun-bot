@@ -225,6 +225,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
                         "queuePos": idx,
                         "clientMsgId": item.get("client_msg_id"),
                         "userMsgId": item.get("user_msg_id"),
+                        "createdAt": item.get("queued_at"),
                     })
     is_running = (
         snap is not None
@@ -251,6 +252,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             "model": snap.get("model") or get_model(),
             "effort": snap.get("effort") or get_effort(),
             "startedAt": int(snap.get("startedAt") or int(start_ts * 1000)),
+            "userCreatedAt": snap.get("userCreatedAt"),
             "elapsedSeconds": max(0, int(now_ts - start_ts)),
             "feed": snap.get("feed") or _room_live_feeds.get(r_key) or "생각하는 중…",
             "steps": [dict(s) for s in (snap.get("steps") or [])],
