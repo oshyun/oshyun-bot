@@ -793,8 +793,20 @@ function renderTopbarSettingsManager() {
   const config = getTopbarConfigList();
   container.innerHTML = '';
 
+  const TOPBAR_ITEM_DESCS = {
+    title: '대화방 제목 및 음성 상태 표시등',
+    workdir: '현재 에이전트 작업 경로 표시 및 전환',
+    model: '현재 방의 모델·추론 강도 설정',
+    'agent-cfg': '에이전트 프롬프트·모델 상세 설정',
+    shortcut: '홈 화면 바로가기 링크 생성',
+    'master-inspector': '실행 중인 세션·하위 작업 관제',
+    memory: '에이전트 장기 기억 계층 열기',
+    usage: '모바일 상단바 실시간 사용량 게이지',
+  };
+
   config.forEach((item, index) => {
     const def = TOPBAR_ACTION_ITEMS.find(i => i.id === item.id) || { label: item.id, icon: '' };
+    const descText = TOPBAR_ITEM_DESCS[item.id] || '';
     const row = document.createElement('div');
     row.className = 'topbar-item-row';
     row.draggable = true;
@@ -809,7 +821,7 @@ function renderTopbarSettingsManager() {
         <input type="checkbox" id="topbar-settings-check-${item.id}" ${item.visible ? 'checked' : ''}>
         <div class="topbar-item-info">
           <span class="topbar-item-title">${escapeHtml(def.label)}</span>
-          <span class="topbar-item-desc">${escapeHtml(item.id === 'title' ? '대화방 제목 및 음성 상태 표시등' : def.label)}</span>
+          ${descText && descText !== def.label ? `<span class="topbar-item-desc">${escapeHtml(descText)}</span>` : ''}
         </div>
       </label>
       <div class="topbar-item-actions">

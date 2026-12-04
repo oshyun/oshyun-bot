@@ -221,6 +221,12 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentCo
 }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+.btn.primary:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  border-color: var(--border);
+  opacity: 0.85;
+}
 .btn.accent { background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 500; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
 .btn.danger { color: var(--danger); }

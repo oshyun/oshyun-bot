@@ -981,9 +981,14 @@ function switchView(viewName) {
   const topbar = document.getElementById('topbar');
   const chatActions = document.getElementById('chat-actions');
   const editHint = document.getElementById('topbar-edit-hint');
+  const topbarCustomizer = document.getElementById('topbar-customizer') || document.querySelector('.topbar-customizer');
   if (topbar) topbar.classList.toggle('bordered', viewName !== 'chat');
   if (chatActions) chatActions.style.display = viewName === 'chat' ? 'flex' : 'none';
   if (editHint) editHint.style.display = viewName === 'chat' ? '' : 'none';
+  if (topbarCustomizer) topbarCustomizer.style.display = viewName === 'chat' ? '' : 'none';
+  if (viewName !== 'chat' && typeof closeTopbarCustomizerPopover === 'function') {
+    closeTopbarCustomizerPopover();
+  }
   updateTopbarTitle();
   closeRoomDrawer();
   if (typeof resetPullToRefreshIndicator === 'function') {

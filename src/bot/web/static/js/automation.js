@@ -98,12 +98,19 @@
     return options.join('');
   }
 
+  const BUILTIN_AGENT_NAMES = {
+    '__core__': '마스터 오케스트레이터',
+    '__expert_general__': '일반 대화',
+    '__expert_vault__': '세컨브레인',
+    '__expert_coding__': '봇개발',
+  };
+
   function getAvailableAgents() {
     const fallback = [
-      { id: '__core__', name: '마스터 오케스트레이터' },
-      { id: '__expert_general__', name: '일반 대화' },
-      { id: '__expert_vault__', name: '세컨브레인' },
-      { id: '__expert_coding__', name: '봇개발' },
+      { id: '__core__', name: BUILTIN_AGENT_NAMES['__core__'] },
+      { id: '__expert_general__', name: BUILTIN_AGENT_NAMES['__expert_general__'] },
+      { id: '__expert_vault__', name: BUILTIN_AGENT_NAMES['__expert_vault__'] },
+      { id: '__expert_coding__', name: BUILTIN_AGENT_NAMES['__expert_coding__'] },
     ];
     if (typeof agentConfigs !== 'undefined' && Array.isArray(agentConfigs) && agentConfigs.length > 0) {
       return agentConfigs.filter(a => a && a.id);
@@ -114,7 +121,8 @@
   function getAgentLabel(agentId) {
     const target = String(agentId || '__core__').trim() || '__core__';
     const found = getAvailableAgents().find(a => a.id === target);
-    return (found && found.name) ? found.name : target;
+    if (found && found.name) return found.name;
+    return BUILTIN_AGENT_NAMES[target] || target;
   }
 
   function buildAgentOptionsHtml(selectedAgentId) {
@@ -167,7 +175,7 @@
               ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}
               <span style="flex:1"></span>
               <button class="auto-btn" onclick="openEditScheduleModal('${esc(item.id)}')">수정</button>
-              <button class="auto-btn" onclick="toggleScheduleEnabled('${esc(item.id)}', ${!item.enabled})">${item.enabled ? '일시중지' : '활성화'}</button>
+              <button class="auto-btn auto-toggle-btn" onclick="toggleScheduleEnabled('${esc(item.id)}', ${!item.enabled})">${item.enabled ? '일시중지' : '활성화'}</button>
               <button class="auto-btn" onclick="runScheduleNow('${esc(item.id)}')">▶ 실행</button>
               <button class="auto-btn danger" onclick="deleteScheduleItem('${esc(item.id)}')">삭제</button>
             </div>

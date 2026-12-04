@@ -1468,6 +1468,12 @@ function clearRoomSearch() {
   if (isRoomSelectionMode) updateRoomSelectionUi();
 }
 
+function openModal(modalId) {
+  if (!modalId) return;
+  const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
+  if (modal) modal.style.display = 'flex';
+}
+
 function closeModal(modalId) {
   if (!modalId) return;
   const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
