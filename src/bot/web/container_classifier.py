@@ -28,18 +28,19 @@ from bot.web.turn_title import (
 logger = logging.getLogger("osh-bot.container_classifier")
 
 _TURN_ATTACH_CONFIDENCE_MIN = 0.65
-_TURN_SPLIT_CONFIDENCE_MIN = 0.70
+_TURN_SPLIT_CONFIDENCE_MIN = 0.55
 _ROOM_REUSE_CONFIDENCE_MIN = 0.78
 _ROOM_CONTAINER_CONFIDENCE_MIN = 0.65
 
 _TURN_SYSTEM_PROMPT = (
     "당신은 대화 타임라인의 주제 컨테이너(group_id) 분류기입니다.\n"
     "새 사용자 메시지가 기존 대화 컨테이너 중 하나에 이어지는 후속 대화인지('attach'), "
-    "아니면 완전히 새로운 주제의 컨테이너를 시작해야 하는지('new') 판단하세요.\n"
+    "아니면 새로운 주제의 컨테이너를 시작해야 하는지('new') 판단하세요.\n"
     "규칙:\n"
-    "1. 직전 컨테이너가 아니더라도 과거 컨테이너와 동일 주제·작업의 연장선이면 그 targetGroupId를 선택하세요.\n"
-    "2. 주제·도메인·목적이 명확히 전환되었으면 'new'를 선택하세요.\n"
-    "3. 반드시 아래 JSON 스키마만 출력하세요:\n"
+    "1. 직전([직전]) 컨테이너와 핵심 주제·성분·대상·작업이 다르면 절대 직전 컨테이너에 붙이지 마세요.\n"
+    "2. 과거 컨테이너 목록 전체를 확인해, 직전이 아니더라도(A-B-A 패턴) 동일 핵심 주제·성분·작업의 연장선이고 최근 대화(약 2시간 이내)라면 그 targetGroupId로 'attach' 하세요.\n"
+    "3. 어느 기존 컨테이너와도 핵심 주제가 이어지지 않거나 명확히 새로운 주제·질문이면 'new'를 선택하세요.\n"
+    "4. 반드시 아래 JSON 스키마만 출력하세요:\n"
     '{"action":"attach"|"new","targetGroupId":"<후보 groupId 또는 null>","confidence":0.0~1.0,'
     '"suggestedTitle":"<10~22자 한국어 명사구 제목>","reason":"<15자 이내 짧은 사유>"}'
 )
@@ -68,12 +69,22 @@ def make_container_id(title: str) -> str:
     return f"ctr-{digest}"
 
 
+_INTERROGATIVE_HINTS = ("뭐", "왜", "누구", "어때", "어디", "언제", "몇", "얼마", "인가", "나요", "까요", "효과")
+
+
 def is_short_continuation_text(text: str) -> bool:
-    """5자 이하의 단순 맞장구·재개 발화('응', '계속해' 등)인지 판별한다."""
-    if not text:
+    """5자 이하의 단순 맞장구·재개 발화('응', '계속해' 등)인지 판별한다. 의문문·질문형은 제외한다."""
+    stripped = str(text or "").strip()
+    if not stripped:
         return True
-    cleaned = re.sub(r"[^\w가-힣a-zA-Z0-9]", "", text).strip()
-    return len(cleaned) <= 5
+    if "?" in stripped:
+        return False
+    cleaned = re.sub(r"[^\w가-힣a-zA-Z0-9]", "", stripped).strip()
+    if len(cleaned) > 5:
+        return False
+    if any(hint in cleaned for hint in _INTERROGATIVE_HINTS):
+        return False
+    return True
 
 
 def should_skip_turn_classification(
@@ -193,12 +204,14 @@ def classify_turn_container_sync(
         valid_gids.add(gid)
         title = str(g.get("title") or g.get("turnTitle") or gid).strip()
         first_u = re.sub(r"\s+", " ", str(g.get("firstUserText") or "")).strip()[:100]
+        recent_u = re.sub(r"\s+", " ", str(g.get("recentUserTexts") or "")).strip()[:140]
         last_t = re.sub(r"\s+", " ", str(g.get("lastText") or "")).strip()[:100]
         last_ts = float(g.get("lastCreatedAt") or 0.0)
         age_min = max(0, int((now - last_ts) / 60)) if last_ts > 0 else -1
         tag = " [직전]" if latest_group_id and gid == latest_group_id else ""
+        user_ctx = f" | 질문들={recent_u}" if (recent_u and recent_u != first_u) else f" | 첫질문={first_u}"
         cand_lines.append(
-            f"{idx}. id={gid}{tag} | 제목={title} | 경과={age_min}분 | 첫질문={first_u} | 최근={last_t}"
+            f"{idx}. id={gid}{tag} | 제목={title} | 경과={age_min}분{user_ctx} | 최근={last_t}"
         )
 
     if not valid_gids:
@@ -270,6 +283,7 @@ def schedule_turn_container_classification(
     room_group_ids_map: dict[str, str],
     live_snapshots_map: dict[str, dict[str, Any]],
     skip_ai_attach_fallback: bool = False,
+    allow_short_continuation_attach: bool = True,
 ) -> None:
     """턴 시작 직후 백그라운드에서 AI 컨테이너 소속을 판별해 DB·WS를 지연 병합(Lazy Grouping)한다."""
     if not room_key or not chat_db_mod:
@@ -310,8 +324,17 @@ def schedule_turn_container_classification(
                     if not optimistic_group_id or was_merged_into_latest:
                         final_gid = f"grp-{uuid.uuid4().hex[:12]}"
                 elif not optimistic_group_id:
-                    # 지연 병합(null 시작) 상태에서 AI 생략/미응답/후보 없음 시 결정론적 폴백
-                    if skip_ai_attach_fallback and latest_existing_group_id and inactivity_gap <= 1200.0:
+                    # 지연 병합(null 시작) 상태에서 AI 생략/미응답/후보 없음 시 결정론적 폴백:
+                    # 오직 순수 단문 맞장구(<=5자, 비질문)이고 직전 세션 연장일 때만 직전 컨테이너에 부착하며,
+                    # 새 세션·스케줄·일반 질문은 안전하게 새 컨테이너(lazy_new_container)를 생성한다.
+                    can_short_attach = bool(
+                        skip_ai_attach_fallback
+                        and allow_short_continuation_attach
+                        and is_short_continuation_text(user_text)
+                        and latest_existing_group_id
+                        and inactivity_gap <= 1200.0
+                    )
+                    if can_short_attach:
                         final_gid = latest_existing_group_id
                         is_merge = True
                         decision = {

@@ -185,10 +185,10 @@ async def execute_chat_turn(
 
     # 신규 세션이거나, 20분 초과 유휴 상태이거나, 이전 턴이 정기 스케줄인 경우 (명시적 swipe-to-reply 제외)
     is_expired_or_scheduled = (not explicit_reply_gid) and (
-        (last_turn_ts > 0 and inactivity_gap > 1200.0) or is_prev_scheduled
+        is_new_session or (last_turn_ts > 0 and inactivity_gap > 1200.0) or is_prev_scheduled
     )
 
-    is_locked_group = bool(is_new_session or explicit_reply_gid)
+    is_locked_group = bool(explicit_reply_gid)
     was_merged_into_latest = False
     latest_existing_gid = str(last_db_gid).strip() if last_db_gid else None
     if not latest_existing_gid and room_key in _room_group_ids and _room_group_ids[room_key] and not is_prev_scheduled:
@@ -662,6 +662,7 @@ async def execute_chat_turn(
                 room_group_ids_map=_room_group_ids,
                 live_snapshots_map=_room_live_snapshots,
                 skip_ai_attach_fallback=skip_ai,
+                allow_short_continuation_attach=bool(not is_new_session and not is_expired_or_scheduled),
             )
         if not is_orchestrator and room_db and not room_db.get("containerId"):
             schedule_room_container_classification(

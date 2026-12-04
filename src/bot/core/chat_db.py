@@ -1721,6 +1721,14 @@ def list_turn_groups(
                     ORDER BY m_u.id ASC LIMIT 1
                 ) AS firstUserText,
                 (
+                    SELECT GROUP_CONCAT(sub_u.text, ' | ')
+                    FROM (
+                        SELECT m_u2.text FROM messages m_u2
+                        WHERE m_u2.room_id = m.room_id AND m_u2.group_id = m.group_id AND m_u2.role = 'user'
+                        ORDER BY m_u2.id DESC LIMIT 3
+                    ) sub_u
+                ) AS recentUserTexts,
+                (
                     SELECT m_l.text FROM messages m_l
                     WHERE m_l.room_id = m.room_id AND m_l.group_id = m.group_id AND TRIM(COALESCE(m_l.text, '')) != ''
                     ORDER BY m_l.id DESC LIMIT 1
@@ -1752,6 +1760,7 @@ def list_turn_groups(
                 "turnTitle": str(row["turnTitle"] or "").strip() or None,
                 "containerTitle": str(row["turnTitle"] or "").strip() or None,
                 "firstUserText": first_u[:200],
+                "recentUserTexts": str(row["recentUserTexts"] or "").strip()[:300],
                 "lastText": str(row["lastText"] or "").strip()[:200],
                 "messageCount": int(row["messageCount"] or 0),
                 "createdAt": row["createdAt"],

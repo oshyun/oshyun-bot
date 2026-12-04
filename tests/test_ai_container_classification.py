@@ -523,6 +523,144 @@ class TestFrontendContainerRendering(unittest.TestCase):
             self.assertNotIn(dark.lower(), topic_css.lower())
             self.assertNotIn(dark.lower(), ai_badge_css.lower())
 
+        composer_js = (static_dir / "js" / "composer.js").read_text(encoding="utf-8")
+        self.assertIn("hasPriorMessages", composer_js)
+
+
+def _make_chat_db_proxy(db_path: str):
+    class _ChatDbProxy:
+        def __getattr__(self, name):
+            fn = getattr(chat_db, name)
+            if callable(fn):
+                def _wrapped(*args, **kwargs):
+                    kwargs.setdefault("db_path", db_path)
+                    return fn(*args, **kwargs)
+                return _wrapped
+            return fn
+    return _ChatDbProxy()
+
+
+class TestAabaRegressionAndShortAttachGuard(unittest.IsolatedAsyncioTestCase):
+    def test_short_continuation_rejects_questions(self):
+        self.assertTrue(container_classifier.is_short_continuation_text("응"))
+        self.assertTrue(container_classifier.is_short_continuation_text("계속해줘"))
+        self.assertFalse(container_classifier.is_short_continuation_text("효과는?"))
+        self.assertFalse(container_classifier.is_short_continuation_text("뭐야?"))
+        self.assertFalse(container_classifier.is_short_continuation_text("그럼 얜?"))
+        self.assertFalse(container_classifier.is_short_continuation_text("세라마이드는 효과가 뭐야?"))
+
+    async def test_skip_ai_does_not_force_attach_when_disallowed_or_question(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "chat.db")
+            chat_db.init_db(db_path=db_path)
+            chat_db.get_or_create_room("room-guard", title="화장품 에이전트", db_path=db_path)
+            chat_db.add_message("room-guard", "user", "디오디너리에는 HA가 뭐야?", group_id="grp-ha", db_path=db_path)
+            chat_db.add_message("room-guard", "assistant", "HA는 히알루론산입니다.", group_id="grp-ha", db_path=db_path)
+            u2 = chat_db.add_message("room-guard", "user", "세라마이드는 효과가 뭐야?", group_id=None, db_path=db_path)
+            a2 = chat_db.add_message("room-guard", "assistant", "", group_id=None, db_path=db_path)
+
+            proxy = _make_chat_db_proxy(db_path)
+            turn_state = {"group_id": None}
+            group_map = {"room-guard": "grp-ha"}
+            snaps = {}
+            broadcasts = []
+
+            async def _broadcast(ev):
+                broadcasts.append(ev)
+
+            # allow_short_continuation_attach=False 이면 skip_ai=True 여도 직전 컨테이너에 붙지 않고 새 컨테이너 생성
+            container_classifier.schedule_turn_container_classification(
+                room_key="room-guard",
+                user_text="세라마이드는 효과가 뭐야?",
+                optimistic_group_id=None,
+                latest_existing_group_id="grp-ha",
+                inactivity_gap=20.0,
+                user_msg_id=u2,
+                asst_msg_id=a2,
+                job_id="job-1",
+                turn_group_state=turn_state,
+                chat_db_mod=proxy,
+                broadcast_fn=_broadcast,
+                room_group_ids_map=group_map,
+                live_snapshots_map=snaps,
+                skip_ai_attach_fallback=True,
+                allow_short_continuation_attach=False,
+            )
+            await asyncio.sleep(0.05)
+            msgs = {m["id"]: m for m in chat_db.get_messages("room-guard", db_path=db_path)}
+            self.assertNotEqual(msgs[u2]["groupId"], "grp-ha")
+            self.assertEqual(msgs[u2]["classificationMeta"]["reason"], "lazy_new_container")
+
+    async def test_aaba_reattaches_to_earlier_topic_container(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "chat.db")
+            chat_db.init_db(db_path=db_path)
+            chat_db.get_or_create_room("room-aaba", title="화장품 에이전트", db_path=db_path)
+
+            # A1 + A2 (세라마이드)
+            chat_db.add_message("room-aaba", "user", "아토베리어에 세라마이드가 들어있다는데 어떻게 생각해?", group_id="grp-cera", db_path=db_path)
+            chat_db.add_message("room-aaba", "assistant", "더마온 캡슐 세라마이드로 장벽 회복에 좋습니다.", group_id="grp-cera", db_path=db_path)
+            chat_db.add_message("room-aaba", "user", "집에있는 세라마이드랑 겹치는거아냐? 21%", group_id="grp-cera", db_path=db_path)
+            chat_db.add_message("room-aaba", "assistant", "집에 있는 21%는 나이아신 히알루론 제품이라 겹치지 않습니다.", group_id="grp-cera", db_path=db_path)
+            chat_db.set_turn_title("grp-cera", "room-aaba", "아토베리어 성분과 보유 화장품 중복 여부 확인", db_path=db_path)
+
+            # B (디오디너리 HA)
+            chat_db.add_message("room-aaba", "user", "디오디너리에는 HA가 뭐야?", group_id="grp-ha", db_path=db_path)
+            chat_db.add_message("room-aaba", "assistant", "HA는 히알루론산의 약자입니다.", group_id="grp-ha", db_path=db_path)
+            chat_db.set_turn_title("grp-ha", "room-aaba", "디오디너리 HA 성분 의미", db_path=db_path)
+
+            # A3 (세라마이드 재등장)
+            u4 = chat_db.add_message("room-aaba", "user", "세라마이드는 효과가 뭐야?", group_id=None, db_path=db_path)
+            a4 = chat_db.add_message("room-aaba", "assistant", "", group_id=None, db_path=db_path)
+
+            proxy = _make_chat_db_proxy(db_path)
+            captured_prompts = []
+
+            def _fake_gemini(system_prompt, user_prompt, **kwargs):
+                captured_prompts.append(user_prompt)
+                return {
+                    "action": "attach",
+                    "targetGroupId": "grp-cera",
+                    "confidence": 0.92,
+                    "suggestedTitle": "아토베리어·세라마이드 효능 및 중복 확인",
+                    "reason": "과거 세라마이드 주제 연장",
+                }
+
+            turn_state = {"group_id": None}
+            group_map = {"room-aaba": "grp-ha"}
+            snaps = {}
+            broadcasts = []
+
+            async def _broadcast(ev):
+                broadcasts.append(ev)
+
+            with mock.patch.object(container_classifier, "_call_gemini_flash_json", side_effect=_fake_gemini):
+                container_classifier.schedule_turn_container_classification(
+                    room_key="room-aaba",
+                    user_text="세라마이드는 효과가 뭐야?",
+                    optimistic_group_id=None,
+                    latest_existing_group_id="grp-ha",
+                    inactivity_gap=20.0,
+                    user_msg_id=u4,
+                    asst_msg_id=a4,
+                    job_id="job-a3",
+                    turn_group_state=turn_state,
+                    chat_db_mod=proxy,
+                    broadcast_fn=_broadcast,
+                    room_group_ids_map=group_map,
+                    live_snapshots_map=snaps,
+                    skip_ai_attach_fallback=False,
+                    allow_short_continuation_attach=True,
+                )
+                await asyncio.sleep(0.05)
+
+            msgs = {m["id"]: m for m in chat_db.get_messages("room-aaba", db_path=db_path)}
+            self.assertEqual(msgs[u4]["groupId"], "grp-cera")
+            self.assertEqual(msgs[a4]["groupId"], "grp-cera")
+            self.assertEqual(turn_state["group_id"], "grp-cera")
+            self.assertTrue(captured_prompts and "질문들=" in captured_prompts[0])
+            self.assertTrue(any(ev.get("newGroupId") == "grp-cera" and ev.get("isMerge") is True for ev in broadcasts))
+
 
 if __name__ == "__main__":
     unittest.main()
