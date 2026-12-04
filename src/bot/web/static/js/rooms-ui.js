@@ -978,6 +978,37 @@ function isMasterSubtaskRoom(r) {
 }
 
 window._topicContainerCollapsedMap = window._topicContainerCollapsedMap || {};
+window._isSidebarTreeHovered = false;
+window._deferredSidebarRenderTimer = null;
+
+function scheduleSidebarRenderForContainer() {
+  if (window._isSidebarTreeHovered) {
+    if (window._deferredSidebarRenderTimer) clearTimeout(window._deferredSidebarRenderTimer);
+    window._deferredSidebarRenderTimer = setTimeout(() => {
+      window._deferredSidebarRenderTimer = null;
+      if (typeof renderRoomList === 'function') renderRoomList();
+    }, 1200);
+    return;
+  }
+  if (typeof renderRoomList === 'function') renderRoomList();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => {
+    const sb = document.querySelector('.sidebar-rooms, #room-list, .sb-scroll-area');
+    if (sb) {
+      sb.addEventListener('mouseenter', () => { window._isSidebarTreeHovered = true; });
+      sb.addEventListener('mouseleave', () => {
+        window._isSidebarTreeHovered = false;
+        if (window._deferredSidebarRenderTimer) {
+          clearTimeout(window._deferredSidebarRenderTimer);
+          window._deferredSidebarRenderTimer = null;
+          if (typeof renderRoomList === 'function') renderRoomList();
+        }
+      });
+    }
+  });
+}
 
 function toggleTopicContainerCollapsed(containerKey) {
   if (!containerKey) return;
@@ -1000,8 +1031,13 @@ function renderMasterSubtaskTree(masterChildRooms) {
       isRunning ? 'running' : '',
       isUnread ? 'unread' : '',
     ].filter(Boolean).join(' ');
+    const justMerged = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
+      ? window._justMergedSidebarRoom
+      : null;
+    const isMergingRoom = Boolean(justMerged && justMerged.roomId === r.id);
+    const wrapCls = ['room-item-wrap', 'sb-tree-item-wrap', isMergingRoom ? 'is-merging-room' : ''].filter(Boolean).join(' ');
     return `
-      <div class="room-item-wrap sb-tree-item-wrap" data-room-id="${safeId}">
+      <div class="${wrapCls}" data-room-id="${safeId}">
         <div class="room-swipe-actions">
           <button type="button" class="room-swipe-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="대화 삭제" aria-label="대화 삭제">
             ${ICONS.trash}
@@ -1060,8 +1096,12 @@ function renderMasterSubtaskTree(masterChildRooms) {
       const safeCid = escapeHtml(blk.containerId);
       const hasActiveOrRunning = blk.rooms.some(r => r.id === currentRoomId || (roomLiveStates[r.id] && roomLiveStates[r.id].isRunning));
       const effectiveCollapsed = isCollapsed && !hasActiveOrRunning;
+      const justMergedSb = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
+        ? window._justMergedSidebarRoom
+        : null;
+      const isMergingCtr = Boolean(justMergedSb && justMergedSb.containerId === blk.containerId);
       return `
-        <div class="sb-topic-container ${effectiveCollapsed ? 'is-collapsed' : ''}" data-container-id="${safeCid}">
+        <div class="sb-topic-container ${effectiveCollapsed ? 'is-collapsed' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
           <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}')" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건)">
             <span class="sb-topic-chev">${effectiveCollapsed ? '▸' : '▾'}</span>
             <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>

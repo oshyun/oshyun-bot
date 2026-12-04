@@ -810,13 +810,8 @@ async def _resolve_spawn_room_and_container(
     force_new: bool,
     current_chat_db: Any,
 ) -> tuple[dict | None, float, str | None, str | None, dict[str, Any] | None]:
-    """스폰 요청에 대해 AI 기반 기존 방 재사용 여부 및 소속 주제 컨테이너를 판별한다."""
-    from bot.web.container_classifier import (
-        classify_room_container_sync,
-        fallback_room_container,
-        make_container_id,
-    )
-    from bot.web.turn_title import resolve_gemini_api_key
+    """스폰 요청에 대해 기존 방 재사용 여부 및 명시적 컨테이너 지정을 판별한다(미지정 시 지연 분류)."""
+    from bot.web.container_classifier import make_container_id
 
     req_cid = str(payload.get("containerId") or payload.get("container_id") or "").strip() or None
     req_ctitle = str(
@@ -826,72 +821,19 @@ async def _resolve_spawn_room_and_container(
         req_cid = make_container_id(req_ctitle)
 
     all_candidates = _collect_parent_spawn_candidates(parent_agent_id)
-    existing_containers: list[dict] = []
-    if hasattr(current_chat_db, "list_expert_containers"):
-        try:
-            existing_containers = current_chat_db.list_expert_containers(parent_agent_id=parent_agent_id, limit=20)
-        except Exception:
-            existing_containers = []
-
-    ai_cls: dict[str, Any] | None = None
-    if not (req_cid and force_new) and resolve_gemini_api_key():
-        try:
-            ai_cls = await asyncio.to_thread(
-                classify_room_container_sync,
-                room_title,
-                message,
-                parent_agent_id=parent_agent_id,
-                candidate_rooms=all_candidates,
-                existing_containers=existing_containers,
-                allow_room_reuse=not force_new,
-            )
-        except Exception as cls_exc:
-            logger.debug("[orchestrator] AI 컨테이너 분류 폴백: %s", cls_exc)
-
     matched_room: dict | None = None
     sim_score = 0.0
     if not force_new:
-        if ai_cls and ai_cls.get("decision") == "reuse_room" and ai_cls.get("targetRoomId"):
-            matched_room = next(
-                (r for r in all_candidates if str(r.get("id") or r.get("roomId") or "").strip() == ai_cls["targetRoomId"]),
-                None,
-            )
-            if matched_room is not None:
-                sim_score = float(ai_cls.get("confidence") or 0.85)
-        if matched_room is None:
-            find_similar_fn = _get_mod_attr("_find_similar_orchestrator_room", _find_similar_orchestrator_room)
-            matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
+        find_similar_fn = _get_mod_attr("_find_similar_orchestrator_room", _find_similar_orchestrator_room)
+        matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
 
     assigned_cid: str | None = req_cid
     assigned_ctitle: str | None = req_ctitle
     assigned_cmeta: dict[str, Any] | None = {"source": "manual"} if (req_cid or req_ctitle) else None
-    if not assigned_cid and ai_cls and ai_cls.get("containerId"):
-        assigned_cid = ai_cls.get("containerId")
-        assigned_ctitle = ai_cls.get("containerTitle")
-        assigned_cmeta = {
-            "source": ai_cls.get("source", "ai"),
-            "confidence": ai_cls.get("confidence"),
-            "reason": ai_cls.get("reason"),
-        }
-    elif not assigned_cid and matched_room and matched_room.get("containerId"):
+    if not assigned_cid and matched_room and matched_room.get("containerId"):
         assigned_cid = matched_room.get("containerId")
         assigned_ctitle = matched_room.get("containerTitle")
         assigned_cmeta = matched_room.get("containerMeta")
-    elif not assigned_cid:
-        fb_ctr = fallback_room_container(
-            room_title,
-            message,
-            existing_containers,
-            allow_new_fallback=True,
-        )
-        if fb_ctr:
-            assigned_cid = fb_ctr.get("containerId")
-            assigned_ctitle = fb_ctr.get("containerTitle")
-            assigned_cmeta = {
-                "source": fb_ctr.get("source", "fallback"),
-                "confidence": fb_ctr.get("confidence"),
-                "reason": fb_ctr.get("reason"),
-            }
 
     return matched_room, sim_score, assigned_cid, assigned_ctitle, assigned_cmeta
 
@@ -1030,12 +972,14 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
                         container_meta=assigned_container_meta,
                     )
                     await current_broadcast({
-                        "type": "room_container_updated",
+                        "type": "container_assigned",
+                        "scope": "room_topic",
                         "roomId": room_id,
                         "parentAgentId": parent_agent_id,
                         "containerId": assigned_container_id,
                         "containerTitle": assigned_container_title,
                         "containerMeta": assigned_container_meta,
+                        "classificationMeta": assigned_container_meta,
                     })
                 except Exception:
                     pass
@@ -1159,6 +1103,19 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
                 },
                 "byOrchestrator": True,
             })
+            if not assigned_container_id:
+                try:
+                    from bot.web.container_classifier import schedule_room_container_classification
+                    schedule_room_container_classification(
+                        room_id=room_id,
+                        title=room_title,
+                        message=message,
+                        parent_agent_id=parent_agent_id,
+                        chat_db_mod=current_chat_db,
+                        broadcast_fn=current_broadcast,
+                    )
+                except Exception:
+                    pass
     elif action == "send":
         assigned_container_id = None
         assigned_container_title = None

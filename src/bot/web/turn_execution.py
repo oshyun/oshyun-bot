@@ -194,32 +194,13 @@ async def execute_chat_turn(
     if not latest_existing_gid and room_key in _room_group_ids and _room_group_ids[room_key] and not is_prev_scheduled:
         latest_existing_gid = _room_group_ids[room_key]
 
-    if is_new_session or is_expired_or_scheduled:
-        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
-        _room_group_ids[room_key] = active_group_id
-    elif explicit_reply_gid:
-        active_group_id = explicit_reply_gid
-        _room_group_ids[room_key] = active_group_id
-        was_merged_into_latest = True
-    elif client_group_id and not is_expired_or_scheduled:
-        active_group_id = client_group_id
-        _room_group_ids[room_key] = active_group_id
-        was_merged_into_latest = True
-    elif (
-        room_key in _room_group_ids
-        and _room_group_ids[room_key]
-        and (last_turn_ts <= 0 or inactivity_gap <= 1200.0)
-    ):
-        # 20분 이내 동일 세션 연속 발화는 동일 대화 세트(group_id)로 묶어 유지
-        active_group_id = _room_group_ids[room_key]
-        was_merged_into_latest = True
-    elif last_db_gid and not is_prev_scheduled:
-        active_group_id = str(last_db_gid).strip()
+    # 지연 병합(Lazy Grouping): 명시적 답장(explicit_reply_gid) 외에는 최초 인입 시 container_id/group_id = None 으로 즉시 실행
+    if explicit_reply_gid:
+        active_group_id: str | None = explicit_reply_gid
         _room_group_ids[room_key] = active_group_id
         was_merged_into_latest = True
     else:
-        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
-        _room_group_ids[room_key] = active_group_id
+        active_group_id = None
 
     turn_group_state: dict[str, Any] = {
         "group_id": active_group_id,
@@ -496,6 +477,7 @@ async def execute_chat_turn(
             "createdAt": user_ts,
             "sessionId": current_session_id,
             "groupId": active_group_id,
+            "containerId": active_group_id,
             "groupLocked": is_locked_group,
             "rawPrompt": full_raw_prompt,
         })
@@ -632,6 +614,7 @@ async def execute_chat_turn(
             "roomId": room_id,
             "sessionId": current_session_id,
             "groupId": active_group_id,
+            "containerId": active_group_id,
             "userText": user_text,
             "rawPrompt": full_raw_prompt,
             "userMsgId": actual_user_msg_id,
@@ -649,28 +632,26 @@ async def execute_chat_turn(
         }
     )
 
-    # 0ms 낙관적 발송 이후 백그라운드 AI 컨테이너 소속 판별 및 방 컨테이너 분류 실행
+    # 0ms 즉시 발송 이후 백그라운드 AI 컨테이너 소속 판별(지연 병합) 및 방 컨테이너 분류 실행
     try:
         from bot.web.container_classifier import (
             schedule_room_container_classification,
             schedule_turn_container_classification,
             should_skip_turn_classification,
         )
-        if (
-            not should_skip_turn_classification(
+        if not explicit_reply_gid:
+            skip_ai = should_skip_turn_classification(
                 user_text,
                 is_new_session=is_new_session,
                 explicit_reply_gid=explicit_reply_gid,
                 channel=channel,
-            )
-            and not is_simple_greeting_fast_path(user_text)
-        ):
+            ) or is_simple_greeting_fast_path(user_text)
             schedule_turn_container_classification(
                 room_key=room_key,
                 user_text=user_text,
                 optimistic_group_id=active_group_id,
                 was_merged_into_latest=was_merged_into_latest,
-                latest_existing_group_id=latest_existing_gid,
+                latest_existing_group_id=None if is_expired_or_scheduled else latest_existing_gid,
                 inactivity_gap=inactivity_gap,
                 user_msg_id=actual_user_msg_id,
                 asst_msg_id=asst_msg_id,
@@ -680,6 +661,7 @@ async def execute_chat_turn(
                 broadcast_fn=current_broadcast,
                 room_group_ids_map=_room_group_ids,
                 live_snapshots_map=_room_live_snapshots,
+                skip_ai_attach_fallback=skip_ai,
             )
         if not is_orchestrator and room_db and not room_db.get("containerId"):
             schedule_room_container_classification(

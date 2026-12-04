@@ -205,6 +205,21 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
 
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS containers (
+                id TEXT PRIMARY KEY,
+                scope TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                meta_json TEXT DEFAULT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_containers_scope_owner ON containers(scope, owner_id, updated_at DESC);")
+
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS turn_titles (
                 group_id TEXT PRIMARY KEY,
                 room_id TEXT NOT NULL,
@@ -279,6 +294,7 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
             "ALTER TABLE rooms ADD COLUMN container_id TEXT DEFAULT NULL;",
             "ALTER TABLE rooms ADD COLUMN container_title TEXT DEFAULT NULL;",
             "ALTER TABLE rooms ADD COLUMN container_meta TEXT DEFAULT NULL;",
+            "ALTER TABLE messages ADD COLUMN container_id TEXT DEFAULT NULL;",
             "ALTER TABLE messages ADD COLUMN group_locked INTEGER DEFAULT 0;",
             "ALTER TABLE messages ADD COLUMN classification_meta TEXT DEFAULT NULL;",
         ):
@@ -292,6 +308,8 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_parent_agent ON rooms(parent_agent_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_status ON rooms(status);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rooms_container ON rooms(parent_agent_id, container_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_container ON messages(room_id, container_id);")
+        conn.execute("UPDATE messages SET container_id = group_id WHERE container_id IS NULL AND group_id IS NOT NULL;")
 
         # 밀리초 단위(> 100억)로 저장된 기존 타임스탬프를 초 단위로 자동 정규화 (1회 보정)
         conn.execute("UPDATE rooms SET updated_at = updated_at / 1000.0 WHERE updated_at > 10000000000;")
@@ -847,6 +865,7 @@ def add_message(
     cost: float | None = None,
     session_id: str | None = None,
     group_id: str | None = None,
+    container_id: str | None = None,
     group_locked: bool | int | None = None,
     classification_meta: dict | str | None = None,
     raw_prompt: str | None = None,
@@ -863,7 +882,8 @@ def add_message(
         json.dumps(attachments, ensure_ascii=False) if isinstance(attachments, list) else "[]"
     )
     clean_sid = sanitize_session_id(session_id, room_id=clean_rid)
-    clean_gid = str(group_id).strip() if group_id else None
+    raw_cid = container_id if container_id is not None else group_id
+    clean_gid = str(raw_cid).strip() if raw_cid else None
     clean_locked = 1 if group_locked else 0
     clean_cls_meta = _serialize_json_meta(classification_meta)
     clean_raw_prompt = str(raw_prompt) if raw_prompt is not None else None
@@ -877,10 +897,10 @@ def add_message(
         cur = conn.cursor()
         cur.execute(
             """
-            INSERT INTO messages (room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, group_locked, classification_meta, created_at, raw_prompt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT INTO messages (room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, container_id, group_locked, classification_meta, created_at, raw_prompt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
-            (actual_rid, resolved_role, channel, text, steps_json, attachments_json, model, effort, cost, clean_sid, clean_gid, clean_locked, clean_cls_meta, now, clean_raw_prompt),
+            (actual_rid, resolved_role, channel, text, steps_json, attachments_json, model, effort, cost, clean_sid, clean_gid, clean_gid, clean_locked, clean_cls_meta, now, clean_raw_prompt),
         )
         msg_id = cur.lastrowid
 
@@ -935,6 +955,7 @@ def update_message(
     cost: float | None = None,
     session_id: str | None = None,
     group_id: str | None = None,
+    container_id: str | None = None,
     group_locked: bool | int | None = None,
     classification_meta: dict | str | None = None,
     raw_prompt: str | None = None,
@@ -965,9 +986,13 @@ def update_message(
     if session_id is not None:
         updates.append("session_id = ?")
         params.append(sanitize_session_id(session_id))
-    if group_id is not None:
+    eff_cid_update = container_id if container_id is not None else group_id
+    if eff_cid_update is not None:
+        clean_cid_u = str(eff_cid_update).strip() if eff_cid_update else None
         updates.append("group_id = ?")
-        params.append(group_id)
+        params.append(clean_cid_u)
+        updates.append("container_id = ?")
+        params.append(clean_cid_u)
     if group_locked is not None:
         updates.append("group_locked = ?")
         params.append(1 if group_locked else 0)
@@ -1469,7 +1494,7 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, group_locked, classification_meta, created_at, raw_prompt
+            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, container_id, group_locked, classification_meta, created_at, raw_prompt
             FROM messages
             WHERE id = ?;
             """,
@@ -1493,6 +1518,10 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
             attachments = []
         resolved_role = _resolve_message_role(row["role"], row["channel"], row["text"])
         keys = row.keys()
+        cid = (row["container_id"] if "container_id" in keys and row["container_id"] else None) or (
+            row["group_id"] if "group_id" in keys else None
+        )
+        cls_meta = _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None
         return {
             "id": row["id"],
             "roomId": row["room_id"],
@@ -1506,9 +1535,11 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
             "effort": row["effort"] if "effort" in keys else None,
             "cost": row["cost"],
             "sessionId": row["session_id"],
-            "groupId": row["group_id"] if "group_id" in keys else None,
+            "groupId": cid,
+            "containerId": cid,
             "groupLocked": bool(row["group_locked"]) if "group_locked" in keys else False,
-            "classificationMeta": _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None,
+            "classificationMeta": cls_meta,
+            "containerMeta": cls_meta,
             "rawPrompt": row["raw_prompt"] if "raw_prompt" in keys else None,
             "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
         }
@@ -1534,7 +1565,7 @@ def get_messages(
         limit_clause = f"LIMIT {int(limit)}" if limit and limit > 0 else ""
         cur.execute(
             f"""
-            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, group_locked, classification_meta, created_at, raw_prompt
+            SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, container_id, group_locked, classification_meta, created_at, raw_prompt
             FROM messages
             WHERE room_id = ?
             ORDER BY id ASC
@@ -1548,6 +1579,16 @@ def get_messages(
             (actual_room_id,),
         ).fetchall()
         turn_titles_map = {str(r["group_id"]): str(r["title"]) for r in title_rows if r["group_id"] and r["title"]}
+        try:
+            ctr_rows = cur.execute(
+                "SELECT id, title FROM containers WHERE scope = 'turn' AND owner_id = ?;",
+                (actual_room_id,),
+            ).fetchall()
+            for r in ctr_rows:
+                if r["id"] and r["title"]:
+                    turn_titles_map.setdefault(str(r["id"]), str(r["title"]))
+        except sqlite3.OperationalError:
+            pass
         messages = []
         for row in rows:
             steps = []
@@ -1565,7 +1606,10 @@ def get_messages(
                 attachments = []
             resolved_role = _resolve_message_role(row["role"], row["channel"], row["text"])
             keys = row.keys()
-            gid = row["group_id"] if "group_id" in keys else None
+            gid = (row["container_id"] if "container_id" in keys and row["container_id"] else None) or (
+                row["group_id"] if "group_id" in keys else None
+            )
+            cls_meta = _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None
             msg_dict = {
                 "id": row["id"],
                 "role": resolved_role,
@@ -1579,15 +1623,62 @@ def get_messages(
                 "cost": row["cost"],
                 "sessionId": row["session_id"],
                 "groupId": gid,
+                "containerId": gid,
                 "groupLocked": bool(row["group_locked"]) if "group_locked" in keys else False,
-                "classificationMeta": _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None,
+                "classificationMeta": cls_meta,
+                "containerMeta": cls_meta,
                 "rawPrompt": row["raw_prompt"] if "raw_prompt" in keys else None,
                 "createdAt": row["created_at"],
             }
             if gid and gid in turn_titles_map:
                 msg_dict["turnTitle"] = turn_titles_map[gid]
+                msg_dict["containerTitle"] = turn_titles_map[gid]
             messages.append(msg_dict)
         return messages
+
+
+def upsert_container(
+    container_id: str,
+    scope: str,
+    owner_id: str,
+    title: str,
+    meta: dict | str | None = None,
+    db_path: str | None = None,
+) -> None:
+    """통합 컨테이너(turn / room_topic) 메타데이터를 생성하거나 갱신한다."""
+    clean_cid = str(container_id or "").strip()
+    clean_scope = str(scope or "").strip()
+    clean_owner = str(owner_id or "").strip()
+    clean_title = str(title or "").strip()
+    if not clean_cid or not clean_scope or not clean_owner or not clean_title:
+        return
+    now = time.time()
+    meta_json = _serialize_json_meta(meta)
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO containers (id, scope, owner_id, title, meta_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                meta_json = COALESCE(excluded.meta_json, containers.meta_json),
+                updated_at = excluded.updated_at;
+            """,
+            (clean_cid, clean_scope, clean_owner, clean_title, meta_json, now, now),
+        )
+        if clean_scope == "turn":
+            conn.execute(
+                """
+                INSERT INTO turn_titles (group_id, room_id, title, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET
+                    title = excluded.title,
+                    updated_at = excluded.updated_at;
+                """,
+                (clean_cid, clean_owner, clean_title, now),
+            )
+        conn.commit()
 
 
 def set_turn_title(
@@ -1596,25 +1687,8 @@ def set_turn_title(
     title: str,
     db_path: str | None = None,
 ) -> None:
-    """대화 턴 그룹(group_id)의 요약 제목을 저장/갱신한다."""
-    clean_gid = str(group_id or "").strip()
-    clean_rid = str(room_id or "").strip()
-    clean_title = str(title or "").strip()
-    if not clean_gid or not clean_rid or not clean_title:
-        return
-    init_db(db_path)
-    with get_connection(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO turn_titles (group_id, room_id, title, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(group_id) DO UPDATE SET
-                title = excluded.title,
-                updated_at = excluded.updated_at;
-            """,
-            (clean_gid, clean_rid, clean_title, time.time()),
-        )
-        conn.commit()
+    """대화 턴 그룹(group_id/container_id)의 요약 제목을 저장/갱신한다."""
+    upsert_container(group_id, "turn", room_id, title, db_path=db_path)
 
 
 def list_turn_groups(
@@ -1673,8 +1747,10 @@ def list_turn_groups(
                 continue
             results.append({
                 "groupId": gid,
+                "containerId": gid,
                 "title": str(row["turnTitle"] or "").strip() or (first_u.splitlines()[0][:40] if first_u else gid),
                 "turnTitle": str(row["turnTitle"] or "").strip() or None,
+                "containerTitle": str(row["turnTitle"] or "").strip() or None,
                 "firstUserText": first_u[:200],
                 "lastText": str(row["lastText"] or "").strip()[:200],
                 "messageCount": int(row["messageCount"] or 0),
@@ -1694,7 +1770,7 @@ def reassign_messages_group(
     force_unlocked_only: bool = True,
     db_path: str | None = None,
 ) -> int:
-    """지정된 메시지 ID들의 소속 턴 컨테이너(group_id)를 원자적으로 재배치한다."""
+    """지정된 메시지 ID들의 소속 턴 컨테이너(container_id/group_id)를 원자적으로 재배치한다."""
     clean_gid = str(new_group_id or "").strip()
     valid_ids = [int(mid) for mid in (message_ids or []) if isinstance(mid, int) and mid > 0]
     if not clean_gid or not valid_ids:
@@ -1706,16 +1782,74 @@ def reassign_messages_group(
         cur = conn.cursor()
         if meta_json is not None:
             cur.execute(
-                f"UPDATE messages SET group_id = ?, classification_meta = ? WHERE id IN ({placeholders}){lock_clause};",
-                [clean_gid, meta_json, *valid_ids],
+                f"UPDATE messages SET group_id = ?, container_id = ?, classification_meta = ? WHERE id IN ({placeholders}){lock_clause};",
+                [clean_gid, clean_gid, meta_json, *valid_ids],
             )
         else:
             cur.execute(
-                f"UPDATE messages SET group_id = ? WHERE id IN ({placeholders}){lock_clause};",
-                [clean_gid, *valid_ids],
+                f"UPDATE messages SET group_id = ?, container_id = ? WHERE id IN ({placeholders}){lock_clause};",
+                [clean_gid, clean_gid, *valid_ids],
             )
         conn.commit()
         return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+
+
+def list_containers(
+    scope: str,
+    owner_id: str | None = None,
+    limit: int = 24,
+    exclude_id: str | None = None,
+    db_path: str | None = None,
+) -> list[dict]:
+    """통합 컨테이너 조회 API: scope('turn' | 'room_topic')별 기존 컨테이너 목록을 반환한다."""
+    if scope == "turn":
+        if not owner_id:
+            return []
+        return list_turn_groups(owner_id, limit=limit, exclude_group_id=exclude_id, db_path=db_path)
+    return list_expert_containers(parent_agent_id=owner_id, limit=limit, db_path=db_path)
+
+
+def assign_container(
+    scope: str,
+    target_ids: list[Any],
+    container_id: str,
+    *,
+    owner_id: str | None = None,
+    title: str | None = None,
+    meta: dict | str | None = None,
+    force_unlocked_only: bool = True,
+    db_path: str | None = None,
+) -> int:
+    """통합 컨테이너 배정 API: 대상 메시지(turn) 또는 채팅방(room_topic)에 컨테이너를 원자적으로 저장한다."""
+    clean_cid = str(container_id or "").strip()
+    if not clean_cid or not target_ids:
+        return 0
+    if owner_id and title:
+        upsert_container(clean_cid, scope, owner_id, title, meta=meta, db_path=db_path)
+    if scope == "turn":
+        msg_ids = [int(x) for x in target_ids if isinstance(x, int) and x > 0]
+        return reassign_messages_group(
+            msg_ids,
+            clean_cid,
+            classification_meta=meta,
+            force_unlocked_only=force_unlocked_only,
+            db_path=db_path,
+        )
+    updated = 0
+    for rid in target_ids:
+        clean_rid = str(rid or "").strip()
+        if not clean_rid:
+            continue
+        ok = update_room(
+            clean_rid,
+            container_id=clean_cid,
+            container_title=title,
+            container_meta=meta,
+            db_path=db_path,
+        )
+        if ok:
+            updated += 1
+    return updated
 
 
 def list_expert_containers(

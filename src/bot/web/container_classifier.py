@@ -240,131 +240,199 @@ def classify_turn_container_sync(
     return None
 
 
+_owner_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_owner_lock(scope: str, owner_id: str) -> asyncio.Lock:
+    """동일 소유자(room_id 또는 parent_agent_id) 내 동시 분류 시 중복 컨테이너 생성을 방지하는 락."""
+    key = f"{scope}:{owner_id or '__default__'}"
+    lock = _owner_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _owner_locks[key] = lock
+    return lock
+
+
 def schedule_turn_container_classification(
     *,
     room_key: str,
     user_text: str,
-    optimistic_group_id: str,
-    was_merged_into_latest: bool,
-    latest_existing_group_id: str | None,
-    inactivity_gap: float,
-    user_msg_id: int | None,
-    asst_msg_id: int | None,
-    job_id: str,
+    optimistic_group_id: str | None = None,
+    was_merged_into_latest: bool = False,
+    latest_existing_group_id: str | None = None,
+    inactivity_gap: float = 0.0,
+    user_msg_id: int | None = None,
+    asst_msg_id: int | None = None,
+    job_id: str = "",
     turn_group_state: dict[str, Any],
     chat_db_mod: Any,
     broadcast_fn: Callable[[dict[str, Any]], Awaitable[Any]] | None,
     room_group_ids_map: dict[str, str],
     live_snapshots_map: dict[str, dict[str, Any]],
+    skip_ai_attach_fallback: bool = False,
 ) -> None:
-    """턴 시작 직후 백그라운드에서 AI 컨테이너 소속을 판별해 필요 시 DB·WS를 비동기 재배치한다."""
-    if not room_key or not optimistic_group_id or not chat_db_mod:
+    """턴 시작 직후 백그라운드에서 AI 컨테이너 소속을 판별해 DB·WS를 지연 병합(Lazy Grouping)한다."""
+    if not room_key or not chat_db_mod:
         return
     if not hasattr(chat_db_mod, "list_turn_groups") or not hasattr(chat_db_mod, "reassign_messages_group"):
         return
 
     async def _run() -> None:
         try:
-            candidates = chat_db_mod.list_turn_groups(
-                room_key,
-                limit=10,
-                exclude_group_id=None if was_merged_into_latest else optimistic_group_id,
-            )
-            if not candidates:
-                return
+            async with _get_owner_lock("turn", room_key):
+                candidates = (
+                    chat_db_mod.list_containers("turn", room_key, limit=10, exclude_id=None if (was_merged_into_latest or not optimistic_group_id) else optimistic_group_id)
+                    if hasattr(chat_db_mod, "list_containers")
+                    else chat_db_mod.list_turn_groups(
+                        room_key,
+                        limit=10,
+                        exclude_group_id=None if (was_merged_into_latest or not optimistic_group_id) else optimistic_group_id,
+                    )
+                )
 
-            decision = await asyncio.to_thread(
-                classify_turn_container_sync,
-                user_text,
-                candidates,
-                current_group_id=optimistic_group_id,
-                latest_group_id=latest_existing_group_id,
-                inactivity_gap=inactivity_gap,
-            )
-            if not decision:
-                return
+                decision: dict[str, Any] | None = None
+                if not skip_ai_attach_fallback and candidates:
+                    decision = await asyncio.to_thread(
+                        classify_turn_container_sync,
+                        user_text,
+                        candidates,
+                        current_group_id=optimistic_group_id,
+                        latest_group_id=latest_existing_group_id,
+                        inactivity_gap=inactivity_gap,
+                    )
 
-            final_gid = optimistic_group_id
-            if decision["action"] == "attach" and decision.get("targetGroupId"):
-                final_gid = decision["targetGroupId"]
-            elif decision["action"] == "new" and was_merged_into_latest:
-                final_gid = f"grp-{uuid.uuid4().hex[:12]}"
+                final_gid = optimistic_group_id
+                is_merge = False
+                if decision and decision["action"] == "attach" and decision.get("targetGroupId"):
+                    final_gid = decision["targetGroupId"]
+                    is_merge = True
+                elif decision and decision["action"] == "new":
+                    if not optimistic_group_id or was_merged_into_latest:
+                        final_gid = f"grp-{uuid.uuid4().hex[:12]}"
+                elif not optimistic_group_id:
+                    # 지연 병합(null 시작) 상태에서 AI 생략/미응답/후보 없음 시 결정론적 폴백
+                    if skip_ai_attach_fallback and latest_existing_group_id and inactivity_gap <= 1200.0:
+                        final_gid = latest_existing_group_id
+                        is_merge = True
+                        decision = {
+                            "action": "attach",
+                            "targetGroupId": final_gid,
+                            "confidence": 0.8,
+                            "reason": "short_continuation_attach",
+                            "source": "deterministic",
+                        }
+                    else:
+                        final_gid = f"grp-{uuid.uuid4().hex[:12]}"
+                        decision = {
+                            "action": "new",
+                            "targetGroupId": None,
+                            "confidence": 0.5,
+                            "reason": "lazy_new_container",
+                            "source": "fallback",
+                        }
+                elif not decision:
+                    return
 
-            meta = {
-                "source": decision.get("source", "ai"),
-                "action": decision.get("action"),
-                "confidence": decision.get("confidence"),
-                "reason": decision.get("reason"),
-                "optimisticGroupId": optimistic_group_id,
-                "finalGroupId": final_gid,
-            }
+                if not final_gid:
+                    return
 
-            if final_gid == optimistic_group_id:
-                if isinstance(user_msg_id, int) and user_msg_id > 0 and hasattr(chat_db_mod, "update_message"):
-                    chat_db_mod.update_message(user_msg_id, classification_meta=meta, update_preview=False)
-                return
+                meta = {
+                    "source": (decision or {}).get("source", "ai"),
+                    "action": (decision or {}).get("action"),
+                    "confidence": (decision or {}).get("confidence"),
+                    "reason": (decision or {}).get("reason"),
+                    "optimisticGroupId": optimistic_group_id,
+                    "finalGroupId": final_gid,
+                }
 
-            # 이 턴에 속한 모든 메시지(유저·어시스턴트·턴 중 생성된 하위 슬롯) ID 수집
-            target_msg_ids: list[int] = [
-                mid for mid in (user_msg_id, asst_msg_id) if isinstance(mid, int) and mid > 0
-            ]
-            try:
-                all_msgs = chat_db_mod.get_messages(room_key) or []
-                min_id = min(target_msg_ids) if target_msg_ids else 0
-                for m in all_msgs:
-                    mid = m.get("id")
-                    if not isinstance(mid, int) or mid <= 0 or mid in target_msg_ids:
-                        continue
-                    if (m.get("groupId") or m.get("group_id")) == optimistic_group_id and mid >= min_id:
-                        target_msg_ids.append(mid)
-            except Exception:
-                pass
+                if final_gid == optimistic_group_id:
+                    if isinstance(user_msg_id, int) and user_msg_id > 0 and hasattr(chat_db_mod, "update_message"):
+                        chat_db_mod.update_message(user_msg_id, classification_meta=meta, update_preview=False)
+                    return
 
-            moved = chat_db_mod.reassign_messages_group(
-                target_msg_ids,
-                final_gid,
-                classification_meta=meta,
-                force_unlocked_only=True,
-            )
-            if moved <= 0:
-                return
+                # 이 턴에 속한 모든 메시지(유저·어시스턴트·턴 중 생성된 하위 슬롯) ID 수집
+                target_msg_ids: list[int] = [
+                    mid for mid in (user_msg_id, asst_msg_id) if isinstance(mid, int) and mid > 0
+                ]
+                try:
+                    all_msgs = chat_db_mod.get_messages(room_key) or []
+                    min_id = min(target_msg_ids) if target_msg_ids else 0
+                    for m in all_msgs:
+                        mid = m.get("id")
+                        if not isinstance(mid, int) or mid <= 0 or mid in target_msg_ids:
+                            continue
+                        m_gid = m.get("containerId") or m.get("groupId") or m.get("group_id")
+                        if optimistic_group_id:
+                            if m_gid == optimistic_group_id and mid >= min_id:
+                                target_msg_ids.append(mid)
+                        elif m_gid is None and mid >= min_id:
+                            target_msg_ids.append(mid)
+                except Exception:
+                    pass
 
-            turn_group_state["group_id"] = final_gid
-            if room_group_ids_map.get(room_key) == optimistic_group_id:
-                room_group_ids_map[room_key] = final_gid
-            snap = live_snapshots_map.get(room_key)
-            if isinstance(snap, dict) and snap.get("jobId") == job_id:
-                snap["groupId"] = final_gid
+                moved = (
+                    chat_db_mod.assign_container(
+                        "turn",
+                        target_msg_ids,
+                        final_gid,
+                        owner_id=room_key,
+                        meta=meta,
+                        force_unlocked_only=True,
+                    )
+                    if hasattr(chat_db_mod, "assign_container")
+                    else chat_db_mod.reassign_messages_group(
+                        target_msg_ids,
+                        final_gid,
+                        classification_meta=meta,
+                        force_unlocked_only=True,
+                    )
+                )
+                if moved <= 0:
+                    return
 
-            # 기존 제목 조회 또는 신규 컨테이너 제목 즉시 저장
-            resolved_title = None
-            matched_cand = next((c for c in candidates if c.get("groupId") == final_gid), None)
-            if matched_cand:
-                resolved_title = matched_cand.get("turnTitle") or matched_cand.get("title")
-            elif decision.get("suggestedTitle") and hasattr(chat_db_mod, "set_turn_title"):
-                resolved_title = decision["suggestedTitle"]
-                chat_db_mod.set_turn_title(final_gid, room_key, resolved_title)
+                turn_group_state["group_id"] = final_gid
+                if not optimistic_group_id or room_group_ids_map.get(room_key) == optimistic_group_id:
+                    room_group_ids_map[room_key] = final_gid
+                snap = live_snapshots_map.get(room_key)
+                if isinstance(snap, dict) and snap.get("jobId") == job_id:
+                    snap["groupId"] = final_gid
+                    snap["containerId"] = final_gid
 
-            logger.info(
-                "[container_classifier] 턴 컨테이너 AI 재배치: room=%s, %s -> %s (action=%s, conf=%.2f, moved=%d)",
-                room_key,
-                optimistic_group_id,
-                final_gid,
-                decision["action"],
-                decision.get("confidence", 0.0),
-                moved,
-            )
+                # 기존 제목 조회 또는 신규 컨테이너 제목 즉시 저장
+                resolved_title = None
+                matched_cand = next((c for c in candidates if (c.get("containerId") or c.get("groupId")) == final_gid), None)
+                if matched_cand:
+                    resolved_title = matched_cand.get("containerTitle") or matched_cand.get("turnTitle") or matched_cand.get("title")
+                elif decision and decision.get("suggestedTitle") and hasattr(chat_db_mod, "set_turn_title"):
+                    resolved_title = decision["suggestedTitle"]
+                    chat_db_mod.set_turn_title(final_gid, room_key, resolved_title)
 
-            if broadcast_fn:
-                await broadcast_fn({
-                    "type": "turn_reanchored",
-                    "roomId": room_key,
-                    "msgIds": target_msg_ids,
-                    "oldGroupId": optimistic_group_id,
-                    "newGroupId": final_gid,
-                    "turnTitle": resolved_title,
-                    "classificationMeta": meta,
-                })
+                logger.info(
+                    "[container_classifier] 턴 컨테이너 지연 병합: room=%s, %s -> %s (action=%s, merge=%s, moved=%d)",
+                    room_key,
+                    optimistic_group_id,
+                    final_gid,
+                    (decision or {}).get("action"),
+                    is_merge,
+                    moved,
+                )
+
+                if broadcast_fn:
+                    await broadcast_fn({
+                        "type": "container_assigned",
+                        "scope": "turn",
+                        "roomId": room_key,
+                        "msgIds": target_msg_ids,
+                        "oldGroupId": optimistic_group_id,
+                        "newGroupId": final_gid,
+                        "oldContainerId": optimistic_group_id,
+                        "newContainerId": final_gid,
+                        "containerId": final_gid,
+                        "containerTitle": resolved_title,
+                        "turnTitle": resolved_title,
+                        "classificationMeta": meta,
+                        "isMerge": is_merge,
+                    })
         except Exception as exc:
             logger.debug("[container_classifier] 백그라운드 턴 분류 오류: %s", exc)
 
@@ -601,46 +669,63 @@ async def classify_and_assign_room_container(
         except Exception:
             pass
 
-    containers = chat_db_mod.list_expert_containers(parent_agent_id=eff_parent, limit=24)
-    res = await asyncio.to_thread(
-        classify_room_container_sync,
-        eff_title,
-        eff_msg,
-        parent_agent_id=eff_parent,
-        candidate_rooms=[],
-        existing_containers=containers,
-        allow_room_reuse=False,
-    )
-    if not res or not res.get("containerId") or not res.get("containerTitle"):
-        return None
-
-    # 직전 체크 이후 다른 경로(실시간 분류 등)에서 이미 채워졌는지 재확인 (멱등성)
-    if not force:
-        latest_room = chat_db_mod.get_room(room_id)
-        if latest_room and latest_room.get("containerId"):
+    async with _get_owner_lock("room_topic", eff_parent or "__core__"):
+        containers = (
+            chat_db_mod.list_containers("room_topic", eff_parent, limit=24)
+            if hasattr(chat_db_mod, "list_containers")
+            else chat_db_mod.list_expert_containers(parent_agent_id=eff_parent, limit=24)
+        )
+        res = await asyncio.to_thread(
+            classify_room_container_sync,
+            eff_title,
+            eff_msg,
+            parent_agent_id=eff_parent,
+            candidate_rooms=[],
+            existing_containers=containers,
+            allow_room_reuse=False,
+        )
+        if not res or not res.get("containerId") or not res.get("containerTitle"):
             return None
 
-    meta = {
-        "source": res.get("source", "ai"),
-        "confidence": res.get("confidence"),
-        "reason": res.get("reason"),
-    }
-    chat_db_mod.update_room(
-        room_id,
-        container_id=res["containerId"],
-        container_title=res["containerTitle"],
-        container_meta=meta,
-    )
-    info = {
-        "roomId": room_id,
-        "parentAgentId": eff_parent,
-        "containerId": res["containerId"],
-        "containerTitle": res["containerTitle"],
-        "containerMeta": meta,
-    }
-    if broadcast_fn:
-        await broadcast_fn({"type": "room_container_updated", **info})
-    return info
+        # 직전 체크 이후 다른 경로(실시간 분류 등)에서 이미 채워졌는지 재확인 (멱등성)
+        if not force:
+            latest_room = chat_db_mod.get_room(room_id)
+            if latest_room and latest_room.get("containerId"):
+                return None
+
+        meta = {
+            "source": res.get("source", "ai"),
+            "confidence": res.get("confidence"),
+            "reason": res.get("reason"),
+        }
+        if hasattr(chat_db_mod, "assign_container"):
+            chat_db_mod.assign_container(
+                "room_topic",
+                [room_id],
+                res["containerId"],
+                owner_id=eff_parent or "__core__",
+                title=res["containerTitle"],
+                meta=meta,
+            )
+        else:
+            chat_db_mod.update_room(
+                room_id,
+                container_id=res["containerId"],
+                container_title=res["containerTitle"],
+                container_meta=meta,
+            )
+        info = {
+            "roomId": room_id,
+            "parentAgentId": eff_parent,
+            "containerId": res["containerId"],
+            "containerTitle": res["containerTitle"],
+            "containerMeta": meta,
+            "classificationMeta": meta,
+            "isMerge": res.get("decision") == "existing_container",
+        }
+        if broadcast_fn:
+            await broadcast_fn({"type": "container_assigned", "scope": "room_topic", **info})
+        return info
 
 
 def schedule_room_container_classification(
