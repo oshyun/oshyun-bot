@@ -2266,6 +2266,8 @@ function populateAgentConfigForm(targetAgentId = null) {
     childModel: cfg.childModel || '',
     childEffort: cfg.childEffort || cfg.effort || 'medium',
     injectChildTemplate: cfg.injectChildTemplate !== false,
+    delegationMode: cfg.delegationMode || 'pure_orchestrator',
+    canSpawnChildren: cfg.canSpawnChildren !== false,
     childPromptTemplate: cfg.childPromptTemplate || '',
     systemPrompt: cfg.systemPrompt || '',
   } : {
@@ -2281,6 +2283,8 @@ function populateAgentConfigForm(targetAgentId = null) {
     childModel: '',
     childEffort: 'medium',
     injectChildTemplate: true,
+    delegationMode: 'pure_orchestrator',
+    canSpawnChildren: true,
     childPromptTemplate: `[하위 워커 동작 규칙]\n1. 지정된 작업 디렉토리 내에서 요청된 과업을 정확하고 신속하게 수행하라.\n2. 결론과 핵심 수치를 첫 줄에 두괄식으로 요약하여 보고하라.`,
     systemPrompt: `# 전문 에이전트 지침\n\n너는 oshyun-bot의 전문 에이전트다.\n\n## 행동 원칙\n1. 사용자의 실무 과업 및 위임 지시(~시켜, ~해줘, ~작성해봐, 위임해, 스폰해 등) 접수 시 즉시 하위 세션(session-ctl spawn)으로 비동기 위임하라.\n2. 사전 탐색(파일 열람/검색)으로 세션을 블로킹하지 말고 도구 호출 단 1회로 즉시 스폰한 뒤 착수 보고 후 턴을 종료하라.\n3. 단순 인사나 상태 확인에 한해서만 1초 내에 직접 응답하라.\n4. 사용자에게 항상 명확하고 간결하게 핵심 결론부터 한국어로 보고한다.`,
   };
@@ -2383,6 +2387,31 @@ function populateAgentConfigForm(targetAgentId = null) {
 
   const injectChk = document.getElementById('agent-cfg-inject-child');
   if (injectChk) injectChk.checked = Boolean(formVals.injectChildTemplate);
+
+  setVal('agent-cfg-delegation-mode', formVals.delegationMode || 'pure_orchestrator');
+  const canSpawnChk = document.getElementById('agent-cfg-can-spawn');
+  if (canSpawnChk) {
+    canSpawnChk.checked = Boolean(formVals.canSpawnChildren);
+    canSpawnChk.disabled = (formVals.delegationMode === 'pure_orchestrator');
+  }
+
+  const subWrap = document.getElementById('agent-cfg-sub-experts-wrap');
+  const subList = document.getElementById('agent-cfg-sub-experts-list');
+  if (subWrap && subList) {
+    const descIds = editingAgentId ? getDescendantAgentIds(editingAgentId) : new Set();
+    const descAgents = (agentConfigs || []).filter(a => a && descIds.has(a.id));
+    if (descAgents.length > 0) {
+      subWrap.style.display = 'block';
+      subList.innerHTML = descAgents.map(a => (
+        `<button type="button" class="btn xs ghost" style="border:1px solid var(--border);background:var(--bg);color:var(--text);" onclick="openAgentConfigModal('${escapeHtml(a.id)}')">` +
+        `${escapeHtml(a.emoji || '🤖')} ${escapeHtml(a.name || a.id)} <span style="color:var(--text-3);font-size:11px;">(${escapeHtml(a.id)})</span>` +
+        `</button>`
+      )).join('');
+    } else {
+      subWrap.style.display = 'none';
+      subList.innerHTML = '';
+    }
+  }
 
   const resetBtn = document.getElementById('btn-agent-cfg-reset-builtin');
   if (resetBtn) resetBtn.style.display = isBuiltin ? 'inline-flex' : 'none';
@@ -2492,6 +2521,10 @@ function collectAgentConfigFormDraft() {
   const childModelVal = (document.getElementById('agent-cfg-child-model')?.value || '').trim();
   const childEffortVal = (document.getElementById('agent-cfg-child-effort')?.value || effortVal).trim();
   const injectChild = Boolean(document.getElementById('agent-cfg-inject-child')?.checked);
+  const delegationMode = (document.getElementById('agent-cfg-delegation-mode')?.value || 'pure_orchestrator').trim();
+  const canSpawnChildren = delegationMode === 'pure_orchestrator'
+    ? true
+    : Boolean(document.getElementById('agent-cfg-can-spawn')?.checked);
   const childPrompt = document.getElementById('agent-cfg-child-prompt')?.value || '';
   const sysPrompt = document.getElementById('agent-cfg-sys-prompt')?.value || '';
 
@@ -2508,9 +2541,29 @@ function collectAgentConfigFormDraft() {
     childModel: childModelVal || null,
     childEffort: childEffortVal,
     injectChildTemplate: injectChild,
+    delegationMode: delegationMode,
+    canSpawnChildren: canSpawnChildren,
     childPromptTemplate: childPrompt,
     systemPrompt: sysPrompt,
   };
+}
+
+function onAgentConfigDelegationModeChange() {
+  const mode = (document.getElementById('agent-cfg-delegation-mode')?.value || 'pure_orchestrator').trim();
+  const canSpawnChk = document.getElementById('agent-cfg-can-spawn');
+  if (canSpawnChk) {
+    if (mode === 'pure_orchestrator') {
+      canSpawnChk.checked = true;
+      canSpawnChk.disabled = true;
+    } else if (mode === 'direct') {
+      canSpawnChk.checked = false;
+      canSpawnChk.disabled = false;
+    } else {
+      canSpawnChk.checked = true;
+      canSpawnChk.disabled = false;
+    }
+  }
+  onAgentConfigFieldInput();
 }
 
 function onAgentConfigFieldInput() {

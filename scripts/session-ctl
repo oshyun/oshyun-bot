@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""session-ctl — 총괄 에이전트(Core Orchestrator)가 모든 AGY/Claude 채팅 세션을 모니터링하고 제어하는 CLI 도구.
+"""session-ctl — 총괄 에이전트(Core Orchestrator)가 모든 AGY 채팅 세션을 모니터링하고 제어하는 CLI 도구.
 
 여기서 각 '채팅방(room)'은 고유한 `session_id`를 가진 AGY 세션(`conversation_id`)이다.
 총괄 에이전트는 이 도구를 통해:
@@ -1309,7 +1309,9 @@ def cmd_agents(args: argparse.Namespace) -> int:
         print(f"\n[{idx}] {ag.get('emoji', '🤖')} {ag.get('name')} ({ag.get('id')}) [{builtin_tag}]")
         print(f"    • 역할: {ag.get('roleDescription') or '-'}")
         print(f"    • 작업경로: {ag.get('workdir')} | 상위소속: {ag.get('parentAgentId') or '(최상위)'}")
-        print(f"    • 모델: {ag.get('model')} ({ag.get('effort')}) → 하위스폰: {ag.get('childModel')} ({ag.get('childEffort')})")
+        del_mode = ag.get("delegationMode") or "pure_orchestrator"
+        can_spawn = "가능" if ag.get("canSpawnChildren", True) else "불가"
+        print(f"    • 위임정책: {del_mode} (하위 스폰: {can_spawn}) | 모델: {ag.get('model')} ({ag.get('effort')}) → 하위: {ag.get('childModel')} ({ag.get('childEffort')})")
         tpl = (ag.get("childPromptTemplate") or "").replace("\n", " ").strip()
         if tpl:
             inject_str = "활성" if ag.get("injectChildTemplate", True) else "비활성"
@@ -1372,7 +1374,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_spawn = sub.add_parser("spawn", help="새 채팅방(신규 AGY 세션)을 생성하거나 유사한 기존 채팅방을 이어서 작업 지시")
     p_spawn.add_argument("title", help="새로 만들 채팅방 제목")
     p_spawn.add_argument("message", help="새 세션에 전달할 첫 프롬프트/지시 메시지")
-    p_spawn.add_argument("--parent", help="부모 오케스트레이터 에이전트 지정 (__core__, __expert_vault__, __expert_coding__)")
+    p_spawn.add_argument("--parent", help="부모 전문가/오케스트레이터 에이전트 ID 지정 (예: __core__, __expert_vault__, __expert_coding__, __custom_*__)")
     p_spawn.add_argument("--effort", choices=["low", "medium", "high", "max"], help="신규 세션의 추론 강도 지정 (low|medium|high|max)")
     p_spawn.add_argument("--model", type=str, help="신규 세션의 모델명 지정 (선택)")
     p_spawn.add_argument("--force-new", action="store_true", help="유사한 기존 채팅방이 있어도 재사용하지 않고 무조건 새 세션 생성")

@@ -757,12 +757,9 @@
 
               <div class="settings-card">
                 <div class="setting-row">
-                  <div><div class="setting-label">엔진</div><div class="setting-desc">질문을 처리할 에이전트</div></div>
+                  <div><div class="setting-label">실행 엔진</div><div class="setting-desc">AGY 단일 엔진 체계로 고정 실행됩니다</div></div>
                   <div class="ctrl">
-                    <select id="select-engine" class="select" onchange="onSettingEngineChange()">
-                      <option value="agy">AGY (Google Antigravity)</option>
-                      <option value="claude">Claude Code</option>
-                    </select>
+                    <span class="agent-preview-badge" style="background:var(--bg-subtle);color:var(--text);border:1px solid var(--border);padding:4px 10px;border-radius:8px;font-size:12px;font-weight:600;">AGY (Google Antigravity)</span>
                   </div>
                 </div>
                 <div class="setting-row">
@@ -1366,6 +1363,28 @@
         <div id="agent-cfg-pane-edit">
           <div class="agent-cfg-grid-2">
             <div class="field">
+              <label for="agent-cfg-delegation-mode">위임 및 실행 정책</label>
+              <select id="agent-cfg-delegation-mode" class="select" onchange="onAgentConfigDelegationModeChange()">
+                <option value="pure_orchestrator">순수 위임 오케스트레이터 (사전 탐색 금지 · 즉시 스폰)</option>
+                <option value="hybrid">병행 전문가 (단순 즉답 + 복합 과업 스폰)</option>
+                <option value="direct">직접 실행 전용 (하위 스폰 미사용)</option>
+              </select>
+            </div>
+            <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text);cursor:pointer;font-weight:600;padding:8px 10px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px;">
+                <input type="checkbox" id="agent-cfg-can-spawn" checked onchange="onAgentConfigFieldInput()">
+                <span>하위 채팅 비동기 스폰 실행 능력 허용</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field" id="agent-cfg-sub-experts-wrap" style="display:none;">
+            <label>소속 하위 전문가 (동적 라우팅 맵 자동 등록 대상)</label>
+            <div id="agent-cfg-sub-experts-list" style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--text-2);"></div>
+          </div>
+
+          <div class="agent-cfg-grid-2">
+            <div class="field">
               <label for="agent-cfg-name">에이전트 이름 <span style="color:var(--danger);">*</span></label>
               <input type="text" id="agent-cfg-name" class="input" placeholder="예: 가계부 분석가, 독서 비서" oninput="onAgentConfigFieldInput()">
             </div>
@@ -1424,6 +1443,28 @@
             <div class="setting-desc" style="font-size:11px;color:var(--text-3);margin-top:4px;">
               에이전트 기동 시 --add-dir로 마운트할 디렉토리 목록입니다. 마스터는 볼트를 제외하고 scripts만 바인딩하여 턴 지연을 방지합니다.
             </div>
+          </div>
+
+          <div class="agent-cfg-grid-2">
+            <div class="field">
+              <label for="agent-cfg-delegation-mode">위임 및 실행 정책</label>
+              <select id="agent-cfg-delegation-mode" class="select" onchange="onAgentConfigDelegationModeChange()">
+                <option value="pure_orchestrator">순수 위임 오케스트레이터 (사전 탐색 금지 · 즉시 스폰)</option>
+                <option value="hybrid">병행 전문가 (단순 즉답 + 복합 과업 스폰)</option>
+                <option value="direct">직접 실행 전용 (하위 스폰 미사용)</option>
+              </select>
+            </div>
+            <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text);cursor:pointer;font-weight:600;padding:8px 10px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px;">
+                <input type="checkbox" id="agent-cfg-can-spawn" checked onchange="onAgentConfigFieldInput()">
+                <span>하위 채팅 비동기 스폰 실행 능력 허용</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field" id="agent-cfg-sub-experts-wrap" style="display:none;">
+            <label>소속 하위 전문가 (동적 라우팅 맵 자동 등록 대상)</label>
+            <div id="agent-cfg-sub-experts-list" style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--text-2);"></div>
           </div>
 
           <div class="agent-cfg-grid-2">
@@ -1631,7 +1672,7 @@
             <!-- [탭 2] 최종 조립 투명 조회 -->
             <div id="pane-prompt-assembled" style="display:none;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-                <div style="font-size:13px;font-weight:700;color:var(--text);">실제 봇 실행 시 모델(agy/claude)에 주입되는 계층별 프롬프트 분해</div>
+                <div style="font-size:13px;font-weight:700;color:var(--text);">실제 봇 실행 시 AGY 모델에 주입되는 계층별 프롬프트 분해</div>
                 <button type="button" class="btn ghost xs" onclick="copyAssembledPrompt()">조립 프롬프트 복사</button>
               </div>
               <div id="prompt-layers-breakdown" class="prompt-layer-breakdown"></div>

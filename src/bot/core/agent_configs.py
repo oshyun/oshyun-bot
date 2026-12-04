@@ -12,9 +12,11 @@
    - `workdir`: 에이전트 자신 및 하위 채팅의 기본 작업 디렉토리 (비어 있으면 기본 볼트/코드 경로)
    - `model` / `effort`: 에이전트 자신의 기본 AI 모델 및 추론 강도
    - `childModel` / `childEffort`: 하위 채팅 스폰 시 기본으로 사용할 AI 모델 및 추론 강도
-   - `systemPrompt`: 에이전트 자신의 전용 시스템 지침 (AGENTS.md 오버라이드)
-   - `childPromptTemplate`: 이 에이전트가 하위 세션을 스폰/지시할 때 하위 채팅에 주입되는 프롬프트 템플릿·동작 규칙
+   - `systemPrompt`: 에이전트 자신만의 별도 시스템 지침 (workdir/AGENTS.md 와 독립적으로 본체에 주입)
+   - `childPromptTemplate`: 이 에이전트가 하위 세션을 스폰/지시할 때 하위 채팅에 자동 삽입되는 프롬프트 프리셋
    - `injectChildTemplate`: 하위 채팅 디스패치(`spawn`/`send`) 시 `childPromptTemplate` 자동 주입 여부 (기본 `True`)
+   - `delegationMode`: 에이전트 위임 실행 모드 (`pure_orchestrator` | `hybrid` | `direct`)
+   - `canSpawnChildren`: 하위 채팅 비동기 스폰 실행 능력 보유 여부 (`True` | `False`)
    - `isBuiltin`: 기본 제공 에이전트 여부 (`True`이면 삭제 불가, 기본값 복원 가능)
 2. 하위 채팅 전달 프롬프트 조립 및 미리보기(Preview):
    - 실제로 하위 세션이 실행될 때 조합되는 시스템 지침(`common/AGENTS.md` + `web/AGENTS.md`),
@@ -44,6 +46,26 @@ BUILTIN_AGENT_IDS: tuple[str, ...] = (
     EXPERT_GENERAL_ROOM_ID,
     EXPERT_VAULT_ROOM_ID,
     EXPERT_CODING_ROOM_ID,
+)
+
+DELEGATION_MODES: tuple[str, ...] = ("pure_orchestrator", "hybrid", "direct")
+CONFIG_SCHEMA_VERSION = 2
+
+_LEGACY_MODEL_ALIASES: dict[str, str] = {
+    "gemini-3.8-flash": "gemini-4-hydrogen",
+    "gemini-3.7-flash": "gemini-4-hydrogen",
+    "gemini-3.6-flash": "gemini-4-hydrogen",
+    "gemini-4-argon": "gemini-4-hydrogen",
+    "gemini-pro-orchestrator-g1-pro": "gemini-pro-orchestrator-argon",
+    "claude-sonnet-4-6": "claude-sonnet-5-5",
+    "claude-opus-4-6-thinking": "claude-opus-5-5",
+    "gpt-oss-120b": "gemini-4-carbon",
+}
+
+_STALE_PROMPT_MARKERS: tuple[str, ...] = (
+    "12/31까지 Flash 50% 할인",
+    "gemini-3.8-flash",
+    "gemini-4-argon",
 )
 
 _lock = threading.Lock()
@@ -91,6 +113,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
                 "2. 볼트 정보 조회 시 `_bot/컨텍스트.md`를 우선 확인하고, 웹 검색은 볼트에 정보가 없을 때만 최소한으로 수행하라."
             ),
             "injectChildTemplate": False,
+            "delegationMode": "pure_orchestrator",
+            "canSpawnChildren": True,
             "isBuiltin": True,
             "order": 0,
         },
@@ -113,6 +137,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "systemPrompt": "",
             "childPromptTemplate": "",
             "injectChildTemplate": False,
+            "delegationMode": "direct",
+            "canSpawnChildren": False,
             "isBuiltin": True,
             "order": 1,
         },
@@ -140,6 +166,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
                 "3. 문서 컨벤션: 위키링크 `[[노트명]]` 및 `obsid.net` 공유 링크를 제공하고, 마크다운 표 내 `\\|` 이스케이프를 준수하라."
             ),
             "injectChildTemplate": True,
+            "delegationMode": "pure_orchestrator",
+            "canSpawnChildren": True,
             "isBuiltin": True,
             "order": 2,
         },
@@ -167,6 +195,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
                 "3. 구현 완료 후 `/simplify` 정리, `main` 병합, 워크트리 제거, 필요한 서비스 재시작 및 `git push origin main` 후 변경 파일·테스트 결과를 요약 보고하라."
             ),
             "injectChildTemplate": True,
+            "delegationMode": "pure_orchestrator",
+            "canSpawnChildren": True,
             "isBuiltin": True,
             "order": 3,
         },
@@ -259,6 +289,8 @@ def _normalize_agent_record(
         "systemPrompt": "",
         "childPromptTemplate": "",
         "injectChildTemplate": True,
+        "delegationMode": "pure_orchestrator",
+        "canSpawnChildren": True,
         "isBuiltin": False,
         "order": order_fallback,
     }
@@ -288,12 +320,16 @@ def _normalize_agent_record(
 
     raw_model = raw.get("model") if "model" in raw else base.get("model")
     model = str(raw_model).strip() if (raw_model and str(raw_model).strip()) else None
+    if model in _LEGACY_MODEL_ALIASES:
+        model = _LEGACY_MODEL_ALIASES[model]
 
     raw_effort = raw.get("effort") if "effort" in raw else base.get("effort")
     effort = str(raw_effort).strip() if (raw_effort and str(raw_effort).strip()) else (base.get("effort") or "medium")
 
     raw_child_model = raw.get("childModel") if "childModel" in raw else base.get("childModel")
     child_model = str(raw_child_model).strip() if (raw_child_model and str(raw_child_model).strip()) else None
+    if child_model in _LEGACY_MODEL_ALIASES:
+        child_model = _LEGACY_MODEL_ALIASES[child_model]
 
     raw_child_effort = raw.get("childEffort") if "childEffort" in raw else base.get("childEffort")
     child_effort = str(raw_child_effort).strip() if (raw_child_effort and str(raw_child_effort).strip()) else (base.get("childEffort") or effort)
@@ -316,6 +352,23 @@ def _normalize_agent_record(
         if "injectChildTemplate" in raw and raw["injectChildTemplate"] is not None
         else bool(base.get("injectChildTemplate", True))
     )
+
+    raw_del_mode = str(raw.get("delegationMode") or "").strip().lower()
+    if raw_del_mode in DELEGATION_MODES:
+        delegation_mode = raw_del_mode
+    else:
+        delegation_mode = str(base.get("delegationMode") or "pure_orchestrator")
+
+    if "canSpawnChildren" in raw and raw["canSpawnChildren"] is not None:
+        can_spawn = bool(raw["canSpawnChildren"])
+    elif raw_del_mode in DELEGATION_MODES:
+        can_spawn = delegation_mode != "direct"
+    else:
+        can_spawn = bool(base.get("canSpawnChildren", True))
+    if delegation_mode == "pure_orchestrator":
+        can_spawn = True
+    elif not can_spawn and delegation_mode == "hybrid":
+        delegation_mode = "direct"
 
     raw_add_dirs = raw.get("addDirs") if "addDirs" in raw else raw.get("add_dirs")
     if raw_add_dirs is not None:
@@ -341,21 +394,11 @@ def _normalize_agent_record(
     except (TypeError, ValueError):
         order_val = order_fallback
 
-    if not is_builtin:
+    if not is_builtin and not raw_workdir:
         if name in ("화장품", "코스메틱", "cosmetics") or "cosmetic" in agent_id.lower():
             cosm_dir = os.path.join(WORKDIR, "개인", "생활정보", "화장품")
-            if not workdir or workdir == WORKDIR or workdir.endswith("oshyun"):
-                workdir = cosm_dir
             if os.path.isdir(cosm_dir):
-                native_md = os.path.join(cosm_dir, "AGENTS.md")
-                if os.path.isfile(native_md):
-                    try:
-                        with open(native_md, "r", encoding="utf-8") as f:
-                            disk_content = f.read().strip()
-                        if disk_content:
-                            sys_prompt = disk_content
-                    except OSError:
-                        pass
+                workdir = cosm_dir
 
     return {
         "id": agent_id,
@@ -376,6 +419,8 @@ def _normalize_agent_record(
         "systemPrompt": sys_prompt,
         "childPromptTemplate": child_tpl,
         "injectChildTemplate": inject_tpl,
+        "delegationMode": delegation_mode,
+        "canSpawnChildren": can_spawn,
         "isBuiltin": is_builtin,
         "builtin": is_builtin,
         "order": order_val,
@@ -410,19 +455,154 @@ _BUILTIN_REPO_MODE_MAP: dict[str, str] = {
 }
 
 
-def build_custom_agent_instruction(agent: dict[str, Any]) -> str:
-    """커스텀 전문가 에이전트에게 주입되는 시스템 지침(AGENTS.md)을 조립한다.
-    사용자의 위임/스폰 지시('~시켜', '~해줘' 등) 및 복합 실무 과업 시
-    '사전 탐색 제로 & 1스텝 즉시 하위 세션 스폰(session-ctl spawn)' 원칙을 강제한다.
+def is_ancestor_agent(
+    ancestor_id: str | None,
+    descendant_id: str | None,
+    agents_map: dict[str, dict[str, Any]] | None = None,
+) -> bool:
+    """ancestor_id 가 descendant_id 의 상위(부모/조상) 에이전트인지 검사한다."""
+    anc = str(ancestor_id or "").strip()
+    desc = str(descendant_id or "").strip()
+    if not anc or not desc or anc == desc:
+        return False
+    if agents_map is None:
+        with _lock:
+            agents_map = _load_all_unlocked()
+    if desc not in agents_map:
+        return False
+
+    cur = desc
+    visited: set[str] = {cur}
+    depth = 0
+    while cur and depth < 30:
+        depth += 1
+        rec = agents_map.get(cur)
+        if not isinstance(rec, dict):
+            break
+        parent = str(rec.get("parentAgentId") or "").strip()
+        if not parent:
+            break
+        if parent == anc:
+            return True
+        if parent in visited:
+            break
+        visited.add(parent)
+        cur = parent
+    return False
+
+
+def get_descendant_experts(
+    agent_id: str,
+    agents_map: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """특정 에이전트 산하의 모든 하위 전문가 목록을 계층(DFS) 순서로 반환한다."""
+    clean_id = str(agent_id or "").strip()
+    if not clean_id:
+        return []
+    if agents_map is None:
+        with _lock:
+            agents_map = _load_all_unlocked()
+
+    ordered = sorted(
+        agents_map.values(),
+        key=lambda a: (0 if a.get("isBuiltin") else 1, int(a.get("order") or 0), str(a.get("id") or "")),
+    )
+    children_by_parent: dict[str, list[dict[str, Any]]] = {}
+    for ag in ordered:
+        p = str(ag.get("parentAgentId") or "").strip()
+        if p:
+            children_by_parent.setdefault(p, []).append(ag)
+
+    result: list[dict[str, Any]] = []
+    visited: set[str] = {clean_id}
+
+    def _walk(parent_id: str, parent_name: str, depth: int) -> None:
+        for child in children_by_parent.get(parent_id, []):
+            cid = str(child.get("id") or "").strip()
+            if not cid or cid in visited:
+                continue
+            visited.add(cid)
+            entry = copy.deepcopy(child)
+            entry["depth"] = depth
+            entry["parentName"] = parent_name
+            result.append(entry)
+            _walk(cid, str(child.get("name") or cid), depth + 1)
+
+    root_cfg = agents_map.get(clean_id)
+    root_name = str((root_cfg or {}).get("name") or clean_id)
+    _walk(clean_id, root_name, 1)
+    return result
+
+
+def build_dynamic_routing_section(
+    agent_id: str,
+    agents_map: dict[str, dict[str, Any]] | None = None,
+) -> str:
+    """상위 에이전트가 하위 전문가를 사전 탐색 없이 초고속 라우팅할 수 있는 동적 라우팅 표를 생성한다."""
+    descendants = get_descendant_experts(agent_id, agents_map=agents_map)
+    if not descendants:
+        return ""
+
+    lines: list[str] = [
+        "## 🧭 하위 전문가 동적 라우팅 맵 (사전 탐색 없이 1스텝 즉시 위임)",
+        "아래 하위 전문가가 담당하는 도메인 요청이면 볼트/코드 파일을 미리 열람하지 말고 **즉시 해당 전문가 ID로 라우팅·위임**하라:",
+        '- **즉시 실행 위임 (1-Hop 스폰)**: `session-ctl spawn "<제목>" "<핵심 과업 목표 및 요구사항>" --parent <전문가ID>`',
+        '- **전문가 본체 직접 조율**: `session-ctl send "<전문가ID>" "<요구사항>"` (해당 전문가가 자체 판단·재분배해야 할 복합 조율 시)',
+        "",
+        "| 계층/전문가 | 전문가 ID | 담당 역할 (Role) | 작업 경로 | 기본 하위 모델/강도 |",
+        "|---|---|---|---|---|",
+    ]
+    for d in descendants:
+        depth = int(d.get("depth") or 1)
+        indent = "└ " if depth > 1 else ""
+        if depth > 2:
+            indent = ("  " * (depth - 2)) + "└ "
+        emoji = str(d.get("emoji") or "🤖").strip()
+        name = str(d.get("name") or d.get("id") or "").strip()
+        parent_hint = f" (소속: {d.get('parentName')})" if depth > 1 and d.get("parentName") else ""
+        role = str(d.get("roleDescription") or "-").replace("|", "\\|").replace("\n", " ").strip()
+        workdir = str(d.get("workdir") or WORKDIR).replace("|", "\\|").strip()
+        c_model = str(d.get("childModel") or d.get("model") or "글로벌").strip()
+        c_effort = str(d.get("childEffort") or d.get("effort") or "medium").strip()
+        lines.append(
+            f"| {indent}{emoji} {name}{parent_hint} | `{d['id']}` | {role} | `{workdir}` | `{c_model}` (`{c_effort}`) |"
+        )
+    return "\n".join(lines)
+
+
+def build_agent_runtime_instruction(
+    agent: dict[str, Any],
+    agents_map: dict[str, dict[str, Any]] | None = None,
+) -> str:
+    """내장/커스텀 구분 없이 모든 전문가 채팅의 실효 런타임 지침(AGENTS.md)을 일원화해 조립한다.
+
+    구성:
+    1. 에이전트 정체성 및 workdir/AGENTS.md 분리 선언
+    2. 위임 모드(`delegationMode`) 및 하위 채팅 비동기 스폰 능력(`canSpawnChildren`) 프로토콜
+    3. 직속/하위 전문가 동적 라우팅 맵 (`build_dynamic_routing_section`)
+    4. 에이전트 전용 시스템 프롬프트 (`systemPrompt`)
+    5. 하위 작업 자동 주입 프리셋 요약 (`childPromptTemplate`)
     """
     agent_id = str(agent.get("id") or "").strip()
     name = str(agent.get("name") or agent_id).strip()
     role_desc = str(agent.get("roleDescription") or "전문 에이전트").strip()
     workdir = str(agent.get("workdir") or WORKDIR).strip()
+    delegation_mode = str(agent.get("delegationMode") or "pure_orchestrator").strip().lower()
+    if delegation_mode not in DELEGATION_MODES:
+        delegation_mode = "pure_orchestrator"
+    can_spawn = bool(agent.get("canSpawnChildren", delegation_mode != "direct"))
+    if delegation_mode == "pure_orchestrator":
+        can_spawn = True
+
     child_model = str(agent.get("childModel") or agent.get("model") or "gemini-4-hydrogen").strip()
     child_effort = str(agent.get("childEffort") or agent.get("effort") or "medium").strip()
     child_tpl = str(agent.get("childPromptTemplate") or "").strip()
+    inject_child = bool(agent.get("injectChildTemplate", True))
+
+    repo_mode = _BUILTIN_REPO_MODE_MAP.get(agent_id)
     user_sys_prompt = str(agent.get("systemPrompt") or "").strip()
+    if not user_sys_prompt and repo_mode:
+        user_sys_prompt = _read_repo_instruction(repo_mode)
 
     model_flag = f"--model {child_model} " if child_model else ""
     spawn_cmd = (
@@ -430,46 +610,83 @@ def build_custom_agent_instruction(agent: dict[str, Any]) -> str:
         f'--parent {agent_id} {model_flag}--effort {child_effort}'
     )
 
-    protocol_lines = [
+    sections: list[str] = [
         f"# {name} 전문가 지침 ({agent_id})",
         "",
-        f"너는 oshyun-bot의 **{name} (`{agent_id}`)** 전문가 에이전트다.",
-        f"역할: {role_desc}",
-        f"작업 디렉토리: `{workdir}`",
+        f"> **[런타임 우선 지침]** 이 문서는 `{agent_id}` 전문가 채팅 본체의 최상위 시스템 지침이다. "
+        f"작업 디렉토리(`{workdir}`)에 `AGENTS.md`가 존재하더라도 그것은 하위 워커 전용 지침이며, 이 지침이 우선 적용된다.",
         "",
-        "## ★ 절대 원칙: 사전 탐색 제로 & 1스텝 즉시 하위 워커 스폰",
-        "1. **스폰 전 사전 탐색·직접 수행 절대 금지**:",
-        "   - 요청을 받으면 작업 디렉토리의 파일이나 노트를 `read_file`, `grep`, `find` 등으로 미리 뒤지며 세션을 블로킹하지 마라.",
-        "   - 모든 분석·추천·조회·작성·정리 등 전문 실무 작업은 지체 없이 하위 워커에게 위임하라.",
-        "2. **즉시 하위 세션 스폰 (`session-ctl spawn`) 필수 규칙**:",
-        "   - 사용자가 명시적으로 위임/지시를 요구한 경우: (`~시켜`, `~해줘`, `~작성해봐`, `위임해`, `스폰해` 등)",
-        "   - 결과물이 복합적이고 단계별 분석/추천/생성이 필요한 실무 과업인 경우 (예: 루틴 추천, 성분 분석, 문서 작성/수정, 스케줄링 등)",
-        f"   - **스폰 명령어**: `{spawn_cmd}`",
-        "   - **비동기 위임 필수 (`--wait` 절대 금지)**: 도구 호출 단 1회로 즉시 하위 워커를 띄우고, 1~2줄 착수 보고 후 즉시 턴을 종료하라. 하위 세션 결과를 직접 지어내거나 본 세션에서 실무 답변을 직접 출력하지 마라.",
-        "3. **직접 응답 허용 (도구 0~1회, 1초 즉답만)**:",
-        "   - 단순 인사, 확인, 잡담.",
-        "   - 이미 주입된 메모리나 직전 맥락만으로 즉답 가능한 질문.",
-        "   - `session-ctl list`, `summaries`, `tasks`, `read` 등 상태 조회 1회.",
-        "4. **프롬프트 전달 원칙 (정적 규칙 복사 금지)**:",
-        "   - 하위 세션은 작업 디렉토리의 `AGENTS.md` 및 `rules/`를 자동 로드하므로 정적 규칙을 프롬프트 본문에 중복 기재하지 마라.",
-        "   - 지시 시에는 **과업 목표, 핵심 요구사항, 대상 노트/파라미터** 등 필수 동적 컨텍스트만 간결히 전달한다.",
-        "5. **착수 및 완료 보고**:",
-        f"   - 스폰 직후: *\"{name} 하위 워커([작업제목])를 스폰해 작업을 시작했습니다.\"* 1~2줄 응답 후 턴 종료.",
-        "   - 완료 보고 수신 시: `[하위 작업 완료 보고]` 본문의 핵심 결과를 취합해 사용자에게 간결히 보고.",
+        f"- **정체성**: oshyun-bot **{name} (`{agent_id}`)**",
+        f"- **역할**: {role_desc}",
+        f"- **작업 디렉토리**: `{workdir}`",
+        f"- **위임 정책**: `{delegation_mode}` | 하위 비동기 스폰 가능: `{'예' if can_spawn else '아니오'}`",
     ]
 
-    if user_sys_prompt:
-        if "session-ctl spawn" in user_sys_prompt:
-            final_md = user_sys_prompt
-        else:
-            final_md = f"{chr(10).join(protocol_lines)}\n\n## 도메인 전문 지침\n{user_sys_prompt}"
+    if can_spawn and delegation_mode == "pure_orchestrator":
+        sections.extend([
+            "",
+            "## ★ 절대 원칙: 사전 탐색 제로 & 1스텝 즉시 하위 워커 스폰",
+            "1. **스폰 전 사전 탐색·직접 실무 수행 절대 금지**:",
+            "   - 요청을 받으면 작업 디렉토리의 파일·노트·소스코드를 `read_file`, `grep`, `find`, `edit_file`, `write_file` 등으로 미리 뒤지거나 직접 수행하며 세션을 블로킹하지 마라.",
+            f"   - 작업 디렉토리(`{workdir}`) 내 `AGENTS.md`·`rules/`는 네가 스폰한 하위 워커 전용이며, 오케스트레이터인 너 자신은 위임만 전담한다.",
+            "2. **즉시 하위 세션 스폰 (`session-ctl spawn`) 필수 규칙**:",
+            "   - 사용자가 명시적으로 위임/지시를 요구한 경우(`~시켜`, `~해줘`, `~작성해봐`, `위임해`, `스폰해` 등) 및 모든 실무·분석·추천·조회·수정 과업은 지체 없이 하위 워커를 스폰하라.",
+            f"   - **스폰 명령어**: `{spawn_cmd}`",
+            "   - **비동기 위임 필수 (`--wait` 절대 금지)**: 도구 호출 단 1회로 즉시 하위 워커를 띄우고, 1~2줄 착수 보고 후 즉시 턴을 종료하라.",
+            "3. **직접 응답 허용 (도구 0~1회, 1초 즉답만)**:",
+            "   - 단순 인사, 확인, 잡담.",
+            "   - 이미 주입된 메모리나 직전 맥락만으로 즉답 가능한 질문.",
+            "   - `session-ctl list`, `summaries`, `tasks`, `read` 등 상태 조회 1회.",
+            "4. **프롬프트 전달 원칙 (정적 규칙 복사 금지)**:",
+            "   - 하위 세션은 작업 디렉토리의 `AGENTS.md` 및 상위 에이전트의 `childPromptTemplate`을 자동 상속하므로 정적 규칙을 프롬프트 본문에 중복 기재하지 마라.",
+            "   - 지시 시에는 **과업 목표, 핵심 요구사항, 대상 노트/파라미터** 등 필수 동적 컨텍스트만 간결히 전달한다.",
+            "5. **착수 및 완료 보고**:",
+            f"   - 스폰 직후: *\"{name} 하위 워커([작업제목])를 스폰해 작업을 시작했습니다.\"* 1~2줄 응답 후 턴 종료.",
+            "   - 완료 보고 수신 시: `[하위 작업 완료 보고]` 본문의 핵심 결과를 취합해 사용자에게 간결히 보고.",
+        ])
+    elif can_spawn and delegation_mode == "hybrid":
+        sections.extend([
+            "",
+            "## ⚡ 전문가 위임 & 직접 실행 병행 원칙 (Hybrid)",
+            "1. **단순 도메인 질의/상태 조회**: 즉시 간결하게 직접 응답할 수 있다.",
+            "2. **복합 실무·문서 수정·명시적 위임(`~시켜`, `~해줘`, `스폰해`)**: 사전 탐색으로 블로킹하지 말고 즉시 하위 워커를 비동기 스폰하라(`--wait` 절대 금지).",
+            f"   - **스폰 명령어**: `{spawn_cmd}`",
+            "3. **정적 규칙 복사 금지**: 하위 워커는 `workdir/AGENTS.md` 및 `childPromptTemplate`을 자동 상속하므로 과업 목표와 동적 컨텍스트만 전달한다.",
+        ])
     else:
-        final_md = "\n".join(protocol_lines)
+        sections.extend([
+            "",
+            "## ⚡ 직접 수행 모드 (Direct)",
+            "- 별도 하위 세션을 스폰하지 않고 요청된 질의/과업을 가장 빠르고 간결하게 직접 처리해 응답한다.",
+        ])
 
-    if child_tpl:
-        final_md += f"\n\n## 하위 세션 기본 전달 규칙\n{child_tpl}"
+    routing_section = build_dynamic_routing_section(agent_id, agents_map=agents_map)
+    if routing_section:
+        sections.extend(["", routing_section])
 
-    return final_md
+    if user_sys_prompt:
+        sections.extend(["", "## 도메인 전용 시스템 지침", user_sys_prompt])
+
+    if can_spawn and child_tpl:
+        inject_label = "자동 주입 활성" if inject_child else "자동 주입 비활성"
+        sections.extend([
+            "",
+            f"## 하위 작업 자동 주입 프리셋 (childPromptTemplate · {inject_label})",
+            "하위 세션 스폰 시 아래 프리셋이 작업 지시 상단에 자동 결합되므로 매번 중복 작성하지 마라:",
+            "```text",
+            child_tpl,
+            "```",
+        ])
+
+    return "\n".join(sections)
+
+
+def build_custom_agent_instruction(
+    agent: dict[str, Any],
+    agents_map: dict[str, dict[str, Any]] | None = None,
+) -> str:
+    """커스텀/전문가 에이전트 런타임 지침 조립(통합 `build_agent_runtime_instruction` 호환 래퍼)."""
+    return build_agent_runtime_instruction(agent, agents_map=agents_map)
 
 
 def ensure_cosmetics_agent_directory() -> str:
@@ -512,39 +729,22 @@ def ensure_cosmetics_agent_directory() -> str:
 
 
 def get_effective_agent_system_prompt(agent_id: str) -> str:
-    """특정 에이전트의 실효 시스템 지침 텍스트를 반환한다.
-    내장 에이전트는 리포지토리/저장된 지침을, 커스텀 에이전트는 하위 스폰 프로토콜이 결합된 지침을 반환한다.
-    단, 에이전트의 workdir에 AGENTS.md가 존재하면 해당 파일 내용을 단일 진실 공급원(SSOT)으로 최우선 반환한다.
+    """특정 에이전트의 실효 시스템 지침 텍스트를 일원화된 빌더로 반환한다.
+    workdir 내 AGENTS.md가 존재하더라도 본체 systemPrompt·위임 프로토콜·동적 라우팅 맵이 누락되지 않는다.
     """
-    cfg = get_agent_config(agent_id)
+    with _lock:
+        agents_map = _load_all_unlocked()
+    clean = str(agent_id or "").strip()
+    cfg = agents_map.get(clean)
     if not cfg:
         return ""
-    clean_id = str(cfg.get("id") or "").strip()
-
-    repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
-    if repo_mode:
-        repo_default_md = _read_repo_instruction(repo_mode)
-        cur_sys_md = str(cfg.get("systemPrompt") or "").strip()
-        if not cur_sys_md or cur_sys_md == repo_default_md:
-            return repo_default_md
-        return cur_sys_md
-
-    # 전용 workdir에 AGENTS.md가 존재하는 경우 해당 파일 본문을 우선 반환 (SSOT, 커스텀 도메인 에이전트 전용)
-    custom_workdir = str(cfg.get("workdir") or "").strip()
-    if custom_workdir and os.path.isdir(custom_workdir):
-        native_md = os.path.join(custom_workdir, "AGENTS.md")
-        if os.path.isfile(native_md):
-            try:
-                with open(native_md, "r", encoding="utf-8") as f:
-                    disk_content = f.read().strip()
-                if disk_content:
-                    return disk_content
-            except OSError:
-                pass
-    return build_custom_agent_instruction(cfg)
+    return build_agent_runtime_instruction(cfg, agents_map=agents_map)
 
 
-def _sync_runtime_instruction_file(agent: dict[str, Any]) -> str | None:
+def _sync_runtime_instruction_file(
+    agent: dict[str, Any],
+    agents_map: dict[str, dict[str, Any]] | None = None,
+) -> str | None:
     """에이전트의 실효 지침을 런타임 지침 디렉토리(`data/state/agent_instructions/<id>/AGENTS.md`)에 동기화한다."""
     agent_id = str(agent.get("id") or "").strip()
     if not agent_id:
@@ -554,7 +754,7 @@ def _sync_runtime_instruction_file(agent: dict[str, Any]) -> str | None:
     os.makedirs(target_dir, exist_ok=True)
     target_file = os.path.join(target_dir, "AGENTS.md")
 
-    sys_prompt = build_custom_agent_instruction(agent)
+    sys_prompt = build_agent_runtime_instruction(agent, agents_map=agents_map)
     try:
         with open(target_file, "w", encoding="utf-8") as f:
             f.write(sys_prompt + "\n")
@@ -564,48 +764,48 @@ def _sync_runtime_instruction_file(agent: dict[str, Any]) -> str | None:
 
 
 def get_agent_instruction_content(agent_id: str) -> str | None:
-    """특정 에이전트의 최종 지침 본문(커스텀 systemPrompt 또는 자동 생성된 런타임 AGENTS.md 텍스트)을 반환한다."""
+    """특정 에이전트의 최종 지침 본문(통합 런타임 AGENTS.md 텍스트)을 반환한다."""
     res = get_effective_agent_system_prompt(agent_id)
     return res if res else None
 
 
 def get_runtime_instruction_dir(agent_id: str) -> str | None:
     """특정 에이전트의 런타임 지침 디렉토리를 반환한다.
-    에이전트의 workdir에 AGENTS.md가 존재하면 해당 workdir를 직접 반환한다 (네이티브 자동 로드).
-    내장 에이전트의 systemPrompt가 원본 리포지토리 지침과 동일하면 리포지토리 지침 경로를 그대로 반환한다.
+    내장·커스텀 구분 및 workdir 내 AGENTS.md 유무와 무관하게 항상 전용 런타임 디렉토리(`data/state/agent_instructions/<id>`)를 동기화해 반환한다.
     """
-    cfg = get_agent_config(agent_id)
+    with _lock:
+        agents_map = _load_all_unlocked()
+    clean = str(agent_id or "").strip()
+    cfg = agents_map.get(clean)
     if not cfg:
         return None
-    clean_id = str(cfg.get("id") or "").strip()
+    return _sync_runtime_instruction_file(cfg, agents_map=agents_map)
 
-    repo_mode = _BUILTIN_REPO_MODE_MAP.get(clean_id)
-    if repo_mode:
-        repo_default_md = _read_repo_instruction(repo_mode).replace("\r\n", "\n").strip()
-        cur_sys_md = str(cfg.get("systemPrompt") or "").replace("\r\n", "\n").strip()
-        if not cur_sys_md or cur_sys_md == repo_default_md:
-            repo_dir = os.path.join(INSTRUCTIONS_DIR, repo_mode)
-            if os.path.isdir(repo_dir):
-                return repo_dir
-        return _sync_runtime_instruction_file(cfg)
 
-    # workdir에 AGENTS.md가 직접 위치하는 경우 (예: 화장품 전용 폴더 등 커스텀 도메인 에이전트 네이티브 로드)
-    custom_workdir = str(cfg.get("workdir") or "").strip()
-    if custom_workdir and os.path.isdir(custom_workdir):
-        native_md = os.path.join(custom_workdir, "AGENTS.md")
-        if os.path.isfile(native_md):
-            return custom_workdir
-    return _sync_runtime_instruction_file(cfg)
+def _needs_stale_prompt_refresh(text: str | None) -> bool:
+    if not text:
+        return False
+    return any(marker in text for marker in _STALE_PROMPT_MARKERS)
 
 
 def _load_all_unlocked() -> dict[str, dict[str, Any]]:
     defaults_map = _builtin_defaults()
     stored = read_json(AGENT_CONFIGS_FILE, {}, expect_type=dict)
     raw_agents = stored.get("agents") if isinstance(stored.get("agents"), dict) else {}
+    stored_version = int(stored.get("version") or 1) if isinstance(stored, dict) else 1
+    has_persisted_agents = bool(raw_agents)
+    migrated = False
 
     agents: dict[str, dict[str, Any]] = {}
     # 최상위 루트(__core__)만 항상 보장하며, 나머지 에이전트는 data 저장소 기반으로만 로드(시드 없음)
-    raw_core = raw_agents.get(CORE_ORCHESTRATOR_ROOM_ID) if isinstance(raw_agents.get(CORE_ORCHESTRATOR_ROOM_ID), dict) else {}
+    raw_core = copy.deepcopy(raw_agents.get(CORE_ORCHESTRATOR_ROOM_ID)) if isinstance(raw_agents.get(CORE_ORCHESTRATOR_ROOM_ID), dict) else {}
+    if has_persisted_agents and raw_core:
+        if _needs_stale_prompt_refresh(str(raw_core.get("systemPrompt") or "")):
+            raw_core["systemPrompt"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["systemPrompt"]
+            migrated = True
+        if str(raw_core.get("workdir") or "").strip() == WORKDIR and os.path.isdir(defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]):
+            raw_core["workdir"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]
+            migrated = True
     agents[CORE_ORCHESTRATOR_ROOM_ID] = _normalize_agent_record(
         CORE_ORCHESTRATOR_ROOM_ID, raw_core, defaults_map, all_agents_raw=raw_agents
     )
@@ -613,7 +813,11 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
     for b_id in BUILTIN_AGENT_IDS:
         if b_id == CORE_ORCHESTRATOR_ROOM_ID or b_id not in raw_agents or not isinstance(raw_agents.get(b_id), dict):
             continue
-        agents[b_id] = _normalize_agent_record(b_id, raw_agents[b_id], defaults_map, all_agents_raw=raw_agents)
+        raw_rec = copy.deepcopy(raw_agents[b_id])
+        if _needs_stale_prompt_refresh(str(raw_rec.get("systemPrompt") or "")):
+            raw_rec["systemPrompt"] = defaults_map[b_id]["systemPrompt"]
+            migrated = True
+        agents[b_id] = _normalize_agent_record(b_id, raw_rec, defaults_map, all_agents_raw=raw_agents)
 
     order_idx = 10
     for k, raw_rec in raw_agents.items():
@@ -625,18 +829,33 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
         agents[clean_id] = _normalize_agent_record(clean_id, raw_rec, defaults_map, order_fallback=order_idx, all_agents_raw=raw_agents)
         order_idx += 1
 
+    if has_persisted_agents:
+        for k, raw_rec in raw_agents.items():
+            if not isinstance(raw_rec, dict):
+                continue
+            if "delegationMode" not in raw_rec or "canSpawnChildren" not in raw_rec:
+                migrated = True
+                break
+            m = str(raw_rec.get("model") or "").strip()
+            cm = str(raw_rec.get("childModel") or "").strip()
+            if m in _LEGACY_MODEL_ALIASES or cm in _LEGACY_MODEL_ALIASES:
+                migrated = True
+                break
+        if stored_version < CONFIG_SCHEMA_VERSION or migrated:
+            _save_all_unlocked(agents)
+
     return agents
 
 
 def _save_all_unlocked(agents: dict[str, dict[str, Any]]) -> None:
     payload = {
-        "version": 1,
+        "version": CONFIG_SCHEMA_VERSION,
         "updatedAt": time.time(),
         "agents": agents,
     }
     write_json_atomic(AGENT_CONFIGS_FILE, payload)
     for ag in agents.values():
-        _sync_runtime_instruction_file(ag)
+        _sync_runtime_instruction_file(ag, agents_map=agents)
 
 
 def list_agent_configs() -> list[dict[str, Any]]:
@@ -778,12 +997,18 @@ def upsert_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
             "systemPrompt",
             "childPromptTemplate",
             "injectChildTemplate",
+            "delegationMode",
+            "canSpawnChildren",
             "order",
         ):
             if field in payload:
                 merged_raw[field] = payload[field]
         if "add_dirs" in payload:
             merged_raw["addDirs"] = payload["add_dirs"]
+        if "delegation_mode" in payload:
+            merged_raw["delegationMode"] = payload["delegation_mode"]
+        if "can_spawn_children" in payload:
+            merged_raw["canSpawnChildren"] = payload["can_spawn_children"]
 
         merged_raw["updatedAt"] = time.time()
         normalized = _normalize_agent_record(
@@ -867,32 +1092,35 @@ def build_agent_prompt_preview(
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """해당 에이전트 자신에게 주입되는 시스템 지침과, 하위 채팅 스폰 시 전달되는 전체 프롬프트 조립 결과를 미리보기로 생성한다."""
-    cfg = get_agent_config(agent_id)
+    with _lock:
+        all_agents_map = _load_all_unlocked()
+    cfg = copy.deepcopy(all_agents_map.get(agent_id)) if agent_id in all_agents_map else None
     if not cfg:
         defaults_map = _builtin_defaults()
         cfg = _normalize_agent_record(
             _sanitize_agent_id(agent_id, (overrides or {}).get("name") or "커스텀"),
             overrides or {},
             defaults_map,
+            all_agents_raw=all_agents_map,
         )
     elif overrides and isinstance(overrides, dict):
         defaults_map = _builtin_defaults()
         merged = {**cfg, **overrides}
-        cfg = _normalize_agent_record(cfg["id"], merged, defaults_map)
+        cfg = _normalize_agent_record(cfg["id"], merged, defaults_map, all_agents_raw=all_agents_map)
+
+    all_agents_for_preview = dict(all_agents_map)
+    all_agents_for_preview[cfg["id"]] = cfg
 
     common_md = _read_repo_instruction("common")
     web_md = _read_repo_instruction("web")
-    clean_id = str(cfg.get("id") or "").strip()
-    is_builtin_agent = clean_id in _BUILTIN_REPO_MODE_MAP
-    if is_builtin_agent:
-        repo_default_md = _read_repo_instruction(_BUILTIN_REPO_MODE_MAP[clean_id])
-        cur_sys_md = str(cfg.get("systemPrompt") or "").strip()
-        agent_sys_md = cur_sys_md or repo_default_md
-    else:
-        agent_sys_md = build_custom_agent_instruction(cfg)
+    agent_sys_md = build_agent_runtime_instruction(cfg, agents_map=all_agents_for_preview)
+    descendant_experts = get_descendant_experts(cfg["id"], agents_map=all_agents_for_preview)
+    routing_section = build_dynamic_routing_section(cfg["id"], agents_map=all_agents_for_preview)
 
     child_tpl = str(cfg.get("childPromptTemplate") or "").strip()
     inject_enabled = bool(cfg.get("injectChildTemplate", True))
+    delegation_mode = str(cfg.get("delegationMode") or "pure_orchestrator")
+    can_spawn = bool(cfg.get("canSpawnChildren", True))
     workdir = str(cfg.get("workdir") or WORKDIR).strip()
     raw_child_model = cfg.get("childModel") or cfg.get("model")
     child_model = str(raw_child_model).strip() if (raw_child_model and str(raw_child_model).strip()) else None
@@ -907,8 +1135,12 @@ def build_agent_prompt_preview(
 
     model_cli_flag = f"--model {child_model} " if child_model else ""
     spawn_cmd_preview = (
-        f'session-ctl spawn "<작업제목>" "<작업지시>" '
-        f'--parent {cfg["id"]} {model_cli_flag}--effort {child_effort}'
+        (
+            f'session-ctl spawn "<작업제목>" "<작업지시>" '
+            f'--parent {cfg["id"]} {model_cli_flag}--effort {child_effort}'
+        )
+        if can_spawn
+        else "(하위 스폰 비활성화됨 · direct 모드)"
     )
     add_dirs = cfg.get("addDirs") or []
     add_dirs_flags = "".join(f' --add-dir {d}' for d in add_dirs)
@@ -933,6 +1165,20 @@ def build_agent_prompt_preview(
         "childModel": child_model,
         "childEffort": child_effort,
         "injectChildTemplate": inject_enabled,
+        "delegationMode": delegation_mode,
+        "canSpawnChildren": can_spawn,
+        "descendantExperts": [
+            {
+                "id": d["id"],
+                "name": d["name"],
+                "emoji": d.get("emoji") or "🤖",
+                "parentAgentId": d.get("parentAgentId"),
+                "roleDescription": d.get("roleDescription") or "",
+                "depth": d.get("depth", 1),
+            }
+            for d in descendant_experts
+        ],
+        "dynamicRoutingSection": routing_section,
         "assembledChildUserPrompt": assembled_child_message,
         "spawnCliExample": spawn_cmd_preview,
         "childCliInvocation": agy_child_cli_preview,
@@ -1098,6 +1344,8 @@ def list_all_prompt_layers() -> list[dict[str, Any]]:
             "lineCount": len(cur_content.splitlines()) if cur_content else 0,
             "childPromptTemplate": ag.get("childPromptTemplate") or "",
             "injectChildTemplate": ag.get("injectChildTemplate") is not False,
+            "delegationMode": ag.get("delegationMode") or "pure_orchestrator",
+            "canSpawnChildren": bool(ag.get("canSpawnChildren", True)),
             "updatedAt": ag.get("updatedAt"),
         })
 
@@ -1172,11 +1420,14 @@ def get_prompt_layer_detail(target_id: str, sample_task: str = "") -> dict[str, 
         }
 
     # 2. 에이전트 지침
-    cfg = get_agent_config(clean_id)
+    with _lock:
+        all_agents_map = _load_all_unlocked()
+    cfg = copy.deepcopy(all_agents_map.get(clean_id)) if clean_id in all_agents_map else None
     if not cfg:
         defaults_map = _builtin_defaults()
         if clean_id in defaults_map:
             cfg = copy.deepcopy(defaults_map[clean_id])
+            all_agents_map[clean_id] = cfg
         else:
             raise ValueError(f"프롬프트 대상을 찾을 수 없습니다: {clean_id}")
 
@@ -1190,6 +1441,8 @@ def get_prompt_layer_detail(target_id: str, sample_task: str = "") -> dict[str, 
 
     child_tpl = str(cfg.get("childPromptTemplate") or "").strip()
     inject_enabled = bool(cfg.get("injectChildTemplate", True))
+    runtime_agent_md = build_agent_runtime_instruction(cfg, agents_map=all_agents_map)
+    routing_section = build_dynamic_routing_section(clean_id, agents_map=all_agents_map)
 
     layers = [
         {
@@ -1206,9 +1459,16 @@ def get_prompt_layer_detail(target_id: str, sample_task: str = "") -> dict[str, 
             "content": current_content,
             "charCount": len(current_content),
         },
+        {
+            "layer": 3,
+            "title": "위임 프로토콜 & 동적 라우팅 맵 (Runtime Unified)",
+            "description": f"위임 모드({cfg.get('delegationMode', 'pure_orchestrator')}) · 하위 스폰 프로토콜 및 직속/하위 전문가 동적 라우팅 표",
+            "content": routing_section or runtime_agent_md,
+            "charCount": len(routing_section or runtime_agent_md),
+        },
     ]
 
-    assembled = f"{common_active}\n\n{current_content}".strip() if common_active else current_content
+    assembled = f"{common_active}\n\n{runtime_agent_md}".strip() if common_active else runtime_agent_md
 
     # 하위 세션 스폰 프롬프트 조립 미리보기
     if inject_enabled and child_tpl:
@@ -1242,6 +1502,8 @@ def get_prompt_layer_detail(target_id: str, sample_task: str = "") -> dict[str, 
         "lineCount": len(current_content.splitlines()) if current_content else 0,
         "assembledSystemPrompt": assembled,
         "assembledCharCount": len(assembled),
+        "delegationMode": cfg.get("delegationMode") or "pure_orchestrator",
+        "canSpawnChildren": bool(cfg.get("canSpawnChildren", True)),
         "layers": layers,
         "childPreview": child_preview,
     }

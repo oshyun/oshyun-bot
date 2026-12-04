@@ -48,7 +48,8 @@ class TestChatRoomsDeduplication(unittest.TestCase):
 
         # _load_chat_rooms_index의 핵심 그룹화 로직을 직접 테스트하기 위해
         # chat_db.get_rooms가 raw_rooms를 반환하도록 모의
-        with patch("bot.web.server._load_hidden_rooms", return_value=set()), \
+        with patch("bot.core.agent_configs.AGENT_CONFIGS_FILE", "/nonexistent/agent_configs.json"), \
+             patch("bot.web.server._load_hidden_rooms", return_value=set()), \
              patch("bot.web.server.chat_db.get_rooms", return_value=raw_rooms), \
              patch("os.path.isfile", return_value=False), \
              patch("os.path.isdir", return_value=False):
@@ -86,7 +87,8 @@ class TestChatRoomsDeduplication(unittest.TestCase):
             },
         ]
 
-        with patch("bot.web.server._load_hidden_rooms", return_value=set()), \
+        with patch("bot.core.agent_configs.AGENT_CONFIGS_FILE", "/nonexistent/agent_configs.json"), \
+             patch("bot.web.server._load_hidden_rooms", return_value=set()), \
              patch("bot.web.server.chat_db.get_rooms", return_value=raw_rooms), \
              patch("os.path.isfile", return_value=False), \
              patch("os.path.isdir", return_value=False):
@@ -122,7 +124,8 @@ class TestChatRoomsDeduplication(unittest.TestCase):
             },
         ]
 
-        with patch("bot.web.server._load_hidden_rooms", return_value=set()), \
+        with patch("bot.core.agent_configs.AGENT_CONFIGS_FILE", "/nonexistent/agent_configs.json"), \
+             patch("bot.web.server._load_hidden_rooms", return_value=set()), \
              patch("bot.web.server.chat_db.get_rooms", return_value=raw_rooms), \
              patch("os.path.isfile", return_value=False), \
              patch("os.path.isdir", return_value=False):
@@ -161,7 +164,8 @@ class TestChatRoomsDeduplication(unittest.TestCase):
             },
         ]
 
-        with patch("bot.web.server._load_hidden_rooms", return_value=set()), \
+        with patch("bot.core.agent_configs.AGENT_CONFIGS_FILE", "/nonexistent/agent_configs.json"), \
+             patch("bot.web.server._load_hidden_rooms", return_value=set()), \
              patch("bot.web.server.chat_db.get_rooms", return_value=raw_rooms), \
              patch("os.path.isfile", return_value=False), \
              patch("os.path.isdir", return_value=False):

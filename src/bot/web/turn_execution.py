@@ -445,11 +445,23 @@ async def execute_chat_turn(
     is_custom_agent = bool(is_orchestrator and not is_core and not is_expert_vault and not is_expert_coding)
     use_orchestrator = is_core if orchestrator is None else bool(orchestrator)
 
-    if is_expert_coding and not raw_prompt and channel != "task_report":
+    delegation_mode = str(agent_cfg.get("delegationMode") or "").strip().lower() if agent_cfg else ""
+    can_spawn_children = bool(agent_cfg.get("canSpawnChildren", True)) if agent_cfg else False
+    if (
+        is_orchestrator
+        and agent_cfg
+        and delegation_mode == "pure_orchestrator"
+        and can_spawn_children
+        and not is_core
+        and not raw_prompt
+        and channel != "task_report"
+        and not is_simple_greeting_fast_path(user_text)
+    ):
+        agent_label = str(agent_cfg.get("name") or room_key).strip()
         effective_prompt += (
-            "\n\n[⛔ 시스템 강제 제약: 너는 __expert_coding__ 순수 위임 오케스트레이터다. "
-            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command로 코드/테스트/배포)·gemini-consult 호출을 전면 금지한다. "
-            "단순 수정·질의 포함 예외 조항 0개. 오직 `session-ctl spawn --parent __expert_coding__` 위임(및 최소 `session-ctl` 상태 확인)만 허용된다.]"
+            f"\n\n[⛔ 시스템 강제 제약: 너는 {room_key}({agent_label}) 순수 위임 오케스트레이터다. "
+            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command로 실무/코드/테스트/배포)·gemini-consult 호출을 전면 금지한다. "
+            f"단순 수정·질의 포함 예외 조항 0개. 오직 `session-ctl spawn --parent {room_key}`(또는 직속 하위 전문가 위임) 및 최소 `session-ctl` 상태 확인만 허용된다.]"
         )
 
     from bot.engine.agent_engine import get_full_raw_prompt
@@ -461,7 +473,7 @@ async def execute_chat_turn(
         expert_coding=is_expert_coding,
         coding=is_coding,
         web=not use_orchestrator and not is_expert_vault and not is_coding and not is_custom_agent,
-        agent_id=room_key if is_custom_agent else None,
+        agent_id=room_key if is_orchestrator else None,
     )
 
     # 대화방 전용 저장소에 유저/서브에이전트 보고 메시지 영속 기록 (명시적 user_msg_id 기반으로 중복 저장 원천 방지)
@@ -721,7 +733,7 @@ async def execute_chat_turn(
         spawn_kwargs["expert_vault"] = True
     elif is_expert_coding:
         spawn_kwargs["expert_coding"] = True
-    elif is_custom_agent:
+    if is_orchestrator:
         spawn_kwargs["agent_id"] = room_key
 
     extra_env: dict[str, str] = {}

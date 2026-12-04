@@ -150,7 +150,7 @@ def extract_stream_events_from_line(raw_line: str) -> list[dict]:
 
     extracted: list[dict] = []
 
-    # 1. Claude assistant 블록 (thinking, tool_use)
+    # 1. assistant 블록 (thinking, tool_use)
     if ev.get("type") == "assistant":
         for block in ev.get("message", {}).get("content", []):
             block_type = block.get("type")
@@ -174,7 +174,7 @@ def extract_stream_events_from_line(raw_line: str) -> list[dict]:
                     "status": "running",
                 })
 
-    # 2. Claude user/tool_result 블록 (도구 실행 결과 및 볼트 내용)
+    # 2. user/tool_result 블록 (도구 실행 결과 및 볼트 내용)
     elif ev.get("type") == "user":
         for item in ev.get("message", {}).get("content", []):
             if item.get("type") == "tool_result":

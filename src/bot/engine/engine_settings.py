@@ -1,6 +1,6 @@
 """engine_settings — 봇 엔진/모델/세션 영속 설정 및 파일 정리.
 
-bot_settings.json 파일 기반으로 엔진(AGY/Claude), 선택 모델, 추론 effort,
+bot_settings.json 파일 기반으로 엔진(AGY 단일), 선택 모델, 추론 effort,
 세션 식별자, 코딩 모드 및 유휴 시간 리셋을 관리한다.
 """
 
@@ -12,7 +12,7 @@ import re
 import shutil
 import time
 
-from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, DEFAULT_MODEL, ENGINE_REGISTRY, ENGINES, MODEL_CANDIDATES, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, strip_agy_effort_suffix
+from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, ENGINE_REGISTRY, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, strip_agy_effort_suffix
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import BOT_SETTINGS_FILE as _SETTINGS_FILE
 
@@ -21,15 +21,11 @@ logger = logging.getLogger("oshyun-bot.engine_settings")
 _DEFAULTS: dict = {
     "engine": DEFAULT_ENGINE,
     "effort": "medium",
-    "model": DEFAULT_MODEL,
-    "claude_model": DEFAULT_MODEL,
+    "model": AGY_DEFAULT_MODEL,
     "agy_model": AGY_DEFAULT_MODEL,
     "session_id": None,
     "coding_session_id": None,
     "core_session_id": None,
-    "claude_session_id": None,
-    "claude_coding_session_id": None,
-    "claude_core_session_id": None,
     "agy_session_id": None,
     "agy_coding_session_id": None,
     "agy_core_session_id": None,
@@ -42,16 +38,16 @@ _DEFAULTS: dict = {
 
 
 def _normalize_settings(stored: dict | None) -> dict:
-    """저장된 설정 딕셔너리에 기본값과 모델/엔진 정규화를 적용한다(추가 키 보존)."""
+    """저장된 설정 딕셔너리에 기본값과 모델 정규화를 적용한다(추가 키 보존).
+
+    AGY 단일 엔진 체계 — 레거시 claude 엔진 설정은 AGY 로 마이그레이션하고 claude_* 키는 제거한다.
+    """
     if stored is None:
         return dict(_DEFAULTS)
-    settings = dict(stored)
+    settings = {k: v for k, v in stored.items() if not k.startswith("claude_")}
     for k, v in _DEFAULTS.items():
         settings.setdefault(k, v)
-    if settings.get("engine") not in ENGINES:
-        settings["engine"] = DEFAULT_ENGINE
-    if MODEL_CANDIDATES and settings.get("claude_model") not in MODEL_CANDIDATES:
-        settings["claude_model"] = DEFAULT_MODEL
+    settings["engine"] = DEFAULT_ENGINE
     agy_m = settings.get("agy_model") or ""
     if agy_m in _LEGACY_AGY_MODEL_ALIASES:
         agy_m = _LEGACY_AGY_MODEL_ALIASES[agy_m]
@@ -63,10 +59,7 @@ def _normalize_settings(stored: dict | None) -> dict:
         settings["agy_model"] = agy_m
     if agy_models and settings.get("agy_model") not in agy_models:
         settings["agy_model"] = AGY_DEFAULT_MODEL
-    if settings.get("engine") == "agy":
-        settings["model"] = settings["agy_model"]
-    else:
-        settings["model"] = settings["claude_model"]
+    settings["model"] = settings["agy_model"]
     return settings
 
 
@@ -91,10 +84,7 @@ def _sync_from_disk() -> dict:
 
 
 def _get_model_from_settings(eng: str | None = None) -> str:
-    e = eng or _settings.get("engine", DEFAULT_ENGINE)
-    if e == "agy":
-        return _settings.get("agy_model") or AGY_DEFAULT_MODEL
-    return _settings.get("claude_model") or _settings.get("model") or DEFAULT_MODEL
+    return _settings.get("agy_model") or AGY_DEFAULT_MODEL
 
 
 def _save_settings(settings: dict) -> None:
@@ -150,34 +140,21 @@ def get_supported_efforts(
 
 def get_session(ns: str = "") -> str | None:
     _sync_from_disk()
-    eng = _settings.get("engine", DEFAULT_ENGINE)
-    eng_key = f"{eng}_{ns}session_id"
-    if eng_key in _settings and _settings.get(eng_key):
-        return _settings.get(eng_key)
-    if eng == "claude":
-        return _settings.get(f"{ns}session_id")
-    return None
+    return _settings.get(f"{DEFAULT_ENGINE}_{ns}session_id") or None
 
 
 def set_session(session_id: str, ns: str = "") -> None:
     _sync_from_disk()
-    eng = _settings.get("engine", DEFAULT_ENGINE)
-    _settings[f"{eng}_{ns}session_id"] = session_id
-    if eng == "claude":
-        _settings[f"{ns}session_id"] = session_id
+    _settings[f"{DEFAULT_ENGINE}_{ns}session_id"] = session_id
     _save_settings(_settings)
 
 
 def clear_session(ns: str = "") -> None:
     _sync_from_disk()
-    eng = _settings.get("engine", DEFAULT_ENGINE)
-    eng_key = f"{eng}_{ns}session_id"
+    eng_key = f"{DEFAULT_ENGINE}_{ns}session_id"
     changed = False
     if _settings.get(eng_key) is not None:
         _settings[eng_key] = None
-        changed = True
-    if eng == "claude" and _settings.get(f"{ns}session_id") is not None:
-        _settings[f"{ns}session_id"] = None
         changed = True
     if _settings.get(f"{ns}last_activity") is not None:
         _settings[f"{ns}last_activity"] = None
@@ -187,7 +164,7 @@ def clear_session(ns: str = "") -> None:
 
 
 def delete_session_files(session_id: str | None) -> dict[str, any]:
-    """특정 세션 ID에 해당하는 AGY/Claude 디스크 저장소 파일 및 인메모리 세션을 영구 삭제한다."""
+    """특정 세션 ID에 해당하는 AGY 디스크 저장소 파일 및 인메모리 세션을 영구 삭제한다."""
     if not session_id or not isinstance(session_id, str):
         return {"deleted": False, "reason": "empty_session_id"}
     cleaned_id = session_id.strip()
@@ -254,7 +231,7 @@ def check_and_reset_if_idle(ns: str = "", idle_seconds: float = 6 * 3600) -> boo
 
 def set_model(model: str) -> None:
     _sync_from_disk()
-    eng = _settings.get("engine", DEFAULT_ENGINE)
+    eng = DEFAULT_ENGINE
     clean_model = model.strip()
     if clean_model in _LEGACY_AGY_MODEL_ALIASES:
         clean_model = _LEGACY_AGY_MODEL_ALIASES[clean_model]
@@ -269,10 +246,7 @@ def set_model(model: str) -> None:
             logger.warning("[set_model] 엔진 %s에 지원되지 않는 모델: %s", eng, clean_model)
             return
 
-    if eng == "agy":
-        _settings["agy_model"] = clean_model
-    else:
-        _settings["claude_model"] = clean_model
+    _settings["agy_model"] = clean_model
     _settings["model"] = clean_model
     cur_effort = _settings.get("effort")
     supported = get_supported_efforts(eng, clean_model)

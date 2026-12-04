@@ -877,10 +877,12 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     req_effort = payload.get("effort")
     clean_effort = str(req_effort).strip() if (isinstance(req_effort, str) and req_effort.strip()) else None
 
-    # --model 사전 검증: 표시명("Claude Sonnet 5.5 (Medium)") 정규화, 해석 불가 시 허용 목록과 함께 400
+    # --model 사전 검증: 표시명("Claude Sonnet 5.5 (Medium)") 및 레거시 모델 별칭 정규화, 해석 불가 시 허용 목록과 함께 400
     if clean_model:
         import bot.core.child_error_report as child_error_report
+        import bot.engine.engine_drivers as engine_drivers
         import bot.engine.engine_settings as engine_settings
+        clean_model = engine_drivers._LEGACY_AGY_MODEL_ALIASES.get(clean_model, clean_model)
         known = engine_settings.get_all_model_labels()
         norm_model, norm_effort = child_error_report.normalize_model(clean_model, known)
         if norm_model is None:
@@ -896,6 +898,9 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         clean_model = norm_model
         if clean_effort is None:
             clean_effort = norm_effort
+
+    explicit_model = clean_model
+    explicit_effort = clean_effort
 
     req_parent = payload.get("parentAgentId") or payload.get("parent_agent_id") or payload.get("parent")
     parent_agent_id = str(req_parent).strip() if (isinstance(req_parent, str) and req_parent.strip()) else CORE_ORCHESTRATOR_ROOM_ID
@@ -940,6 +945,7 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     user_msg_id: int | None = None
     dispatch_client_msg_id = f"orch-{uuid.uuid4().hex[:12]}"
 
+    is_orchestrator_target = False
     if action == "spawn":
         raw_title = str(payload.get("title") or "").strip()
         room_title = (raw_title or message.splitlines()[0].strip())[:36] or "새 에이전트 세션"
@@ -1116,7 +1122,7 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
                     )
                 except Exception:
                     pass
-    elif action == "send":
+    elif action in ("send", "delegate"):
         assigned_container_id = None
         assigned_container_title = None
         assigned_container_meta = None
@@ -1126,21 +1132,55 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         if _is_orchestrator_room_id(target):
             if payload.get("allowCore") or payload.get("channel") in ("task_report", "master_patrol", "schedule_trigger"):
                 return await handle_orchestrator_notify(request)
-            return web.json_response(
-                {"ok": False, "error": f"오케스트레이터 에이전트({target})에게는 일반 지시를 재귀 전송할 수 없습니다. 보고/알림은 /api/orchestrator/notify 를 사용하세요."},
-                status=400,
+            can_delegate_to_expert = (
+                target != CORE_ORCHESTRATOR_ROOM_ID
+                and bool(origin_room_id)
+                and _is_orchestrator_room_id(origin_room_id)
+                and origin_room_id != target
+                and (
+                    origin_room_id == CORE_ORCHESTRATOR_ROOM_ID
+                    or agent_configs.is_ancestor_agent(origin_room_id, target)
+                )
             )
-        resolve_fn = _get_mod_attr("_resolve_orchestrator_target_room", _resolve_orchestrator_target_room)
-        matched = resolve_fn(target)
-        if not matched:
-            return web.json_response(
-                {"ok": False, "error": f"대상 채팅방(세션)을 찾을 수 없습니다: {target}"},
-                status=404,
+            if not can_delegate_to_expert:
+                return web.json_response(
+                    {"ok": False, "error": f"오케스트레이터 에이전트({target})에게는 일반 지시를 재귀 전송할 수 없습니다. 보고/알림은 /api/orchestrator/notify 를 사용하세요."},
+                    status=400,
+                )
+            is_orchestrator_target = True
+            target_cfg = agent_configs.get_agent_config(target)
+            ensure_orchestrator_room(
+                target,
+                current_chat_db,
+                model=explicit_model,
+                effort=explicit_effort,
             )
-        room_id, session_id, room_title = _bind_existing_room_for_dispatch(
-            matched, current_chat_db, clean_model, clean_effort
-        )
-        is_new_session = False
+            from bot.web.runtime_state import _room_session_ids
+            target_ns = str((target_cfg or {}).get("sessionNamespace") or f"{target.strip('_')}_")
+            target_room_row = current_chat_db.get_room(target) if current_chat_db else None
+            room_id = target
+            session_id = (
+                _room_session_ids.get(target)
+                or get_session(ns=target_ns)
+                or (target_room_row.get("sessionId") if isinstance(target_room_row, dict) else None)
+            )
+            room_title = str((target_cfg or {}).get("title") or (target_cfg or {}).get("name") or target)
+            is_new_session = not bool(session_id)
+            effective_message = message
+            clean_model = explicit_model if explicit_model is not None else ((target_cfg or {}).get("model") or None)
+            clean_effort = explicit_effort if explicit_effort is not None else ((target_cfg or {}).get("effort") or None)
+        else:
+            resolve_fn = _get_mod_attr("_resolve_orchestrator_target_room", _resolve_orchestrator_target_room)
+            matched = resolve_fn(target)
+            if not matched:
+                return web.json_response(
+                    {"ok": False, "error": f"대상 채팅방(세션)을 찾을 수 없습니다: {target}"},
+                    status=404,
+                )
+            room_id, session_id, room_title = _bind_existing_room_for_dispatch(
+                matched, current_chat_db, clean_model, clean_effort
+            )
+            is_new_session = False
     else:
         return web.json_response({"ok": False, "error": f"지원하지 않는 action입니다: {action}"}, status=400)
 
@@ -1216,7 +1256,8 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         "msgId": user_msg_id,
         "clientMsgId": dispatch_client_msg_id,
         "queued": will_be_queued,
-        "isOrchestratorChild": True,
+        "isOrchestratorChild": not is_orchestrator_target,
+        "isExpertDelegation": is_orchestrator_target,
         "parentAgentId": parent_agent_id,
         "originRoomId": origin_room_id,
         "targetUiRoomId": target_ui_room_id,
@@ -1591,6 +1632,7 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "JSON 객체가 필요합니다."}, status=400)
 
     message = str(payload.get("message") or payload.get("prompt") or payload.get("text") or "").strip()
+
     req_parent = payload.get("parentAgentId") or payload.get("parent_agent_id") or payload.get("parent")
     parent_agent_id = str(req_parent).strip() if (isinstance(req_parent, str) and req_parent.strip()) else CORE_ORCHESTRATOR_ROOM_ID
     if not _is_orchestrator_room_id(parent_agent_id):

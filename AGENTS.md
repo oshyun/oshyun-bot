@@ -1,9 +1,8 @@
 # AGENT.md — oshyun-bot 개발 가이드
 
-> 이 파일은 **개발용**이다. oshyun-bot 을 수정할 때 Claude Code 가 읽는 문서.
-> **봇 런타임 claude 는 이 파일을 읽지 않는다** — 봇은 Obsidian 볼트(`AGENT_WORKDIR`)를 cwd 로
-> 실행되고 샌드박스가 이 리포 접근을 막는다. 따라서 런타임 지침은 claude 가 cwd(볼트)에서 자동
-> 로드하는 볼트의 `AGENT.md`(및 하위 폴더별 `AGENT.md`)에 둔다.
+> 이 파일은 **개발용**이다. oshyun-bot 을 수정할 때 코딩 에이전트가 읽는 문서.
+> **봇 런타임 일반/볼트 워커는 이 파일을 읽지 않는다** — 볼트 워커는 Obsidian 볼트(`AGENT_WORKDIR`)를 cwd 로
+> 실행되고 샌드박스가 이 리포 접근을 막는다. 따라서 볼트 런타임 지침은 볼트 루트/하위 폴더의 `AGENTS.md`에 둔다.
 
 ## ⛔ 절대 원칙 1순위 — 워크트리에서만 작업한다 (예외 없음)
 
@@ -38,7 +37,7 @@
 ## 무엇인가
 
 oshyun-bot = "Personal Intelligent Bot". 웹 UI(브라우저/모바일)에서 사용자 메시지를 받아 로컬 PC 의
-`claude -p`/agy 엔진으로 실행하고 결과를 회신하는 봇. 목적은 사용자의 Obsidian 볼트 마크다운
+`agy` 단일 엔진으로 실행하고 결과를 회신하는 봇. 목적은 사용자의 Obsidian 볼트 마크다운
 노트를 읽고 답하는 개인 비서.
 
 코드(`src/`)와 운영 산출물(`data/`)을 분리한다. `.env`·`.venv`·`scripts/`·`requirements.txt` 는
@@ -54,12 +53,12 @@ oshyun-bot = "Personal Intelligent Bot". 웹 UI(브라우저/모바일)에서 �
   - `core/chat_db.py` — **통합 SQLite 대화 데이터베이스**(`data/state/chat.db`). 웹이 바라보는 단일 진실 원천(SSOT) 대화 세션/메시지 저장소 (WAL 모드로 프로세스 간 안전한 동시성 보장).
   - `core/agent_configs.py` — 에이전트(마스터·전문가·커스텀) 설정 중앙 레지스트리.
   - `core/child_error_report.py` · `core/cron.py` · `core/schedules.py`(정기작업 영속화) · `core/burn_todo.py`(버닝 TODO 영속화).
-- **`bot.engine/`** — claude/agy 실행 계열(core 만 의존):
-  - `engine/agent_engine.py` — `claude -p` 호출 래퍼. **sandbox-exec 래핑** + **시스템 프롬프트** 주입.
+- **`bot.engine/`** — `agy` 단일 실행 계열(core 만 의존):
+  - `engine/agent_engine.py` — `agy` 호출 래퍼. **샌드박스** + **시스템 프롬프트(`--add-dir`)** 주입.
     두 가지 실행 경로: `run_agent`(PIPE 기반, 호출 끝까지 봇이 보유 — 스케줄러·정기작업 해석용),
     그리고 **`spawn_agent`/`watch_agent`**(분리 세션 실행 + 출력 파일 tail — 사용자 메시지용,
     재부착 가능). `detached_pid_alive`/`kill_job`(killpg)로 분리 프로세스를 다룬다.
-  - `engine/agy_wrapper.py` — agy(Flash) 엔진 호출 래퍼. `engine/engine_drivers.py`(엔진별 커맨드 빌드·실행),
+  - `engine/agy_wrapper.py` — agy 실행 래퍼. `engine/engine_drivers.py`(AGY 커맨드 빌드·실행),
     `engine/engine_sandbox.py` + `engine/sandbox.sb`(Seatbelt 프로파일, 동행 필수), `engine/engine_settings.py`,
     `engine/stream_parser.py`(stream-json 파싱), `engine/usage_pricing.py`(토큰 비용 계산).
 - **`bot.master/`** — 마스터 세션(engine 단방향 import): `master/master_supervisor.py`, `master/master_memory.py`,
@@ -133,7 +132,7 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
   - 첫 질문 발화 시 질문 첫 문장으로 대화방 제목 자동 요약.
 
 ### 2. 실시간 Thinking & 도구 실행 스트리밍 (`bot.web.server` ↔ WebSocket `/ws`)
-- 에이전트(`claude` / `agy`)의 내부 추론(Thinking) 및 도구 호출(`read_file`, `grep_search`, `write_file` 등)을 실시간 스트리밍:
+- 에이전트(`agy`)의 내부 추론(Thinking) 및 도구 호출(`read_file`, `grep_search`, `write_file` 등)을 실시간 스트리밍:
   - `started`: 작업 시작 알림 (`roomId`, `voiceMode`)
   - `agent_step`: 각 도구 실행 단계, 파라미터 미리보기, 경과 시간(초) 실시간 전달
   - `progress`: 실시간 진행 상태 한 줄 피드
@@ -151,8 +150,8 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 - UI 내에서 노트를 열람·편집할 수 있으며, 상단 `🤖 AI에게 이 노트 물어보기` 버튼 클릭 시 해당 파일 컨텍스트가 음성 비서 대화방으로 즉시 연계됨.
 
 ### 4. 엔진 & 모델 정책
-- **기본 엔진**: **`agy` (Flash 3.8, Medium effort)** 고정.
-- **설정 분리**: 헤더를 심플하게 유지하고, 상세 설정은 우측 상단 톱니바퀴 아이콘을 통한 **전용 설정 패널(`SettingsScreen`)**에서 변경 (엔진: `agy`/`claude`, 모델, reasoning effort, TTS 보이스 등).
+- **기본 엔진**: **`agy` (AGY 단일 엔진 체계, 기본 모델 `gemini-4-hydrogen`, Medium effort)**.
+- **설정 분리**: 헤더를 심플하게 유지하고, 상세 설정은 우측 상단 톱니바퀴 아이콘을 통한 **전용 설정 패널(`SettingsScreen`)**에서 변경 (모델, reasoning effort, TTS 보이스 등).
 
 ### 5. 웹 UI 테마 및 디자인 시스템 절대 원칙 (⚠️ 임의 다크 테마 적용 절대 금지)
 - **기본 테마 = 모던 클린 라이트(화이트/에메랄드) 테마**:
@@ -173,56 +172,45 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 
 - `logs/` — 관찰용 산출물(봇 동작에 무관). `web-server.log`/`.pid`/`.err.log`, `cal-sync.log`/`.pid`/`.err.log`, `session_log.jsonl`.
 - `state/` — 영속 상태(재시작 후 봇이 읽어야 정상 동작). `chat.db`(통합 SQLite 대화 세션/메시지 DB), `bot_settings.json`(session_id·설정), `schedules.json`(정기작업), `restart_notice.json`(재시작 말풍선 추적), `jobs.json`(job 레코드, chat 별 pid·out_file·컨텍스트), `burn_todo.json`(토큰버닝 TODO), `burn_state.json`(버닝 실행상태).
-- `jobs/` — 분리 실행 claude 출력 파일. `<id>.jsonl`(stream-json 출력).
+- `jobs/` — 분리 실행 `agy` 출력 파일. `<id>.jsonl`(stream-json 출력).
 - `attached_files/` — 웹에서 받은 첨부 파일.
-- `claude-home/` — claude CLI 전용 디렉토리. 설정·세션·캐시(`AGENT_CONFIG_DIR`)와 스크래치(`tmp/`, `AGENT_CODE_TMPDIR`)를 한 곳에.
 
-## 분리 실행과 재부착 (claude 가 봇 재시작에서 살아남는다)
+## 분리 실행과 재부착 (에이전트 프로세스가 봇 재시작에서 살아남는다)
 
-사용자 메시지는 claude 를 **봇과 분리된 세션(`start_new_session`)** 으로 띄우고 stream-json 을
+사용자 메시지는 `agy` 를 **봇과 분리된 세션(`start_new_session`)** 으로 띄우고 stream-json 을
 `data/jobs/<id>.jsonl` 에 기록한다(`spawn_agent`). 봇은 PIPE 대신 이 파일을 tail 해 진행/결과를
-읽는다(`watch_agent`). 동시에 `data/state/jobs.json` 에 job 레코드(`pid·out_file·전달 컨텍스트`)를 남긴다(`jobs.py`).
+읽는다(`watch_agent`). 동시에 `data/state/web_jobs.json` 에 job 레코드(`pid·out_file·전달 컨텍스트`)를 남긴다(`jobs.py`).
 
-- **봇 종료(SIGTERM)**: watch 태스크만 취소되고 claude 는 **죽이지 않는다(detach)** — 레코드·프로세스 보존.
+- **봇 종료(SIGTERM)**: watch 태스크만 취소되고 실행 중인 에이전트는 **죽이지 않는다(detach)** — 레코드·프로세스 보존.
 - **재시작 후(`_reattach_jobs`)**: PID 가 살아 있으면 같은 말풍선에 이어서 배달하고, 다운타임 중 이미
   끝났으면(파일에 `result` 존재) 그 답을 즉시 배달하며, 진짜 죽고 미완결이면 진행 내용 보존 + '중단됨' 안내.
 - **죽이는 시점은 둘뿐**: 사용자 ✖ 취소(`on_cancel_callback` → `kill_job`=killpg)와 폭주 timeout(`watch_agent`).
 - 스케줄러·정기작업 해석은 재부착이 불필요하므로 기존 `run_agent`(종료 시 함께 죽음)를 그대로 쓴다.
 
-claude 의 임시/설정도 `DATA_DIR` 하위로 분리한다(`agent_engine._build_invocation` 의 env 주입):
-- **`AGENT_CODE_TMPDIR=data/claude-home/tmp`** — claude 스크래치(`claude-<uid>`). 인증 무관, 자동 생성.
-- **`AGENT_CONFIG_DIR=data/claude-home`** — 설정·세션·히스토리(`~/.claude` 대체). 사용자 개인 `~/.claude`
-  와 분리된다. 설정·봇세션은 `_seed_claude_home` 이 1회 시드하지만 **인증은 못 옮긴다**(토큰 stale →
-  401). 인증은 한 번 `./scripts/claude-login.sh` 로 대화형 `/login` 해야 잡힌다(이후 Keychain·securityd
-  경유라 샌드박스에서도 갱신됨). 둘 다 `sandbox.sb` 에 read/write 허용(HOME 하위라 기본 차단되므로).
-
 **루트**
 - `scripts/` — 운영 스크립트(`common.sh` 가 `.env` 로드 + `DATA_DIR` 해석, start/stop 이 두 컴포넌트를 함께 관리).
 
-## 격리 (중요)
+## 격리 및 지침 계층 (중요)
 
-claude 는 `--dangerously-skip-permissions` 로 돌지만(headless 라 대화형 승인 불가),
-파일시스템 경계는 `src/bot/engine/sandbox.sb`(sandbox-exec) 가 강제한다. claude 와 그 Bash 하위
-프로세스는 **볼트 + `~/.claude` + 첨부폴더(`data/attached_files/`) + 인증(Keychain) + 시스템 경로**
-만 접근 가능하고 그 외 사용자 홈은 읽기·쓰기 모두 차단된다. macOS 전용. `OSHYUN_BOT_SANDBOX=0` 로 끔.
-claude 는 단일 Mach-O 바이너리라 심링크 우회 위해 `realpath` 로 실제 경로를 실행한다.
+`agy` 는 `--dangerously-skip-permissions` 로 돌며, 일반 웹 대화는 `--sandbox` 플래그로 격리된다.
+모든 내장/커스텀 전문가(`__core__`, `__expert_*__`, `__custom_*__`)는 `agent_configs.py`의 일원화된 스키마(`systemPrompt`, `childPromptTemplate`, `injectChildTemplate`, `delegationMode`, `canSpawnChildren`, `parentAgentId`)로 관리되며, 런타임에 `data/state/agent_instructions/<id>/AGENTS.md`(동적 하위 전문가 라우팅 맵 포함)가 생성·마운트된다.
 
 ## 출력 정책
 
 웹 UI 프론트엔드와 에이전트 원문 출력의 괴리를 줄인다.
-- 1차: `engine/agent_engine.py` 의 SYSTEM_PROMPT 가 claude 에게 출력 형식을 지시(`--append-system-prompt`).
+- 1차: `src/bot/instructions/` 및 `agent_configs` 런타임 지침이 출력 형식을 지시(`--add-dir`).
 - 2차(안전망): 웹 응답 직전 마크다운/HTML 정제로 전송 실패를 방지한다.
 
 ## 정기 작업 (다이제스트)
 
-사용자가 묻지 않아도 정해진 시각에 claude 를 돌려 정리 결과를 **먼저** 보내주는 기능.
+사용자가 묻지 않아도 정해진 시각에 `agy` 를 돌려 정리 결과를 **먼저** 보내주는 기능.
 - **등록/관리는 웹 UI(자동화 탭) 또는 자연어 등록 API**(`POST /api/schedules`)로 한다.
-- **claude 는 텍스트만 다룬다(역할 분리)**: 등록 시 claude 는 자연어를 `{cron, prompt, description}`
+- **에이전트는 텍스트만 다룬다(역할 분리)**: 등록 시 에이전트는 자연어를 `{cron, prompt, description}`
   JSON 으로 *해석만* 하고(볼트·`data/` 접근 안 함), 그 JSON 을 `data/state/schedules.json` 에 저장하는 것은
-  샌드박스 밖 **봇 프로세스**다(claude 는 샌드박스로 `data/` 차단). cal-sync 트리거와 같은 원리.
+  샌드박스 밖 **봇 프로세스**다. cal-sync 트리거와 같은 원리.
   저장 위치: `data/state/schedules.json`.
 - **실행 시 결합**: `scheduler` 가 cron 매칭되면 저장된 `prompt` 로 `run_agent(workdir=볼트)` 호출 —
-  사용자가 직접 보낸 메시지와 동일 환경(볼트 cwd·샌드박스·시스템 프롬프트). claude 가 볼트 노트를
+  사용자가 직접 보낸 메시지와 동일 환경(볼트 cwd·시스템 프롬프트). 에이전트가 볼트 노트를
   자기 도구로 읽어 정리한다. 단 **새 세션**(대화 맥락 비오염)으로 돈다.
 - 추가/삭제는 파일을 매분 다시 읽으므로 **재시작 불필요**.
 
@@ -249,7 +237,6 @@ claude 는 단일 Mach-O 바이너리라 심링크 우회 위해 `realpath` 로 
 ./scripts/logs.sh web           # 웹 서버 로그 (data/logs/web-server.log)
 ./scripts/logs.sh cal           # 캘린더 사이드카 로그 (data/logs/cal-sync.log)
 ./scripts/logs.sh err           # stderr 에러 로그
-./scripts/claude-login.sh       # 봇 전용 config(data/claude-home)로 claude 열기 — 최초/재로그인(/login)용
 ```
 
 가상환경: `.venv` (의존성 `requirements.txt`). 로그·PID 는 `data/logs/`, 영속 상태는 `data/state/` 에 모인다.
@@ -260,7 +247,6 @@ claude 는 단일 Mach-O 바이너리라 심링크 우회 위해 `realpath` 로 
 환경변수의 소속과 역할을 한눈에 구분할 수 있도록 `도메인__키=값` 형식을 사용하며, 기존 레거시 키(단일 언더스코어)도 100% 하위 호환된다.
 
 - **에이전트 (`AGENT__`)**: `AGENT__WORKDIR`(볼트 경로) · `AGENT__CODEDIR`(코드 리포지토리) · `AGENT__MODEL`(기본 모델) · `AGENT__TIMEOUT`(에이전트 타임아웃) · `AGENT__EXTRA_ARGS`
-- **LLM/프록시 (`ANTHROPIC__`)**: `ANTHROPIC__MODEL` · `ANTHROPIC__AUTH_TOKEN` · `ANTHROPIC__BASE_URL` · `ANTHROPIC__API_TIMEOUT_MS` · `ANTHROPIC__DEFAULT_{HAIKU,SONNET,OPUS}_MODEL`
 - **캘린더 (`CALENDAR__`)**: `CALENDAR__ICAL_URL`(구글 캘린더 iCal 주소) · `CALENDAR__NOTE_PATH`
 - **웹 서버 (`WEB__`)**: `WEB__ENABLED` · `WEB__HOST` · `WEB__PORT` · `WEB__AUTH_REQUIRED` · `WEB__TOKEN`
 - **도메인 (`DUCKDNS__`)**: `DUCKDNS__DOMAIN` · `DUCKDNS__TOKEN`

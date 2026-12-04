@@ -62,39 +62,31 @@ class TestQuotaAlertInjection(unittest.TestCase):
             self.assertIn("gemini-consult", alert_low)
             self.assertIn("~/.local/bin/gemini-consult", alert_low)
 
-    def test_claude_engine_injects_quota_alert_into_system_prompt(self):
-        engine = engine_drivers.ClaudeEngine()
-        fake_alert = "[QUOTA ALERT] 테스트 알림"
-        with patch.object(engine_drivers, "get_quota_alert_prompt", return_value=fake_alert):
-            inv_web = engine.build_cmd(
-                "리팩토링 설계해줘",
-                session_id=None,
-                workdir="/tmp",
-                model="sonnet",
-                effort=None,
-                extra_args=None,
-                slash_commands=False,
-                sandbox=False,
-                coding=False,
-                web=True,
-            )
-            sp_idx = inv_web["cmd"].index("--append-system-prompt")
-            self.assertEqual(inv_web["cmd"][sp_idx + 1], fake_alert)
+    def test_agy_single_engine_registry(self):
+        self.assertEqual(engine_drivers.ENGINES, ("agy",))
+        self.assertEqual(engine_drivers.DEFAULT_ENGINE, "agy")
+        self.assertFalse(hasattr(engine_drivers, "ClaudeEngine"))
+        self.assertEqual(engine_drivers.get_engine_instance("claude").name, "agy")
+        self.assertEqual(engine_drivers.get_engine_instance().name, "agy")
 
-            # 오케스트레이터에는 주입하지 않음 (정적 지침 주입 전면 배제)
-            inv_orch = engine.build_cmd(
-                "전체 상태 요약",
-                session_id=None,
-                workdir="/tmp",
-                model="sonnet",
-                effort=None,
-                extra_args=None,
-                slash_commands=False,
-                sandbox=False,
-                coding=False,
-                orchestrator=True,
-            )
-            self.assertNotIn("--append-system-prompt", inv_orch["cmd"])
+    def test_engine_settings_migrates_legacy_claude_keys_to_agy(self):
+        import bot.engine.engine_settings as engine_settings
+
+        legacy_stored = {
+            "engine": "claude",
+            "model": "sonnet",
+            "claude_model": "sonnet",
+            "claude_session_id": "old-claude-sid",
+            "agy_model": "gemini-3.8-flash",
+            "agy_session_id": "agy-sid-1",
+            "effort": "medium",
+        }
+        normalized = engine_settings._normalize_settings(legacy_stored)
+        self.assertEqual(normalized["engine"], "agy")
+        self.assertEqual(normalized["agy_model"], "gemini-4-hydrogen")
+        self.assertEqual(normalized["model"], "gemini-4-hydrogen")
+        self.assertEqual(normalized["agy_session_id"], "agy-sid-1")
+        self.assertFalse(any(k.startswith("claude_") for k in normalized))
 
     def test_agy_inject_quota_alert_for_workers_only(self):
         fake_alert = "[QUOTA ALERT] 테스트 알림"
