@@ -460,7 +460,10 @@ function resolveChatRoomStatus(room, roomIdOrDisplay = '') {
   if (curRoom && Array.isArray(curRoom.messages) && (roomId || roomIdOrDisplay)) {
     const checkTargetId = roomId;
     const checkTargetTitle = String(roomIdOrDisplay || (room && room.title) || '').trim().toLowerCase();
-    const bypassMsg = curRoom.messages.find(m => {
+    // 재사용된 하위 방은 같은 roomId 의 바이패스 보고가 여러 건 쌓이므로,
+    // 가장 오래된 건(과거 실패 보고)이 아니라 '가장 최근' 보고를 기준으로 상태를 판정한다.
+    // 최신 건이 아직 슬롯 플레이스홀더(미완료)면 아래 실행 중 판정 단계로 넘어간다.
+    const isBypassMatch = (m => {
       if (!m) return false;
       if (checkTargetId && m.bypassedFromRoomId === checkTargetId) return true;
       if (Array.isArray(m.steps)) {
@@ -470,6 +473,10 @@ function resolveChatRoomStatus(room, roomIdOrDisplay = '') {
       if (checkTargetTitle && checkTargetTitle.length >= 2 && m.subagentTitle && String(m.subagentTitle).trim().toLowerCase() === checkTargetTitle) return true;
       return false;
     });
+    let bypassMsg = null;
+    for (let i = curRoom.messages.length - 1; i >= 0; i--) {
+      if (isBypassMatch(curRoom.messages[i])) { bypassMsg = curRoom.messages[i]; break; }
+    }
     if (bypassMsg && !bypassMsg.isSlotPlaceholder && String(bypassMsg.text || '').trim()) {
       if (checkTargetId && typeof roomLiveStates !== 'undefined' && roomLiveStates && roomLiveStates[checkTargetId]) {
         roomLiveStates[checkTargetId].isRunning = false;
@@ -1211,6 +1218,9 @@ function handleWsEvent(data) {
         updateComposerStatusBar();
         updateSendButtonState();
       }
+      if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId === targetRoom.id && typeof renderThreadPanelBody === 'function') {
+        renderThreadPanelBody();
+      }
     }
 
     // 발주처(마스터/전문가) 방 타임라인 하단에 사전 예약 슬롯(slotMsgId)을 즉시 마운트 (패턴 E: 발주 순서 고정 및 기존 방 재사용 시 묻힘 방지)
@@ -1815,6 +1825,10 @@ function handleWsEvent(data) {
     renderRoomList();
     if (isThreadRoom && typeof renderThreadPanelBody === 'function') {
       renderThreadPanelBody();
+      // 실시간 이벤트만으로 쌓인 부분 메시지 상태에서 완료되면 서버 히스토리와 재동기화 (순서/누락 보정)
+      if (!targetRoom.historyLoaded && typeof loadChatHistoryFromServer === 'function') {
+        loadChatHistoryFromServer(targetRoom.id, targetRoom.sessionId || null).catch(() => {});
+      }
     }
 
     const notifyLevel = data.notifyLevel || (data.silentNotification ? 'silent' : 'alert');

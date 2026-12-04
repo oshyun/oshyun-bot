@@ -1613,8 +1613,14 @@ async function openThreadPanel(taskId, roomId, title = '') {
 
   if (bodyEl) {
     const hasMessages = Boolean(targetRoom && Array.isArray(targetRoom.messages) && targetRoom.messages.length > 0);
-    if (!hasMessages && roomId) {
-      bodyEl.innerHTML = '<div class="thread-loading"><span class="run-spinner"></span> 대화 및 실행 단계 불러오는 중…</div>';
+    // 로컬에 실시간 이벤트로 쌓인 일부 메시지만 있고 서버 히스토리를 한 번도 못 받은 방은 전체 히스토리를 먼저 동기화
+    const needsHistory = Boolean(roomId && (!hasMessages || !(targetRoom && targetRoom.historyLoaded)));
+    if (needsHistory) {
+      if (!hasMessages) {
+        bodyEl.innerHTML = '<div class="thread-loading"><span class="run-spinner"></span> 대화 및 실행 단계 불러오는 중…</div>';
+      } else {
+        renderThreadPanelBody();
+      }
       try {
         if (typeof loadChatHistoryFromServer === 'function') {
           await loadChatHistoryFromServer(roomId, targetRoom ? targetRoom.sessionId : null);
@@ -1687,9 +1693,28 @@ function renderThreadPanelBody() {
 
     let html = [];
 
-    // 1. [상식적 순서 1단계] 하위 세션이 수신한 과업 지시 프롬프트(첫 번째 user 메시지)를 최상단에 배치
-    const firstUserIdx = msgs.findIndex(m => m && (m.role === 'user' || m.sender === 'user'));
+    // 1. [상식적 순서 1단계] 하위 세션이 수신한 '가장 최근' 과업 지시 프롬프트를 최상단에 배치
+    // (재사용된 하위 방은 과거 턴이 쌓여 있으므로 첫 user 메시지가 아니라 마지막 user 메시지를 기준 턴으로 삼는다)
+    const isUserMsg = m => Boolean(m && (m.role === 'user' || m.sender === 'user' || m.role === 'sub-agent' || m.sender === 'sub-agent'));
+    let firstUserIdx = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (isUserMsg(msgs[i])) { firstUserIdx = i; break; }
+    }
     const firstUserMsg = firstUserIdx >= 0 ? msgs[firstUserIdx] : null;
+
+    // 과거 턴(기준 지시 이전 메시지)은 접이식으로 보존
+    const earlierMsgs = firstUserIdx > 0 ? msgs.slice(0, firstUserIdx).filter(m => m && !m.isSlotPlaceholder) : [];
+    if (earlierMsgs.length > 0) {
+      const earlierItems = earlierMsgs.map(m => {
+        const role = isUserMsg(m) ? 'user' : 'assistant';
+        const rawText = m.text || m.content || '';
+        const body = role === 'assistant' ? _safeRenderMarkdown(rawText) : escapeHtml(rawText).replace(/\n/g, '<br>');
+        const time = _safeFormatThreadTime(m.timestamp || m.createdAt);
+        const name = role === 'user' ? '이전 지시' : (m.agentName || (room ? room.title : '하위 전문가'));
+        return `<div class="thread-msg-item ${role}"><div class="thread-msg-header"><span class="thread-msg-role">${escapeHtml(name)}</span>${time ? `<span class="thread-msg-time">${time}</span>` : ''}</div><div class="thread-msg-bubble ${role === 'assistant' ? 'md md-compact' : ''}">${body}</div></div>`;
+      }).join('');
+      html.push(`<details class="thread-earlier-details"><summary class="thread-sec-title" style="cursor:pointer;">이전 대화 ${earlierMsgs.length}건</summary><div class="thread-earlier-list">${earlierItems}</div></details>`);
+    }
 
     if (firstUserMsg) {
       const rawPrompt = firstUserMsg.text || firstUserMsg.content || '';
@@ -1708,10 +1733,11 @@ function renderThreadPanelBody() {
 
     // 2. [상식적 순서 2단계] 지시 수행을 위한 도구 실행 단계 (Live Steps)
     let rawSteps = (live && (Array.isArray(live.steps) && live.steps.length > 0 ? live.steps : (Array.isArray(live.activeSteps) ? live.activeSteps : []))) || [];
-    // 완료된 상태라면 메시지 내 steps 에서 복원
+    // 완료된 상태라면 '기준 지시 이후' 가장 최근 어시스턴트 메시지의 steps 에서 복원 (과거 턴 steps 혼입 방지)
     if (rawSteps.length === 0 && Array.isArray(msgs)) {
-      for (const m of msgs) {
-        if (m && Array.isArray(m.steps) && m.steps.length > 0) {
+      for (let i = msgs.length - 1; i > firstUserIdx; i--) {
+        const m = msgs[i];
+        if (m && !m.isSlotPlaceholder && Array.isArray(m.steps) && m.steps.length > 0) {
           rawSteps = m.steps;
           break;
         }
@@ -1738,7 +1764,7 @@ function renderThreadPanelBody() {
     }
 
     // 3. [상식적 순서 3단계] 하위 에이전트 답변 및 후속 대화 (첫 번째 프롬프트를 제외한 나머지 메시지)
-    const remainingMsgs = firstUserMsg ? msgs.filter((_, idx) => idx !== firstUserIdx) : msgs;
+    const remainingMsgs = firstUserMsg ? msgs.slice(firstUserIdx + 1) : msgs;
 
     if (remainingMsgs.length === 0 && (!live || !live.streamText)) {
       if (!firstUserMsg && steps.length === 0) {
