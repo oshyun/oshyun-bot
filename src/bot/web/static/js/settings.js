@@ -12,9 +12,6 @@ function applyStatusPayload(data) {
     agentNameEl.innerText = data.engineLabel || 'AGY';
   }
 
-  const selEngine = document.getElementById('select-engine');
-  if (selEngine && data.engine) selEngine.value = data.engine;
-
   const selModel = document.getElementById('select-model');
   if (selModel && Array.isArray(data.availableModels)) {
     selModel.innerHTML = data.availableModels.map(m =>
@@ -92,25 +89,6 @@ async function loadStatusAndSettings() {
   }
 }
 
-async function onSettingEngineChange() {
-  const newEngine = document.getElementById('select-engine')?.value;
-  if (!newEngine) return;
-  try {
-    const res = await fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ engine: newEngine })
-    });
-    const data = await res.json();
-    if (data.ok || data.status === 'ok') {
-      showToast(`엔진이 ${data.engineLabel || newEngine}(으)로 변경되었습니다.`);
-      applyStatusPayload(data);
-    }
-  } catch (err) {
-    console.error('엔진 변경 오류:', err);
-  }
-}
-
 async function saveSettings() {
   const ttsVoice = document.getElementById('select-tts-voice')?.value || '';
   const ttsMode = getTtsMode();
@@ -118,7 +96,7 @@ async function saveSettings() {
     try { localStorage.setItem(STORAGE_KEY_TTS_VOICE, ttsVoice); } catch (_) {}
   }
   const payload = {
-    engine: document.getElementById('select-engine')?.value,
+    engine: 'agy',
     model: document.getElementById('select-model')?.value,
     effort: document.getElementById('select-effort')?.value,
     ttsVoice,

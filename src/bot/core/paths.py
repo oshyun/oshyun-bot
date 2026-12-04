@@ -93,8 +93,8 @@ DEFAULT_SSL_KEY_FILE = os.path.join(LETSENCRYPT_DIR, "config", "live", f"{_DUCKD
 
 
 def _resolve_workdir() -> str:
-    """볼트(작업공간) 경로 해석. AGENT_WORKDIR -> AGENT__WORKDIR -> VAULT_DIR -> CLAUDE_WORKDIR -> 기본값 ~"""
-    for key in ("AGENT_WORKDIR", "AGENT__WORKDIR", "VAULT_DIR", "CLAUDE_WORKDIR"):
+    """볼트(작업공간) 경로 해석. AGENT_WORKDIR -> AGENT__WORKDIR -> VAULT_DIR -> 기본값 ~"""
+    for key in ("AGENT_WORKDIR", "AGENT__WORKDIR", "VAULT_DIR"):
         v = (os.getenv(key) or "").strip()
         if v and v != "~":
             return os.path.expanduser(v)
@@ -102,15 +102,14 @@ def _resolve_workdir() -> str:
         os.getenv("AGENT_WORKDIR")
         or os.getenv("AGENT__WORKDIR")
         or os.getenv("VAULT_DIR")
-        or os.getenv("CLAUDE_WORKDIR")
         or ""
     ).strip()
     return os.path.expanduser(raw or "~")
 
 
 def _resolve_codedir() -> str | None:
-    """코드 작업공간 경로 해석. AGENT_CODEDIR -> AGENT__CODEDIR -> CODE_DIR -> CLAUDE_CODEDIR"""
-    for key in ("AGENT_CODEDIR", "AGENT__CODEDIR", "CODE_DIR", "CLAUDE_CODEDIR"):
+    """코드 작업공간 경로 해석. AGENT_CODEDIR -> AGENT__CODEDIR -> CODE_DIR"""
+    for key in ("AGENT_CODEDIR", "AGENT__CODEDIR", "CODE_DIR"):
         v = (os.getenv(key) or "").strip()
         if v:
             return os.path.expanduser(v)
@@ -123,7 +122,7 @@ CODEDIR = _resolve_codedir()
 SCHEDULES_FILE = os.path.join(STATE_DIR, "schedules.json")
 # 웹 대화방 진행 중 job 레코드 — 서버 재시작/크래시 후 복구 근거.
 WEB_JOBS_FILE = os.path.join(STATE_DIR, "web_jobs.json")
-# 분리 실행된 claude/agy 의 stream-json 출력/에러 파일 임시 디렉토리.
+# 분리 실행된 agy 의 stream-json 출력/에러 파일 임시 디렉토리.
 JOBS_DIR = os.path.join(DATA_DIR, "jobs")
 # 웹/음성 비서 대화방 영속 저장 디렉토리 (방별 실시간 스트림 JSONL 및 대화 히스토리).
 CHATS_DIR = os.path.join(DATA_DIR, "chats")
@@ -131,12 +130,6 @@ CHATS_DIR = os.path.join(DATA_DIR, "chats")
 CHAT_ROOMS_FILE = os.path.join(STATE_DIR, "chat_rooms.json")
 # 통합 SQLite 대화 데이터베이스 (웹 채널 공통 SSOT).
 CHAT_DB_FILE = os.environ.get("CHAT_DB_FILE") or os.path.join(STATE_DIR, "chat.db")
-# claude CLI 의 설정·인증·세션 디렉토리(~/.claude) 를 봇 전용으로 분리한 위치 — AGENT_CONFIG_DIR
-# 로 여기를 가리킨다. 인증(.credentials.json)은 사용자가 한 번 대화형 /login 으로 채워야 한다
-# (파일복사로는 안 됨 — 토큰이 stale). 설정·봇세션만 agent_engine 이 1회 시드한다.
-AGENT_HOME_DIR = os.path.join(DATA_DIR, "claude-home")
-# claude CLI 스크래치(AGENT_CODE_TMPDIR) — claude-home 하위에 모아 claude 관련 디렉토리를 한 곳에.
-AGENT_TMP_DIR = os.path.join(AGENT_HOME_DIR, "tmp")
 # 주간 잔여 쿼터 토큰 버닝 개선 TODO 리스트 및 실행 상태
 BURN_TODO_FILE = os.path.join(STATE_DIR, "burn_todo.json")
 BURN_STATE_FILE = os.path.join(STATE_DIR, "burn_state.json")

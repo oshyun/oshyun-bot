@@ -14,7 +14,7 @@ class TestEnvCompat(unittest.TestCase):
             "AGENT__WORKDIR": "/vault/path",
             "AGENT__MODEL": "sonnet",
             "CALENDAR__ICAL_URL": "https://cal.example.com",
-            "ANTHROPIC__API_TIMEOUT_MS": "5000",
+            "AGENT__TIMEOUT": "5000",
             "WEB__PORT": "9000",
         }
         sync_domain_env(mock_env)
@@ -22,7 +22,7 @@ class TestEnvCompat(unittest.TestCase):
         self.assertEqual(mock_env.get("AGENT_WORKDIR"), "/vault/path")
         self.assertEqual(mock_env.get("AGENT_MODEL"), "sonnet")
         self.assertEqual(mock_env.get("GOOGLE_ICAL_URL"), "https://cal.example.com")
-        self.assertEqual(mock_env.get("API_TIMEOUT_MS"), "5000")
+        self.assertEqual(mock_env.get("AGENT_TIMEOUT"), "5000")
         self.assertEqual(mock_env.get("WEB_PORT"), "9000")
 
     def test_sync_legacy_to_domain(self):

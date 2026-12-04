@@ -364,7 +364,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         custom_coder = agent_configs.upsert_agent_config({
             "name": "고난도코더",
             "parentAgentId": "__expert_coding__",
-            "model": "gemini-4-argon",
+            "model": "gemini-4-neon",
             "effort": "high",
             "childModel": "gemini-4-hydrogen",
             "childEffort": "xhigh",
@@ -387,7 +387,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         sub_room = next(r for r in rooms if r["id"] == "room-sub-task")
 
         # 에이전트 본체 방의 기본값은 해당 에이전트의 model/effort
-        self.assertEqual(coder_room["defaultModel"], "gemini-4-argon")
+        self.assertEqual(coder_room["defaultModel"], "gemini-4-neon")
         self.assertEqual(coder_room["defaultEffort"], "high")
 
         # 자식 방의 기본값은 부모 에이전트의 childModel/childEffort
@@ -410,8 +410,8 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(sub_db.get("effort"))
 
     def test_master_and_cosmetics_native_agents_md_and_prompt_isolation(self):
-        """마스터 에이전트의 인자 기반 정적 시스템 프롬프트 중복 주입 제거 및
-        화장품 에이전트의 볼트 하위 전용 디렉토리(개인/생활정보/화장품/AGENTS.md) 네이티브 로드를 검증한다.
+        """마스터 에이전트의 볼트 마운트 제외 및 화장품 에이전트 workdir 내 AGENTS.md 존재 시에도
+        전용 런타임 지침(agent_instructions)과 스폰 프로토콜·전용 systemPrompt가 보존·주입되는지 검증한다.
         """
         import bot.engine.engine_drivers as engine_drivers
         from bot.core.paths import INSTRUCTIONS_DIR, WORKDIR
@@ -422,24 +422,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         orch_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
         self.assertEqual(core_cfg.get("workdir"), orch_dir)
 
-        # 2. ClaudeEngine에서 마스터 에이전트 실행 시 --append-system-prompt 정적 지침 주입이 제외되는지 확인
-        claude_engine = engine_drivers.ClaudeEngine()
-        master_cmd = claude_engine.build_cmd(
-            "오늘의 일정과 대화 요약을 알려줘",
-            session_id=None,
-            workdir=orch_dir,
-            model="gemini-3.8-flash",
-            effort="medium",
-            extra_args=None,
-            slash_commands=False,
-            sandbox=False,
-            coding=False,
-            orchestrator=True,
-            agent_id=agent_configs.CORE_ORCHESTRATOR_ROOM_ID,
-        )
-        self.assertNotIn("--append-system-prompt", master_cmd["cmd"])
-
-        # 3. 화장품 에이전트 볼트 전용 디렉토리 및 AGENTS.md 보장 검증
+        # 2. 화장품 에이전트 볼트 전용 디렉토리 및 AGENTS.md 보장 검증
         cosm_dir = agent_configs.ensure_cosmetics_agent_directory()
         self.assertTrue(os.path.isdir(cosm_dir))
         agents_md_path = os.path.join(cosm_dir, "AGENTS.md")
@@ -448,50 +431,38 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             md_text = f.read()
         self.assertIn("맞춤형 스킨케어", md_text)
 
-        # 4. 화장품 에이전트 설정 등록 및 workdir 자동 지정 확인
+        # 3. 화장품 에이전트 설정 등록 (전용 systemPrompt + workdir 자동 지정 확인, workdir/AGENTS.md 덮어쓰기 금지)
+        custom_body_prompt = "# 화장품 전문가 본체 전용 지침\n- 레티날/리들샷 문의는 스킨케어 워커로 위임하라."
         cosm_agent = agent_configs.upsert_agent_config({
             "name": "화장품",
             "emoji": "💄",
             "parentAgentId": "__expert_vault__",
             "roleDescription": "맞춤 스킨케어 전문 에이전트",
-            "childModel": "gemini-3.8-flash",
+            "childModel": "gemini-4-hydrogen",
             "childEffort": "medium",
+            "systemPrompt": custom_body_prompt,
         })
         cosm_id = cosm_agent["id"]
         self.assertEqual(cosm_agent.get("workdir"), cosm_dir)
+        self.assertEqual(cosm_agent.get("systemPrompt"), custom_body_prompt)
 
-        # 5. get_runtime_instruction_dir 및 get_effective_agent_system_prompt 검증
+        # 4. get_runtime_instruction_dir는 workdir/AGENTS.md가 있더라도 전용 agent_instructions 디렉토리를 반환해야 함
         rt_dir = agent_configs.get_runtime_instruction_dir(cosm_id)
-        self.assertEqual(rt_dir, cosm_dir)
+        self.assertIsNotNone(rt_dir)
+        self.assertNotEqual(os.path.realpath(rt_dir), os.path.realpath(cosm_dir))
+        self.assertTrue(rt_dir.startswith(str(self.runtime_instr_dir)))
         eff_prompt = agent_configs.get_effective_agent_system_prompt(cosm_id)
-        self.assertIn("맞춤형 스킨케어", eff_prompt)
+        self.assertIn("화장품 전문가 본체 전용 지침", eff_prompt)
+        self.assertIn("session-ctl spawn", eff_prompt)
+        self.assertIn(f"--parent {cosm_id}", eff_prompt)
 
-        # 6. 화장품 에이전트 실행 시 ClaudeEngine에서 정적 지침이 --append-system-prompt에 중복 주입되지 않는지 확인
-        cosm_cmd = claude_engine.build_cmd(
-            "오늘 저녁 루틴 추천해줘",
-            session_id=None,
-            workdir=cosm_dir,
-            model="gemini-3.8-flash",
-            effort="medium",
-            extra_args=None,
-            slash_commands=False,
-            sandbox=False,
-            coding=False,
-            agent_id=cosm_id,
-        )
-        prompt_indices = [i for i, arg in enumerate(cosm_cmd["cmd"]) if arg == "--append-system-prompt"]
-        if prompt_indices:
-            injected_arg = cosm_cmd["cmd"][prompt_indices[0] + 1]
-            self.assertNotIn("맞춤형 스킨케어", injected_arg)
-            self.assertNotIn("session-ctl spawn", injected_arg)
-
-        # 7. AGYEngine에서 workdir가 cosm_dir로 설정되고 정상 기동되는지 확인
+        # 5. AGYEngine에서 workdir은 cosm_dir로 설정되고 전용 런타임 지침이 --add-dir로 마운트되는지 확인
         agy_engine = engine_drivers.AGYEngine()
         agy_cmd = agy_engine.build_cmd(
             "오늘 저녁 루틴 추천해줘",
             session_id=None,
             workdir=cosm_dir,
-            model="gemini-3.8-flash",
+            model="gemini-4-hydrogen",
             effort="medium",
             extra_args=None,
             slash_commands=False,
@@ -500,13 +471,16 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             agent_id=cosm_id,
         )
         self.assertEqual(agy_cmd["workdir"], cosm_dir)
-        self.assertIn("--add-dir", agy_cmd["cmd"])
+        add_dir_indices = [i for i, arg in enumerate(agy_cmd["cmd"]) if arg == "--add-dir"]
+        mounted = [os.path.realpath(agy_cmd["cmd"][i + 1]) for i in add_dir_indices]
+        self.assertIn(os.path.realpath(rt_dir), mounted)
+
         # 마스터 에이전트는 거대 볼트 디렉토리를 workdir로 마운트하지 않음을 재확인
         master_agy_cmd = agy_engine.build_cmd(
             "마스터 브리핑",
             session_id=None,
             workdir=orch_dir,
-            model="gemini-3.8-flash",
+            model="gemini-4-hydrogen",
             effort="medium",
             extra_args=None,
             slash_commands=False,
@@ -553,9 +527,9 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         # 3. 모델을 명시적으로 설정 후 다시 빈 문자열/None 전달 시 '글로벌 모델 따름'(None)으로 복원 확인
         with_model = agent_configs.upsert_agent_config({
             "id": agent_configs.EXPERT_VAULT_ROOM_ID,
-            "model": "gemini-4-argon",
+            "model": "gemini-4-neon",
         })
-        self.assertEqual(with_model["model"], "gemini-4-argon")
+        self.assertEqual(with_model["model"], "gemini-4-neon")
 
         back_to_global = agent_configs.upsert_agent_config({
             "id": agent_configs.EXPERT_VAULT_ROOM_ID,
@@ -566,7 +540,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(back_to_global["childModel"])
 
     def test_expert_coding_strict_delegation_overrides_repo_agents_md(self) -> None:
-        """__expert_coding__은 workdir(리포 루트)의 AGENTS.md가 아닌 전용 expert_coding 지침과 무예외 위임 원칙을 사용한다."""
+        """__expert_coding__은 workdir(리포 루트)의 AGENTS.md가 아닌 일원화된 런타임 지침 디렉토리와 무예외 위임 원칙을 사용한다."""
         import bot.core.agent_configs as agent_configs
         import bot.engine.engine_drivers as engine_drivers
 
@@ -577,7 +551,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
 
         rt_dir = agent_configs.get_runtime_instruction_dir(agent_configs.EXPERT_CODING_ROOM_ID)
         self.assertIsNotNone(rt_dir)
-        self.assertTrue(rt_dir.endswith(os.path.join("instructions", "expert_coding")))
+        self.assertTrue(rt_dir.startswith(str(self.runtime_instr_dir)))
 
         eff_prompt = agent_configs.get_effective_agent_system_prompt(agent_configs.EXPERT_CODING_ROOM_ID)
         self.assertIn("예외 조항 0개", eff_prompt)
@@ -589,6 +563,181 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIn("예외 조항 0개", fallback_prompt)
         self.assertIn("최종 재확인", fallback_prompt)
         self.assertIn("--parent __expert_coding__", fallback_prompt)
+
+    def test_hierarchical_dynamic_routing_and_ancestor_sync(self) -> None:
+        """상위 에이전트(__core__, __expert_vault__)가 하위 전문가 목록을 동적 라우팅 맵으로 자동 인지·갱신하는지 검증."""
+        agent_configs.upsert_agent_config({"id": "__expert_vault__", "name": "세컨브레인"})
+        agent_configs.upsert_agent_config({"id": "__expert_coding__", "name": "봇개발"})
+        cosm = agent_configs.upsert_agent_config({
+            "id": "__custom_ebb5f245__",
+            "name": "화장품",
+            "emoji": "💄",
+            "parentAgentId": "__expert_vault__",
+            "roleDescription": "25종 스킨케어 루틴 및 성분 안전성 전담",
+            "delegationMode": "pure_orchestrator",
+            "canSpawnChildren": True,
+            "childPromptTemplate": "[화장품 워커 규칙]\n1. 쿨타임 원장을 확인하라.",
+        })
+        self.assertEqual(cosm["delegationMode"], "pure_orchestrator")
+        self.assertTrue(cosm["canSpawnChildren"])
+
+        # 세컨브레인은 직속 하위 전문가 __custom_ebb5f245__ 를 동적 라우팅 맵으로 인지해야 함
+        vault_prompt = agent_configs.get_effective_agent_system_prompt("__expert_vault__")
+        self.assertIn("하위 전문가 동적 라우팅 맵", vault_prompt)
+        self.assertIn("__custom_ebb5f245__", vault_prompt)
+        self.assertIn("25종 스킨케어 루틴 및 성분 안전성 전담", vault_prompt)
+
+        # 마스터(__core__)도 계층 트리 내 세컨브레인 및 산하 화장품 전문가를 동적 인지해야 함
+        core_prompt = agent_configs.get_effective_agent_system_prompt("__core__")
+        self.assertIn("__expert_vault__", core_prompt)
+        self.assertIn("__custom_ebb5f245__", core_prompt)
+
+        # 하위 전문가 삭제 시 상위 라우팅 맵에서도 즉시 제거됨
+        self.assertTrue(agent_configs.delete_custom_agent_config("__custom_ebb5f245__"))
+        vault_prompt_after = agent_configs.get_effective_agent_system_prompt("__expert_vault__")
+        self.assertNotIn("__custom_ebb5f245__", vault_prompt_after)
+
+    def test_legacy_agent_configs_v1_to_v2_migration(self) -> None:
+        """구버전(v1) agent_configs.json 로드 시 delegationMode/canSpawnChildren/모델/stale 프롬프트가 자연스럽게 마이그레이션되는지 검증."""
+        legacy_payload = {
+            "version": 1,
+            "updatedAt": 1700000000.0,
+            "agents": {
+                "__core__": {
+                    "id": "__core__",
+                    "name": "마스터 오케스트레이터",
+                    "workdir": str(self.vault_dir),
+                    "model": "gemini-3.8-flash",
+                    "childModel": "gemini-4-argon",
+                    "systemPrompt": "오래된 지침 (12/31까지 Flash 50% 할인)",
+                },
+                "__expert_vault__": {
+                    "id": "__expert_vault__",
+                    "name": "세컨브레인",
+                    "systemPrompt": "구버전 세컨브레인 (gemini-3.8-flash)",
+                },
+                "__custom_ebb5f245__": {
+                    "id": "__custom_ebb5f245__",
+                    "name": "화장품",
+                    "parentAgentId": "__expert_vault__",
+                    "roleDescription": "스킨케어 전담",
+                    "workdir": str(self.vault_dir / "개인/생활정보/화장품"),
+                    "systemPrompt": "# 화장품 본체 고유 지침",
+                    "childPromptTemplate": "[화장품 워커 규칙]\n- 금기 성분 확인",
+                },
+            },
+        }
+        self.cfg_file.write_text(json.dumps(legacy_payload, ensure_ascii=False), encoding="utf-8")
+
+        agents = {a["id"]: a for a in agent_configs.list_agent_configs()}
+        self.assertEqual(agents["__core__"]["delegationMode"], "pure_orchestrator")
+        self.assertTrue(agents["__core__"]["canSpawnChildren"])
+        self.assertEqual(agents["__core__"]["model"], "gemini-4-hydrogen")
+        self.assertEqual(agents["__core__"]["childModel"], "gemini-4-hydrogen")
+        self.assertNotIn("12/31까지 Flash 50% 할인", agents["__core__"]["systemPrompt"])
+        self.assertNotIn("gemini-3.8-flash", agents["__expert_vault__"]["systemPrompt"])
+
+        # 커스텀 화장품 에이전트 고유 프롬프트와 하위 템플릿 보존 + 새 필드 부여 검증
+        cosm = agents["__custom_ebb5f245__"]
+        self.assertEqual(cosm["systemPrompt"], "# 화장품 본체 고유 지침")
+        self.assertIn("금기 성분 확인", cosm["childPromptTemplate"])
+        self.assertEqual(cosm["delegationMode"], "pure_orchestrator")
+        self.assertTrue(cosm["canSpawnChildren"])
+
+        migrated_disk = json.loads(self.cfg_file.read_text(encoding="utf-8"))
+        self.assertEqual(migrated_disk["version"], agent_configs.CONFIG_SCHEMA_VERSION)
+
+    async def test_hierarchical_expert_send_delegation_and_uniform_pure_orchestrator_guardrail(self) -> None:
+        """상위 -> 하위 전문가 send/delegate 허용, 역방향/자기재귀 차단, 그리고 pure_orchestrator 일원화 가드레일 검증."""
+        import contextlib
+        import bot.web.execution as web_execution
+
+        agent_configs.upsert_agent_config({"id": "__expert_vault__", "name": "세컨브레인"})
+        cosm = agent_configs.upsert_agent_config({
+            "id": "__custom_ebb5f245__",
+            "name": "화장품",
+            "parentAgentId": "__expert_vault__",
+            "roleDescription": "스킨케어 전담",
+            "delegationMode": "pure_orchestrator",
+            "canSpawnChildren": True,
+        })
+        hybrid = agent_configs.upsert_agent_config({
+            "name": "가벼운요약가",
+            "parentAgentId": "__core__",
+            "delegationMode": "hybrid",
+            "canSpawnChildren": True,
+        })
+
+        # 1. 세컨브레인 -> 하위 전문가(__custom_ebb5f245__) send 위임 허용
+        captured_enqueue = {}
+
+        async def fake_enqueue(**kwargs):
+            captured_enqueue.update(kwargs)
+            return {"already_running": False, "queue_size": 0}
+
+        req_ok = DummyRequest(
+            body={
+                "action": "send",
+                "target": "__custom_ebb5f245__",
+                "originRoomId": "__expert_vault__",
+                "prompt": "오늘 저녁 스킨케어 루틴 조율해줘",
+                "wait": False,
+            }
+        )
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch("bot.web.execution.broadcast_ws_json", new=mock.AsyncMock()))
+            stack.enter_context(mock.patch("bot.web.execution.enqueue_room_turn", side_effect=fake_enqueue))
+            resp_ok = await web_orchestrator.handle_orchestrator_dispatch(req_ok)
+        data_ok = json.loads(resp_ok.text)
+        self.assertTrue(data_ok["ok"])
+        self.assertEqual(data_ok["roomId"], "__custom_ebb5f245__")
+        self.assertEqual(captured_enqueue["room_id"], "__custom_ebb5f245__")
+        self.assertEqual(captured_enqueue["user_text"], "오늘 저녁 스킨케어 루틴 조율해줘")
+
+        # 2. 하위 전문가 -> 상위(__expert_vault__) 또는 마스터(__core__) 역방향 일반 send 차단 (400)
+        for bad_target in ("__expert_vault__", "__core__"):
+            req_bad = DummyRequest(
+                body={
+                    "action": "send",
+                    "target": bad_target,
+                    "originRoomId": "__custom_ebb5f245__",
+                    "prompt": "역방향 호출 시도",
+                    "wait": False,
+                }
+            )
+            resp_bad = await web_orchestrator.handle_orchestrator_dispatch(req_bad)
+            self.assertEqual(resp_bad.status, 400)
+
+        # 3. turn_execution에서 pure_orchestrator(__custom_ebb5f245__)는 일원화 강제 제약을 받고, hybrid는 받지 않음
+        captured_spawn_prompts: list[str] = []
+
+        def fake_spawn(prompt, session_id, **kwargs):
+            captured_spawn_prompts.append(prompt)
+            proc = mock.MagicMock()
+            proc.pid = 88881
+            proc.poll.return_value = 0
+            return proc
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch("bot.web.execution.spawn_agent", side_effect=fake_spawn))
+            stack.enter_context(mock.patch("bot.web.turn_execution.spawn_agent", side_effect=fake_spawn))
+            stack.enter_context(mock.patch("bot.web.turn_execution.watch_agent", new=mock.AsyncMock(return_value={"result": "확인", "session_id": "s1"})))
+            stack.enter_context(mock.patch("bot.web.turn_execution.broadcast_ws_json", new=mock.AsyncMock()))
+            await web_execution.execute_chat_turn(
+                "레티날 루틴 추천해줘",
+                is_voice_mode=False,
+                room_id=cosm["id"],
+            )
+            await web_execution.execute_chat_turn(
+                "간단히 요약해줘",
+                is_voice_mode=False,
+                room_id=hybrid["id"],
+            )
+
+        self.assertEqual(len(captured_spawn_prompts), 2)
+        self.assertIn("순수 위임 오케스트레이터다", captured_spawn_prompts[0])
+        self.assertIn(f"--parent {cosm['id']}", captured_spawn_prompts[0])
+        self.assertNotIn("순수 위임 오케스트레이터다", captured_spawn_prompts[1])
 
 
 if __name__ == "__main__":

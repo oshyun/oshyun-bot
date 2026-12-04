@@ -80,13 +80,13 @@ logger = logging.getLogger("oshyun-cal-sync")
 
 ICAL_URL = os.getenv("GOOGLE_ICAL_URL", "").strip()
 _raw_vault = ""
-for _k in ("AGENT_WORKDIR", "VAULT_DIR", "CLAUDE_WORKDIR"):
+for _k in ("AGENT_WORKDIR", "VAULT_DIR"):
     _v = (os.getenv(_k) or "").strip()
     if _v and _v != "~":
         _raw_vault = _v
         break
 if not _raw_vault:
-    _raw_vault = (os.getenv("AGENT_WORKDIR") or os.getenv("VAULT_DIR") or os.getenv("CLAUDE_WORKDIR") or "~").strip()
+    _raw_vault = (os.getenv("AGENT_WORKDIR") or os.getenv("VAULT_DIR") or "~").strip()
 VAULT = os.path.expanduser(_raw_vault)
 NOTE_PATH = os.path.join(VAULT, os.getenv("CAL_NOTE_PATH"))
 YEARS_AHEAD = int(os.getenv("CAL_YEARS_AHEAD"))

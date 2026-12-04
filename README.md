@@ -3,7 +3,7 @@
 > **Obsidian 볼트 기반의 개인용 실시간 음성 비서 & 세컨브레인 웹 허브**  
 > (Personal Intelligent Web Assistant Hub for Obsidian Vaults)
 
-`oshyun-bot`은 로컬 PC의 LLM CLI(`agy`, `claude -p`)를 백엔드로 연결하여, **모바일 및 데스크톱 웹 브라우저(PWA 지원)**에서 실시간 음성 대화, 에이전트 추론 과정 관찰, Obsidian 노트 관리, 자동화 스케줄링을 통합 제공하는 개인 비서 시스템입니다.
+`oshyun-bot`은 로컬 PC의 Antigravity CLI(`agy`)를 백엔드로 연결하여, **모바일 및 데스크톱 웹 브라우저(PWA 지원)**에서 실시간 음성 대화, 에이전트 추론 과정 관찰, Obsidian 노트 관리, 자동화 스케줄링을 통합 제공하는 개인 비서 시스템입니다.
 
 ---
 
@@ -58,7 +58,7 @@
 └────────┬─────────┘  └──────────────────────┘           │
          │                                               ▼
          ▼                                      [ Google Calendar ]
-[ agy / claude CLI ]                                (비공개 iCal)
+[ agy CLI ]                                         (비공개 iCal)
 ```
 
 ---
@@ -68,7 +68,7 @@
 ### 1. 사전 준비 (Requirements)
 * **OS**: macOS 권장 (샌드박스 격리 지원)
 * **Python**: Python 3.9 이상
-* **AI CLI**: Antigravity (`agy`) 또는 Claude Code CLI (`claude`)
+* **AI CLI**: Antigravity (`agy` 단일 엔진)
 
 ### 2. 저장소 복제 및 가상환경 구성
 ```bash

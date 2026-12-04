@@ -216,8 +216,15 @@ async def _finalize_orchestrator_completion(
 
     # 비동기 위임(--async)은 마스터가 응답을 기다리지 않으므로 서버 내장 완료 훅이 직접 보고 턴을 건다.
     # 실패(오류·중단·타임아웃·잘못된 모델)는 사용자가 UI 에서 직접 띄운 하위 채팅(부모 지정 방)도 부모에게 보고한다.
-    # 부모/보고 턴 자체(is_orchestrator, task_report 채널)는 제외해 오류 보고의 재귀 루프를 차단한다.
-    if is_orchestrator or is_wait or channel in child_error_report.NO_REPORT_CHANNELS:
+    # 부모/보고 턴 자체(is_orchestrator, task_report 채널)는 제외해 오류 보고의 재귀 루프를 차단하되,
+    # 상위 오케스트레이터가 하위 전문가 방에 직접 위임(channel=="orchestrator", originRoomId != room_id)한 경우는 발주처 슬롯을 하이드레이션한다.
+    is_delegated_expert = False
+    if is_orchestrator and channel == "orchestrator" and task_id:
+        t_rec = master_tasks.get_task(task_id) or {}
+        t_orig = str(t_rec.get("originRoomId") or "").strip()
+        if t_orig and t_orig != room_id and _is_orchestrator_room_id(t_orig):
+            is_delegated_expert = True
+    if (is_orchestrator and not is_delegated_expert) or is_wait or channel in child_error_report.NO_REPORT_CHANNELS:
         return
     if channel == "orchestrator" or (not is_success and _room_parent_id(room_id)):
         notify_fn = _get_mod_attr("_notify_master_agent", _notify_master_agent)
@@ -250,7 +257,10 @@ async def _notify_master_agent(
     """하위 작업 완료/중단 시 부모 에이전트(마스터 또는 담당 전문가) 방에 결과를 직접 바이패스 삽입하고 사용자에게 표출한다."""
     from bot.web.room_queue import enqueue_room_turn  # 순환 import 회피 지연 임포트
     if _is_orchestrator_room_id(room_id):
-        return
+        t_rec = master_tasks.get_task(task_id) if task_id else None
+        t_orig = str((t_rec or {}).get("originRoomId") or "").strip()
+        if not (t_orig and t_orig != room_id and _is_orchestrator_room_id(t_orig)):
+            return
     if task_id and not master_tasks.claim_report(task_id):
         return  # 이미 보고됨(중복 방지)
     # task_id 없는(UI 직접 생성) 방의 오류는 (방, 원문) 단위로 멱등 처리

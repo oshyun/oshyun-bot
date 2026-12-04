@@ -1,6 +1,6 @@
-"""engine_drivers — Claude CLI 및 AGY CLI 실행 드라이버 추상화.
+"""engine_drivers — AGY CLI 실행 드라이버 추상화.
 
-BaseEngine, ClaudeEngine, AGYEngine 및 엔진 레지스트리를 정의한다.
+BaseEngine, AGYEngine 및 엔진 레지스트리(AGY 단일 엔진)를 정의한다.
 """
 
 from __future__ import annotations
@@ -11,8 +11,7 @@ import sys
 from abc import ABC, abstractmethod
 from typing import Awaitable, Callable
 
-from bot.engine.engine_sandbox import _AGENT_INSTALL_DIR, _HOME, SANDBOX_ENABLED, _resolve_claude_bin, _sandbox_prefix
-from bot.core.paths import AGENT_HOME_DIR as _AGENT_HOME_DIR, AGENT_TMP_DIR as _AGENT_TMP_DIR, INSTRUCTIONS_DIR as _INSTRUCTIONS_DIR, LOGS_DIR as _LOGS_DIR, ROOT_DIR as _ROOT_DIR
+from bot.core.paths import INSTRUCTIONS_DIR as _INSTRUCTIONS_DIR, LOGS_DIR as _LOGS_DIR, ROOT_DIR as _ROOT_DIR
 from bot.engine.agy_models import (
     FALLBACK_AGY_MODELS,
     get_agy_models,
@@ -22,6 +21,8 @@ from bot.engine.agy_models import (
     strip_agy_effort_suffix,
 )
 from bot.engine.usage_pricing import _resolve_agy_bin, get_cached_agy_usage
+
+_HOME = os.path.expanduser("~")
 
 ProgressCb = Callable[[str], Awaitable[None]]
 
@@ -50,7 +51,7 @@ def _load_instruction_file(mode: str) -> str:
 
 
 def _combine_instructions(mode: str, fallback_prompt: str) -> str:
-    """common 지침과 모드별 고유 지침을 결합하여 Claude CLI용 전체 시스템 프롬프트를 구성한다."""
+    """common 지침과 모드별 고유 지침을 결합하여 AGY용 전체 시스템 프롬프트를 구성한다."""
     common_content = _load_instruction_file("common")
     mode_content = _load_instruction_file(mode)
     if mode_content:
@@ -265,12 +266,11 @@ ORCHESTRATOR_SYSTEM_PROMPT = os.getenv(
     "OSHYUN_BOT_ORCHESTRATOR_SYSTEM_PROMPT", _DEFAULT_ORCHESTRATOR_SYSTEM_PROMPT
 )
 
-ENGINES = ("claude", "agy")
+ENGINES = ("agy",)
 ENGINE_LABELS: dict[str, str] = {
-    "claude": "Claude",
     "agy": "AGY",
 }
-DEFAULT_ENGINE = os.getenv("OSHYUN_BOT_ENGINE", "agy").strip().lower() or "agy"
+DEFAULT_ENGINE = "agy"
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 # agy 모델 라인업
@@ -289,21 +289,6 @@ _LEGACY_AGY_MODEL_ALIASES: dict[str, str] = {
 AGY_MODELS: dict[str, str] = FALLBACK_AGY_MODELS
 AGY_MODEL_CANDIDATES: tuple[str, ...] = tuple(AGY_MODELS.keys())
 AGY_DEFAULT_MODEL = _AGY_DEFAULT_MODEL_ENV or "gemini-4-hydrogen"
-
-_TIER_MODEL_ENV_KEYS = (
-    ("Haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku"),
-    ("Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"),
-    ("Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"),
-)
-_TIER_MODELS: dict[str, str] = {
-    tier_label: (os.getenv(env_key, "").strip() or alias)
-    for tier_label, env_key, alias in _TIER_MODEL_ENV_KEYS
-}
-MODEL_LABELS: dict[str, str] = {}
-for _tier, _model in _TIER_MODELS.items():
-    MODEL_LABELS.setdefault(_model, _tier)
-MODEL_CANDIDATES: tuple[str, ...] = tuple(MODEL_LABELS)
-DEFAULT_MODEL = os.getenv("AGENT_MODEL", "").strip() or _TIER_MODELS["Sonnet"]
 
 
 class BaseEngine(ABC):
@@ -358,130 +343,6 @@ class BaseEngine(ABC):
 
     def get_placement_warnings(self, workdir: str) -> list[str]:
         return []
-
-
-class ClaudeEngine(BaseEngine):
-    name = "claude"
-    label = "Claude"
-
-    def get_models(self) -> dict[str, str]:
-        return MODEL_LABELS
-
-    def get_default_model(self) -> str:
-        return DEFAULT_MODEL
-
-    def get_supported_efforts(self, model: str) -> tuple[str, ...]:
-        m_lower = model.lower()
-        if (
-            ("haiku" in m_lower or "opus" in m_lower)
-            and "glm" not in m_lower
-            and "thinking" not in m_lower
-        ):
-            return ()
-        return ("low", "medium", "high", "max")
-
-    def resolve_model_and_effort(
-        self, model: str, effort: str | None
-    ) -> tuple[str, str | None]:
-        m = (model or self.get_default_model()).strip()
-        supported = self.get_supported_efforts(m)
-        if not effort or effort not in supported:
-            return m, None
-        return m, effort
-
-    def build_cmd(
-        self,
-        prompt: str,
-        session_id: str | None,
-        *,
-        workdir: str,
-        model: str,
-        effort: str | None,
-        extra_args: list[str] | None,
-        slash_commands: bool,
-        sandbox: bool | None,
-        coding: bool,
-        orchestrator: bool = False,
-        expert_vault: bool = False,
-        expert_coding: bool = False,
-        web: bool = False,
-        extra_env: dict[str, str] | None = None,
-        agent_id: str | None = None,
-        add_dirs: list[str] | None = None,
-    ) -> dict:
-        is_agent_mode = bool(orchestrator or expert_vault or expert_coding or agent_id)
-        use_sandbox = (
-            False
-            if is_agent_mode
-            else (SANDBOX_ENABLED if sandbox is None else sandbox)
-        )
-        claude_cmd = _resolve_claude_bin()
-        cmd = [
-            *(_sandbox_prefix(workdir) if use_sandbox else []),
-            claude_cmd,
-            "-p",
-            prompt,
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--dangerously-skip-permissions",
-        ]
-        if not slash_commands:
-            cmd += ["--disable-slash-commands"]
-        # AGENTS.md가 네이티브 로드되므로 불필요한 정적 지침(WEB_SYSTEM_PROMPT, CODING_SYSTEM_PROMPT 등) 주입을 전면 배제한다.
-        # 오케스트레이터(__core__)를 제외한 일반/실무 워커에 한해서만 쿼터 알림([GEMINI CONSULT ...])을 최소한으로 주입한다.
-        if not orchestrator and agent_id != "__core__":
-            quota_alert = get_quota_alert_prompt()
-        else:
-            quota_alert = ""
-
-        if quota_alert:
-            cmd += ["--append-system-prompt", quota_alert]
-        if session_id:
-            cmd += ["--resume", session_id]
-        if model:
-            cmd += ["--model", model]
-
-        _, valid_effort = self.resolve_model_and_effort(model, effort)
-        if valid_effort:
-            cmd += ["--effort", valid_effort]
-
-        if extra_args:
-            cmd += extra_args
-
-        env = os.environ.copy()
-        # 기동 스크립트가 심은 PYTHONPATH(<repo>/src)가 claude 자식(및 그 하위
-        # bash — burn_runner 격리 워크트리 작업 포함)으로 누수되지 않게 제거한다.
-        env.pop("PYTHONPATH", None)
-        env["AGENT_CODE_DISABLE_BUNDLED_SKILLS"] = "1"
-        env["AGENT_CODE_DISABLE_FEEDBACK_SURVEY"] = "1"
-        env["AGENT_CODE_ENABLE_TELEMETRY"] = "0"
-        os.makedirs(_AGENT_TMP_DIR, exist_ok=True)
-        env["AGENT_CODE_TMPDIR"] = _AGENT_TMP_DIR
-        env["AGENT_CONFIG_DIR"] = _AGENT_HOME_DIR
-        if is_agent_mode:
-            scripts_dir = os.path.join(_ROOT_DIR, "scripts")
-            env["PATH"] = f"{scripts_dir}:{env.get('PATH', '')}"
-        if extra_env:
-            env.update(extra_env)
-        return {"cmd": cmd, "env": env, "workdir": workdir}
-
-    def get_placement_warnings(self, workdir: str) -> list[str]:
-        if not SANDBOX_ENABLED:
-            return []
-        warnings: list[str] = []
-        if os.path.realpath(workdir) == os.path.realpath(_HOME):
-            warnings.append(
-                "AGENT_WORKDIR 가 홈 전체(~)로 설정돼 샌드박스가 사실상 무력화됩니다 — 볼트 경로를 지정하세요."
-            )
-        resolved_bin = _resolve_claude_bin()
-        if resolved_bin.startswith(_HOME + os.sep) and not resolved_bin.startswith(
-            _AGENT_INSTALL_DIR + os.sep
-        ):
-            warnings.append(
-                "PATH 의 claude 가 설치 허용 경로 밖에 있어 샌드박스가 실행을 차단합니다 — native 설치(~/.local/bin/claude)가 우선되게 하세요."
-            )
-        return warnings
 
 
 class AGYEngine(BaseEngine):
@@ -654,17 +515,10 @@ class AGYEngine(BaseEngine):
 
 
 ENGINE_REGISTRY: dict[str, BaseEngine] = {
-    "claude": ClaudeEngine(),
     "agy": AGYEngine(),
 }
 
 
 def get_engine_instance(engine: str | None = None) -> BaseEngine:
-    eng = engine
-    if not eng:
-        mod = sys.modules.get("bot.engine.engine_settings") or sys.modules.get("bot.engine.agent_engine")
-        if mod and hasattr(mod, "get_engine"):
-            eng = mod.get_engine()
-    if not eng or eng not in ENGINE_REGISTRY:
-        eng = DEFAULT_ENGINE
-    return ENGINE_REGISTRY.get(eng, ENGINE_REGISTRY["claude"])
+    """실행 엔진 인스턴스 반환 — AGY 단일 엔진 체계(인자는 하위 호환용으로 무시된다)."""
+    return ENGINE_REGISTRY["agy"]

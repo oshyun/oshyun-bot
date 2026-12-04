@@ -1,4 +1,4 @@
-"""stream_parser — claude 및 agy의 stream-json 이벤트 파싱 및 피드 변환 헬퍼."""
+"""stream_parser — agy 의 stream-json 이벤트 파싱 및 피드 변환 헬퍼."""
 
 from __future__ import annotations
 
@@ -40,10 +40,10 @@ def _tool_label(block: dict) -> str:
 def _event_feed_lines(ev: dict) -> list[str]:
     """stream-json 이벤트 한 건을 진행 피드에 추가할 표시 줄로 변환한다.
 
-    claude/agy 의 에이전트 루프(생각 → 도구 호출 → 결과 → …)를 turn 단위로 노출해
+    agy 의 에이전트 루프(생각 → 도구 호출 → 결과 → …)를 turn 단위로 노출해
     사용자가 '지금 무엇을 하는 중인지' 답답하지 않게 보도록 한다.
     """
-    # 1. Claude 이벤트 (type="assistant")
+    # 1. assistant 이벤트 (type="assistant", content 블록 호환 포맷)
     if ev.get("type") == "assistant":
         lines: list[str] = []
         for block in ev.get("message", {}).get("content", []):
@@ -99,7 +99,7 @@ def _event_feed_lines(ev: dict) -> list[str]:
 
 
 def _filter_stderr(err: str) -> str:
-    """stderr 에서 agy/claude 의 무해한 초기화/경고 로그를 걸러내 실제 오류만 남긴다."""
+    """stderr 에서 agy 의 무해한 초기화/경고 로그를 걸러내 실제 오류만 남긴다."""
     if not err:
         return ""
     filtered = []
@@ -212,7 +212,7 @@ def _parse_stream(
     """stream-json 출력을 파싱해 run_agent/watch_agent 반환 dict를 만들고 로그에 기록한다.
 
     stream-json 이벤트 타입:
-      Claude:
+      assistant 블록 호환 포맷:
         system/init   — session_id, 도구 목록
         assistant     — 응답 텍스트, 실제 model명
         result        — cost, duration, usage 등 최종 요약
@@ -251,7 +251,7 @@ def _parse_stream(
     agy_turn_has_error: bool = False
 
     for ev in events:
-        # Claude style
+        # assistant 블록 호환 포맷
         t = ev.get("type")
         if t == "system" and ev.get("subtype") == "init":
             session_id = ev.get("session_id") or session_id

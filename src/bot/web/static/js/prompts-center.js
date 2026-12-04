@@ -152,7 +152,10 @@
         badgeEl.className = `prompt-tag ${d.isCustomized ? 'custom' : ''}`;
       }
       if (scopeEl) {
-        scopeEl.textContent = d.injectScope || '';
+        const extraScope = d.targetType === 'agent' && d.delegationMode
+          ? ` · 위임: ${d.delegationMode}${d.canSpawnChildren === false ? ' (스폰 비활성)' : ' (하위 스폰 가능)'}`
+          : '';
+        scopeEl.textContent = (d.injectScope || '') + extraScope;
       }
       if (resetBtn) {
         resetBtn.style.display = d.isCustomized ? 'inline-flex' : 'none';

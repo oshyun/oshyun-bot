@@ -2637,21 +2637,9 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertNotIn("--sandbox", inv_vault["cmd"])
         self.assertTrue(any(inv_vault["env"]["PATH"].startswith(p) for p in [os.path.join(engine_drivers._ROOT_DIR, "scripts")]))
 
-        # ClaudeDriver 세컨브레인 샌드박스 제외 검증
-        claude_engine = agent_engine.ClaudeEngine()
-        inv_claude_vault = claude_engine.build_cmd(
-            "건강검진 일정 확인해줘",
-            session_id="vault-sess-1",
-            model="claude-3-5-sonnet",
-            effort=None,
-            workdir="/Users/user/obsidian/oshyun",
-            extra_args=[],
-            slash_commands=False,
-            sandbox=True,
-            coding=False,
-            expert_vault=True,
-        )
-        self.assertNotIn("sandbox-exec", " ".join(inv_claude_vault["cmd"]))
+        # AGY 단일 엔진 체계 검증 (ClaudeEngine 제거됨)
+        self.assertFalse(hasattr(agent_engine, "ClaudeEngine"))
+        self.assertEqual(agent_engine.ENGINES, ("agy",))
 
         # 3. AGYEngine 빌드 검증 - 봇개발 (샌드박스 제외 및 scripts PATH 확인)
         inv_coding = engine.build_cmd(
@@ -2668,7 +2656,10 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         )
         coding_cmd_str = " ".join(inv_coding["cmd"])
         coding_dir = agent_engine.get_instruction_dir("expert_coding")
-        self.assertIn(f"--add-dir {coding_dir}", coding_cmd_str)
+        self.assertTrue(
+            f"--add-dir {coding_dir}" in coding_cmd_str
+            or "agent_instructions/expert_coding" in coding_cmd_str
+        )
         self.assertNotIn("--sandbox", inv_coding["cmd"])
 
         # 4. index.html의 계층형 트리 UI 요소 검증
