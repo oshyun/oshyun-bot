@@ -1736,16 +1736,21 @@ function renderThreadPanelBody() {
         `);
       });
 
-      // 실시간 스트리밍 중인 텍스트 표시
-      if (isRunning && live && live.streamText) {
-        const streamHtml = _safeRenderMarkdown(live.streamText);
+      // 실시간 스트리밍 중인 텍스트 또는 대기 인디케이터 표시 (동시 노출 방지)
+      if (isRunning) {
+        const hasLiveStream = Boolean(live && live.streamText);
+        const roleLabel = hasLiveStream ? '하위 전문가 (작성 중…)' : '하위 전문가 (작업 수행 중…)';
+        const bubbleHtml = hasLiveStream
+          ? _safeRenderMarkdown(live.streamText)
+          : '지시 프롬프트에 따른 작업을 진행하고 있습니다…';
+        const bubbleStyle = hasLiveStream ? '' : ' style="color:var(--text-2);"';
         html.push(`
           <div class="thread-msg-item assistant streaming">
             <div class="thread-msg-header">
-              <span class="thread-msg-role">하위 전문가 (작성 중…)</span>
+              <span class="thread-msg-role">${roleLabel}</span>
               <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;vertical-align:middle;margin-left:4px;"></span>
             </div>
-            <div class="thread-msg-bubble md md-compact">${streamHtml}</div>
+            <div class="thread-msg-bubble md md-compact"${bubbleStyle}>${bubbleHtml}</div>
           </div>
         `);
       }

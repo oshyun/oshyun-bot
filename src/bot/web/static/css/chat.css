@@ -1082,7 +1082,24 @@
 }
 
 /* 실시간 생각 중 표시 & 스트리밍 본문 */
-.live-stream-md { margin-bottom: 8px; animation: msgFadeIn .15s ease-out; }
+.live-stream-md { margin-bottom: 4px; animation: msgFadeIn .15s ease-out; }
+.live-stream-md.is-streaming > p:last-child::after,
+.live-stream-md.is-streaming > ul:last-child > li:last-child::after,
+.live-stream-md.is-streaming > ol:last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: streamCursorBlink 1s steps(2, start) infinite;
+}
+@keyframes streamCursorBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
 .thinking-line { display: flex; align-items: center; gap: 9px; color: var(--text-2); font-size: calc(13.5px * var(--ui-scale, 1)); padding: 4px 0; }
 .thinking-line .feed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: 450; }
 .thinking-line .live-elapsed { font-size: calc(11.5px * var(--ui-scale, 1)); font-family: var(--mono); color: var(--text-3); flex-shrink: 0; margin-left: -2px; }

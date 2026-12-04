@@ -2016,6 +2016,7 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
   const elapsedSec = liveState.startedAt ? Math.max(0, Math.floor((Date.now() - liveState.startedAt) / 1000)) : 0;
   const elapsedText = elapsedSec >= 1 ? `${elapsedSec}s` : '';
   const streamHtml = liveState.streamText ? formatMarkdown(liveState.streamText) : '';
+  const hasStream = Boolean(streamHtml);
   const liveAgentInfo = getAssistantDisplayInfo(room, null);
   liveRow.innerHTML = `
     <div class="assistant-head">
@@ -2030,8 +2031,8 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       <summary><span class="steps-icon">${(stepsArr.length === 0 && showLiveRaw) ? (ICONS.spark || '✨') : ICONS.tool}</span>${ICONS.chevRight}<span id="live-steps-count">${(stepsArr.length === 0 && showLiveRaw) ? 'raw prompt' : formatLiveStepsSummaryLabel(stepsArr)}</span></summary>
       <div class="steps-list" id="live-steps-list">${stepsArr.map((s, sIdx) => `<details class="step" ${openStepIndices.has(sIdx) ? 'open' : ''}>${buildStepItemHtml(s, false)}</details>`).join('')}${liveRawStepHtml}</div>
     </details>
-    <div class="md live-stream-md" id="live-stream-md" ${streamHtml ? '' : 'style="display:none"'}>${streamHtml}</div>
-    <div class="thinking-line">
+    <div class="md live-stream-md${hasStream ? ' is-streaming' : ''}" id="live-stream-md" ${hasStream ? '' : 'style="display:none"'}>${streamHtml}</div>
+    <div class="thinking-line" id="live-thinking-line" ${hasStream ? 'style="display:none"' : ''}>
       <span class="spinner"></span>
       <span class="feed shimmer" id="live-feed-text">${escapeHtml(liveState.feed || '생각하는 중…')}</span>
       <span class="live-elapsed" id="live-elapsed-timer">${elapsedSec >= 1800 ? `${elapsedText} ⚠️` : elapsedText}</span>

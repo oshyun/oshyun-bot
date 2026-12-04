@@ -142,6 +142,24 @@ let _liveStreamTargetText = '';
 let _liveStreamRenderedText = '';
 let _liveStreamRafId = null;
 
+function syncLiveThinkingVisibility(isStreaming) {
+  const thinkingEl = document.getElementById('live-thinking-line');
+  if (thinkingEl) {
+    thinkingEl.style.display = isStreaming ? 'none' : '';
+  }
+}
+
+function _applyLiveStreamDom(streamEl, text, isStreaming) {
+  const hasText = Boolean(text);
+  streamEl.style.display = hasText ? '' : 'none';
+  streamEl.classList.toggle('is-streaming', Boolean(isStreaming && hasText));
+  streamEl.innerHTML = hasText ? formatMarkdown(text) : '';
+  syncLiveThinkingVisibility(hasText);
+  if (hasText) {
+    scrollToBottomIfNear();
+  }
+}
+
 function _runSmoothStreamTick() {
   _liveStreamRafId = null;
   let streamEl = document.getElementById('live-stream-md');
@@ -160,9 +178,7 @@ function _runSmoothStreamTick() {
   if (remaining <= 0) {
     if (_liveStreamRenderedText !== _liveStreamTargetText) {
       _liveStreamRenderedText = _liveStreamTargetText;
-      streamEl.style.display = _liveStreamRenderedText ? '' : 'none';
-      streamEl.innerHTML = formatMarkdown(_liveStreamRenderedText);
-      scrollToBottomIfNear();
+      _applyLiveStreamDom(streamEl, _liveStreamRenderedText, true);
     }
     return;
   }
@@ -188,9 +204,7 @@ function _runSmoothStreamTick() {
   const nextLen = Math.min(targetLen, renderedLen + step);
   _liveStreamRenderedText = _liveStreamTargetText.slice(0, nextLen);
 
-  streamEl.style.display = '';
-  streamEl.innerHTML = formatMarkdown(_liveStreamRenderedText);
-  scrollToBottomIfNear();
+  _applyLiveStreamDom(streamEl, _liveStreamRenderedText, true);
 
   if (_liveStreamRenderedText.length < targetLen) {
     _liveStreamRafId = requestAnimationFrame(_runSmoothStreamTick);
@@ -211,10 +225,11 @@ function flushLiveStreamBuffer() {
   }
   _liveStreamRenderedText = _liveStreamTargetText;
   const streamEl = document.getElementById('live-stream-md');
-  if (streamEl && _liveStreamTargetText) {
-    streamEl.style.display = '';
-    streamEl.innerHTML = formatMarkdown(_liveStreamTargetText);
-    scrollToBottomIfNear();
+  if (streamEl) {
+    streamEl.classList.remove('is-streaming');
+    if (_liveStreamTargetText) {
+      _applyLiveStreamDom(streamEl, _liveStreamTargetText, false);
+    }
   }
   _liveStreamTargetText = '';
   _liveStreamRenderedText = '';

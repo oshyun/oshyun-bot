@@ -936,6 +936,12 @@ function updateLiveFeedDom(feedText) {
   if (feedText) {
     feedEl.textContent = feedText;
   }
+  const streamEl = document.getElementById('live-stream-md');
+  const hasStream = Boolean(streamEl && streamEl.style.display !== 'none' && streamEl.textContent.trim().length > 0);
+  const thinkingEl = document.getElementById('live-thinking-line');
+  if (thinkingEl) {
+    thinkingEl.style.display = hasStream ? 'none' : '';
+  }
 }
 
 let _roomsRefreshTimer = null;
