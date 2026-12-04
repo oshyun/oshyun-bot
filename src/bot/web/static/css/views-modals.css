@@ -212,14 +212,15 @@
   transition: border-color .15s, background .15s, color .15s;
 }
 .select { padding-right: 32px; min-width: 200px; max-width: 280px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   appearance: none !important; -webkit-appearance: none !important; -moz-appearance: none !important;
   background-color: var(--bg-elevated);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239C9CA5' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 11px center; }
 .select::-ms-expand { display: none; }
 .select::picker-icon { display: none; }
-.setting-row .ctrl .select { width: 230px; min-width: 230px; max-width: 230px; }
-#tts-voice-group .ctrl .select { width: 188px; min-width: 188px; max-width: 188px; }
+.setting-row .ctrl .select { width: 256px; min-width: 256px; max-width: 256px; }
+#tts-voice-group .ctrl .select { width: 214px; min-width: 214px; max-width: 214px; }
 #tts-voice-group .ctrl .icon-btn {
   width: 36px; height: 36px; flex-shrink: 0;
   border: 1px solid var(--border);
