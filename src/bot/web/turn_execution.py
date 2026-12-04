@@ -147,39 +147,61 @@ async def execute_chat_turn(
     inactivity_gap = now_ts - last_turn_ts if last_turn_ts > 0 else 0.0
 
     # 직전 턴의 메시지 정보 조회 (Inactivity gap 및 스케줄/시스템 턴 여부 검증용)
+    prior_msgs: list[dict[str, Any]] = []
     last_db_msg = None
     last_db_gid = None
+    latest_non_sched_gid = None
     is_prev_scheduled = False
-    if current_chat_db and not is_new_session:
+    if current_chat_db and room_key != "__default__":
         try:
-            recent_msgs = current_chat_db.get_messages(room_key)
-            if recent_msgs:
-                last_db_msg = recent_msgs[-1]
-                m_created = last_db_msg.get("createdAt") or 0
-                if isinstance(m_created, str):
-                    try:
-                        from bot.core.chat_db import parse_iso_to_unix
-                        m_created = parse_iso_to_unix(m_created)
-                    except Exception:
-                        m_created = 0
-                # DB 마지막 메시지 기준 경과 시간 보정
-                if m_created > 0:
-                    db_gap = now_ts - m_created
-                    if last_turn_ts <= 0 or db_gap > inactivity_gap:
-                        inactivity_gap = db_gap
+            recent_msgs = current_chat_db.get_messages(room_key) or []
+            prior_msgs = [
+                m for m in recent_msgs
+                if not (user_msg_id is not None and m.get("id") == user_msg_id)
+            ]
+        except Exception as e:
+            logger.debug("[turn_execution] 직전 메시지 조회 실패: %s", e)
 
-                # 이전 턴이 정기 스케줄 요청이나 시스템 이벤트였는지 확인
-                for prev_m in reversed(recent_msgs):
-                    prev_text = str(prev_m.get("text") or "").strip()
-                    if prev_text.startswith("[정기 스케줄 실행 요청]") or prev_text.startswith("[System Event]"):
-                        is_prev_scheduled = True
-                        break
-                    prev_role = prev_m.get("role") or prev_m.get("sender") or ""
-                    if prev_role == "user":
-                        break
+    if is_new_session and channel == "web" and len(prior_msgs) > 0:
+        is_new_session = False
 
-                if m_created <= 0 or (now_ts - m_created <= 1200.0):
-                    last_db_gid = last_db_msg.get("groupId") or last_db_msg.get("group_id")
+    if prior_msgs and not is_new_session:
+        try:
+            from bot.core.chat_db import _parse_timestamp
+            last_db_msg = prior_msgs[-1]
+            m_created = _parse_timestamp(last_db_msg.get("createdAt"), default=0.0)
+            # DB 마지막 메시지 기준 경과 시간 보정
+            if m_created > 0:
+                db_gap = now_ts - m_created
+                if last_turn_ts <= 0 or db_gap > inactivity_gap:
+                    inactivity_gap = db_gap
+
+            # 이전 턴이 정기 스케줄 요청이나 시스템 이벤트였는지 확인
+            for prev_m in reversed(prior_msgs):
+                prev_text = str(prev_m.get("text") or "").strip()
+                if prev_text.startswith("[정기 스케줄 실행 요청]") or prev_text.startswith("[System Event]"):
+                    is_prev_scheduled = True
+                    break
+                prev_role = prev_m.get("role") or prev_m.get("sender") or ""
+                if prev_role == "user":
+                    break
+
+            if m_created <= 0 or (now_ts - m_created <= 1200.0):
+                last_db_gid = last_db_msg.get("groupId") or last_db_msg.get("group_id")
+
+            # 최근 2시간(7200초) 이내 마지막 비스케줄 groupId 탐색 (20분 경과 후에도 [직전] 컨텍스트 유지)
+            if not is_prev_scheduled:
+                for prev_m in reversed(prior_msgs):
+                    pm_gid = str(prev_m.get("containerId") or prev_m.get("groupId") or prev_m.get("group_id") or "").strip()
+                    if not pm_gid:
+                        continue
+                    pm_text = str(prev_m.get("text") or "").strip()
+                    if pm_text.startswith("[정기 스케줄 실행 요청]") or pm_text.startswith("[System Event]"):
+                        continue
+                    pm_created = _parse_timestamp(prev_m.get("createdAt"), default=0.0)
+                    if pm_created <= 0 or (now_ts - pm_created <= 7200.0):
+                        latest_non_sched_gid = pm_gid
+                    break
         except Exception as e:
             logger.debug("[turn_execution] 직전 메시지 검증 실패: %s", e)
 
@@ -190,15 +212,19 @@ async def execute_chat_turn(
 
     is_locked_group = bool(explicit_reply_gid)
     was_merged_into_latest = False
-    latest_existing_gid = str(last_db_gid).strip() if last_db_gid else None
+    latest_existing_gid = str(last_db_gid or latest_non_sched_gid or "").strip() or None
     if not latest_existing_gid and room_key in _room_group_ids and _room_group_ids[room_key] and not is_prev_scheduled:
         latest_existing_gid = _room_group_ids[room_key]
 
     # 지연 병합(Lazy Grouping): 명시적 답장(explicit_reply_gid) 외에는 최초 인입 시 container_id/group_id = None 으로 즉시 실행
+    # 단, 방에 이전 대화가 아예 없는 첫 질문은 즉시 새 group_id 를 발급한다.
     if explicit_reply_gid:
         active_group_id: str | None = explicit_reply_gid
         _room_group_ids[room_key] = active_group_id
         was_merged_into_latest = True
+    elif len(prior_msgs) == 0:
+        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
+        _room_group_ids[room_key] = active_group_id
     else:
         active_group_id = None
 
@@ -651,7 +677,7 @@ async def execute_chat_turn(
                 user_text=user_text,
                 optimistic_group_id=active_group_id,
                 was_merged_into_latest=was_merged_into_latest,
-                latest_existing_group_id=None if is_expired_or_scheduled else latest_existing_gid,
+                latest_existing_group_id=None if (is_new_session or is_prev_scheduled) else latest_existing_gid,
                 inactivity_gap=inactivity_gap,
                 user_msg_id=actual_user_msg_id,
                 asst_msg_id=asst_msg_id,

@@ -335,7 +335,7 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
               AND (
                   session_id = id
                   OR session_id LIKE 'room-%'
-                  OR (session_id LIKE '__%__' AND session_id != '')
+                  OR (session_id LIKE '\\_\\_%\\_\\_' ESCAPE '\\' AND session_id != '')
                   OR session_id = '__default__'
               );
         """)
@@ -346,7 +346,7 @@ def init_db(db_path: str | None = None, migrate_legacy: bool = True) -> None:
               AND (
                   session_id = room_id
                   OR session_id LIKE 'room-%'
-                  OR (session_id LIKE '__%__' AND session_id != '')
+                  OR (session_id LIKE '\\_\\_%\\_\\_' ESCAPE '\\' AND session_id != '')
                   OR session_id = '__default__'
               );
         """)
@@ -1034,7 +1034,11 @@ def _normalize_room_dict_payload(d: dict) -> dict:
     d["status"] = d.get("status") or "idle"
     d["activeJobId"] = d.get("activeJobId") or d.get("active_job_id")
     d["runUpdatedAt"] = d.get("runUpdatedAt") or d.get("run_updated_at")
-    d["isNewSession"] = not bool(d.get("sessionId"))
+    has_msgs = bool(
+        d.get("messageCount")
+        or (isinstance(d.get("messages"), list) and len(d["messages"]) > 0)
+    )
+    d["isNewSession"] = not bool(d.get("sessionId") or has_msgs)
     d["isArchived"] = bool(d.get("isArchived"))
     d["isOrchestratorChild"] = bool(d.get("isOrchestratorChild"))
     if d["isOrchestratorChild"] and not d.get("parentAgentId"):
@@ -1759,9 +1763,9 @@ def list_turn_groups(
                 "title": str(row["turnTitle"] or "").strip() or (first_u.splitlines()[0][:40] if first_u else gid),
                 "turnTitle": str(row["turnTitle"] or "").strip() or None,
                 "containerTitle": str(row["turnTitle"] or "").strip() or None,
-                "firstUserText": first_u[:200],
-                "recentUserTexts": str(row["recentUserTexts"] or "").strip()[:300],
-                "lastText": str(row["lastText"] or "").strip()[:200],
+                "firstUserText": first_u[:300],
+                "recentUserTexts": str(row["recentUserTexts"] or "").strip()[:450],
+                "lastText": str(row["lastText"] or "").strip()[:400],
                 "messageCount": int(row["messageCount"] or 0),
                 "createdAt": row["createdAt"],
                 "lastCreatedAt": row["lastCreatedAt"],
@@ -1858,6 +1862,22 @@ def assign_container(
         )
         if ok:
             updated += 1
+    if title:
+        clean_title = str(title).strip()
+        clean_owner = str(owner_id or "").strip() or None
+        if clean_title:
+            with get_connection(db_path) as conn:
+                if clean_owner:
+                    conn.execute(
+                        "UPDATE rooms SET container_title = ? WHERE container_id = ? AND parent_agent_id = ?;",
+                        (clean_title, clean_cid, clean_owner),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE rooms SET container_title = ? WHERE container_id = ?;",
+                        (clean_title, clean_cid),
+                    )
+                conn.commit()
     return updated
 
 
@@ -1871,28 +1891,31 @@ def list_expert_containers(
     with get_connection(db_path) as conn:
         cur = conn.cursor()
         where_parts = [
-            "is_hidden = 0",
-            "COALESCE(is_archived, 0) = 0",
-            "container_id IS NOT NULL",
-            "TRIM(container_id) != ''",
+            "r.is_hidden = 0",
+            "COALESCE(r.is_archived, 0) = 0",
+            "r.container_id IS NOT NULL",
+            "TRIM(r.container_id) != ''",
         ]
         params: list[Any] = []
         if clean_parent:
-            where_parts.append("parent_agent_id = ?")
+            where_parts.append("r.parent_agent_id = ?")
             params.append(clean_parent)
         params.append(max(1, int(limit)))
         cur.execute(
             f"""
             SELECT
-                container_id AS containerId,
-                MAX(COALESCE(container_title, container_id)) AS containerTitle,
-                parent_agent_id AS parentAgentId,
+                r.container_id AS containerId,
+                COALESCE(MAX(ct.title), MAX(COALESCE(r.container_title, r.container_id))) AS containerTitle,
+                r.parent_agent_id AS parentAgentId,
                 COUNT(*) AS roomCount,
-                MAX(updated_at) AS lastUpdatedAt,
-                GROUP_CONCAT(title, ' | ') AS sampleTitles
-            FROM rooms
+                MAX(r.updated_at) AS lastUpdatedAt,
+                GROUP_CONCAT(r.title, ' | ') AS sampleTitles
+            FROM rooms r
+            LEFT JOIN containers ct
+              ON ct.id = r.container_id
+             AND ct.scope = 'room_topic'
             WHERE {' AND '.join(where_parts)}
-            GROUP BY parent_agent_id, container_id
+            GROUP BY r.parent_agent_id, r.container_id
             ORDER BY lastUpdatedAt DESC
             LIMIT ?;
             """,

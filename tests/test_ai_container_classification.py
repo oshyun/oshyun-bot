@@ -662,5 +662,235 @@ class TestAabaRegressionAndShortAttachGuard(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any(ev.get("newGroupId") == "grp-cera" and ev.get("isMerge") is True for ev in broadcasts))
 
 
+class TestAdjacentTurnMergeAndComprehensiveTitle(unittest.IsolatedAsyncioTestCase):
+    def test_init_db_preserves_uuid_session_id_and_is_new_session_false_with_messages(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "chat.db")
+            chat_db.init_db(db_path=db_path, migrate_legacy=False)
+
+            valid_sid = "bdb7210e-15be-4c85-9196-33de1f4aa3ae"
+            chat_db.get_or_create_room("room-uuid-1", title="정상 세션 방", session_id=valid_sid, db_path=db_path)
+            chat_db.add_message("room-uuid-1", "user", "질문", session_id=valid_sid, db_path=db_path)
+            chat_db.get_or_create_room("room-msg-nosid", title="메시지 보유 방", session_id=None, db_path=db_path)
+            chat_db.add_message("room-msg-nosid", "user", "기존 질문", session_id=None, db_path=db_path)
+
+            # 오염된 예약어 session_id는 정제 대상이어야 함
+            with chat_db.get_connection(db_path) as conn:
+                conn.execute("INSERT INTO rooms (id, session_id, title, created_at, updated_at) VALUES ('room-dirty', '__core__', '오염방', 1.0, 1.0);")
+                conn.commit()
+
+            chat_db.init_db(db_path=db_path, migrate_legacy=False)
+
+            r_valid = chat_db.get_room("room-uuid-1", db_path=db_path)
+            self.assertEqual(r_valid["sessionId"], valid_sid)
+            self.assertFalse(r_valid["isNewSession"])
+            msgs_valid = chat_db.get_messages("room-uuid-1", db_path=db_path)
+            self.assertEqual(msgs_valid[0]["sessionId"], valid_sid)
+
+            r_dirty = chat_db.get_room("room-dirty", db_path=db_path)
+            self.assertIsNone(r_dirty["sessionId"])
+
+            all_rooms = {r["id"]: r for r in chat_db.get_rooms(limit=20, db_path=db_path)}
+            self.assertFalse(all_rooms["room-msg-nosid"]["isNewSession"])
+
+    async def test_adjacent_followup_merges_and_updates_turn_container_title(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "chat.db")
+            chat_db.init_db(db_path=db_path, migrate_legacy=False)
+            rid = "__expert_coding__"
+            chat_db.get_or_create_room(rid, title="봇개발 에이전트", db_path=db_path)
+
+            t0 = time.time() - 120
+            chat_db.add_message(
+                rid,
+                "user",
+                "화장품에이전트한테 이렇게 질문했더니 직접 대답하던데 시스템 프롬프트 확인해줘",
+                group_id="grp-prev",
+                created_at=t0,
+                db_path=db_path,
+            )
+            chat_db.add_message(
+                rid,
+                "assistant",
+                "workdir 내부에 AGENTS.md가 직접 존재해 위임 지침이 배제되고 있었습니다.",
+                group_id="grp-prev",
+                created_at=t0 + 20,
+                db_path=db_path,
+            )
+            chat_db.set_turn_title("grp-prev", rid, "화장품 에이전트 시스템 프롬프트 확인", db_path=db_path)
+
+            u2 = chat_db.add_message(
+                rid,
+                "user",
+                "이상한게 봇개발 경로에도 AGENTS.md 가있는데 너는 스폰 잘하잖아",
+                group_id=None,
+                db_path=db_path,
+            )
+            a2 = chat_db.add_message(rid, "assistant", "", group_id=None, db_path=db_path)
+
+            proxy = _make_chat_db_proxy(db_path)
+            captured_prompts = []
+
+            def _fake_gemini(system_prompt, user_prompt, **kwargs):
+                captured_prompts.append(user_prompt)
+                return {
+                    "action": "attach",
+                    "targetGroupId": "grp-prev",
+                    "confidence": 0.94,
+                    "suggestedTitle": "화장품·봇개발 AGENTS.md 스폰 차이 분석",
+                    "reason": "직전 답변 AGENTS.md 후속 반문",
+                }
+
+            turn_state = {"group_id": None}
+            group_map = {rid: "grp-prev"}
+            snaps = {}
+            broadcasts = []
+
+            async def _broadcast(ev):
+                broadcasts.append(ev)
+
+            with mock.patch.object(container_classifier, "_call_gemini_flash_json", side_effect=_fake_gemini):
+                container_classifier.schedule_turn_container_classification(
+                    room_key=rid,
+                    user_text="이상한게 봇개발 경로에도 AGENTS.md 가있는데 너는 스폰 잘하잖아",
+                    optimistic_group_id=None,
+                    latest_existing_group_id="grp-prev",
+                    inactivity_gap=100.0,
+                    user_msg_id=u2,
+                    asst_msg_id=a2,
+                    job_id="job-adj-1",
+                    turn_group_state=turn_state,
+                    chat_db_mod=proxy,
+                    broadcast_fn=_broadcast,
+                    room_group_ids_map=group_map,
+                    live_snapshots_map=snaps,
+                    skip_ai_attach_fallback=False,
+                    allow_short_continuation_attach=True,
+                )
+                await asyncio.sleep(0.05)
+
+            self.assertTrue(captured_prompts)
+            self.assertIn("[바로 앞(직전) 대화 컨테이너", captured_prompts[0])
+            self.assertIn("AGENTS.md", captured_prompts[0])
+
+            msgs = {m["id"]: m for m in chat_db.get_messages(rid, db_path=db_path)}
+            self.assertEqual(msgs[u2]["groupId"], "grp-prev")
+            self.assertEqual(msgs[a2]["groupId"], "grp-prev")
+            self.assertEqual(msgs[u2]["turnTitle"], "화장품·봇개발 AGENTS.md 스폰 차이 분석")
+            self.assertTrue(
+                any(
+                    ev.get("type") == "container_assigned"
+                    and ev.get("newGroupId") == "grp-prev"
+                    and ev.get("containerTitle") == "화장품·봇개발 AGENTS.md 스폰 차이 분석"
+                    and ev.get("isMerge") is True
+                    for ev in broadcasts
+                )
+            )
+
+    def test_turn_title_transcript_preserves_all_user_questions(self):
+        from bot.web import turn_title
+
+        msgs = [
+            {"role": "user", "text": "첫 번째 질문: 화장품 에이전트 프롬프트 확인해줘"},
+            {"role": "assistant", "text": "중간 응답 1"},
+            {"role": "assistant", "text": "중간 응답 2"},
+            {"role": "assistant", "text": "중간 응답 3"},
+            {"role": "assistant", "text": "중간 응답 4"},
+            {"role": "assistant", "text": "중간 응답 5"},
+            {"role": "user", "text": "두 번째 질문: 봇개발 경로에도 AGENTS.md 있는데 스폰 잘하잖아"},
+            {"role": "assistant", "text": "최종 비교 답변"},
+        ]
+        transcript = turn_title._build_turn_transcript(msgs)
+        self.assertIn("첫 번째 질문: 화장품 에이전트 프롬프트 확인해줘", transcript)
+        self.assertIn("두 번째 질문: 봇개발 경로에도 AGENTS.md 있는데 스폰 잘하잖아", transcript)
+        self.assertIn("최종 비교 답변", transcript)
+
+    async def test_room_container_merge_updates_sibling_titles_with_parent_context(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "chat.db")
+            chat_db.init_db(db_path=db_path, migrate_legacy=False)
+
+            parent_id = "__expert_coding__"
+            chat_db.get_or_create_room(parent_id, title="봇개발 에이전트", db_path=db_path)
+            t0 = time.time() - 60
+            chat_db.add_message(
+                parent_id,
+                "user",
+                "화장품 에이전트 시스템 프롬프트 확인해줘",
+                group_id="grp-p1",
+                created_at=t0,
+                db_path=db_path,
+            )
+            chat_db.add_message(
+                parent_id,
+                "user",
+                "이상한게 봇개발 경로에도 AGENTS.md 있는데 너는 스폰 잘하잖아",
+                group_id="grp-p1",
+                created_at=t0 + 30,
+                db_path=db_path,
+            )
+            chat_db.set_turn_title("grp-p1", parent_id, "화장품·봇개발 AGENTS.md 스폰 차이 분석", db_path=db_path)
+
+            chat_db.get_or_create_room(
+                "room-worker-1",
+                title="화장품 에이전트 시스템 프롬프트 확인",
+                parent_agent_id=parent_id,
+                container_id="ctr-prev1",
+                container_title="화장품 에이전트 시스템 프롬프트 검증",
+                db_path=db_path,
+            )
+            chat_db.get_or_create_room(
+                "room-worker-2",
+                title="봇개발 vs 커스텀 AGENTS.md 비교",
+                parent_agent_id=parent_id,
+                db_path=db_path,
+            )
+
+            proxy = _make_chat_db_proxy(db_path)
+            captured_prompts = []
+
+            def _fake_room_gemini(system_prompt, user_prompt, **kwargs):
+                captured_prompts.append(user_prompt)
+                return {
+                    "decision": "existing_container",
+                    "targetRoomId": None,
+                    "containerId": "ctr-prev1",
+                    "containerTitle": "화장품·봇개발 지침 주입 및 스폰 비교",
+                    "confidence": 0.93,
+                    "reason": "직전 작업방과 연속 주제",
+                }
+
+            broadcasts = []
+
+            async def _broadcast(ev):
+                broadcasts.append(ev)
+
+            with mock.patch.object(container_classifier, "_call_gemini_flash_json", side_effect=_fake_room_gemini):
+                info = await container_classifier.classify_and_assign_room_container(
+                    "room-worker-2",
+                    title="봇개발 vs 커스텀 AGENTS.md 비교",
+                    message="__expert_coding__과 커스텀 에이전트 지침 주입 경로 비교",
+                    parent_agent_id=parent_id,
+                    chat_db_mod=proxy,
+                    broadcast_fn=_broadcast,
+                )
+
+            self.assertIsNotNone(info)
+            self.assertEqual(info["containerId"], "ctr-prev1")
+            self.assertEqual(info["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
+            self.assertTrue(info["isMerge"])
+            self.assertTrue(captured_prompts)
+            self.assertIn("[상위 에이전트 최근 질문 흐름]", captured_prompts[0])
+            self.assertIn("[직전 하위 작업방]", captured_prompts[0])
+
+            r1 = chat_db.get_room("room-worker-1", db_path=db_path)
+            r2 = chat_db.get_room("room-worker-2", db_path=db_path)
+            self.assertEqual(r1["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
+            self.assertEqual(r2["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
+
+            ctrs = chat_db.list_expert_containers(parent_agent_id=parent_id, db_path=db_path)
+            self.assertEqual(ctrs[0]["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
+
+
 if __name__ == "__main__":
     unittest.main()

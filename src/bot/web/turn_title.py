@@ -20,7 +20,9 @@ _KEY_FILES = (
     os.path.expanduser("~/obsidian/oshyun/개인/비밀번호/Gemini API 키.md"),
 )
 _SYSTEM_PROMPT = (
-    "대화 내용을 읽고 핵심 주제를 자연스러운 한국어 명사구 한 줄(10~22자 이내)로 요약하세요. "
+    "대화 내용을 읽고 핵심 주제를 자연스러운 한국어 명사구 한 줄(10~24자 이내)로 요약하세요. "
+    "대화 묶음에 2개 이상의 이어지는 질문이 포함되어 있으면 마지막 질문만 요약하지 말고, "
+    "포함된 모든 질문을 함께 아우르는 포괄적 제목으로 작성하세요. "
     "따옴표, 마침표, 불릿, 부연 설명 없이 제목 텍스트만 출력하세요."
 )
 
@@ -64,17 +66,32 @@ def _build_ssl_context() -> ssl.SSLContext:
 
 
 def _build_turn_transcript(messages_for_group: list[dict[str, Any]]) -> str:
-    """턴 내 최근 발화들을 저토큰 요약용 텍스트로 압축한다."""
-    lines: list[str] = []
-    for m in messages_for_group[-6:]:
+    """턴 내 발화들을 저토큰 요약용 텍스트로 압축한다. 다중 질문 그룹은 모든 유저 질문을 누락 없이 포함한다."""
+    entries: list[tuple[str, str]] = []
+    user_texts: list[str] = []
+    asst_texts: list[str] = []
+    for m in messages_for_group:
         role = str(m.get("role") or m.get("sender") or "assistant").strip()
         text = str(m.get("text") or "").strip()
         if not text or text.startswith("⚠️"):
             continue
-        compact = re.sub(r"\s+", " ", text)[:300]
-        label = "사용자" if role == "user" else "어시스턴트"
-        lines.append(f"{label}: {compact}")
-    return "\n".join(lines)
+        compact = re.sub(r"\s+", " ", text)
+        entries.append((role, compact))
+        if role == "user":
+            user_texts.append(compact[:220])
+        else:
+            asst_texts.append(compact[:250])
+
+    if len(user_texts) >= 2:
+        lines = [f"사용자 질문 {idx}: {txt}" for idx, txt in enumerate(user_texts, 1)]
+        for txt in asst_texts[-2:]:
+            lines.append(f"어시스턴트: {txt}")
+        return "\n".join(lines)
+
+    return "\n".join(
+        f"{'사용자' if role == 'user' else '어시스턴트'}: {compact[:300]}"
+        for role, compact in entries[-6:]
+    )
 
 
 def _clean_title(raw: str) -> str:
@@ -106,7 +123,7 @@ def summarize_turn_title_sync(
         "contents": [{"parts": [{"text": transcript}]}],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 48,
+            "maxOutputTokens": 64,
             "thinkingConfig": {"thinkingBudget": 0},
         },
     }

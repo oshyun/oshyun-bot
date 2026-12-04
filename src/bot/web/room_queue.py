@@ -118,7 +118,16 @@ async def run_room_worker(r_key: str) -> None:
             item = await q.get()
             fut: asyncio.Future | None = item.get("result_future")
             try:
-                effective_session_id = None if item["is_new_session"] else (
+                effective_is_new_session = bool(item.get("is_new_session", False))
+                if effective_is_new_session and item.get("channel", "web") == "web" and r_key != "__default__":
+                    try:
+                        import bot.core.chat_db as _chat_db_mod
+                        existing_msgs = _chat_db_mod.get_messages(r_key, limit=1)
+                        if existing_msgs:
+                            effective_is_new_session = False
+                    except Exception:
+                        pass
+                effective_session_id = None if effective_is_new_session else (
                     _room_session_ids.get(r_key) or item.get("client_session_id")
                 )
                 turn_task = asyncio.create_task(
@@ -126,7 +135,7 @@ async def run_room_worker(r_key: str) -> None:
                         item["user_text"],
                         item.get("is_voice_mode", False),
                         client_session_id=effective_session_id,
-                        is_new_session=item.get("is_new_session", False),
+                        is_new_session=effective_is_new_session,
                         room_id=item.get("room_id"),
                         channel=item.get("channel", "web"),
                         attached_files=item.get("attached_files"),

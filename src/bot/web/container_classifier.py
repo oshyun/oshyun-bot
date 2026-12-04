@@ -34,28 +34,41 @@ _ROOM_CONTAINER_CONFIDENCE_MIN = 0.65
 
 _TURN_SYSTEM_PROMPT = (
     "당신은 대화 타임라인의 주제 컨테이너(group_id) 분류기입니다.\n"
-    "새 사용자 메시지가 기존 대화 컨테이너 중 하나에 이어지는 후속 대화인지('attach'), "
+    "새 사용자 메시지가 기존 대화 컨테이너에 이어지는 후속 대화인지('attach'), "
     "아니면 새로운 주제의 컨테이너를 시작해야 하는지('new') 판단하세요.\n"
-    "규칙:\n"
-    "1. 직전([직전]) 컨테이너와 핵심 주제·성분·대상·작업이 다르면 절대 직전 컨테이너에 붙이지 마세요.\n"
-    "2. 과거 컨테이너 목록 전체를 확인해, 직전이 아니더라도(A-B-A 패턴) 동일 핵심 주제·성분·작업의 연장선이고 최근 대화(약 2시간 이내)라면 그 targetGroupId로 'attach' 하세요.\n"
-    "3. 어느 기존 컨테이너와도 핵심 주제가 이어지지 않거나 명확히 새로운 주제·질문이면 'new'를 선택하세요.\n"
+    "판단 순서 및 규칙:\n"
+    "1. [1순위: 바로 앞([직전]) 질문·답변과의 연속성] 새 메시지가 [직전] 컨테이너의 질문이나 어시스턴트 답변 내용"
+    "(답변에 나온 파일·개념·원인에 대한 반문, 다른 에이전트/대상과의 비교, 추가 확인 요청 등)과 이어지는지 먼저 판단하세요. "
+    "이어진다면 대상이 확장되었더라도 반드시 [직전] 컨테이너의 targetGroupId로 'attach' 하세요.\n"
+    "2. [2순위: 비연속 시 분기] [직전]과 이어지지 않는 별개 주제라면 절대 [직전]에 붙이지 말고, "
+    "후보 목록 중 최근(약 2시간 이내) 동일 핵심 주제·성분·작업의 이전 컨테이너(A-B-A 패턴)가 있을 때만 그 targetGroupId로 'attach' 하세요. "
+    "어느 기존 컨테이너와도 이어지지 않으면 'new'를 선택하세요.\n"
+    "3. [통합 컨테이너명 갱신] 'attach' 선택 시 기존 제목을 그대로 복사하지 말고, "
+    "해당 컨테이너의 기존 질문들과 새 질문을 모두 아우르는 자연스러운 한국어 명사구(10~24자 이내)로 suggestedTitle을 새로 작성하세요. "
+    "'new' 선택 시에는 새 질문의 핵심 주제를 10~24자 이내 한국어 명사구로 작성하세요.\n"
     "4. 반드시 아래 JSON 스키마만 출력하세요:\n"
     '{"action":"attach"|"new","targetGroupId":"<후보 groupId 또는 null>","confidence":0.0~1.0,'
-    '"suggestedTitle":"<10~22자 한국어 명사구 제목>","reason":"<15자 이내 짧은 사유>"}'
+    '"suggestedTitle":"<10~24자 한국어 명사구 제목>","reason":"<15자 이내 짧은 사유>"}'
 )
 
 _ROOM_SYSTEM_PROMPT = (
     "당신은 전문가 에이전트 산하 하위 채팅방의 주제 컨테이너 분류기입니다.\n"
     "새 작업 요청(제목+프롬프트)을 보고 다음 중 하나를 JSON으로 결정하세요:\n"
-    "1) 'reuse_room': 기존 대기 중인 동일·연속 작업 방을 이어서 실행 (의미적으로 같은 작업일 때만)\n"
+    "1) 'reuse_room': 기존 대기 중인 동일·연속 작업 방을 이어서 실행 (기존 방 재사용이 허용되고 의미적으로 같은 작업일 때만)\n"
     "2) 'existing_container': 새 방을 만들되 기존 주제 컨테이너(containerId) 아래에 배치\n"
-    "3) 'new_container': 새 주제 컨테이너(10~20자 한국어 명사구 containerTitle)를 생성하여 배치\n"
+    "3) 'new_container': 새 주제 컨테이너(10~24자 한국어 명사구 containerTitle)를 생성하여 배치\n"
+    "판단 순서 및 규칙:\n"
+    "1. [1순위: 직전 작업·질문과의 연속성] 새 요청이 [직전 하위 작업방]의 작업/결론 또는 [상위 에이전트 최근 질문 흐름]에서 "
+    "이어지는 후속 확인·비교·원인 분석·개선 작업인지 먼저 판단하세요. 이어진다면 'existing_container'로 [직전 하위 작업방]의 containerId에 병합하세요.\n"
+    "2. [2순위: 비연속 시 분기] 직전 작업과 이어지지 않더라도 [기존 주제 컨테이너 목록]에 동일 주제가 있으면 'existing_container', "
+    "완전히 새로운 주제면 'new_container'를 선택하세요.\n"
+    "3. [통합 컨테이너명 갱신] 'existing_container'로 병합할 때는 기존 컨테이너명을 단순 반복하지 말고, "
+    "기존 컨테이너의 이전 작업과 이번 새 작업을 모두 아우르는 한국어 명사구(10~24자 이내)로 containerTitle을 갱신하여 출력하세요.\n"
     "반드시 아래 JSON 스키마만 출력하세요:\n"
     '{"decision":"reuse_room"|"existing_container"|"new_container",'
     '"targetRoomId":"<기존 roomId 또는 null>",'
     '"containerId":"<기존 containerId 또는 null>",'
-    '"containerTitle":"<10~20자 한국어 주제명>",'
+    '"containerTitle":"<10~24자 한국어 주제명>",'
     '"confidence":0.0~1.0,"reason":"<15자 이내 짧은 사유>"}'
 )
 
@@ -134,7 +147,7 @@ def _call_gemini_flash_json(
     *,
     model: str = _DEFAULT_MODEL,
     timeout: float = 5.0,
-    max_output_tokens: int = 180,
+    max_output_tokens: int = 256,
     api_key: str | None = None,
 ) -> dict[str, Any] | None:
     """Gemini Flash를 저지연 JSON 모드로 동기 호출한다."""
@@ -195,29 +208,42 @@ def classify_turn_container_sync(
         return None
 
     now = time.time()
+    eff_latest_gid = latest_group_id or (str(candidate_groups[0].get("groupId") or "").strip() or None)
     cand_lines: list[str] = []
     valid_gids: set[str] = set()
+    latest_section = ""
     for idx, g in enumerate(candidate_groups[:10], 1):
         gid = str(g.get("groupId") or "").strip()
         if not gid:
             continue
         valid_gids.add(gid)
         title = str(g.get("title") or g.get("turnTitle") or gid).strip()
-        first_u = re.sub(r"\s+", " ", str(g.get("firstUserText") or "")).strip()[:100]
-        recent_u = re.sub(r"\s+", " ", str(g.get("recentUserTexts") or "")).strip()[:140]
-        last_t = re.sub(r"\s+", " ", str(g.get("lastText") or "")).strip()[:100]
+        first_u = re.sub(r"\s+", " ", str(g.get("firstUserText") or "")).strip()[:150]
+        recent_u = re.sub(r"\s+", " ", str(g.get("recentUserTexts") or "")).strip()[:240]
+        last_t = re.sub(r"\s+", " ", str(g.get("lastText") or "")).strip()[:220]
         last_ts = float(g.get("lastCreatedAt") or 0.0)
         age_min = max(0, int((now - last_ts) / 60)) if last_ts > 0 else -1
-        tag = " [직전]" if latest_group_id and gid == latest_group_id else ""
+        is_latest = bool(eff_latest_gid and gid == eff_latest_gid)
+        tag = " [직전]" if is_latest else ""
         user_ctx = f" | 질문들={recent_u}" if (recent_u and recent_u != first_u) else f" | 첫질문={first_u}"
         cand_lines.append(
             f"{idx}. id={gid}{tag} | 제목={title} | 경과={age_min}분{user_ctx} | 최근={last_t}"
         )
+        if is_latest:
+            latest_q = recent_u or first_u
+            latest_a = re.sub(r"\s+", " ", str(g.get("lastText") or "")).strip()[:300]
+            latest_section = (
+                f"[바로 앞(직전) 대화 컨테이너 — 1순위 연속성 판단 대상]\n"
+                f"- id={gid} | 기존제목={title} | 경과={age_min}분\n"
+                f"- 직전 질문들: {latest_q}\n"
+                f"- 직전 답변 핵심: {latest_a}\n\n"
+            )
 
     if not valid_gids:
         return None
 
     user_prompt = (
+        f"{latest_section}"
         f"[새 사용자 메시지]\n{user_text.strip()[:500]}\n\n"
         f"[직전 턴 이후 경과 시간]\n{int(max(0.0, inactivity_gap) // 60)}분\n\n"
         f"[기존 대화 컨테이너 목록]\n" + "\n".join(cand_lines)
@@ -371,6 +397,13 @@ def schedule_turn_container_classification(
                 if final_gid == optimistic_group_id:
                     if isinstance(user_msg_id, int) and user_msg_id > 0 and hasattr(chat_db_mod, "update_message"):
                         chat_db_mod.update_message(user_msg_id, classification_meta=meta, update_preview=False)
+                    if decision and decision.get("suggestedTitle") and hasattr(chat_db_mod, "set_turn_title"):
+                        matched_opt = next(
+                            (c for c in candidates if (c.get("containerId") or c.get("groupId")) == final_gid),
+                            None,
+                        )
+                        if not (matched_opt and (matched_opt.get("turnTitle") or matched_opt.get("containerTitle"))):
+                            chat_db_mod.set_turn_title(final_gid, room_key, decision["suggestedTitle"])
                     return
 
                 # 이 턴에 속한 모든 메시지(유저·어시스턴트·턴 중 생성된 하위 슬롯) ID 수집
@@ -421,14 +454,15 @@ def schedule_turn_container_classification(
                     snap["groupId"] = final_gid
                     snap["containerId"] = final_gid
 
-                # 기존 제목 조회 또는 신규 컨테이너 제목 즉시 저장
+                # 통합/신규 컨테이너 제목 우선 갱신 (병합 시 두 질문을 아우르는 suggestedTitle 적용)
                 resolved_title = None
                 matched_cand = next((c for c in candidates if (c.get("containerId") or c.get("groupId")) == final_gid), None)
-                if matched_cand:
-                    resolved_title = matched_cand.get("containerTitle") or matched_cand.get("turnTitle") or matched_cand.get("title")
-                elif decision and decision.get("suggestedTitle") and hasattr(chat_db_mod, "set_turn_title"):
+                if decision and decision.get("suggestedTitle"):
                     resolved_title = decision["suggestedTitle"]
-                    chat_db_mod.set_turn_title(final_gid, room_key, resolved_title)
+                    if hasattr(chat_db_mod, "set_turn_title"):
+                        chat_db_mod.set_turn_title(final_gid, room_key, resolved_title)
+                elif matched_cand:
+                    resolved_title = matched_cand.get("containerTitle") or matched_cand.get("turnTitle") or matched_cand.get("title")
 
                 logger.info(
                     "[container_classifier] 턴 컨테이너 지연 병합: room=%s, %s -> %s (action=%s, merge=%s, moved=%d)",
@@ -525,6 +559,8 @@ def classify_room_container_sync(
     candidate_rooms: list[dict[str, Any]] | None = None,
     existing_containers: list[dict[str, Any]] | None = None,
     allow_room_reuse: bool = True,
+    parent_context: str = "",
+    latest_container_id: str | None = None,
     api_key: str | None = None,
     timeout: float = 5.0,
 ) -> dict[str, Any] | None:
@@ -542,11 +578,12 @@ def classify_room_container_sync(
             continue
         eligible_rooms[rid] = r
         r_title = str(r.get("title") or rid).strip()
-        r_preview = re.sub(r"\s+", " ", str(r.get("preview") or "")).strip()[:80]
+        r_preview = re.sub(r"\s+", " ", str(r.get("preview") or "")).strip()[:200]
         r_cid = str(r.get("containerId") or "").strip()
         r_ctitle = str(r.get("containerTitle") or "").strip()
         ctr_str = f" | 컨테이너={r_ctitle}({r_cid})" if r_cid else ""
-        room_lines.append(f"{idx}. roomId={rid} | 제목={r_title}{ctr_str} | 최근={r_preview}")
+        latest_tag = " [직전 하위 작업방]" if idx == 1 else ""
+        room_lines.append(f"{idx}. roomId={rid}{latest_tag} | 제목={r_title}{ctr_str} | 최근={r_preview}")
 
     eligible_containers: dict[str, dict[str, Any]] = {}
     ctr_lines: list[str] = []
@@ -556,14 +593,17 @@ def classify_room_container_sync(
         if not cid or not ctitle:
             continue
         eligible_containers[cid] = c
-        samples = str(c.get("sampleTitles") or "").strip()[:100]
-        ctr_lines.append(f"{idx}. containerId={cid} | 이름={ctitle} | 포함방={samples}")
+        samples = str(c.get("sampleTitles") or "").strip()[:140]
+        latest_ctr_tag = " [직전 컨테이너]" if (latest_container_id and cid == latest_container_id) else ""
+        ctr_lines.append(f"{idx}. containerId={cid}{latest_ctr_tag} | 이름={ctitle} | 포함방={samples}")
 
+    parent_ctx_block = f"[상위 에이전트 최근 질문 흐름]\n{parent_context.strip()}\n\n" if parent_context and parent_context.strip() else ""
     user_prompt = (
         f"[상위 에이전트] {parent_agent_id or '__core__'}\n"
         f"[새 요청 제목] {clean_title}\n"
         f"[새 요청 본문] {clean_msg[:400]}\n"
         f"[기존 방 재사용 허용] {'예' if allow_room_reuse else '아니오(반드시 새 방)'}\n\n"
+        f"{parent_ctx_block}"
         f"[기존 주제 컨테이너 목록]\n" + ("\n".join(ctr_lines) if ctr_lines else "(없음)") + "\n\n"
         f"[기존 하위 채팅방 목록]\n" + ("\n".join(room_lines) if room_lines else "(없음)")
     )
@@ -606,16 +646,20 @@ def classify_room_container_sync(
             "source": "ai",
         }
 
-    if decision == "existing_container" and target_cid in eligible_containers and confidence >= _ROOM_CONTAINER_CONFIDENCE_MIN:
-        return {
-            "decision": "existing_container",
-            "targetRoomId": None,
-            "containerId": target_cid,
-            "containerTitle": eligible_containers[target_cid]["containerTitle"],
-            "confidence": round(confidence, 3),
-            "reason": reason or "ai_container_match",
-            "source": "ai",
-        }
+    if decision == "existing_container":
+        if (not target_cid or target_cid not in eligible_containers) and latest_container_id and latest_container_id in eligible_containers:
+            target_cid = latest_container_id
+        if target_cid in eligible_containers and confidence >= _ROOM_CONTAINER_CONFIDENCE_MIN:
+            merged_ctitle = (parsed_ctitle[:24] if parsed_ctitle else None) or eligible_containers[target_cid]["containerTitle"]
+            return {
+                "decision": "existing_container",
+                "targetRoomId": None,
+                "containerId": target_cid,
+                "containerTitle": merged_ctitle,
+                "confidence": round(confidence, 3),
+                "reason": reason or "ai_container_match",
+                "source": "ai",
+            }
 
     # 기존 컨테이너 중 동일 정규화 이름이 있으면 재사용
     if parsed_ctitle:
@@ -659,6 +703,77 @@ def _get_reconcile_lock() -> asyncio.Lock:
     return _reconcile_lock
 
 
+def _parse_msg_ts(raw_ts: Any) -> float:
+    if isinstance(raw_ts, (int, float)):
+        return float(raw_ts)
+    if isinstance(raw_ts, str) and raw_ts.strip():
+        try:
+            from bot.core.chat_db import parse_iso_to_unix
+            return parse_iso_to_unix(raw_ts)
+        except Exception:
+            return 0.0
+    return 0.0
+
+
+def _build_parent_question_context(
+    chat_db_mod: Any,
+    parent_agent_id: str | None,
+) -> tuple[str, str | None, bool]:
+    """상위 에이전트 방의 최근 2개 사용자 질문과 턴 병합 여부를 요약 반환한다."""
+    if not parent_agent_id or not chat_db_mod or not hasattr(chat_db_mod, "get_messages"):
+        return "", None, False
+    try:
+        msgs = chat_db_mod.get_messages(parent_agent_id) or []
+    except Exception:
+        return "", None, False
+
+    now = time.time()
+    recent_users: list[dict[str, Any]] = []
+    for m in reversed(msgs):
+        if (m.get("role") or m.get("sender")) != "user":
+            continue
+        txt = str(m.get("text") or "").strip()
+        if not txt or txt.startswith("[정기 스케줄 실행 요청]") or txt.startswith("[System Event]"):
+            continue
+        ts = _parse_msg_ts(m.get("createdAt"))
+        if ts > 0 and (now - ts) > 7200.0:
+            break
+        recent_users.append(m)
+        if len(recent_users) >= 2:
+            break
+
+    if not recent_users:
+        return "", None, False
+    recent_users.reverse()
+
+    lines: list[str] = []
+    gids: list[str] = []
+    shared_title: str | None = None
+    for idx, m in enumerate(recent_users, 1):
+        gid = str(m.get("containerId") or m.get("groupId") or m.get("group_id") or "").strip()
+        if gid:
+            gids.append(gid)
+        t_title = str(m.get("turnTitle") or m.get("containerTitle") or "").strip()
+        if t_title:
+            shared_title = t_title
+        snippet = re.sub(r"\s+", " ", str(m.get("text") or "")).strip()[:160]
+        lines.append(f"- 질문 {idx}: {snippet}")
+
+    is_merged = len(recent_users) >= 2 and len(gids) == 2 and gids[0] == gids[1]
+    if is_merged:
+        if not shared_title and hasattr(chat_db_mod, "list_turn_groups"):
+            try:
+                for tg in chat_db_mod.list_turn_groups(parent_agent_id, limit=10) or []:
+                    if tg.get("groupId") == gids[0]:
+                        shared_title = str(tg.get("turnTitle") or tg.get("title") or "").strip() or None
+                        break
+            except Exception:
+                pass
+        title_note = f" (통합 제목: {shared_title})" if shared_title else ""
+        lines.append(f"※ 위 두 질문은 상위 대화창에서 동일 턴 컨테이너({gids[0]})로 이미 병합됨{title_note}")
+    return "\n".join(lines), shared_title, is_merged
+
+
 async def classify_and_assign_room_container(
     room_id: str,
     *,
@@ -698,15 +813,49 @@ async def classify_and_assign_room_container(
             if hasattr(chat_db_mod, "list_containers")
             else chat_db_mod.list_expert_containers(parent_agent_id=eff_parent, limit=24)
         )
+        candidate_rooms: list[dict[str, Any]] = []
+        if eff_parent and hasattr(chat_db_mod, "get_rooms"):
+            try:
+                all_rooms = chat_db_mod.get_rooms(limit=30, include_hidden=False, include_archived=False) or []
+                candidate_rooms = [
+                    r for r in all_rooms
+                    if r.get("id") != room_id and r.get("parentAgentId") == eff_parent
+                ][:6]
+            except Exception:
+                candidate_rooms = []
+
+        latest_container_id: str | None = None
+        if candidate_rooms:
+            first_cid = str(candidate_rooms[0].get("containerId") or "").strip() or None
+            first_ts = _parse_msg_ts(candidate_rooms[0].get("updatedAt"))
+            if first_cid and (first_ts <= 0 or (time.time() - first_ts) <= 7200.0):
+                latest_container_id = first_cid
+
+        parent_ctx, shared_turn_title, is_parent_merged = _build_parent_question_context(chat_db_mod, eff_parent)
+
         res = await asyncio.to_thread(
             classify_room_container_sync,
             eff_title,
             eff_msg,
             parent_agent_id=eff_parent,
-            candidate_rooms=[],
+            candidate_rooms=candidate_rooms,
             existing_containers=containers,
             allow_room_reuse=False,
+            parent_context=parent_ctx,
+            latest_container_id=latest_container_id,
         )
+        if (not res or res.get("source") == "fallback_new") and is_parent_merged and latest_container_id:
+            matched_ctr = next((c for c in containers if c.get("containerId") == latest_container_id), None)
+            if matched_ctr:
+                res = {
+                    "decision": "existing_container",
+                    "targetRoomId": None,
+                    "containerId": latest_container_id,
+                    "containerTitle": (shared_turn_title[:24] if shared_turn_title else None) or matched_ctr["containerTitle"],
+                    "confidence": 0.75,
+                    "reason": "parent_turn_merged_fallback",
+                    "source": "fallback",
+                }
         if not res or not res.get("containerId") or not res.get("containerTitle"):
             return None
 

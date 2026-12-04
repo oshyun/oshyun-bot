@@ -568,7 +568,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
           lastMessageAt: sRoom.lastMessageAt || (msgs.length > 0 ? (msgs[msgs.length - 1].createdAt || null) : null),
           messages: msgs,
           sessionId: sSessionId || null,
-          isNewSession: sSessionId ? false : Boolean(sRoom.isNewSession),
+          isNewSession: (sSessionId || Math.max(msgs.length, serverMsgCount) > 0) ? false : Boolean(sRoom.isNewSession),
           activeGroupId: activeGid,
           isOrchestratorChild: Boolean(
             sRoom.isOrchestratorChild ||

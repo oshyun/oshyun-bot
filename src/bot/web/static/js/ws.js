@@ -1932,6 +1932,13 @@ function handleRoomTopicContainerAssigned(data) {
   room.containerId = newCid;
   room.containerTitle = data.containerTitle || null;
   room.containerMeta = data.containerMeta || data.classificationMeta || null;
+  if (newCid && data.containerTitle && Array.isArray(chatRooms)) {
+    chatRooms.forEach(r => {
+      if (r && r.id !== targetId && r.containerId === newCid) {
+        r.containerTitle = data.containerTitle;
+      }
+    });
+  }
 
   // 접혀 있던 주제 컨테이너로 병합 시 자동 펼침 + 하이라이트 표시
   if (newCid && typeof window !== 'undefined') {
@@ -1999,10 +2006,13 @@ function handleTurnContainerAssigned(data) {
         const matchById = Boolean(m.id && msgIdSet.has(m.id));
         const matchByOldCid = Boolean(oldCid && mCid === oldCid);
         const matchPendingLive = Boolean(!oldCid && !mCid && msgIdSet.size === 0);
-        if (matchById || matchByOldCid || matchPendingLive) {
-          m.groupId = newCid;
-          m.containerId = newCid;
-          if (data.classificationMeta) m.classificationMeta = data.classificationMeta;
+        const matched = Boolean(matchById || matchByOldCid || matchPendingLive);
+        if (matched || (resolvedTitle && mCid === newCid)) {
+          if (matched) {
+            m.groupId = newCid;
+            m.containerId = newCid;
+            if (data.classificationMeta) m.classificationMeta = data.classificationMeta;
+          }
           if (resolvedTitle) {
             m.turnTitle = resolvedTitle;
             m.containerTitle = resolvedTitle;
@@ -2037,5 +2047,13 @@ function handleTurnContainerAssigned(data) {
       };
     }
     renderMessagesForCurrentRoom(false);
+    if (resolvedTitle && typeof document !== 'undefined') {
+      const turnEls = document.querySelectorAll(`.chat-turn-container[data-group-id="${newCid}"]`);
+      turnEls.forEach(el => {
+        el.setAttribute('data-turn-preview', resolvedTitle);
+        const previewEl = el.querySelector('.turn-query-preview');
+        if (previewEl) previewEl.textContent = resolvedTitle;
+      });
+    }
   }
 }

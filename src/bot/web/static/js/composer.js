@@ -377,7 +377,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   const hasPriorMessages = Boolean(
     room && ((Array.isArray(room.messages) && room.messages.length > 0) || Number(room.messageCount || 0) > 0)
   );
-  const isNew = Boolean(!room || room.isNewSession === true || (!targetSessionId && !hasPriorMessages));
+  const isNew = Boolean(!room || (!hasPriorMessages && (room.isNewSession === true || !targetSessionId)));
   const replyCtx = (typeof window !== 'undefined' && window._replyContext) ? window._replyContext : null;
   const isExplicitReply = Boolean(!isNew && replyCtx && (replyCtx.containerId || replyCtx.groupId));
   // 지연 병합(Lazy Grouping): 명시적 답장(스와이프 등) 외에는 최초 인입 시 containerId/groupId 를 null 로 즉시 실행

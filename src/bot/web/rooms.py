@@ -465,6 +465,10 @@ def _load_chat_rooms_index() -> list[dict]:
         if merged["messages"] and len(merged["messages"]) > merged["messageCount"]:
             merged["messageCount"] = len(merged["messages"])
 
+        merged["isNewSession"] = not bool(
+            canonical_sid or merged["messageCount"] > 0 or len(merged["messages"]) > 0
+        )
+
         merged_rooms_list.append(merged)
 
     # 실행 중인 활성 키 집합 조회
