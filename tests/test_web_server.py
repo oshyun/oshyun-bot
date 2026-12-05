@@ -4294,6 +4294,8 @@ function updateAllInlineChatChips() {}
 ${extractFn("mergeToolSteps")}
 ${extractFn("deduplicateMessagesList")}
 ${extractFn("getQueuedMessagesCount")}
+${extractFn("getNumericMessageId")}
+${extractFn("findOrderedInsertIndex")}
 ${extractFn("insertMessageBeforeQueued")}
 ${extractFn("upsertRoomMessage")}
 ${extractFn("renumberQueuedMessages")}

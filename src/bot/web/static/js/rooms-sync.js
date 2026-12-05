@@ -913,17 +913,23 @@ async function loadChatHistoryFromServer(roomId, sessionId) {
         // 현재 대화방이 실행 중인 경우, DB에 미리 생성된 미완료 어시스턴트 레코드가 liveRow와 중복되어 도구단계를 가리지 않도록 제거
         const curLiveState = roomLiveStates[room.id] || (room.sessionId ? roomLiveStates[room.sessionId] : null);
         if (curLiveState && curLiveState.isRunning && serverMsgs.length > 0) {
-          const lastSm = serverMsgs[serverMsgs.length - 1];
-          if (lastSm && (lastSm.sender === 'assistant' || lastSm.role === 'assistant')) {
-            const isSlot = Boolean(
-              lastSm.channel === 'thread_bypass' ||
-              lastSm.isSlotPlaceholder ||
-              (Array.isArray(lastSm.steps) && lastSm.steps.some(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass')))
-            );
-            const isPlaceholder = !String(lastSm.text || '').trim() && !isSlot;
-            const isMatchingAsst = Boolean(curLiveState.asstMsgId && lastSm.id === curLiveState.asstMsgId);
-            if (isPlaceholder || isMatchingAsst) {
-              serverMsgs.pop();
+          const liveAsstIdx = curLiveState.asstMsgId
+            ? serverMsgs.findIndex(sm => sm && (sm.sender === 'assistant' || sm.role === 'assistant') && sm.id === curLiveState.asstMsgId)
+            : -1;
+          if (liveAsstIdx !== -1) {
+            serverMsgs.splice(liveAsstIdx, 1);
+          } else {
+            const lastSm = serverMsgs[serverMsgs.length - 1];
+            if (lastSm && (lastSm.sender === 'assistant' || lastSm.role === 'assistant')) {
+              const isSlot = Boolean(
+                lastSm.channel === 'thread_bypass' ||
+                lastSm.isSlotPlaceholder ||
+                (Array.isArray(lastSm.steps) && lastSm.steps.some(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass')))
+              );
+              const isPlaceholder = !String(lastSm.text || '').trim() && !isSlot;
+              if (isPlaceholder) {
+                serverMsgs.pop();
+              }
             }
           }
         }

@@ -71,12 +71,29 @@ function getQueuedMessagesCount(room) {
 function insertMessageBeforeQueued(room, msgObj) {
   if (!room) return;
   if (!Array.isArray(room.messages)) room.messages = [];
-  const firstQueuedIdx = room.messages.findIndex(m => m && m.queued);
-  if (firstQueuedIdx !== -1) {
-    room.messages.splice(firstQueuedIdx, 0, msgObj);
-  } else {
-    room.messages.push(msgObj);
+  const insertIdx = findOrderedInsertIndex(room.messages, msgObj);
+  room.messages.splice(insertIdx, 0, msgObj);
+}
+
+function getNumericMessageId(msgObj) {
+  if (!msgObj || msgObj.id === undefined || msgObj.id === null || msgObj.id === '') return null;
+  const num = Number(msgObj.id);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function findOrderedInsertIndex(messages, msgObj) {
+  const firstQueuedIdx = messages.findIndex(m => m && m.queued);
+  const limit = firstQueuedIdx !== -1 ? firstQueuedIdx : messages.length;
+  const newId = getNumericMessageId(msgObj);
+  if (newId !== null) {
+    for (let i = 0; i < limit; i++) {
+      const existingId = getNumericMessageId(messages[i]);
+      if (existingId !== null && existingId > newId) {
+        return i;
+      }
+    }
   }
+  return limit;
 }
 
 function upsertRoomMessage(room, msgObj, options = {}) {
@@ -148,11 +165,12 @@ function upsertRoomMessage(room, msgObj, options = {}) {
       if (msgObj.queuePos) existing.queuePos = msgObj.queuePos;
     }
 
-    if (options.beforeQueued && !existing.queued) {
-      const firstQueuedIdx = room.messages.findIndex(m => m && m.queued);
-      if (firstQueuedIdx !== -1 && matchIdx > firstQueuedIdx) {
+    if (!existing.queued && (options.beforeQueued || incId !== null)) {
+      const targetIdx = findOrderedInsertIndex(room.messages, existing);
+      if (targetIdx !== matchIdx && targetIdx !== matchIdx + 1) {
         room.messages.splice(matchIdx, 1);
-        room.messages.splice(firstQueuedIdx, 0, existing);
+        const adjustedIdx = targetIdx > matchIdx ? targetIdx - 1 : targetIdx;
+        room.messages.splice(adjustedIdx, 0, existing);
       }
     }
     return existing;

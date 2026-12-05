@@ -2218,14 +2218,20 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
   // 단, 현재 liveState.isRunning 중인데 마지막 메시지가 텍스트 없는 일반 어시스턴트 플레이스홀더라면
   // liveRow 와 중복되므로 렌더링에서 제외 (단, 하위 에이전트 사전 예약 슬롯은 절대 제거하지 않고 유지!)
   if (liveState.isRunning && activeEntries.length > 0) {
-    const lastEntry = activeEntries[activeEntries.length - 1];
-    const lastM = lastEntry.m;
-    const lastSender = lastM.sender || lastM.role || '';
-    if (lastSender === 'assistant') {
-      const isPlaceholder = !String(lastM.text || '').trim() && !isSubAgentSlotMessage(lastM);
-      const isMatchingAsst = Boolean(liveState.asstMsgId && lastM.id === liveState.asstMsgId);
-      if (isPlaceholder || isMatchingAsst) {
-        activeEntries.pop();
+    const liveAsstIdx = liveState.asstMsgId
+      ? activeEntries.findIndex(({ m }) => m && (m.sender === 'assistant' || m.role === 'assistant') && m.id === liveState.asstMsgId)
+      : -1;
+    if (liveAsstIdx !== -1) {
+      activeEntries.splice(liveAsstIdx, 1);
+    } else {
+      const lastEntry = activeEntries[activeEntries.length - 1];
+      const lastM = lastEntry.m;
+      const lastSender = lastM.sender || lastM.role || '';
+      if (lastSender === 'assistant') {
+        const isPlaceholder = !String(lastM.text || '').trim() && !isSubAgentSlotMessage(lastM);
+        if (isPlaceholder) {
+          activeEntries.pop();
+        }
       }
     }
   }
@@ -2413,16 +2419,39 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     turnBody.className = 'turn-body';
     if (isCollapsed) turnBody.style.display = 'none';
 
+    const shouldMountLiveHere = liveState.isRunning && (isTargetReplyNow || (!replyTargetGid && isLastTurn));
+    const liveAsstId = (liveState && liveState.asstMsgId !== undefined && liveState.asstMsgId !== null && liveState.asstMsgId !== '')
+      ? Number(liveState.asstMsgId)
+      : null;
+    let liveInsertBeforeNode = null;
+
     turn.entries.forEach(({ m, idx }) => {
       const row = buildMessageRowDom(m, idx, 0);
-      if (row) turnBody.appendChild(row);
+      if (!row) return;
+      if (
+        shouldMountLiveHere &&
+        !liveInsertBeforeNode &&
+        Number.isFinite(liveAsstId) &&
+        liveAsstId > 0 &&
+        m && m.id !== undefined && m.id !== null && m.id !== ''
+      ) {
+        const entryId = Number(m.id);
+        if (Number.isFinite(entryId) && entryId > liveAsstId) {
+          liveInsertBeforeNode = row;
+        }
+      }
+      turnBody.appendChild(row);
     });
-
-    const shouldMountLiveHere = liveState.isRunning && (isTargetReplyNow || (!replyTargetGid && isLastTurn));
 
     if (shouldMountLiveHere) {
       const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
-      if (liveRow) turnBody.appendChild(liveRow);
+      if (liveRow) {
+        if (liveInsertBeforeNode && liveInsertBeforeNode.parentNode === turnBody) {
+          turnBody.insertBefore(liveRow, liveInsertBeforeNode);
+        } else {
+          turnBody.appendChild(liveRow);
+        }
+      }
     }
 
     turnContainer.appendChild(headerBar);
