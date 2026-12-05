@@ -74,6 +74,7 @@ _room_last_turn_times: dict[str, float] = {}
 _room_live_feeds: dict[str, str] = {}
 _room_live_snapshots: dict[str, dict[str, Any]] = {}
 _user_cancelled_rooms: set[str] = set()
+_steered_rooms: set[str] = set()
 _shutting_down: bool = False
 _master_supervisor: MasterSupervisor | None = None
 _master_supervisor_task: asyncio.Task | None = None

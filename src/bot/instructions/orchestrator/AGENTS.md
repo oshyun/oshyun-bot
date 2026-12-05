@@ -42,6 +42,7 @@
 
 ## 3. `session-ctl` 빠른 참조
 - **하위 스폰**: `session-ctl spawn "<제목>" "<지시>" --parent <전문가_또는_오케스트레이터_ID> --model <모델> --effort <레벨>`
-- **방에 전달**: `session-ctl send "<방ID_또는_제목>" "<지시>" [--model <모델>] [--effort <레벨>]`
+- **방에 전달**: `session-ctl send "<방ID_또는_제목>" "<지시>" [--mode auto|queue|steer] [--steer|--queue] [--model <모델>] [--effort <레벨>]`
+  - 실행 중인 방에 추가 지시 시: 기존 작업 중단·방향 전환·취소·수정이면 `--steer`, 현재 작업 완료 후 후속 과업이면 `--queue` (생략 시 `auto`가 유휴/의도에 따라 자동 판별).
 - **상태 조회**: `session-ctl list` | `summaries` | `tasks [--active-only]` | `memory`
 - **모델 기준**: 단순 조회/메모리 `--model gemini-4-hydrogen --effort low`, 일반 볼트/수정 `gemini-4-hydrogen (medium)`. 코딩 작업도 기본적으로 `gemini-4-hydrogen (medium)`을 우선 사용하고, 굉장히 복잡한 코딩에 한해서만 `gemini-4-neon (medium)` 또는 `gemini-4-hydrogen (high)` 사용.

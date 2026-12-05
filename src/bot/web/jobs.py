@@ -19,7 +19,7 @@ def _is_task_rec_aborted(rec: Any) -> bool:
     return bool(
         rec.get("user_cancelled")
         or rec.get("user_confirmed")
-        or rec.get("status") == "cancelled"
+        or rec.get("status") in ("cancelled", "superseded")
     )
 
 

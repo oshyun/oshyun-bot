@@ -112,12 +112,19 @@ async def _invoke_on_complete_hook(
             exc,
         )
 
-def cancel_slot_message_for_task(task_id: str, room_id: str, reason: str = "사용자에 의해 취소되었습니다.") -> None:
-    """하위 작업의 태스크 원장 및 발주처 슬롯 메시지(Pattern E)를 즉시 취소 상태로 영속화한다."""
+def cancel_slot_message_for_task(
+    task_id: str,
+    room_id: str,
+    reason: str = "사용자에 의해 취소되었습니다.",
+    *,
+    status: str = "cancelled",
+) -> None:
+    """하위 작업의 태스크 원장 및 발주처 슬롯 메시지(Pattern E)를 즉시 취소/전환 상태로 영속화한다."""
     if not task_id:
         return
     _rec = master_tasks.get_task(task_id) or {}
     _now_done = time.time()
+    is_superseded = (status == "superseded")
     _slot_id = _rec.get("slotMsgId")
     if isinstance(_slot_id, int) and _slot_id > 0:
         try:
@@ -129,33 +136,40 @@ def cancel_slot_message_for_task(task_id: str, room_id: str, reason: str = "사�
                     "title": str(_rec.get("title") or room_id),
                     "roomId": room_id,
                     "taskId": task_id,
-                    "status": "cancelled",
+                    "status": status,
                     "reason": reason,
                     "bypassedFromRoomId": room_id,
                 }]
+                slot_txt = (
+                    f"🔄 **[{_rec.get('title') or room_id}]** 후속 지시(steer)로 방향 전환되었습니다."
+                    if is_superseded
+                    else f"🛑 **[{_rec.get('title') or room_id}]** 하위 작업이 취소되었습니다."
+                )
                 current_chat_db.update_message(
                     _slot_id,
-                    text=f"🛑 **[{_rec.get('title') or room_id}]** 하위 작업이 취소되었습니다.",
+                    text=slot_txt,
                     steps=_cancel_steps,
                     created_at=_now_done,
                     update_preview=False,
                 )
         except Exception:
             pass
-    master_tasks.update_task(
-        task_id,
-        status="cancelled",
-        user_cancelled=True,
-        user_confirmed=True,
-        reviewed=True,
-        reviewedAt=_now_done,
-        finishedAt=_now_done,
-        error=reason[:400],
-    )
+    task_fields: dict[str, Any] = {
+        "status": status,
+        "user_confirmed": True,
+        "reviewed": True,
+        "reviewedAt": _now_done,
+        "finishedAt": _now_done,
+        "error": reason[:400],
+    }
+    if not is_superseded:
+        task_fields["user_cancelled"] = True
+    master_tasks.update_task(task_id, **task_fields)
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
         try:
-            current_chat_db.update_room_status(room_id, "failed", active_job_id=None, run_updated_at=_now_done)
+            room_st = "completed" if is_superseded else "failed"
+            current_chat_db.update_room_status(room_id, room_st, active_job_id=None, run_updated_at=_now_done)
         except Exception:
             pass
     poke_master_supervisor()
@@ -181,14 +195,25 @@ async def _finalize_orchestrator_completion(
 ) -> None:
     """턴 종료 시 작업 원장 갱신, 사용자 정의 on_complete 훅 호출, 부모 에이전트 자동 보고를 일원화한다."""
     is_wait = False
+    is_superseded = (status == "superseded")
     is_user_aborted = (status == "cancelled")
     if task_id:
         _rec = master_tasks.get_task(task_id) or {}
         is_wait = bool(_rec.get("wait"))
-        if not is_user_aborted and _is_task_rec_aborted(_rec):
-            is_user_aborted = True
+        if not is_user_aborted and not is_superseded and _is_task_rec_aborted(_rec):
+            if _rec.get("status") == "superseded":
+                is_superseded = True
+            else:
+                is_user_aborted = True
         _now_done = time.time()
-        if is_user_aborted:
+        if is_superseded:
+            cancel_slot_message_for_task(
+                task_id,
+                room_id,
+                error_text or result_text or "후속 지시(steer)로 방향 전환되었습니다.",
+                status="superseded",
+            )
+        elif is_user_aborted:
             cancel_slot_message_for_task(task_id, room_id, error_text or result_text or "사용자에 의해 작업이 취소되었습니다.")
         elif status == "done":
             done_fields: dict[str, Any] = {
@@ -214,16 +239,22 @@ async def _finalize_orchestrator_completion(
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
         try:
-            final_status = "failed" if (is_user_aborted or not is_success or status in ("failed", "cancelled")) else "completed"
+            if is_superseded:
+                final_status = "completed"
+            elif is_user_aborted or not is_success or status in ("failed", "cancelled"):
+                final_status = "failed"
+            else:
+                final_status = "completed"
             current_chat_db.update_room_status(room_id, final_status, active_job_id=None, run_updated_at=time.time())
         except Exception as st_err:
             logger.debug("[agent_reporting] 방(%s) %s 상태 DB 갱신 경고: %s", room_id, status, st_err)
 
+    final_hook_status = "superseded" if is_superseded else ("cancelled" if is_user_aborted else status)
     await _invoke_on_complete_hook(
         on_complete,
         {
-            "ok": is_success and not is_user_aborted,
-            "status": "cancelled" if is_user_aborted else status,
+            "ok": is_success and not is_user_aborted and not is_superseded,
+            "status": final_hook_status,
             "roomId": room_id,
             "taskId": task_id,
             "channel": channel,
@@ -234,9 +265,9 @@ async def _finalize_orchestrator_completion(
         },
     )
 
-    # 사용자가 명시적으로 중단(cancelled)한 작업은 부모 에이전트에게 오류 보고를 보내지 않는다.
+    # 사용자가 명시적으로 중단(cancelled)하거나 방향 전환(superseded)한 작업은 부모 에이전트에게 오류 보고를 보내지 않는다.
     # 부모 에이전트가 실패 보고를 받고 '재시도'를 수행하여 중단된 작업을 강제로 재실행하는 루프를 차단한다.
-    if is_user_aborted:
+    if is_user_aborted or is_superseded:
         logger.info(
             "[web_execution] 사용자에 의해 명시적으로 중단된 작업 — 부모 에이전트 재시도/보고 차단 (room=%s, task=%s)",
             room_id,

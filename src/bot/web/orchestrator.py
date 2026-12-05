@@ -871,6 +871,18 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     wait_for_result = bool(payload.get("wait", False))
     force_new = bool(payload.get("forceNew") or payload.get("force_new"))
 
+    raw_mode = payload.get("mode") or payload.get("deliveryMode") or payload.get("delivery_mode")
+    if raw_mode is None and payload.get("steer") is True:
+        raw_mode = "steer"
+    elif raw_mode is None and payload.get("queue") is True:
+        raw_mode = "queue"
+    delivery_mode_req = str(raw_mode or "auto").strip().lower()
+    if delivery_mode_req not in ("auto", "queue", "steer"):
+        return web.json_response(
+            {"ok": False, "error": f"지원하지 않는 mode입니다: {delivery_mode_req} (auto|queue|steer 중 선택)"},
+            status=400,
+        )
+
     req_model = payload.get("model")
     clean_model = str(req_model).strip() if (isinstance(req_model, str) and req_model.strip()) else None
 
@@ -933,7 +945,7 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     )
 
     from bot.web.rooms import _append_room_message, _update_room_metadata
-    from bot.web.room_queue import is_room_busy, enqueue_room_turn
+    from bot.web.room_queue import is_room_busy, enqueue_room_turn, resolve_dispatch_delivery_mode
     from bot.web.runtime_state import broadcast_ws_json
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
@@ -1184,7 +1196,14 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     else:
         return web.json_response({"ok": False, "error": f"지원하지 않는 action입니다: {action}"}, status=400)
 
-    will_be_queued = is_room_busy(room_id)
+    is_busy_now = is_room_busy(room_id)
+    effective_delivery_mode, delivery_reason = resolve_dispatch_delivery_mode(
+        mode=delivery_mode_req,
+        message=message,
+        is_busy=is_busy_now,
+    )
+    will_be_queued = is_busy_now and (effective_delivery_mode == "queue")
+    is_steer = is_busy_now and (effective_delivery_mode == "steer")
     allocated_task_id = f"mt-{uuid.uuid4().hex[:8]}"
     target_ui_room_id = (
         origin_room_id
@@ -1193,7 +1212,11 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     )
     slot_msg_id: int | None = None
     slot_status = "queued" if will_be_queued else "running"
-    slot_reason = "대기열 대기 중…" if will_be_queued else "백그라운드 실행 중…"
+    slot_reason = (
+        "대기열 대기 중…"
+        if will_be_queued
+        else ("방향 전환(steer) 실행 중…" if is_steer else "백그라운드 실행 중…")
+    )
     subagent_label = room_title
     if parent_cfg and parent_cfg.get("name"):
         subagent_label = f"{parent_cfg.get('name')} ({room_title})"
@@ -1269,6 +1292,9 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         "effort": clean_effort,
         "wait": wait_for_result,
         "reused": reused_existing,
+        "deliveryMode": effective_delivery_mode,
+        "deliveryReason": delivery_reason,
+        "steered": is_steer,
         "containerId": assigned_container_id,
         "containerTitle": assigned_container_title,
     }
@@ -1319,17 +1345,31 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
         enqueue_kwargs["slash_commands"] = True
     if orchestrator_flag is not None:
         enqueue_kwargs["orchestrator"] = orchestrator_flag
+    if delivery_mode_req != "auto" or is_busy_now:
+        enqueue_kwargs["delivery_mode"] = delivery_mode_req
 
     enqueue_result = await current_enqueue(**enqueue_kwargs)
     is_already_running = enqueue_result["already_running"]
     q_size = enqueue_result["queue_size"]
+    actual_mode = enqueue_result.get("delivery_mode") or effective_delivery_mode
+    actual_steer = (actual_mode == "steer")
+    superseded_task_id = enqueue_result.get("superseded_task_id")
+    if superseded_task_id:
+        try:
+            master_tasks.update_task(task_id, supersedesTaskId=superseded_task_id)
+        except Exception:
+            pass
 
     if not wait_for_result or result_future is None:
+        status_val = "steered" if actual_steer else ("queued" if (is_already_running and actual_mode == "queue") else "started")
         resp_body: dict[str, Any] = {
             "ok": True,
-            "status": "queued" if is_already_running else "started",
+            "status": status_val,
             "action": action,
             "reused": reused_existing,
+            "deliveryMode": actual_mode,
+            "deliveryReason": delivery_reason,
+            "steered": actual_steer,
             "taskId": task_id,
             "slotMsgId": slot_msg_id,
             "roomId": room_id,
@@ -1341,6 +1381,8 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
             "containerId": assigned_container_id,
             "containerTitle": assigned_container_title,
         }
+        if superseded_task_id:
+            resp_body["supersededTaskId"] = superseded_task_id
         if matched_similarity is not None:
             resp_body["matchedSimilarity"] = matched_similarity
         if matched_summary:

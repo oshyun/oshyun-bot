@@ -32,7 +32,7 @@ from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extrac
 from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
 
 from bot.web.agent_reporting import _finalize_orchestrator_completion
-from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, CORE_ORCHESTRATOR_TITLE, EXPERT_CODING_ROOM_ID, EXPERT_CODING_TITLE, EXPERT_GENERAL_ROOM_ID, EXPERT_GENERAL_TITLE, EXPERT_VAULT_ROOM_ID, EXPERT_VAULT_TITLE, IDLE_RESET_SECONDS, ORCHESTRATOR_ROOM_IDS, WEB_PORT, WEB_TOKEN, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _is_orchestrator_room_id, _room_session_ids, _room_group_ids, _room_last_turn_times, _should_sync_global_session, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor, is_shutting_down
+from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, CORE_ORCHESTRATOR_TITLE, EXPERT_CODING_ROOM_ID, EXPERT_CODING_TITLE, EXPERT_GENERAL_ROOM_ID, EXPERT_GENERAL_TITLE, EXPERT_VAULT_ROOM_ID, EXPERT_VAULT_TITLE, IDLE_RESET_SECONDS, ORCHESTRATOR_ROOM_IDS, WEB_PORT, WEB_TOKEN, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _is_orchestrator_room_id, _room_session_ids, _room_group_ids, _room_last_turn_times, _should_sync_global_session, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor, is_shutting_down
 from bot.web.job_recovery import _remove_web_job, _save_web_job
 from bot.web.stream_watch import _run_stream_tail_loop
 
@@ -888,27 +888,37 @@ async def execute_chat_turn(
             session_id=current_session_id,
         )
     except asyncio.CancelledError:
+        is_steer_interrupt = (room_key in _steered_rooms) and not is_shutting_down()
+        _steered_rooms.discard(room_key)
         is_user_cancel = (room_key in _user_cancelled_rooms) and not is_shutting_down()
         _user_cancelled_rooms.discard(room_key)
         _room_live_feeds.pop(room_key, None)
         _room_live_snapshots.pop(room_key, None)
-        if is_user_cancel:
+        if is_steer_interrupt or is_user_cancel:
+            cancel_status = "superseded" if is_steer_interrupt else "cancelled"
+            cancel_reason = "후속 지시(steer)로 방향 전환되었습니다." if is_steer_interrupt else "작업이 취소되었습니다."
             await _finalize_orchestrator_completion(
                 room_id=room_key,
                 task_id=task_id,
                 channel=channel,
                 is_orchestrator=is_orchestrator,
                 is_success=False,
-                result_text="작업이 취소되었습니다.",
-                status="cancelled",
-                error_text="작업이 취소되었습니다.",
+                result_text=cancel_reason,
+                status=cancel_status,
+                error_text=cancel_reason,
                 on_complete=on_complete,
             )
             poke_master_supervisor()
-            await current_broadcast({"type": "cancelled", "jobId": job_id, "roomId": room_id})
+            await current_broadcast({
+                "type": "cancelled",
+                "jobId": job_id,
+                "roomId": room_id,
+                "steered": is_steer_interrupt,
+            })
             if asst_msg_id:
                 curr_txt = (live_snapshot.get("streamText") or "").strip()
-                cancel_txt = f"{curr_txt}\n\n🛑 사용자에 의해 실행이 중단되었습니다." if curr_txt else "🛑 사용자에 의해 실행이 중단되었습니다."
+                suffix = "🔄 후속 지시(steer)로 방향이 전환되었습니다." if is_steer_interrupt else "🛑 사용자에 의해 실행이 중단되었습니다."
+                cancel_txt = f"{curr_txt}\n\n{suffix}" if curr_txt else suffix
                 current_chat_db.update_message(
                     asst_msg_id,
                     text=cancel_txt,

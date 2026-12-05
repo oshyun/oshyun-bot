@@ -9,6 +9,7 @@ web_runtime_state 의 mutable 전역을 참조만 하고 절대 재바인딩하�
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import uuid
 from typing import Any
@@ -21,7 +22,70 @@ import bot.master.master_tasks as master_tasks
 
 
 
-from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor
+from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor
+
+_room_queue_locks: dict[str, asyncio.Lock] = {}
+
+_NEGATED_STEER_RE = re.compile(
+    r"(?:취소|중단|멈추|바꾸|끄|정지)하지\s*말|don['’]?t\s+(?:stop|cancel|abort)|do\s+not\s+(?:stop|cancel|abort)",
+    re.IGNORECASE,
+)
+_QUEUE_CUE_RE = re.compile(
+    r"(?:끝나면|완료\s*(?:후|되면)|마무리\s*되면|이어서|다음으로|추가로|나중에|그\s*다음|대기열|afterwards?|after\s+that|when\s+done|once\s+finished|in\s+addition|\bqueue\b)",
+    re.IGNORECASE,
+)
+_STEER_PREFIX_RE = re.compile(
+    r"^\s*(?:아니[\s,!.]|잠깐|잠시만|스톱|멈춰|멈추고|중단|취소|그만|그거\s*말고|대신|방향\s*전환|선회|긴급|우선|지금\s*바로|stop\b|abort\b|cancel\b|wait[\s,!]|hold\s+on\b|instead\b|pivot\b|urgent\b|override\b|steer\b)",
+    re.IGNORECASE,
+)
+_STEER_BODY_RE = re.compile(
+    r"(?:방향\s*전환|방향전환|취소하고|중단하고|멈추고|그만하고|그거\s*말고|방금\s*거\s*말고|대신\s+[^\s]+|긴급\s*변경|지금\s*바로\s*바꿔)",
+    re.IGNORECASE,
+)
+
+
+def _get_room_queue_lock(room_key: str) -> asyncio.Lock:
+    """방 단위 큐 적재/steer 직렬화를 위한 락을 반환한다."""
+    lock = _room_queue_locks.get(room_key)
+    if lock is None:
+        if len(_room_queue_locks) > 512:
+            idle = [k for k, lk in _room_queue_locks.items() if not lk.locked()]
+            for k in idle[:256]:
+                _room_queue_locks.pop(k, None)
+        lock = asyncio.Lock()
+        _room_queue_locks[room_key] = lock
+    return lock
+
+
+def classify_auto_delivery_mode(message: str) -> tuple[str, str]:
+    """실행 중인 방에 대한 추가 지시 문구를 분석해 queue vs steer 를 자동 판별한다."""
+    text = (message or "").strip()
+    if not text:
+        return "queue", "auto_empty_default_queue"
+    if _NEGATED_STEER_RE.search(text):
+        return "queue", "auto_negated_steer"
+    if _QUEUE_CUE_RE.search(text):
+        return "queue", "auto_queue_cue"
+    if _STEER_PREFIX_RE.search(text) or _STEER_BODY_RE.search(text):
+        return "steer", "auto_steer_cue"
+    return "queue", "auto_default_queue"
+
+
+def resolve_dispatch_delivery_mode(
+    *,
+    mode: str | None,
+    message: str,
+    is_busy: bool,
+) -> tuple[str, str]:
+    """요청 mode(auto|queue|steer)와 방 상태(유휴/실행중)를 바탕으로 최종 전달 방식을 결정한다."""
+    norm_mode = (mode or "auto").strip().lower()
+    if not is_busy:
+        return "immediate", "room_idle"
+    if norm_mode == "steer":
+        return "steer", "explicit_steer"
+    if norm_mode == "queue":
+        return "queue", "explicit_queue"
+    return classify_auto_delivery_mode(message)
 
 
 
@@ -100,6 +164,43 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
     if was_running:
         poke_master_supervisor()
     return was_running
+
+
+def interrupt_active_run_for_steer(
+    target_room_id: str,
+    *,
+    reason: str = "후속 지시(steer)로 방향 전환됨",
+) -> str | None:
+    """대기열은 보존한 채 현재 실행 중인 턴만 중단(steer)하고 기존 taskId를 반환한다."""
+    r_key = target_room_id or "__default__"
+    _steered_rooms.add(r_key)
+
+    snap = _room_live_snapshots.get(r_key)
+    snap_tid = snap.get("taskId") if isinstance(snap, dict) else None
+    if snap_tid:
+        try:
+            from bot.web.agent_reporting import cancel_slot_message_for_task
+            cancel_slot_message_for_task(snap_tid, r_key, reason=reason, status="superseded")
+        except Exception:
+            master_tasks.update_task(
+                snap_tid,
+                status="superseded",
+                user_confirmed=True,
+                reviewed=True,
+                error=reason,
+                finishedAt=time.time(),
+            )
+
+    pid = _active_agent_pids.pop(r_key, None)
+    if pid is not None:
+        kill_job_fn = _get_mod_attr("kill_job", kill_job)
+        kill_job_fn(pid)
+    task = _active_watch_tasks.pop(r_key, None)
+    if task is not None and not task.done():
+        task.cancel()
+    _room_live_feeds.pop(r_key, None)
+    _room_live_snapshots.pop(r_key, None)
+    return snap_tid
 
 async def run_room_worker(r_key: str) -> None:
     from bot.web.turn_execution import execute_chat_turn  # 순환 import 회피 지연 임포트
@@ -211,8 +312,9 @@ async def enqueue_room_turn(
     group_id: str | None = None,
     reply_to_group_id: str | None = None,
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
-) -> tuple[bool, int]:
-    """대화방 큐에 새 턴을 적재하고 워커가 없으면 기동한다. (이미 실행 중이었는지 여부, 큐 크기) 반환."""
+    delivery_mode: str = "queue",
+) -> dict[str, Any]:
+    """대화방 큐에 새 턴을 적재(queue)하거나 현재 실행을 방향 전환(steer)한다."""
     room_key = room_id or "__default__"
     resolved_client_msg_id = (
         str(client_msg_id).strip()
@@ -220,79 +322,118 @@ async def enqueue_room_turn(
         else f"srv-{uuid.uuid4().hex[:12]}"
     )
 
-    if room_key == CORE_ORCHESTRATOR_ROOM_ID and channel != MASTER_PATROL_CHANNEL:
-        q_existing = _room_queues.get(room_key)
-        if q_existing is not None and not q_existing.empty():
-            preserved = []
-            while not q_existing.empty():
-                try:
-                    item_peek = q_existing.get_nowait()
-                    if item_peek.get("channel") == MASTER_PATROL_CHANNEL:
-                        p_fut = item_peek.get("result_future")
-                        if p_fut is not None and not p_fut.done():
-                            p_fut.set_exception(asyncio.CancelledError("사용자 요청으로 배경 점검이 양보(취소)되었습니다."))
-                        q_existing.task_done()
-                    else:
-                        preserved.append(item_peek)
-                except Exception:
-                    break
-            for p_item in preserved:
-                q_existing.put_nowait(p_item)
+    superseded_task_id: str | None = None
+    async with _get_room_queue_lock(room_key):
+        if room_key == CORE_ORCHESTRATOR_ROOM_ID and channel != MASTER_PATROL_CHANNEL:
+            q_existing = _room_queues.get(room_key)
+            if q_existing is not None and not q_existing.empty():
+                preserved = []
+                while not q_existing.empty():
+                    try:
+                        item_peek = q_existing.get_nowait()
+                        if item_peek.get("channel") == MASTER_PATROL_CHANNEL:
+                            p_fut = item_peek.get("result_future")
+                            if p_fut is not None and not p_fut.done():
+                                p_fut.set_exception(asyncio.CancelledError("사용자 요청으로 배경 점검이 양보(취소)되었습니다."))
+                            q_existing.task_done()
+                        else:
+                            preserved.append(item_peek)
+                    except Exception:
+                        break
+                for p_item in preserved:
+                    q_existing.put_nowait(p_item)
 
-        cur_snap = _room_live_snapshots.get(room_key)
-        if cur_snap and cur_snap.get("channel") == MASTER_PATROL_CHANNEL:
-            logger.info("[orchestrator] 사용자 요청 도착 — 실행 중인 배경 정기 점검 턴을 즉시 양보(선점)합니다.")
-            cancel_active_run(room_key)
+            cur_snap = _room_live_snapshots.get(room_key)
+            if cur_snap and cur_snap.get("channel") == MASTER_PATROL_CHANNEL:
+                logger.info("[orchestrator] 사용자 요청 도착 — 실행 중인 배경 정기 점검 턴을 즉시 양보(선점)합니다.")
+                cancel_active_run(room_key)
 
-    if room_key not in _room_queues:
-        _room_queues[room_key] = asyncio.Queue()
-    q = _room_queues[room_key]
+        if room_key not in _room_queues:
+            _room_queues[room_key] = asyncio.Queue()
+        q = _room_queues[room_key]
 
-    is_already_running = is_room_busy(room_key)
-
-    queue_item = {
-        "user_text": user_text,
-        "is_voice_mode": is_voice_mode,
-        "client_session_id": client_session_id,
-        "is_new_session": is_new_session,
-        "room_id": room_id,
-        "channel": channel,
-        "attached_files": attached_files or [],
-        "attachments": attachments or [],
-        "model": model,
-        "effort": effort,
-        "queued_at": time.time(),
-        "result_future": result_future,
-        "task_id": task_id,
-        "user_msg_id": user_msg_id,
-        "client_msg_id": resolved_client_msg_id,
-        "raw_prompt": bool(raw_prompt),
-        "slash_commands": bool(slash_commands),
-        "orchestrator": orchestrator,
-        "group_id": group_id,
-        "reply_to_group_id": reply_to_group_id,
-        "on_complete": on_complete,
-    }
-    await q.put(queue_item)
-
-    if is_already_running:
-        current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
-        await current_broadcast(
-            {
-                "type": "queued",
-                "roomId": room_id,
-                "text": user_text,
-                "channel": channel,
-                "clientMsgId": resolved_client_msg_id,
-                "userMsgId": user_msg_id,
-                "queueSize": q.qsize(),
-                "position": q.qsize(),
-                "createdAt": queue_item["queued_at"],
-            }
+        is_already_running = is_room_busy(room_key)
+        resolved_mode, _ = resolve_dispatch_delivery_mode(
+            mode=delivery_mode,
+            message=user_text,
+            is_busy=is_already_running,
         )
 
-    worker = _room_workers.get(room_key)
-    if worker is None or worker.done():
-        _room_workers[room_key] = asyncio.create_task(run_room_worker(room_key))
+        queue_item = {
+            "user_text": user_text,
+            "is_voice_mode": is_voice_mode,
+            "client_session_id": client_session_id,
+            "is_new_session": is_new_session,
+            "room_id": room_id,
+            "channel": channel,
+            "attached_files": attached_files or [],
+            "attachments": attachments or [],
+            "model": model,
+            "effort": effort,
+            "queued_at": time.time(),
+            "result_future": result_future,
+            "task_id": task_id,
+            "user_msg_id": user_msg_id,
+            "client_msg_id": resolved_client_msg_id,
+            "raw_prompt": bool(raw_prompt),
+            "slash_commands": bool(slash_commands),
+            "orchestrator": orchestrator,
+            "group_id": group_id,
+            "reply_to_group_id": reply_to_group_id,
+            "on_complete": on_complete,
+        }
 
-    return {"already_running": is_already_running, "queue_size": q.qsize()}
+        current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+        if resolved_mode == "steer" and is_already_running:
+            superseded_task_id = interrupt_active_run_for_steer(room_key)
+            preserved_items = []
+            while not q.empty():
+                try:
+                    preserved_items.append(q.get_nowait())
+                    q.task_done()
+                except Exception:
+                    break
+            await q.put(queue_item)
+            for p_item in preserved_items:
+                await q.put(p_item)
+
+            await current_broadcast(
+                {
+                    "type": "steered",
+                    "roomId": room_id,
+                    "supersededTaskId": superseded_task_id,
+                    "taskId": task_id,
+                    "text": user_text,
+                    "channel": channel,
+                    "clientMsgId": resolved_client_msg_id,
+                    "userMsgId": user_msg_id,
+                    "createdAt": queue_item["queued_at"],
+                }
+            )
+        else:
+            await q.put(queue_item)
+            if is_already_running:
+                await current_broadcast(
+                    {
+                        "type": "queued",
+                        "roomId": room_id,
+                        "text": user_text,
+                        "channel": channel,
+                        "clientMsgId": resolved_client_msg_id,
+                        "userMsgId": user_msg_id,
+                        "queueSize": q.qsize(),
+                        "position": q.qsize(),
+                        "createdAt": queue_item["queued_at"],
+                    }
+                )
+
+        worker = _room_workers.get(room_key)
+        if worker is None or worker.done():
+            _room_workers[room_key] = asyncio.create_task(run_room_worker(room_key))
+
+    return {
+        "already_running": is_already_running,
+        "queue_size": q.qsize(),
+        "delivery_mode": resolved_mode,
+        "superseded_task_id": superseded_task_id,
+    }
