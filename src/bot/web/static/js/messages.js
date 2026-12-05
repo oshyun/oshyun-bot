@@ -1667,6 +1667,7 @@ function replyToMessageByIndex(idx) {
 
 // ─── 턴 아코디언 컨테이너 상태 관리 ───
 window._roomTurnCollapsedMap = window._roomTurnCollapsedMap || {};
+window._roomTurnLastSeenAtMap = window._roomTurnLastSeenAtMap || {};
 
 const TURN_AUTO_COLLAPSE_MS = 30 * 60 * 1000;
 
@@ -1677,13 +1678,18 @@ function isTurnCollapsed(roomId, turnId, lastCreatedAt = null) {
     ? parseTimestampMs(lastCreatedAt)
     : Number(lastCreatedAt);
   const isRecent = (lastMs > 0 && (Date.now() - lastMs) < TURN_AUTO_COLLAPSE_MS);
+  const prevSeenMs = window._roomTurnLastSeenAtMap[key] || 0;
 
-  if (Object.prototype.hasOwnProperty.call(window._roomTurnCollapsedMap, key)) {
-    // 최근(30분 이내) 메시지가 인입/병합된 턴인 경우, 과거 접힘 캐시가 있더라도 펼침으로 리셋
-    if (isRecent && window._roomTurnCollapsedMap[key] === true) {
+  if (lastMs > 0 && lastMs > prevSeenMs) {
+    window._roomTurnLastSeenAtMap[key] = lastMs;
+    // 최근(30분 이내) 새 메시지가 인입/병합되어 lastCreatedAt이 갱신된 경우에만 과거 접힘 캐시를 펼침으로 리셋
+    if (prevSeenMs > 0 && isRecent && window._roomTurnCollapsedMap[key] === true) {
       window._roomTurnCollapsedMap[key] = false;
       return false;
     }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(window._roomTurnCollapsedMap, key)) {
     return Boolean(window._roomTurnCollapsedMap[key]);
   }
   if (lastMs > 0 && (Date.now() - lastMs) >= TURN_AUTO_COLLAPSE_MS) {
