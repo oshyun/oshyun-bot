@@ -1240,6 +1240,8 @@ async def execute_chat_turn(
         on_complete=on_complete,
         model=asst_model,
         effort=asst_effort,
+        user_text=user_text,
+        asst_msg_id=asst_msg_id,
     )
     if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
         try:

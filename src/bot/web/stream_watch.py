@@ -27,7 +27,8 @@ from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extrac
 from bot.web.jobs import _is_task_rec_aborted, compute_remaining_timeout as _compute_remaining_timeout, remove_job_files as _remove_job_files
 from bot.web.speech import clean_text_for_speech
 
-from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent
+import bot.core.child_error_report as child_error_report
+from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent
 from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor, is_shutting_down
 
 
@@ -737,6 +738,21 @@ async def _watch_and_finish_web_job(
                     await _notify_master_agent(room_id, task_id, "작업 중단됨", is_success=False)
         elif is_success and not is_orchestrator and rec.get("channel") == "orchestrator":
             await _notify_master_agent(room_id, None, reply_text, is_success=True)
+        elif (
+            is_success
+            and not is_orchestrator
+            and rec.get("channel") not in child_error_report.NO_REPORT_CHANNELS
+        ):
+            sync_fn = _get_mod_attr("_sync_child_followup_to_parent", _sync_child_followup_to_parent)
+            await sync_fn(
+                room_id=room_id,
+                user_text=rec.get("user_text") or "",
+                result_text=reply_text,
+                resolved_session_id=resolved_session_id,
+                asst_msg_id=msg_id,
+                model=job_model,
+                effort=job_effort,
+            )
 
         if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
             try:

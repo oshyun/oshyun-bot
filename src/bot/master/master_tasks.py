@@ -385,6 +385,98 @@ def get_task(task_id: str) -> dict | None:
     return dict(task) if task else None
 
 
+def get_latest_room_task(room_id: str) -> dict | None:
+    """특정 대화방(room_id)의 가장 최근 위임 작업 레코드를 반환한다."""
+    rid = str(room_id or "").strip()
+    if not rid:
+        return None
+    matched = [
+        t for t in _load()["tasks"].values()
+        if isinstance(t, dict) and str(t.get("roomId") or "").strip() == rid
+    ]
+    if not matched:
+        return None
+    matched.sort(key=lambda t: float(t.get("updatedAt") or t.get("createdAt") or 0), reverse=True)
+    return dict(matched[0])
+
+
+def claim_followup_sync(
+    room_id: str,
+    *,
+    msg_id: int | None = None,
+    sync_key: str | None = None,
+) -> tuple[bool, int]:
+    """하위 방 사용자 후속 대화의 상위 동기화 권리를 원자적으로 선점한다(중복/경합 방지).
+
+    - `msg_id`(양의 정수)가 주어지면 `room_summaries[room_id].lastSyncedMsgId` 워터마크로 멱등 판정한다.
+    - `msg_id`가 없으면 `sync_key`로 직전 동기화 키와 비교해 중복을 차단한다.
+    - 반환: `(선점 성공 여부, 누적 followupCount)`.
+    """
+    rid = str(room_id or "").strip()
+    if not rid or rid == _CORE_ROOM_ID:
+        return False, 0
+    clean_msg_id = int(msg_id) if isinstance(msg_id, int) and msg_id > 0 else None
+    clean_key = str(sync_key or "").strip()
+    now = _now()
+    with _lock:
+        data = _load()
+        summaries: dict[str, Any] = data.setdefault("room_summaries", {})
+        existing = summaries.get(rid)
+        if not isinstance(existing, dict):
+            existing = _sync_room_summary_unlocked(data, room_id=rid, now=now)
+            existing = summaries[rid]
+
+        prev_msg_id = int(existing.get("lastSyncedMsgId") or 0)
+        prev_key = str(existing.get("lastSyncedKey") or "")
+        prev_count = int(existing.get("followupCount") or 0)
+
+        if clean_msg_id is not None:
+            if prev_msg_id >= clean_msg_id:
+                return False, prev_count
+            existing["lastSyncedMsgId"] = clean_msg_id
+        elif clean_key:
+            if prev_key == clean_key:
+                return False, prev_count
+
+        if clean_key:
+            existing["lastSyncedKey"] = clean_key
+        new_count = prev_count + 1
+        existing["followupCount"] = new_count
+        existing["lastFollowupSyncedAt"] = now
+        existing["updatedAt"] = now
+        _save(data)
+        return True, new_count
+
+
+def release_followup_sync(
+    room_id: str,
+    *,
+    msg_id: int | None = None,
+    sync_key: str | None = None,
+) -> None:
+    """동기화 중 예외 발생 시 선점 상태를 되돌려 재시도할 수 있게 한다."""
+    rid = str(room_id or "").strip()
+    if not rid:
+        return
+    clean_msg_id = int(msg_id) if isinstance(msg_id, int) and msg_id > 0 else None
+    clean_key = str(sync_key or "").strip()
+    with _lock:
+        data = _load()
+        existing = (data.get("room_summaries") or {}).get(rid)
+        if not isinstance(existing, dict):
+            return
+        changed = False
+        if clean_msg_id is not None and int(existing.get("lastSyncedMsgId") or 0) == clean_msg_id:
+            existing["lastSyncedMsgId"] = max(0, clean_msg_id - 1)
+            changed = True
+        if clean_key and str(existing.get("lastSyncedKey") or "") == clean_key:
+            existing["lastSyncedKey"] = ""
+            changed = True
+        if changed:
+            existing["followupCount"] = max(0, int(existing.get("followupCount") or 1) - 1)
+            _save(data)
+
+
 def update_task(task_id: str, *, note: str | None = None, **fields: Any) -> dict | None:
     """작업 레코드 필드를 갱신하고, 완료·오류·메모 변경 시 채팅방 요약본(`room_summaries`)도 동기화한다."""
     tid = str(task_id or "").strip()

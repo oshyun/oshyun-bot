@@ -10,6 +10,8 @@ web_rooms ↔ 순환 방향: agent_reporting → web_rooms 단방향 지연 impo
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import inspect
 import time
 from collections.abc import Callable
@@ -38,6 +40,32 @@ from bot.web.runtime_state import (
 
 
 _recent_reported_rooms: dict[str, float] = {}
+_followup_sync_locks: dict[str, asyncio.Lock] = {}
+_SKIP_FOLLOWUP_REPLIES: frozenset[str] = frozenset({
+    "",
+    "(결과 없음)",
+    "(빈 출력)",
+    "(응답 없음)",
+    "(도구 실행이 완료되었습니다)",
+    "⚠️ 응답이 중단되었습니다.",
+    "⚠️ 작업이 중단되었습니다.",
+    "⚠️ 서버 재시작으로 답변이 중단되었습니다.",
+})
+
+
+def _get_followup_sync_lock(room_id: str) -> asyncio.Lock:
+    """방 단위 후속 대화 동기화 직렬화 락을 반환한다."""
+    rid = str(room_id or "").strip()
+    lock = _followup_sync_locks.get(rid)
+    if lock is None:
+        if len(_followup_sync_locks) > 512:
+            # 비활성 락 정리
+            idle = [k for k, lk in _followup_sync_locks.items() if not lk.locked()]
+            for k in idle[:256]:
+                _followup_sync_locks.pop(k, None)
+        lock = asyncio.Lock()
+        _followup_sync_locks[rid] = lock
+    return lock
 
 def mark_room_completion_reported(room_id: str | None) -> None:
     """서버 완료 훅이 해당 대화방의 완료 보고를 전송했음을 기록(중복 보고 방지용)."""
@@ -148,6 +176,8 @@ async def _finalize_orchestrator_completion(
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
     model: str | None = None,
     effort: str | None = None,
+    user_text: str | None = None,
+    asst_msg_id: int | None = None,
 ) -> None:
     """턴 종료 시 작업 원장 갱신, 사용자 정의 on_complete 훅 호출, 부모 에이전트 자동 보고를 일원화한다."""
     is_wait = False
@@ -234,16 +264,274 @@ async def _finalize_orchestrator_completion(
             await notify_fn(
                 room_id, task_id, error_text or result_text, is_success=False, model=model, effort=effort
             )
+    elif is_success and _room_parent_id(room_id):
+        # 사용자가 스폰된 하위 채팅방에서 직접 후속 대화를 진행한 경우:
+        # 부모 LLM 세션을 깨우지 않고 메모리(HOT/WARM)·room_summaries·경량 WS 알림으로 안전 동기화한다.
+        sync_fn = _get_mod_attr("_sync_child_followup_to_parent", _sync_child_followup_to_parent)
+        await sync_fn(
+            room_id=room_id,
+            user_text=user_text or "",
+            result_text=result_text,
+            resolved_session_id=resolved_session_id,
+            asst_msg_id=asst_msg_id,
+            model=model,
+            effort=effort,
+        )
 
 def _room_parent_id(room_id: str) -> str | None:
-    """방 레코드의 parentAgentId (없으면 None)."""
+    """방 레코드의 parentAgentId (없으면 isOrchestratorChild 인 경우 __core__, 그 외 None)."""
     db = _get_mod_attr("chat_db", chat_db)
     try:
         rec = db.get_room(room_id) if db else None
     except Exception:
         return None
-    pid = rec.get("parentAgentId") if isinstance(rec, dict) else None
-    return pid if isinstance(pid, str) and pid.strip() else None
+    if not isinstance(rec, dict):
+        return None
+    pid = rec.get("parentAgentId") or rec.get("parent_agent_id")
+    if isinstance(pid, str) and pid.strip():
+        return pid.strip()
+    if rec.get("isOrchestratorChild"):
+        return CORE_ORCHESTRATOR_ROOM_ID
+    return None
+
+
+def _resolve_parent_hierarchy(
+    room_id: str,
+    room_record: dict[str, Any] | None,
+    latest_task: dict[str, Any] | None = None,
+) -> tuple[str | None, list[str]]:
+    """하위 방의 직속 부모 오케스트레이터 ID와 상위 조상 에이전트 체인(순환 가드 포함)을 반환한다."""
+    raw_parent = None
+    if isinstance(room_record, dict):
+        raw_parent = room_record.get("parentAgentId") or room_record.get("parent_agent_id")
+        if (not raw_parent or not str(raw_parent).strip()) and room_record.get("isOrchestratorChild"):
+            raw_parent = CORE_ORCHESTRATOR_ROOM_ID
+    if (not raw_parent or not str(raw_parent).strip()) and isinstance(latest_task, dict):
+        raw_parent = latest_task.get("parentAgentId")
+
+    direct_parent = str(raw_parent or "").strip()
+    if not direct_parent or direct_parent == room_id or not _is_orchestrator_room_id(direct_parent):
+        return None, []
+
+    visited: set[str] = {room_id, direct_parent}
+    ancestors: list[str] = []
+
+    cur = direct_parent
+    for _ in range(10):
+        try:
+            cfg = agent_configs.get_agent_config(cur)
+        except Exception:
+            cfg = None
+        next_parent = str((cfg or {}).get("parentAgentId") or "").strip() if isinstance(cfg, dict) else ""
+        if not next_parent or next_parent in visited or not _is_orchestrator_room_id(next_parent):
+            break
+        visited.add(next_parent)
+        ancestors.append(next_parent)
+        cur = next_parent
+
+    # 최초 발주처(originRoomId)가 별도 오케스트레이터 방이면 조상 체인에 포함
+    raw_origin = ""
+    if isinstance(latest_task, dict):
+        raw_origin = str(latest_task.get("originRoomId") or "").strip()
+    if not raw_origin and isinstance(room_record, dict):
+        raw_origin = str(room_record.get("originRoomId") or "").strip()
+    if raw_origin and raw_origin not in visited and _is_orchestrator_room_id(raw_origin):
+        visited.add(raw_origin)
+        ancestors.append(raw_origin)
+
+    return direct_parent, ancestors
+
+
+async def _sync_child_followup_to_parent(
+    *,
+    room_id: str,
+    user_text: str,
+    result_text: str,
+    resolved_session_id: str | None = None,
+    asst_msg_id: int | None = None,
+    model: str | None = None,
+    effort: str | None = None,
+) -> bool:
+    """스폰된 하위 채팅방에서 사용자가 직접 나눈 후속 대화를 상위 계층에 경량 동기화한다.
+
+    설계 원칙:
+    - 부모 LLM 세션을 깨우지 않아 토큰 낭비·무한 보고 루프를 원천 차단한다.
+    - 방 단위 asyncio.Lock + master_tasks.claim_followup_sync(msg_id/hash)로 동시성·중복 보고를 방지한다.
+    - 직속 부모 4계층 메모리 HOT 에 방 단위 제자리 갱신(Upsert)해 HOT 슬롯 도배를 막고,
+      다음 부모 턴에서 HOT 변경분(delta)으로 자동 주입되게 한다.
+    - 다단계 상위 조상(전문가/마스터/발주처) 메모리 WARM 에 1줄 요약을 제자리 갱신(LLM 재요약 생략)한다.
+    - master_tasks.room_summaries 를 최신 질문·결과·세션 ID 로 갱신한다.
+    - 부모 방 타임라인을 새 버블로 오염시키지 않고 경량 WS 이벤트(`child_followup_synced`)만 브로드캐스트한다.
+    """
+    rid = str(room_id or "").strip()
+    if not rid or _is_orchestrator_room_id(rid):
+        return False
+
+    clean_res = str(result_text or "").strip()
+    if not clean_res or clean_res in _SKIP_FOLLOWUP_REPLIES or child_error_report.looks_like_error_reply(clean_res):
+        return False
+
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    room_record = current_chat_db.get_room(rid) if current_chat_db else None
+    if not isinstance(room_record, dict):
+        room_record = None
+
+    current_tasks = _get_mod_attr("master_tasks", master_tasks)
+    latest_task: dict[str, Any] | None = None
+    if current_tasks and hasattr(current_tasks, "get_latest_room_task"):
+        try:
+            latest_task = current_tasks.get_latest_room_task(rid)
+        except Exception:
+            latest_task = None
+
+    direct_parent, ancestors = _resolve_parent_hierarchy(rid, room_record, latest_task)
+    if not direct_parent:
+        return False
+
+    clean_user = str(user_text or "").strip()
+    fallback_key = hashlib.sha1(f"{rid}\n{clean_user}\n{clean_res}".encode("utf-8")).hexdigest()[:16]
+
+    lock = _get_followup_sync_lock(rid)
+    async with lock:
+        followup_count = 1
+        claimed = True
+        if current_tasks and hasattr(current_tasks, "claim_followup_sync"):
+            try:
+                claimed, followup_count = current_tasks.claim_followup_sync(
+                    rid,
+                    msg_id=asst_msg_id if isinstance(asst_msg_id, int) and asst_msg_id > 0 else None,
+                    sync_key=fallback_key,
+                )
+            except Exception as claim_err:
+                logger.debug("[agent_reporting] 후속 대화 동기화 선점 경고 (room=%s): %s", rid, claim_err)
+        if not claimed:
+            return False
+
+        try:
+            raw_title = (room_record.get("title") if room_record else None) or (
+                latest_task.get("title") if isinstance(latest_task, dict) else None
+            )
+            room_title = str(raw_title or rid).strip() or rid
+            latest_task_id = str((latest_task or {}).get("id") or "").strip()
+
+            # 1. 작업 원장 room_summaries 최신화 (유사 방 탐색·상태 조회 일관성 확보)
+            if current_tasks and hasattr(current_tasks, "upsert_room_summary"):
+                try:
+                    current_tasks.upsert_room_summary(
+                        rid,
+                        title=room_title,
+                        session_id=resolved_session_id,
+                        query=clean_user or None,
+                        result_summary=clean_res,
+                        status="done",
+                    )
+                except Exception as sum_err:
+                    logger.debug("[agent_reporting] room_summaries 갱신 경고 (room=%s): %s", rid, sum_err)
+
+            # 2. 직속 부모(HOT) + 상위 조상(WARM) 4계층 메모리 제자리 Upsert
+            current_memory = _get_mod_attr("master_memory", master_memory)
+            summary_text = ""
+            if current_memory:
+                try:
+                    summary_text = current_memory.format_child_followup_memory(
+                        room_id=rid,
+                        room_title=room_title,
+                        user_text=clean_user,
+                        result_text=clean_res,
+                        followup_count=followup_count,
+                    )
+                    raw_qa = f"질문: {clean_user}\n응답: {clean_res}" if clean_user else clean_res
+                    direct_scope = current_memory.normalize_agent_id(direct_parent)
+                    current_memory.add_memory(
+                        summary_text,
+                        title=room_title,
+                        kind="child_followup",
+                        room_id=rid,
+                        task_id=latest_task_id,
+                        tier="hot",
+                        summarize=True,
+                        raw_text_for_llm=raw_qa,
+                        filter_noise=False,
+                        llm_refine=True,
+                        agent_id=direct_scope,
+                    )
+
+                    # 다단계 상위 조상 전파: 동일 요약에 직속 부모 도메인 태그만 붙여 WARM 에 Upsert (LLM 재요약 생략)
+                    parent_cfg = agent_configs.get_agent_config(direct_parent)
+                    parent_tag = (
+                        f"[{parent_cfg.get('name')}]"
+                        if isinstance(parent_cfg, dict) and parent_cfg.get("name")
+                        else current_memory.AGENT_DOMAIN_TAGS.get(direct_scope, f"[{direct_scope}]")
+                    )
+                    ancestor_text = f"{parent_tag} {summary_text}".strip()
+                    for anc_id in ancestors:
+                        try:
+                            anc_scope = current_memory.normalize_agent_id(anc_id)
+                            current_memory.add_memory(
+                                ancestor_text,
+                                title=f"{parent_tag} {room_title}".strip(),
+                                kind="child_followup",
+                                room_id=rid,
+                                task_id=latest_task_id,
+                                tier="warm",
+                                summarize=True,
+                                filter_noise=False,
+                                llm_refine=False,
+                                agent_id=anc_scope,
+                            )
+                        except Exception as anc_err:
+                            logger.debug(
+                                "[agent_reporting] 상위 조상(%s) 메모리 동기화 생략 (room=%s): %s",
+                                anc_id,
+                                rid,
+                                anc_err,
+                            )
+                except Exception as mem_err:
+                    logger.warning("[agent_reporting] 후속 대화 메모리 동기화 오류 (room=%s): %s", rid, mem_err)
+
+            # 3. 경량 WS 동기화 이벤트 브로드캐스트 (부모 타임라인 오염 없이 상태 갱신)
+            now_ts = time.time()
+            try:
+                current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+                if current_broadcast:
+                    await current_broadcast({
+                        "type": "child_followup_synced",
+                        "roomId": direct_parent,
+                        "childRoomId": rid,
+                        "childTitle": room_title,
+                        "parentAgentId": direct_parent,
+                        "ancestors": ancestors,
+                        "taskId": latest_task_id or None,
+                        "msgId": asst_msg_id,
+                        "summary": summary_text or clean_res[:180],
+                        "followupCount": followup_count,
+                        "model": model,
+                        "effort": effort,
+                        "updatedAt": now_ts,
+                    })
+                poke_master_supervisor()
+            except Exception as ws_err:
+                logger.debug("[agent_reporting] 후속 대화 WS 알림 생략 (room=%s): %s", rid, ws_err)
+
+            logger.info(
+                "[agent_reporting] 하위 방(%s) 직접 후속 대화 #%d 상위 동기화 완료 -> parent=%s, ancestors=%s",
+                rid,
+                followup_count,
+                direct_parent,
+                ancestors,
+            )
+            return True
+        except Exception:
+            if current_tasks and hasattr(current_tasks, "release_followup_sync"):
+                try:
+                    current_tasks.release_followup_sync(
+                        rid,
+                        msg_id=asst_msg_id if isinstance(asst_msg_id, int) and asst_msg_id > 0 else None,
+                        sync_key=fallback_key,
+                    )
+                except Exception:
+                    pass
+            raise
 
 async def _notify_master_agent(
     room_id: str,

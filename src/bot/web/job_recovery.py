@@ -25,7 +25,8 @@ from bot.core.paths import JOBS_DIR
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extract_agy_transcript_final_response
 from bot.web.jobs import _is_task_rec_aborted, extract_steps_from_jsonl as _extract_steps_from_jsonl, load_web_jobs as _load_web_jobs_from_file, remove_job_files as _remove_job_files, remove_web_job as _remove_web_job_from_file, save_web_job as _save_web_job_to_file, sweep_orphan_job_files as _sweep_orphan_job_files
 
-from bot.web.agent_reporting import _notify_master_agent
+import bot.core.child_error_report as child_error_report
+from bot.web.agent_reporting import _notify_master_agent, _sync_child_followup_to_parent
 from bot.web.room_queue import enqueue_room_turn
 from bot.web.stream_watch import _watch_and_finish_web_job, extract_stream_events_from_line
 from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, build_active_runs_payload, poke_master_supervisor, is_shutting_down
@@ -340,6 +341,22 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
             await _notify_master_agent(room_id, task_id, "서버 재시작으로 작업 중단됨", is_success=False)
     elif is_success and rec.get("channel") in ("orchestrator", "task_report"):
         await _notify_master_agent(room_id, None, reply_text, is_success=True)
+    elif (
+        is_success
+        and room_id not in ORCHESTRATOR_ROOM_IDS
+        and not str(room_id).startswith("__custom_")
+        and rec.get("channel") not in child_error_report.NO_REPORT_CHANNELS
+    ):
+        sync_fn = _get_mod_attr("_sync_child_followup_to_parent", _sync_child_followup_to_parent)
+        await sync_fn(
+            room_id=room_id,
+            user_text=rec.get("user_text") or "",
+            result_text=reply_text,
+            resolved_session_id=resolved_session_id,
+            asst_msg_id=msg_id,
+            model=job_model,
+            effort=job_effort,
+        )
 
     poke_master_supervisor()
 

@@ -34,7 +34,7 @@ from bot.engine.stream_parser import extract_agy_transcript_final_response  # no
 from bot.web.turn_execution import execute_chat_turn
 
 # ── web_agent_reporting 로 이전된 심볼 재-익스포트(호환 facade) ──
-from bot.web.agent_reporting import _recent_reported_rooms, mark_room_completion_reported, is_room_completion_recently_reported, _invoke_on_complete_hook, _finalize_orchestrator_completion, _room_parent_id, _notify_master_agent
+from bot.web.agent_reporting import _recent_reported_rooms, mark_room_completion_reported, is_room_completion_recently_reported, _invoke_on_complete_hook, _finalize_orchestrator_completion, _room_parent_id, _notify_master_agent, _sync_child_followup_to_parent
 
 # ── web_room_queue 로 이전된 심볼 재-익스포트(호환 facade) ──
 from bot.web.room_queue import cancel_active_run, run_room_worker, is_room_busy, enqueue_room_turn

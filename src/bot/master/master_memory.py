@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 CURRENT_VERSION = 3
 AUTO_SUMMARY_MAX_CHARS = 180
 AUTO_SUMMARY_TITLE_CHARS = 44
-AUTO_SUMMARY_KINDS: frozenset[str] = frozenset({"dispatch", "notify", "task_event", "turn"})
+AUTO_SUMMARY_KINDS: frozenset[str] = frozenset({"dispatch", "notify", "task_event", "turn", "child_followup"})
 
 LLM_SUMMARY_MODEL = os.environ.get("OSHYUN_BOT_MEMORY_LLM_MODEL", "gemini-4-hydrogen")
 LLM_SUMMARY_EFFORT = os.environ.get("OSHYUN_BOT_MEMORY_LLM_EFFORT", "low")
@@ -783,6 +783,38 @@ def format_notify_memory(
     return _smart_clip(f"{tag} {condensed}" if condensed else tag, max_chars)
 
 
+def format_child_followup_memory(
+    *,
+    room_id: str = "",
+    room_title: str = "",
+    user_text: str = "",
+    result_text: str = "",
+    followup_count: int = 0,
+    max_chars: int = AUTO_SUMMARY_MAX_CHARS,
+) -> str:
+    """하위 채팅방 직접 후속 대화(질문+결론)를 부모 에이전트 메모리용 단일 요약으로 압축한다."""
+    tag_head = f"후속대화#{followup_count}" if followup_count > 1 else "후속대화"
+    tag = _format_id_tag(tag_head, room_id)
+    avail = max(24, max_chars - len(tag) - 1)
+
+    q_clean = _strip_boilerplate(str(user_text or "").strip(), kind="turn")
+    a_clean = _strip_boilerplate(str(result_text or "").strip(), kind="notify")
+    q_budget = min(48, max(20, avail // 3))
+    q_part = _condense_segments(q_clean, q_budget) if q_clean else ""
+    a_budget = max(24, avail - (len(q_part) + 6 if q_part else 0))
+    a_part = _condense_segments(a_clean, a_budget) if a_clean else ""
+
+    if q_part and a_part:
+        body = f"Q:{q_part} → A:{a_part}"
+    elif a_part:
+        body = a_part
+    elif q_part:
+        body = f"Q:{q_part}"
+    else:
+        body = _smart_clip(room_title or "하위 방 후속 대화", avail)
+    return _smart_clip(f"{tag} {body}", max_chars)
+
+
 def format_task_event_memory(
     *,
     event_type: str,
@@ -890,6 +922,17 @@ def summarize_memory_entry(
             status_label="보고",
             room_id=room_id,
             task_id=task_id,
+            result_text=raw,
+            max_chars=limit,
+        )
+
+    # 2-1. child_followup (하위 채팅방 직접 후속 대화)
+    if clean_kind == "child_followup":
+        if raw.startswith("[후속대화") or raw.startswith("["):
+            return _smart_clip(clean_memory_markdown(raw), limit)
+        return format_child_followup_memory(
+            room_id=room_id,
+            room_title=title,
             result_text=raw,
             max_chars=limit,
         )
@@ -1671,6 +1714,53 @@ def _schedule_llm_refine(
     task.add_done_callback(_bg_refine_tasks.discard)
 
 
+def _try_merge_child_followup_unlocked(
+    data: dict[str, Any],
+    *,
+    clean_kind: str,
+    clean_text: str,
+    clean_title: str,
+    clean_room: str,
+    clean_task: str,
+    target_tier: str,
+    now: float,
+) -> dict[str, Any] | None:
+    """동일 하위 방(roomId)의 후속 대화 메모리 항목을 제자리 갱신(Upsert)해 HOT 도배를 차단한다."""
+    if clean_kind != "child_followup" or not clean_room:
+        return None
+    search_tiers = ("hot", "warm") if target_tier == "hot" else (target_tier, "hot")
+    seen_tiers: list[str] = []
+    for st in search_tiers:
+        if st in TIERS and st not in seen_tiers:
+            seen_tiers.append(st)
+
+    for search_tier in seen_tiers:
+        items = data["tiers"][search_tier]
+        for idx in range(len(items) - 1, -1, -1):
+            cand = items[idx]
+            if str(cand.get("kind") or "") != "child_followup":
+                continue
+            if str(cand.get("roomId") or "").strip() != clean_room:
+                continue
+            cand["text"] = clean_text
+            cand["chars"] = len(clean_text)
+            cand["updatedAt"] = now
+            cand["followupCount"] = int(cand.get("followupCount") or 1) + 1
+            if clean_task and not cand.get("taskId"):
+                cand["taskId"] = clean_task
+            if clean_title:
+                cand["title"] = clean_title
+            # warm 에 있던 항목이 직속 부모 hot 으로 재활성화되면 hot 끝으로 승격
+            if search_tier != target_tier and target_tier == "hot":
+                items.pop(idx)
+                cand["tier"] = target_tier
+                cand["movedAt"] = now
+                cand["fromTier"] = search_tier
+                data["tiers"][target_tier].append(cand)
+            return cand
+    return None
+
+
 def add_memory(
     text: str,
     *,
@@ -1683,6 +1773,7 @@ def add_memory(
     summarize: bool | None = None,
     raw_text_for_llm: str | None = None,
     filter_noise: bool | None = None,
+    llm_refine: bool = True,
     agent_id: str = "master",
 ) -> dict[str, Any]:
     """새 기억 항목을 지정 계층(기본 hot)에 추가하고 초과분을 하위 캐시로 연쇄 이동한다."""
@@ -1760,59 +1851,77 @@ def add_memory(
             summary_limit=summary_limit,
             now=now,
         )
+        if merged_item is None:
+            merged_item = _try_merge_child_followup_unlocked(
+                data,
+                clean_kind=clean_kind,
+                clean_text=clean_text,
+                clean_title=clean_title,
+                clean_room=clean_room,
+                clean_task=clean_task,
+                target_tier=target_tier,
+                now=now,
+            )
+        refine_item_id: str | None = None
         if merged_item is not None:
             cascade_info = _cascade_overflow_unlocked(data, now=now)
             _save_unlocked(data, now=now, agent_id=norm_agent)
             snap = _snapshot_unlocked(data, agent_id=norm_agent)
             snap["addedItem"] = dict(merged_item)
             snap["lastOperation"] = {"action": "add", "tier": target_tier, "merged": True, **cascade_info}
-            return snap
-
-        tier_list = data["tiers"][target_tier]
-        norm_new = _norm_dedup_key(clean_kind, clean_text)
-        duplicate_item = next(
-            (
-                it
-                for it in reversed(tier_list[-3:])
-                if _norm_dedup_key(str(it.get("kind") or "note"), str(it.get("text") or "")) == norm_new
-            ),
-            None,
-        )
-        if duplicate_item is not None:
-            duplicate_item["updatedAt"] = now
-            if clean_title:
-                duplicate_item["title"] = clean_title
-            item = dict(duplicate_item)
-            cascade_info = {"cascaded": 0, "dropped": 0}
+            if clean_kind == "child_followup":
+                refine_item_id = str(merged_item.get("id") or "") or None
         else:
-            item = {
-                "id": f"mm-{uuid.uuid4().hex[:8]}",
-                "tier": target_tier,
-                "kind": clean_kind,
-                "title": clean_title,
-                "text": clean_text,
-                "chars": len(clean_text),
-                "roomId": clean_room,
-                "taskId": clean_task,
-                "createdAt": now,
-                "updatedAt": now,
-                "movedAt": None,
-                "fromTier": None,
-                "demoteCount": 0,
-            }
-            tier_list.append(item)
-            data["stats"]["totalAdded"] = int(data["stats"].get("totalAdded") or 0) + 1
-            cascade_info = _cascade_overflow_unlocked(data, now=now)
+            tier_list = data["tiers"][target_tier]
+            norm_new = _norm_dedup_key(clean_kind, clean_text)
+            duplicate_item = next(
+                (
+                    it
+                    for it in reversed(tier_list[-3:])
+                    if _norm_dedup_key(str(it.get("kind") or "note"), str(it.get("text") or "")) == norm_new
+                ),
+                None,
+            )
+            if duplicate_item is not None:
+                duplicate_item["updatedAt"] = now
+                if clean_title:
+                    duplicate_item["title"] = clean_title
+                item = dict(duplicate_item)
+                cascade_info = {"cascaded": 0, "dropped": 0}
+            else:
+                item = {
+                    "id": f"mm-{uuid.uuid4().hex[:8]}",
+                    "tier": target_tier,
+                    "kind": clean_kind,
+                    "title": clean_title,
+                    "text": clean_text,
+                    "chars": len(clean_text),
+                    "roomId": clean_room,
+                    "taskId": clean_task,
+                    "createdAt": now,
+                    "updatedAt": now,
+                    "movedAt": None,
+                    "fromTier": None,
+                    "demoteCount": 0,
+                }
+                tier_list.append(item)
+                data["stats"]["totalAdded"] = int(data["stats"].get("totalAdded") or 0) + 1
+                cascade_info = _cascade_overflow_unlocked(data, now=now)
+                refine_item_id = item["id"]
 
-        _save_unlocked(data, now=now, agent_id=norm_agent)
-        snap = _snapshot_unlocked(data, agent_id=norm_agent)
-        snap["addedItem"] = item
-        snap["lastOperation"] = {"action": "add", "tier": target_tier, **cascade_info}
+            _save_unlocked(data, now=now, agent_id=norm_agent)
+            snap = _snapshot_unlocked(data, agent_id=norm_agent)
+            snap["addedItem"] = item
+            snap["lastOperation"] = {"action": "add", "tier": target_tier, **cascade_info}
 
-    if duplicate_item is None and (summarize if summarize is not None else clean_kind in AUTO_SUMMARY_KINDS):
+    if (
+        refine_item_id
+        and llm_refine
+        and (summarize if summarize is not None else clean_kind in AUTO_SUMMARY_KINDS)
+    ):
         llm_src = str(raw_text_for_llm if raw_text_for_llm is not None else text or "").strip()
         _schedule_llm_refine(
-            item["id"],
+            refine_item_id,
             llm_src,
             kind=clean_kind,
             title=clean_title,
