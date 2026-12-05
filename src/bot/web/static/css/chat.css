@@ -117,9 +117,6 @@
   color: var(--accent-text);
   flex-shrink: 0;
 }
-.msg.is-swiping-reply {
-  will-change: transform;
-}
 
 .msg.assistant { align-items: stretch; }
 .assistant-head {
