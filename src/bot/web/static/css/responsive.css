@@ -398,6 +398,12 @@ body.is-pinching-font {
     padding: 8px 10px;
     gap: 8px;
   }
+  .turn-header-right {
+    gap: 6px;
+  }
+  .turn-last-activity-time {
+    font-size: 10.5px;
+  }
 }
 
 

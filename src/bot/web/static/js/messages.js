@@ -1996,6 +1996,7 @@ function groupEntriesIntoTurns(activeEntries) {
         ? parseTimestampMs(m.createdAt)
         : (Number(m.createdAt) || Date.now());
       currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);
+      currentTurn.lastActivityAt = currentTurn.lastCreatedAt;
       return;
     }
 
@@ -2023,7 +2024,8 @@ function groupEntriesIntoTurns(activeEntries) {
         subAgentSlots: isSubAgentSlotMessage(m) ? [entry] : [],
         hasError: Boolean(m.isError),
         createdAt: m.createdAt || Date.now(),
-        lastCreatedAt: m.createdAt || Date.now()
+        lastCreatedAt: m.createdAt || Date.now(),
+        lastActivityAt: m.createdAt || Date.now()
       };
       turns.push(currentTurn);
       turnByKey.set(turnId, currentTurn);
@@ -2062,6 +2064,7 @@ function groupEntriesIntoTurns(activeEntries) {
         ? parseTimestampMs(m.createdAt)
         : (Number(m.createdAt) || Date.now());
       currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);
+      currentTurn.lastActivityAt = currentTurn.lastCreatedAt;
     }
   });
 
@@ -2112,6 +2115,7 @@ function mergeTurnsByChildRoom(turns) {
         ? parseTimestampMs(turn.lastCreatedAt || turn.createdAt)
         : (Number(turn.lastCreatedAt || turn.createdAt) || 0);
       target.lastCreatedAt = Math.max(targetLastMs, turnLastMs);
+      target.lastActivityAt = target.lastCreatedAt;
       return;
     }
     merged.push(turn);
@@ -2404,7 +2408,8 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
         responseSummary: lc.responseSummary || '',
         hasError: false,
         createdAt: lc.createdAt || Date.now(),
-        lastCreatedAt: lc.lastCreatedAt || lc.createdAt || Date.now()
+        lastCreatedAt: lc.lastCreatedAt || lc.lastActivityAt || lc.createdAt || Date.now(),
+        lastActivityAt: lc.lastActivityAt || lc.lastCreatedAt || lc.createdAt || Date.now()
       });
     });
     const toMs = (ts) => (typeof parseTimestampMs === 'function' ? parseTimestampMs(ts) : Number(ts)) || 0;
@@ -2454,8 +2459,10 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       + (turn.isPendingContainer ? ' is-pending-container' : '');
     turnContainer.id = `turn-${turnId}`;
     turnContainer.setAttribute('data-turn-id', turnId);
-    if (turn.lastCreatedAt) {
-      turnContainer.setAttribute('data-last-created-at', String(turn.lastCreatedAt));
+    const lastActivityTs = turn.lastActivityAt || turn.lastCreatedAt || turn.createdAt;
+    if (lastActivityTs) {
+      turnContainer.setAttribute('data-last-created-at', String(lastActivityTs));
+      turnContainer.setAttribute('data-last-activity-at', String(lastActivityTs));
     }
     const resolvedCidAttr = turn.containerId || turn.groupId || turnId;
     turnContainer.setAttribute('data-group-id', resolvedCidAttr);
@@ -2539,6 +2546,9 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     headerBar.setAttribute('onclick', `toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')`);
     headerBar.setAttribute('title', '클릭하여 질문-응답-하위 보고 세트 접기/펼치기');
     const chevIcon = isCollapsed ? (ICONS.chevDown || '▼') : (ICONS.chevUp || '▲');
+    const lastActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function' && lastActivityTs)
+      ? buildTurnActivityTimeHtml(lastActivityTs)
+      : '';
     headerBar.innerHTML = `
       <div class="turn-header-left">
         <span class="turn-query-preview">${escapeHtml(userPreview)}</span>
@@ -2548,6 +2558,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       </div>
       <div class="turn-header-right">
         ${turnStatusBadgeHtml}
+        ${lastActivityTimeHtml}
         <button type="button" class="btn sm ghost btn-turn-accordion-toggle" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '대화 펼치기' : '대화 접기'}" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')">
           ${chevIcon}
         </button>
@@ -2679,6 +2690,9 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     liveTurnContainer.id = 'turn-live-initial';
     const headerBar = document.createElement('div');
     headerBar.className = 'turn-header-bar';
+    const liveActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function')
+      ? buildTurnActivityTimeHtml(liveState.startedAt || Date.now())
+      : '';
     headerBar.innerHTML = `
       <div class="turn-header-left">
         <span class="turn-seq-badge">#1</span>
@@ -2686,6 +2700,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       </div>
       <div class="turn-header-right">
         <span class="turn-live-badge"><span class="slot-spin-dot"></span><span>답변 생성 중</span></span>
+        ${liveActivityTimeHtml}
       </div>
     `;
     const turnBody = document.createElement('div');

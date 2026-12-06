@@ -82,6 +82,8 @@ class TestChatDbLazyHistory(unittest.TestCase):
         messages = res["messages"]
 
         self.assertEqual([c["containerId"] for c in containers], ["grp-old-1", "grp-old-2", "grp-recent", "grp-last"])
+        self.assertEqual(containers[0]["lastActivityAt"], containers[0]["lastCreatedAt"])
+        self.assertAlmostEqual(containers[0]["lastActivityAt"], now - 10790, places=3)
         self.assertFalse(containers[0]["isExpandedDefault"])
         self.assertFalse(containers[0]["loaded"])
         self.assertEqual(containers[0]["turnTitle"], "오래된 주제")
@@ -193,6 +195,8 @@ class TestLazyHistoryApi(AioHTTPTestCase):
             self.assertTrue(data["ok"])
             self.assertTrue(data["lazy"])
             self.assertEqual(len(data["containers"]), 2)
+            self.assertIsNotNone(data["containers"][0].get("lastActivityAt"))
+            self.assertEqual(data["containers"][0]["lastActivityAt"], data["containers"][0]["lastCreatedAt"])
             self.assertEqual(len(data["messages"]), 2)
             self.assertEqual(data["messages"][0]["containerId"], "grp-now")
 
@@ -201,6 +205,8 @@ class TestLazyHistoryApi(AioHTTPTestCase):
             data2 = await resp2.json()
             self.assertTrue(data2["ok"])
             self.assertEqual(data2["containerId"], "grp-past")
+            self.assertIsNotNone(data2.get("lastActivityAt"))
+            self.assertEqual(data2["lastActivityAt"], data2["messages"][-1]["createdAt"])
             self.assertEqual(len(data2["messages"]), 2)
             self.assertEqual(data2["messages"][0]["text"], "과거 질문")
 

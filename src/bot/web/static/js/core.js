@@ -403,6 +403,39 @@ function buildMsgTimeHtml(ts) {
   return `<span class="msg-time" title="${escapeHtml(full)}">${escapeHtml(t)}</span>`;
 }
 
+function formatTurnActivityTime(ts) {
+  const ms = parseTimestampMs(ts);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const now = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  ) {
+    return `${hh}:${mm}`;
+  }
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+  const yy = String(d.getFullYear()).slice(-2);
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${yy}.${mo}.${da} ${hh}:${mm}`;
+}
+
+function buildTurnActivityTimeHtml(ts) {
+  const ms = parseTimestampMs(ts);
+  if (!ms) return '';
+  const label = formatTurnActivityTime(ms);
+  if (!label) return '';
+  const full = formatMessageFullDateTime(ms);
+  const iso = new Date(ms).toISOString();
+  return `<time class="turn-last-activity-time" datetime="${escapeHtml(iso)}" title="마지막 활동: ${escapeHtml(full)}">${escapeHtml(label)}</time>`;
+}
+
 function formatRelativeTime(ts) {
   const ms = parseTimestampMs(ts);
   if (!ms) return '';

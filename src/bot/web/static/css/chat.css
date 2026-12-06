@@ -1910,6 +1910,16 @@ body.app-ready #sb-initial-skeleton {
   flex-shrink: 0;
 }
 
+.turn-last-activity-time {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
 .turn-subagent-badge {
   display: inline-flex;
   align-items: center;

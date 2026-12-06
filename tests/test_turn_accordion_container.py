@@ -21,7 +21,17 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn("turn-footer-bar", messages_js)
         self.assertIn("btn-turn-collapse-bottom", messages_js)
         self.assertIn("turn-query-count-badge", messages_js)
+        self.assertIn("buildTurnActivityTimeHtml", messages_js)
+        self.assertIn("data-last-activity-at", messages_js)
         self.assertIn("function mergeTurnsByChildRoom", messages_js)
+
+    def test_core_js_and_chat_css_have_turn_last_activity_time(self):
+        core_js = (self.static_dir / "js" / "core.js").read_text(encoding="utf-8")
+        chat_css = (self.static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+        self.assertIn("function formatTurnActivityTime", core_js)
+        self.assertIn("function buildTurnActivityTimeHtml", core_js)
+        self.assertIn("turn-last-activity-time", core_js)
+        self.assertIn(".turn-last-activity-time", chat_css)
 
     def test_chat_css_has_clean_light_accordion_styles(self):
         chat_css = (self.static_dir / "css" / "chat.css").read_text(encoding="utf-8")
