@@ -1250,10 +1250,15 @@ async def handle_chat_container_messages(request: web.Request) -> web.Response:
 
     messages = current_chat_db.get_container_messages(resolved_room_id, container_id)
     messages = _filter_active_live_messages(messages, live_run)
+    last_activity_at = max(
+        (m.get("createdAt") for m in messages if m.get("createdAt") is not None),
+        default=None,
+    )
     return web.json_response({
         "ok": True,
         "roomId": resolved_room_id,
         "containerId": container_id,
+        "lastActivityAt": last_activity_at,
         "messages": messages,
     })
 

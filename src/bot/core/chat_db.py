@@ -1819,6 +1819,7 @@ def get_room_lazy_history(
                 "containerTitle": saved_title,
                 "createdAt": row["createdAt"],
                 "lastCreatedAt": row["lastCreatedAt"],
+                "lastActivityAt": row["lastCreatedAt"],
                 "lastMsgId": int(row["lastMsgId"] or 0),
                 "messageCount": int(row["messageCount"] or 0),
                 "userCount": int(row["userCount"] or 0),
@@ -1847,6 +1848,7 @@ def get_room_lazy_history(
                     "containerTitle": "이전 미분류 대화",
                     "createdAt": ungrouped_row["createdAt"],
                     "lastCreatedAt": ungrouped_row["lastCreatedAt"],
+                    "lastActivityAt": ungrouped_row["lastCreatedAt"],
                     "lastMsgId": ug_last_id,
                     "messageCount": int(ungrouped_row["messageCount"] or 0),
                     "userCount": int(ungrouped_row["userCount"] or 0),
@@ -2031,6 +2033,7 @@ def list_turn_groups(
                 "messageCount": int(row["messageCount"] or 0),
                 "createdAt": row["createdAt"],
                 "lastCreatedAt": row["lastCreatedAt"],
+                "lastActivityAt": row["lastCreatedAt"],
             })
             if len(results) >= limit:
                 break
