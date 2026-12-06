@@ -328,16 +328,20 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+function formatMonthDay(d) {
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${m}.${day}`;
+}
+
 function formatDate(ts) {
   if (!ts) return '';
   try {
     const d = typeof ts === 'number' ? (ts > 1e11 ? new Date(ts) : new Date(ts * 1000)) : new Date(ts);
     if (isNaN(d.getTime())) return String(ts);
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
     const h = String(d.getHours()).padStart(2, '0');
     const min = String(d.getMinutes()).padStart(2, '0');
-    return `${m}.${day} ${h}:${min}`;
+    return `${formatMonthDay(d)} ${h}:${min}`;
   } catch (_) {
     return String(ts);
   }
@@ -418,7 +422,7 @@ function formatTurnActivityTime(ts) {
     return `${hh}:${mm}`;
   }
   if (d.getFullYear() === now.getFullYear()) {
-    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+    return `${formatMonthDay(d)} ${hh}:${mm}`;
   }
   const yy = String(d.getFullYear()).slice(-2);
   const mo = String(d.getMonth() + 1).padStart(2, '0');
@@ -443,11 +447,9 @@ function formatRelativeTime(ts) {
   if (diffSec < 45) return '방금';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}분 전`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}시간 전`;
-  if (diffSec < 172800) return '어제';
-  const d = new Date(ms);
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${m}.${day}`;
+  const diffDays = Math.floor(diffSec / 86400);
+  if (diffDays <= 7) return `${diffDays}일 전`;
+  return formatMonthDay(new Date(ms));
 }
 
 function triggerHaptic(ms = 22) {

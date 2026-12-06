@@ -1613,8 +1613,9 @@ function formatAgyResetTooltip(isoStr) {
     const now = new Date();
     const diffMs = d.getTime() - now.getTime();
     const diffHours = Math.max(0, diffMs / (1000 * 60 * 60));
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const date = String(d.getDate()).padStart(2, '0');
+    const md = typeof formatMonthDay === 'function'
+      ? formatMonthDay(d)
+      : `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
     const hours = String(d.getHours()).padStart(2, '0');
     const mins = String(d.getMinutes()).padStart(2, '0');
     let relStr = '';
@@ -1628,7 +1629,7 @@ function formatAgyResetTooltip(isoStr) {
       const remH = Math.round(diffHours % 24);
       relStr = `약 ${days}일 ${remH}시간 후`;
     }
-    return `${month}.${date} ${hours}:${mins} (${relStr})`;
+    return `${md} ${hours}:${mins} (${relStr})`;
   } catch (_) {
     return isoStr;
   }
