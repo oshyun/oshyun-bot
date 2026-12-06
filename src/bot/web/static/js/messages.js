@@ -1631,7 +1631,7 @@ function replyToMessageByIndex(idx) {
 window._roomTurnCollapsedMap = window._roomTurnCollapsedMap || {};
 window._roomTurnLastSeenAtMap = window._roomTurnLastSeenAtMap || {};
 
-const TURN_AUTO_COLLAPSE_MS = 30 * 60 * 1000;
+const TURN_AUTO_COLLAPSE_MS = 60 * 60 * 1000;
 
 function isTurnCollapsed(roomId, turnId, lastCreatedAt = null) {
   if (!roomId || !turnId) return false;
@@ -1695,12 +1695,42 @@ function toggleTurnAccordion(roomId, turnId, options = {}) {
         turnEl.scrollIntoView({ block: 'start', behavior: 'auto' });
       }
     }
+    if (!next && turnEl.getAttribute('data-lazy-unloaded') === '1') {
+      const containerId = turnEl.getAttribute('data-container-id') || turnEl.getAttribute('data-group-id');
+      if (containerId && typeof loadContainerMessagesFromServer === 'function') {
+        if (body && !body.querySelector('.turn-lazy-loading')) {
+          body.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
+        }
+        loadContainerMessagesFromServer(roomId, containerId);
+      }
+    }
   }
 }
 
 function toggleAllTurnsInCurrentRoom(collapseAll) {
   const room = getCurrentRoom();
   if (!room) return;
+  if (!collapseAll && Array.isArray(room.lazyContainers)) {
+    const hasUnloaded = room.lazyContainers.some(
+      c => c && c.containerId && !(room.loadedContainerIds && room.loadedContainerIds.has(c.containerId))
+    );
+    if (hasUnloaded && typeof loadChatHistoryFromServer === 'function') {
+      loadChatHistoryFromServer(room.id, room.sessionId, { forceFull: true }).then(() => {
+        const cur = getCurrentRoom();
+        if (cur && cur.id === room.id) {
+          const el = document.getElementById('messages-container');
+          if (el) {
+            el.querySelectorAll('.chat-turn-container').forEach(turnEl => {
+              const tid = turnEl.getAttribute('data-turn-id');
+              if (tid) setTurnCollapsed(cur.id, tid, false);
+            });
+            renderMessagesForCurrentRoom(false);
+          }
+        }
+      });
+      return;
+    }
+  }
   const container = document.getElementById('messages-container');
   if (!container) return;
   const turnEls = container.querySelectorAll('.chat-turn-container');
@@ -2093,7 +2123,8 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     (typeof isInitialRoomsLoading !== 'undefined' && isInitialRoomsLoading)
   );
 
-  if (isHistoryPending && msgs.length === 0 && !liveState.isRunning) {
+  const hasLazyContainers = Array.isArray(room.lazyContainers) && room.lazyContainers.length > 0;
+  if (isHistoryPending && msgs.length === 0 && !hasLazyContainers && !liveState.isRunning) {
     if (typeof isInitialRoomsLoading !== 'undefined' && !isInitialRoomsLoading && typeof isAppInitialized !== 'undefined' && isAppInitialized) {
       room.historyLoaded = true;
     } else {
@@ -2105,7 +2136,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     }
   }
 
-  if (msgs.length === 0 && !liveState.isRunning) {
+  if (msgs.length === 0 && !hasLazyContainers && !liveState.isRunning) {
     const isCore = room.id === CORE_ROOM_ID;
     const isVault = room.id === EXPERT_VAULT_ROOM_ID;
     const isCoding = room.id === EXPERT_CODING_ROOM_ID;
@@ -2214,6 +2245,45 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
   };
 
   const turns = groupEntriesIntoTurns(activeEntries);
+  if (Array.isArray(room.lazyContainers) && room.lazyContainers.length > 0) {
+    const presentCids = new Set();
+    turns.forEach(t => {
+      if (t.containerId) presentCids.add(t.containerId);
+      if (t.groupId) presentCids.add(t.groupId);
+    });
+    const loadedSet = room.loadedContainerIds instanceof Set ? room.loadedContainerIds : null;
+    const fetchingMap = (typeof window !== 'undefined' && window._lazyContainerFetchingMap) ? window._lazyContainerFetchingMap : {};
+    room.lazyContainers.forEach(lc => {
+      if (!lc || !lc.containerId) return;
+      if (presentCids.has(lc.containerId)) return;
+      if (loadedSet && loadedSet.has(lc.containerId)) return;
+      turns.push({
+        turnId: `turn_g_${lc.containerId}`,
+        groupId: lc.containerId,
+        containerId: lc.containerId,
+        isPendingContainer: false,
+        isLazyUnloaded: true,
+        isLazyLoading: Boolean(fetchingMap[`${room.id}__${lc.containerId}`]),
+        turnTitle: lc.turnTitle || lc.containerTitle || null,
+        containerTitle: lc.containerTitle || lc.turnTitle || null,
+        isAiReanchored: Boolean(lc.isAiReanchored),
+        sessionId: null,
+        userEntry: null,
+        userEntries: [],
+        userCount: Number(lc.userCount) || 0,
+        entries: [],
+        subAgentSlots: [],
+        subAgentCount: Number(lc.subAgentCount) || 0,
+        previewText: lc.previewText || '',
+        responseSummary: lc.responseSummary || '',
+        hasError: false,
+        createdAt: lc.createdAt || Date.now(),
+        lastCreatedAt: lc.lastCreatedAt || lc.createdAt || Date.now()
+      });
+    });
+    const toMs = (ts) => (typeof parseTimestampMs === 'function' ? parseTimestampMs(ts) : Number(ts)) || 0;
+    turns.sort((a, b) => toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt));
+  }
 
   // 대화 세트가 2개 이상일 때 상단에 글로벌 컨트롤(모두 접기/모두 펼치기) 추가
   if (turns.length >= 2) {
@@ -2264,6 +2334,9 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     const resolvedCidAttr = turn.containerId || turn.groupId || turnId;
     turnContainer.setAttribute('data-group-id', resolvedCidAttr);
     turnContainer.setAttribute('data-container-id', resolvedCidAttr);
+    if (turn.isLazyUnloaded) {
+      turnContainer.setAttribute('data-lazy-unloaded', '1');
+    }
 
     // 1. 헤더 요약 텍스트 (Gemini 요약 제목 우선, 없으면 첫 질문 미리보기)
     const userMsgText = turn.userEntry && turn.userEntry.m ? String(turn.userEntry.m.text || '').trim() : '';
@@ -2277,13 +2350,15 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     }
     const fallbackPreview = primaryUserText
       ? (primaryUserText.length > 45 ? primaryUserText.slice(0, 45) + '…' : primaryUserText)
-      : (turnIdx === 0 ? '시작 대화' : `대화 #${turnIdx + 1}`);
+      : (turn.previewText || (turnIdx === 0 ? '시작 대화' : `대화 #${turnIdx + 1}`));
     const savedTitle = turn.turnTitle || (room.turnTitles && turn.groupId ? room.turnTitles[turn.groupId] : null);
     const userPreview = savedTitle || fallbackPreview;
     turnContainer.setAttribute('data-turn-preview', userPreview);
 
     // 연속 질문 수 뱃지
-    const queryCount = turn.userEntries ? turn.userEntries.length : (turn.userEntry ? 1 : 0);
+    const queryCount = turn.isLazyUnloaded
+      ? (turn.userCount || 0)
+      : (turn.userEntries ? turn.userEntries.length : (turn.userEntry ? 1 : 0));
     const queryCountBadgeHtml = queryCount > 1
       ? `<span class="turn-query-count-badge" title="이 대화 세트의 연속 질문 ${queryCount}건">대화 ${queryCount}건</span>`
       : '';
@@ -2295,10 +2370,10 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       : '';
 
     // 하위 보고 뱃지
-    const subAgentCount = turn.subAgentSlots.length;
+    const subAgentCount = turn.isLazyUnloaded ? (turn.subAgentCount || 0) : turn.subAgentSlots.length;
     let subAgentBadgeHtml = '';
     if (subAgentCount > 0) {
-      const allDone = turn.subAgentSlots.every(s => !s.m || !s.m.isSlotPlaceholder);
+      const allDone = turn.isLazyUnloaded ? true : turn.subAgentSlots.every(s => !s.m || !s.m.isSlotPlaceholder);
       subAgentBadgeHtml = `
         <span class="turn-subagent-badge ${allDone ? 'is-done' : 'is-running'}" title="이 질문에서 생성된 하위 작업 ${subAgentCount}건">
           <span class="subagent-dot"></span>
@@ -2314,14 +2389,16 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     }
 
     // 답변 요약 텍스트 (접혔을 때 노출할 텍스트)
-    let responseSummary = '';
-    for (let i = turn.entries.length - 1; i >= 0; i--) {
-      const em = turn.entries[i].m;
-      if (em && (em.sender === 'assistant' || em.role === 'assistant') && em.text) {
-        const clean = String(em.text).replace(/^[#\s\-*`>]+/gm, '').trim();
-        if (clean && !clean.startsWith('(')) {
-          responseSummary = clean.length > 70 ? clean.slice(0, 70) + '…' : clean;
-          break;
+    let responseSummary = turn.isLazyUnloaded ? (turn.responseSummary || '') : '';
+    if (!responseSummary) {
+      for (let i = turn.entries.length - 1; i >= 0; i--) {
+        const em = turn.entries[i].m;
+        if (em && (em.sender === 'assistant' || em.role === 'assistant') && em.text) {
+          const clean = String(em.text).replace(/^[#\s\-*`>]+/gm, '').trim();
+          if (clean && !clean.startsWith('(')) {
+            responseSummary = clean.length > 70 ? clean.slice(0, 70) + '…' : clean;
+            break;
+          }
         }
       }
     }
@@ -2372,26 +2449,32 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     let liveInsertBeforeNode = null;
     let hasRunningChat = false;
 
-    turn.entries.forEach(({ m, idx }) => {
-      const row = buildMessageRowDom(m, idx, 0);
-      if (!row) return;
-      if (row.classList.contains('is-running-chat')) {
-        hasRunningChat = true;
+    if (turn.isLazyUnloaded) {
+      if (turn.isLazyLoading) {
+        turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
       }
-      if (
-        shouldMountLiveHere &&
-        !liveInsertBeforeNode &&
-        Number.isFinite(liveAsstId) &&
-        liveAsstId > 0 &&
-        m && m.id !== undefined && m.id !== null && m.id !== ''
-      ) {
-        const entryId = Number(m.id);
-        if (Number.isFinite(entryId) && entryId > liveAsstId) {
-          liveInsertBeforeNode = row;
+    } else {
+      turn.entries.forEach(({ m, idx }) => {
+        const row = buildMessageRowDom(m, idx, 0);
+        if (!row) return;
+        if (row.classList.contains('is-running-chat')) {
+          hasRunningChat = true;
         }
-      }
-      turnBody.appendChild(row);
-    });
+        if (
+          shouldMountLiveHere &&
+          !liveInsertBeforeNode &&
+          Number.isFinite(liveAsstId) &&
+          liveAsstId > 0 &&
+          m && m.id !== undefined && m.id !== null && m.id !== ''
+        ) {
+          const entryId = Number(m.id);
+          if (Number.isFinite(entryId) && entryId > liveAsstId) {
+            liveInsertBeforeNode = row;
+          }
+        }
+        turnBody.appendChild(row);
+      });
+    }
 
     if (shouldMountLiveHere) {
       const liveRow = buildLiveRowDom(liveState, room, queuedEntries);

@@ -1114,53 +1114,80 @@ async def handle_search_chat_rooms(request: web.Request) -> web.Response:
     })
 
 
+def _filter_active_live_messages(messages: list[dict], live_run: Any) -> list[dict]:
+    """진행 중인 liveRun / web_jobs 의 미완료 어시스턴트 플레이스홀더 메시지를 목록에서 제외한다."""
+    if not messages:
+        return messages
+    active_msg_ids: set[Any] = set()
+    if isinstance(live_run, dict) and live_run.get("asstMsgId"):
+        active_msg_ids.add(live_run["asstMsgId"])
+    from bot.web.job_recovery import _load_web_jobs
+    load_jobs_fn = _get_mod_attr("_load_web_jobs", _load_web_jobs)
+    for job_rec in load_jobs_fn().values():
+        if isinstance(job_rec, dict) and job_rec.get("msg_id"):
+            active_msg_ids.add(job_rec["msg_id"])
+    filtered = [m for m in messages if m.get("id") not in active_msg_ids] if active_msg_ids else list(messages)
+    if isinstance(live_run, dict) and live_run.get("isRunning") and filtered:
+        if filtered[-1].get("role") in ("assistant", "model") and not str(filtered[-1].get("text") or "").strip():
+            filtered = filtered[:-1]
+    return filtered
+
+
 async def handle_chat_history(request: web.Request) -> web.Response:
-    """GET /api/chat/history?roomId=...&sessionId=... — 특정 대화방의 대화 내역 전체를 반환한다."""
+    """GET /api/chat/history?roomId=...&sessionId=...&lazy=1 — 대화방 내역 또는 지연 로딩용 컨테이너 요약을 반환한다."""
     t0 = time.perf_counter()
     room_id = request.query.get("roomId", "").strip() or request.query.get("sessionId", "").strip()
     if not room_id:
         return web.json_response({"ok": False, "error": "roomId 또는 sessionId 파라미터가 필요합니다."}, status=400)
 
+    is_lazy = request.query.get("lazy", "").strip().lower() in ("1", "true", "yes")
     current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
     hidden = current_load_hidden()
     if room_id in hidden and room_id not in ORCHESTRATOR_ROOM_IDS:
-        return web.json_response({"ok": True, "roomId": room_id, "messages": [], "liveRun": None})
+        resp_data: dict[str, Any] = {"ok": True, "roomId": room_id, "messages": [], "liveRun": None}
+        if is_lazy:
+            resp_data["lazy"] = True
+            resp_data["containers"] = []
+        return web.json_response(resp_data)
 
-    current_load_msgs = _get_mod_attr("_load_room_messages", _load_room_messages)
-    messages = current_load_msgs(room_id)
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
     resolved_room_id = room_id
-    if not messages:
-        current_load_index = _get_mod_attr("_load_chat_rooms_index", _load_chat_rooms_index)
-        rooms = current_load_index()
-        matched = next((r for r in rooms if r.get("sessionId") == room_id or r.get("id") == room_id), None)
-        if matched:
-            target_id = matched.get("id")
-            if target_id and target_id != room_id:
-                resolved_room_id = target_id
-                messages = current_load_msgs(target_id)
-            if not messages and matched.get("messages"):
-                messages = matched.get("messages")
+    room_rec = current_chat_db.get_room(resolved_room_id) or current_chat_db.get_room(room_id)
+    if room_rec and room_rec.get("id"):
+        resolved_room_id = room_rec["id"]
 
     from bot.web.runtime_state import get_live_run_for_room
     get_live_run_fn = _get_mod_attr("get_live_run_for_room", get_live_run_for_room)
     live_run = get_live_run_fn(resolved_room_id) or get_live_run_fn(room_id)
-    if messages:
-        active_msg_ids: set[Any] = set()
-        if live_run and live_run.get("asstMsgId"):
-            active_msg_ids.add(live_run["asstMsgId"])
-        from bot.web.job_recovery import _load_web_jobs
-        load_jobs_fn = _get_mod_attr("_load_web_jobs", _load_web_jobs)
-        for job_rec in load_jobs_fn().values():
-            if isinstance(job_rec, dict) and job_rec.get("msg_id"):
-                active_msg_ids.add(job_rec["msg_id"])
-        if active_msg_ids:
-            messages = [m for m in messages if m.get("id") not in active_msg_ids]
-        if live_run and live_run.get("isRunning") and messages:
-            if messages[-1].get("role") in ("assistant", "model") and not str(messages[-1].get("text") or "").strip():
-                messages = messages[:-1]
 
-    current_chat_db = _get_mod_attr("chat_db", chat_db)
-    room_rec = current_chat_db.get_room(resolved_room_id) or current_chat_db.get_room(room_id)
+    containers: list[dict] | None = None
+    if is_lazy:
+        active_gid = live_run.get("replyGroupId") if isinstance(live_run, dict) else None
+        lazy_data = current_chat_db.get_room_lazy_history(
+            resolved_room_id,
+            recent_seconds=3600,
+            active_group_id=active_gid,
+        )
+        containers = lazy_data.get("containers", [])
+        messages = _filter_active_live_messages(lazy_data.get("messages", []), live_run)
+    else:
+        current_load_msgs = _get_mod_attr("_load_room_messages", _load_room_messages)
+        messages = current_load_msgs(room_id)
+        if not messages:
+            current_load_index = _get_mod_attr("_load_chat_rooms_index", _load_chat_rooms_index)
+            rooms = current_load_index()
+            matched = next((r for r in rooms if r.get("sessionId") == room_id or r.get("id") == room_id), None)
+            if matched:
+                target_id = matched.get("id")
+                if target_id and target_id != room_id:
+                    resolved_room_id = target_id
+                    messages = current_load_msgs(target_id)
+                if not messages and matched.get("messages"):
+                    messages = matched.get("messages")
+        messages = _filter_active_live_messages(messages, live_run)
+        if not room_rec:
+            room_rec = current_chat_db.get_room(resolved_room_id) or current_chat_db.get_room(room_id)
+
     resolved_workdir = (room_rec.get("workdir") if room_rec and room_rec.get("workdir") else None)
     if not resolved_workdir:
         if resolved_room_id == EXPERT_CODING_ROOM_ID or room_id == EXPERT_CODING_ROOM_ID:
@@ -1179,13 +1206,14 @@ async def handle_chat_history(request: web.Request) -> web.Response:
     elapsed = time.perf_counter() - t0
     if elapsed >= SLOW_API_THRESHOLD_SECONDS:
         logger.warning(
-            "[slow_api] /api/chat/history 응답 지연: %.2fs (roomId=%s, 메시지 %d건)",
+            "[slow_api] /api/chat/history 응답 지연: %.2fs (roomId=%s, lazy=%s, 메시지 %d건)",
             elapsed,
             resolved_room_id,
+            is_lazy,
             len(messages) if messages else 0,
         )
 
-    return web.json_response({
+    payload: dict[str, Any] = {
         "ok": True,
         "roomId": resolved_room_id,
         "workdir": resolved_workdir,
@@ -1193,6 +1221,40 @@ async def handle_chat_history(request: web.Request) -> web.Response:
         "liveRun": live_run,
         "model": (room_rec.get("model") if room_rec else None),
         "effort": (room_rec.get("effort") if room_rec else None),
+    }
+    if is_lazy:
+        payload["lazy"] = True
+        payload["containers"] = containers or []
+    return web.json_response(payload)
+
+
+async def handle_chat_container_messages(request: web.Request) -> web.Response:
+    """GET /api/chat/container-messages?roomId=...&containerId=... — 단일 턴 컨테이너의 메시지 전체를 지연 로드한다."""
+    room_id = request.query.get("roomId", "").strip()
+    container_id = request.query.get("containerId", "").strip()
+    if not room_id or not container_id:
+        return web.json_response({"ok": False, "error": "roomId 와 containerId 파라미터가 필요합니다."}, status=400)
+
+    current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
+    hidden = current_load_hidden()
+    if room_id in hidden and room_id not in ORCHESTRATOR_ROOM_IDS:
+        return web.json_response({"ok": True, "roomId": room_id, "containerId": container_id, "messages": []})
+
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    room_rec = current_chat_db.get_room(room_id)
+    resolved_room_id = room_rec["id"] if room_rec and room_rec.get("id") else room_id
+
+    from bot.web.runtime_state import get_live_run_for_room
+    get_live_run_fn = _get_mod_attr("get_live_run_for_room", get_live_run_for_room)
+    live_run = get_live_run_fn(resolved_room_id) or get_live_run_fn(room_id)
+
+    messages = current_chat_db.get_container_messages(resolved_room_id, container_id)
+    messages = _filter_active_live_messages(messages, live_run)
+    return web.json_response({
+        "ok": True,
+        "roomId": resolved_room_id,
+        "containerId": container_id,
+        "messages": messages,
     })
 
 

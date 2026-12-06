@@ -814,16 +814,20 @@ function resetLocalChatCacheAndSync() {
 }
 
 const _historyFetchSeq = {};
-async function loadChatHistoryFromServer(roomId, sessionId) {
+window._lazyContainerFetchingMap = window._lazyContainerFetchingMap || {};
+
+async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   const targetId = roomId || sessionId;
   if (!targetId) return;
   const reqSeq = (_historyFetchSeq[targetId] = (_historyFetchSeq[targetId] || 0) + 1);
   const reqStartedAt = Date.now();
+  const isMasterLazy = (roomId === CORE_ROOM_ID || sessionId === CORE_ROOM_ID) && !(options && options.forceFull);
   try {
     const url = '/api/chat/history?roomId=' + encodeURIComponent(roomId || '') +
-                '&sessionId=' + encodeURIComponent(sessionId || '');
+                '&sessionId=' + encodeURIComponent(sessionId || '') +
+                (isMasterLazy ? '&lazy=1' : '');
     const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
-    const res = await fetchFn(url, {}, 3000);
+    const res = await fetchFn(url, {}, 5000);
     const data = await res.json();
     if (_historyFetchSeq[targetId] !== reqSeq) return;
     let room = getRoomById(roomId) || getRoomById(sessionId);
@@ -934,8 +938,45 @@ async function loadChatHistoryFromServer(roomId, sessionId) {
           }
         }
 
-        room.messages = deduplicateMessagesList([...serverMsgs, ...localExtra]);
-        room.messageCount = room.messages.length;
+        const prevLoadedIds = room.loadedContainerIds instanceof Set ? room.loadedContainerIds : new Set();
+        const isLazyResp = Boolean(data.lazy && Array.isArray(data.containers));
+        let preservedLazyMsgs = [];
+        if (isLazyResp) {
+          room.lazyContainers = data.containers;
+          const nextLoadedSet = new Set();
+          data.containers.forEach(c => {
+            if (!c || !c.containerId) return;
+            if (c.loaded || c.isExpandedDefault || prevLoadedIds.has(c.containerId)) {
+              nextLoadedSet.add(c.containerId);
+              c.loaded = true;
+            }
+          });
+          room.loadedContainerIds = nextLoadedSet;
+          if (Array.isArray(room.messages) && prevLoadedIds.size > 0) {
+            preservedLazyMsgs = room.messages.filter(m => {
+              if (!m || !m.id) return false;
+              const mCid = m.containerId || m.groupId || m.group_id || null;
+              return Boolean(mCid && prevLoadedIds.has(mCid) && !serverIds.has(m.id));
+            });
+          }
+        } else {
+          room.lazyContainers = null;
+          room.loadedContainerIds = null;
+        }
+
+        const mergedMsgs = deduplicateMessagesList([...preservedLazyMsgs, ...serverMsgs, ...localExtra]);
+        mergedMsgs.sort((a, b) => {
+          const aHasId = typeof a.id === 'number';
+          const bHasId = typeof b.id === 'number';
+          if (aHasId && bHasId) return a.id - b.id;
+          if (aHasId) return -1;
+          if (bHasId) return 1;
+          return 0;
+        });
+        room.messages = mergedMsgs;
+        room.messageCount = isLazyResp
+          ? Math.max(room.messages.length, data.containers.reduce((acc, c) => acc + (Number(c.messageCount) || 0), 0))
+          : room.messages.length;
         room.historyLoaded = true;
         if (room.messages.length > 0) {
           const lastM = room.messages[room.messages.length - 1];
@@ -945,7 +986,7 @@ async function loadChatHistoryFromServer(roomId, sessionId) {
         } else {
           room.lastMessageAt = null;
         }
-        if (data.messages.length > 0) room.isNewSession = false;
+        if (data.messages.length > 0 || (isLazyResp && data.containers.length > 0)) room.isNewSession = false;
         if (sessionId) room.sessionId = sessionId;
         if (data.model !== undefined) room.model = data.model;
         if (data.effort !== undefined) room.effort = data.effort;
@@ -986,6 +1027,60 @@ async function loadChatHistoryFromServer(roomId, sessionId) {
       }
     }
   }
+}
+
+async function loadContainerMessagesFromServer(roomId, containerId) {
+  if (!roomId || !containerId) return false;
+  const fetchKey = `${roomId}__${containerId}`;
+  if (window._lazyContainerFetchingMap[fetchKey]) {
+    return window._lazyContainerFetchingMap[fetchKey];
+  }
+  const promise = (async () => {
+    try {
+      const url = '/api/chat/container-messages?roomId=' + encodeURIComponent(roomId) +
+                  '&containerId=' + encodeURIComponent(containerId);
+      const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
+      const res = await fetchFn(url, {}, 5000);
+      const data = await res.json();
+      const room = getRoomById(roomId);
+      if (!room || !data || !data.ok || !Array.isArray(data.messages)) {
+        return false;
+      }
+      if (!(room.loadedContainerIds instanceof Set)) {
+        room.loadedContainerIds = new Set();
+      }
+      room.loadedContainerIds.add(containerId);
+      if (Array.isArray(room.lazyContainers)) {
+        const lc = room.lazyContainers.find(c => c && c.containerId === containerId);
+        if (lc) lc.loaded = true;
+      }
+      const existingMsgs = Array.isArray(room.messages) ? room.messages : [];
+      const merged = deduplicateMessagesList([...existingMsgs, ...data.messages]);
+      merged.sort((a, b) => {
+        const aHasId = typeof a.id === 'number';
+        const bHasId = typeof b.id === 'number';
+        if (aHasId && bHasId) return a.id - b.id;
+        if (aHasId) return -1;
+        if (bHasId) return 1;
+        return 0;
+      });
+      room.messages = merged;
+      saveChatRoomsToStorage(true);
+      if (room.id === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
+        renderMessagesForCurrentRoom(false);
+      }
+      return true;
+    } catch (err) {
+      if (typeof roomId === 'string' && roomId === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
+        renderMessagesForCurrentRoom(false);
+      }
+      return false;
+    } finally {
+      delete window._lazyContainerFetchingMap[fetchKey];
+    }
+  })();
+  window._lazyContainerFetchingMap[fetchKey] = promise;
+  return promise;
 }
 
 function openConfirmModal(title, desc, okLabel, onConfirm, extraHtml = '') {

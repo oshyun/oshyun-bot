@@ -2020,5 +2020,12 @@ body.app-ready #sb-initial-skeleton {
   line-height: 1;
 }
 
+.turn-lazy-loading {
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  text-align: center;
+}
+
 
 

@@ -1549,6 +1549,86 @@ def get_message(message_id: int, db_path: str | None = None) -> dict | None:
         }
 
 
+def _load_turn_titles_map(cur: sqlite3.Cursor, room_id: str) -> dict[str, str]:
+    """대화방의 턴 컨테이너 제목 매핑(group_id -> title)을 조회한다."""
+    title_rows = cur.execute(
+        "SELECT group_id, title FROM turn_titles WHERE room_id = ?;",
+        (room_id,),
+    ).fetchall()
+    turn_titles_map = {str(r["group_id"]): str(r["title"]) for r in title_rows if r["group_id"] and r["title"]}
+    try:
+        ctr_rows = cur.execute(
+            "SELECT id, title FROM containers WHERE scope = 'turn' AND owner_id = ?;",
+            (room_id,),
+        ).fetchall()
+        for r in ctr_rows:
+            if r["id"] and r["title"]:
+                turn_titles_map.setdefault(str(r["id"]), str(r["title"]))
+    except sqlite3.OperationalError:
+        pass
+    return turn_titles_map
+
+
+def _row_to_message_dict(row: sqlite3.Row, turn_titles_map: dict[str, str]) -> dict:
+    """SQLite messages 행을 웹 응답용 메시지 dict 로 변환한다."""
+    steps = []
+    if row["steps_json"]:
+        try:
+            steps = json.loads(row["steps_json"])
+        except Exception:
+            steps = []
+    attachments = []
+    keys = row.keys()
+    try:
+        raw_att = row["attachments_json"] if "attachments_json" in keys else None
+        if raw_att:
+            attachments = json.loads(raw_att)
+    except Exception:
+        attachments = []
+    resolved_role = _resolve_message_role(row["role"], row["channel"], row["text"])
+    gid = (row["container_id"] if "container_id" in keys and row["container_id"] else None) or (
+        row["group_id"] if "group_id" in keys else None
+    )
+    cls_meta = _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None
+    msg_dict = {
+        "id": row["id"],
+        "role": resolved_role,
+        "sender": resolved_role,
+        "channel": row["channel"],
+        "text": row["text"],
+        "steps": steps,
+        "attachments": attachments,
+        "model": row["model"],
+        "effort": row["effort"] if "effort" in keys else None,
+        "cost": row["cost"],
+        "sessionId": row["session_id"],
+        "groupId": gid,
+        "containerId": gid,
+        "groupLocked": bool(row["group_locked"]) if "group_locked" in keys else False,
+        "classificationMeta": cls_meta,
+        "containerMeta": cls_meta,
+        "rawPrompt": row["raw_prompt"] if "raw_prompt" in keys else None,
+        "createdAt": row["created_at"],
+    }
+    if gid and gid in turn_titles_map:
+        msg_dict["turnTitle"] = turn_titles_map[gid]
+        msg_dict["containerTitle"] = turn_titles_map[gid]
+    return msg_dict
+
+
+def _clean_response_summary(raw_text: str | None, sub_agent_count: int = 0) -> str:
+    """접힌 컨테이너 헤더에 표시할 1줄 답변 요약을 생성한다."""
+    if raw_text:
+        import re
+        lines = [re.sub(r"^[#\s\-*`>]+", "", ln).strip() for ln in str(raw_text).splitlines()]
+        clean = " ".join(ln for ln in lines if ln).strip()
+        if clean and not clean.startswith("("):
+            return (clean[:70] + "…") if len(clean) > 70 else clean
+    if sub_agent_count > 0:
+        return f"{sub_agent_count}건의 하위 작업 보고 완료"
+    return "응답 완료"
+
+
 def get_messages(
     room_id_or_session_id: str,
     limit: int | None = None,
@@ -1578,67 +1658,249 @@ def get_messages(
             (actual_room_id,),
         )
         rows = cur.fetchall()
-        title_rows = cur.execute(
-            "SELECT group_id, title FROM turn_titles WHERE room_id = ?;",
-            (actual_room_id,),
-        ).fetchall()
-        turn_titles_map = {str(r["group_id"]): str(r["title"]) for r in title_rows if r["group_id"] and r["title"]}
-        try:
-            ctr_rows = cur.execute(
-                "SELECT id, title FROM containers WHERE scope = 'turn' AND owner_id = ?;",
+        turn_titles_map = _load_turn_titles_map(cur, actual_room_id)
+        return [_row_to_message_dict(row, turn_titles_map) for row in rows]
+
+
+def get_container_messages(
+    room_id: str,
+    container_id: str,
+    db_path: str | None = None,
+) -> list[dict]:
+    """특정 대화방 내 단일 턴 컨테이너(group_id/container_id)의 전체 메시지를 반환한다."""
+    clean_cid = str(container_id or "").strip()
+    if not clean_cid:
+        return []
+    room = get_room(room_id, db_path=db_path)
+    if not room or room.get("isHidden") == 1:
+        return []
+    actual_room_id = room["id"]
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        if clean_cid == "__ungrouped__":
+            cur.execute(
+                """
+                SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, container_id, group_locked, classification_meta, created_at, raw_prompt
+                FROM messages
+                WHERE room_id = ?
+                  AND (container_id IS NULL OR TRIM(container_id) = '')
+                  AND (group_id IS NULL OR TRIM(group_id) = '')
+                ORDER BY id ASC;
+                """,
                 (actual_room_id,),
-            ).fetchall()
-            for r in ctr_rows:
-                if r["id"] and r["title"]:
-                    turn_titles_map.setdefault(str(r["id"]), str(r["title"]))
-        except sqlite3.OperationalError:
-            pass
-        messages = []
-        for row in rows:
-            steps = []
-            if row["steps_json"]:
-                try:
-                    steps = json.loads(row["steps_json"])
-                except Exception:
-                    steps = []
-            attachments = []
-            try:
-                raw_att = row["attachments_json"] if "attachments_json" in row.keys() else None
-                if raw_att:
-                    attachments = json.loads(raw_att)
-            except Exception:
-                attachments = []
-            resolved_role = _resolve_message_role(row["role"], row["channel"], row["text"])
-            keys = row.keys()
-            gid = (row["container_id"] if "container_id" in keys and row["container_id"] else None) or (
-                row["group_id"] if "group_id" in keys else None
             )
-            cls_meta = _parse_json_meta(row["classification_meta"]) if "classification_meta" in keys else None
-            msg_dict = {
-                "id": row["id"],
-                "role": resolved_role,
-                "sender": resolved_role,
-                "channel": row["channel"],
-                "text": row["text"],
-                "steps": steps,
-                "attachments": attachments,
-                "model": row["model"],
-                "effort": row["effort"] if "effort" in keys else None,
-                "cost": row["cost"],
-                "sessionId": row["session_id"],
-                "groupId": gid,
-                "containerId": gid,
-                "groupLocked": bool(row["group_locked"]) if "group_locked" in keys else False,
-                "classificationMeta": cls_meta,
-                "containerMeta": cls_meta,
-                "rawPrompt": row["raw_prompt"] if "raw_prompt" in keys else None,
-                "createdAt": row["created_at"],
-            }
-            if gid and gid in turn_titles_map:
-                msg_dict["turnTitle"] = turn_titles_map[gid]
-                msg_dict["containerTitle"] = turn_titles_map[gid]
-            messages.append(msg_dict)
-        return messages
+        else:
+            cur.execute(
+                """
+                SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, container_id, group_locked, classification_meta, created_at, raw_prompt
+                FROM messages
+                WHERE room_id = ?
+                  AND (container_id = ? OR group_id = ?)
+                ORDER BY id ASC;
+                """,
+                (actual_room_id, clean_cid, clean_cid),
+            )
+        rows = cur.fetchall()
+        turn_titles_map = _load_turn_titles_map(cur, actual_room_id)
+        return [_row_to_message_dict(row, turn_titles_map) for row in rows]
+
+
+def get_room_lazy_history(
+    room_id: str,
+    recent_seconds: int = 3600,
+    active_group_id: str | None = None,
+    db_path: str | None = None,
+) -> dict:
+    """초기 로딩용 컨테이너 요약 목록과 기본 펼침(최근 1시간 이내·가장 마지막·활성) 컨테이너의 메시지만 반환한다."""
+    room = get_room(room_id, db_path=db_path)
+    if not room or room.get("isHidden") == 1:
+        return {"containers": [], "messages": []}
+    actual_room_id = room["id"]
+    now = time.time()
+    cutoff = now - max(0, int(recent_seconds))
+    clean_active_gid = str(active_group_id or "").strip() or None
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        turn_titles_map = _load_turn_titles_map(cur, actual_room_id)
+        cur.execute(
+            """
+            SELECT
+                COALESCE(NULLIF(TRIM(m.container_id), ''), NULLIF(TRIM(m.group_id), '')) AS cid,
+                COUNT(*) AS messageCount,
+                SUM(CASE WHEN m.role = 'user' THEN 1 ELSE 0 END) AS userCount,
+                SUM(CASE WHEN m.channel = 'thread_bypass' THEN 1 ELSE 0 END) AS subAgentCount,
+                MIN(m.created_at) AS createdAt,
+                MAX(m.created_at) AS lastCreatedAt,
+                MAX(m.id) AS lastMsgId,
+                (
+                    SELECT m_u.text FROM messages m_u
+                    WHERE m_u.room_id = m.room_id
+                      AND COALESCE(NULLIF(TRIM(m_u.container_id), ''), NULLIF(TRIM(m_u.group_id), '')) = COALESCE(NULLIF(TRIM(m.container_id), ''), NULLIF(TRIM(m.group_id), ''))
+                      AND m_u.role = 'user'
+                      AND TRIM(COALESCE(m_u.text, '')) NOT LIKE '[정기 스케줄 실행 요청]%'
+                      AND TRIM(COALESCE(m_u.text, '')) NOT LIKE '[System Event]%'
+                    ORDER BY m_u.id ASC LIMIT 1
+                ) AS primaryUserText,
+                (
+                    SELECT m_u0.text FROM messages m_u0
+                    WHERE m_u0.room_id = m.room_id
+                      AND COALESCE(NULLIF(TRIM(m_u0.container_id), ''), NULLIF(TRIM(m_u0.group_id), '')) = COALESCE(NULLIF(TRIM(m.container_id), ''), NULLIF(TRIM(m.group_id), ''))
+                      AND m_u0.role = 'user'
+                    ORDER BY m_u0.id ASC LIMIT 1
+                ) AS firstUserText,
+                (
+                    SELECT m_a.text FROM messages m_a
+                    WHERE m_a.room_id = m.room_id
+                      AND COALESCE(NULLIF(TRIM(m_a.container_id), ''), NULLIF(TRIM(m_a.group_id), '')) = COALESCE(NULLIF(TRIM(m.container_id), ''), NULLIF(TRIM(m.group_id), ''))
+                      AND m_a.role IN ('assistant', 'model')
+                      AND TRIM(COALESCE(m_a.text, '')) != ''
+                    ORDER BY m_a.id DESC LIMIT 1
+                ) AS lastAssistantText,
+                MAX(CASE WHEN m.classification_meta LIKE '%"source": "ai"%' OR m.classification_meta LIKE '%"source":"ai"%' THEN 1 ELSE 0 END) AS hasAiMeta
+            FROM messages m
+            WHERE m.room_id = ?
+              AND COALESCE(NULLIF(TRIM(m.container_id), ''), NULLIF(TRIM(m.group_id), '')) IS NOT NULL
+            GROUP BY cid
+            ORDER BY lastCreatedAt ASC, lastMsgId ASC;
+            """,
+            (actual_room_id,),
+        )
+        group_rows = cur.fetchall()
+
+        ungrouped_row = cur.execute(
+            """
+            SELECT
+                COUNT(*) AS messageCount,
+                SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS userCount,
+                SUM(CASE WHEN channel = 'thread_bypass' THEN 1 ELSE 0 END) AS subAgentCount,
+                MIN(created_at) AS createdAt,
+                MAX(created_at) AS lastCreatedAt,
+                MAX(id) AS lastMsgId,
+                (
+                    SELECT m_u.text FROM messages m_u
+                    WHERE m_u.room_id = ?
+                      AND (m_u.container_id IS NULL OR TRIM(m_u.container_id) = '')
+                      AND (m_u.group_id IS NULL OR TRIM(m_u.group_id) = '')
+                      AND m_u.role = 'user'
+                    ORDER BY m_u.id ASC LIMIT 1
+                ) AS firstUserText,
+                (
+                    SELECT m_a.text FROM messages m_a
+                    WHERE m_a.room_id = ?
+                      AND (m_a.container_id IS NULL OR TRIM(m_a.container_id) = '')
+                      AND (m_a.group_id IS NULL OR TRIM(m_a.group_id) = '')
+                      AND m_a.role IN ('assistant', 'model')
+                      AND TRIM(COALESCE(m_a.text, '')) != ''
+                    ORDER BY m_a.id DESC LIMIT 1
+                ) AS lastAssistantText
+            FROM messages
+            WHERE room_id = ?
+              AND (container_id IS NULL OR TRIM(container_id) = '')
+              AND (group_id IS NULL OR TRIM(group_id) = '');
+            """,
+            (actual_room_id, actual_room_id, actual_room_id),
+        ).fetchone()
+
+        containers: list[dict] = []
+        for idx, row in enumerate(group_rows):
+            cid = str(row["cid"] or "").strip()
+            if not cid:
+                continue
+            raw_u = str(row["primaryUserText"] or row["firstUserText"] or "").strip()
+            preview = (raw_u[:45] + "…") if len(raw_u) > 45 else (raw_u or f"대화 #{idx + 1}")
+            saved_title = turn_titles_map.get(cid)
+            sub_cnt = int(row["subAgentCount"] or 0)
+            containers.append({
+                "containerId": cid,
+                "groupId": cid,
+                "turnTitle": saved_title,
+                "containerTitle": saved_title,
+                "createdAt": row["createdAt"],
+                "lastCreatedAt": row["lastCreatedAt"],
+                "lastMsgId": int(row["lastMsgId"] or 0),
+                "messageCount": int(row["messageCount"] or 0),
+                "userCount": int(row["userCount"] or 0),
+                "subAgentCount": sub_cnt,
+                "previewText": preview,
+                "responseSummary": _clean_response_summary(row["lastAssistantText"], sub_cnt),
+                "isAiReanchored": bool(row["hasAiMeta"]),
+                "isExpandedDefault": False,
+                "loaded": False,
+            })
+
+        include_ungrouped_inline = False
+        if ungrouped_row and int(ungrouped_row["messageCount"] or 0) > 0:
+            ug_last_ts = float(ungrouped_row["lastCreatedAt"] or 0)
+            ug_last_id = int(ungrouped_row["lastMsgId"] or 0)
+            max_grouped_id = max((c["lastMsgId"] for c in containers), default=0)
+            if ug_last_ts >= cutoff or ug_last_id > max_grouped_id:
+                include_ungrouped_inline = True
+            else:
+                ug_u = str(ungrouped_row["firstUserText"] or "").strip()
+                ug_sub = int(ungrouped_row["subAgentCount"] or 0)
+                containers.insert(0, {
+                    "containerId": "__ungrouped__",
+                    "groupId": "__ungrouped__",
+                    "turnTitle": "이전 미분류 대화",
+                    "containerTitle": "이전 미분류 대화",
+                    "createdAt": ungrouped_row["createdAt"],
+                    "lastCreatedAt": ungrouped_row["lastCreatedAt"],
+                    "lastMsgId": ug_last_id,
+                    "messageCount": int(ungrouped_row["messageCount"] or 0),
+                    "userCount": int(ungrouped_row["userCount"] or 0),
+                    "subAgentCount": ug_sub,
+                    "previewText": (ug_u[:45] + "…") if len(ug_u) > 45 else (ug_u or "이전 미분류 대화"),
+                    "responseSummary": _clean_response_summary(ungrouped_row["lastAssistantText"], ug_sub),
+                    "isAiReanchored": False,
+                    "isExpandedDefault": False,
+                    "loaded": False,
+                })
+
+        last_cid = containers[-1]["containerId"] if containers else None
+        expanded_cids: list[str] = []
+        for c in containers:
+            last_ts = float(c["lastCreatedAt"] or 0)
+            is_recent = last_ts >= cutoff
+            is_last = (c["containerId"] == last_cid) and not include_ungrouped_inline
+            is_active = bool(clean_active_gid and c["containerId"] == clean_active_gid)
+            if is_recent or is_last or is_active:
+                c["isExpandedDefault"] = True
+                c["loaded"] = True
+                if c["containerId"] != "__ungrouped__":
+                    expanded_cids.append(c["containerId"])
+
+        messages: list[dict] = []
+        where_clauses: list[str] = []
+        params: list[Any] = [actual_room_id]
+        if expanded_cids:
+            placeholders = ",".join("?" for _ in expanded_cids)
+            where_clauses.append(
+                f"COALESCE(NULLIF(TRIM(container_id), ''), NULLIF(TRIM(group_id), '')) IN ({placeholders})"
+            )
+            params.extend(expanded_cids)
+        if include_ungrouped_inline:
+            where_clauses.append(
+                "((container_id IS NULL OR TRIM(container_id) = '') AND (group_id IS NULL OR TRIM(group_id) = ''))"
+            )
+
+        if where_clauses:
+            combined_where = " OR ".join(where_clauses)
+            cur.execute(
+                f"""
+                SELECT id, room_id, role, channel, text, steps_json, attachments_json, model, effort, cost, session_id, group_id, container_id, group_locked, classification_meta, created_at, raw_prompt
+                FROM messages
+                WHERE room_id = ?
+                  AND ({combined_where})
+                ORDER BY id ASC;
+                """,
+                tuple(params),
+            )
+            for row in cur.fetchall():
+                messages.append(_row_to_message_dict(row, turn_titles_map))
+
+        return {"containers": containers, "messages": messages}
 
 
 def upsert_container(
