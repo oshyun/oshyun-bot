@@ -310,6 +310,24 @@ console.log(JSON.stringify({
         # Case 3: Orphan slot still renders standalone
         self.assertEqual(data["case3OrphanStandaloneCount"], 1)
 
+    def test_collapsed_container_shows_nested_running_card(self):
+        css_text = CHAT_CSS.read_text(encoding="utf-8")
+        self.assertIn(
+            ".chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):not(:has(.is-running-chat))",
+            css_text,
+        )
+        self.assertIn(
+            ".chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):has(.is-running-chat) > :is(.assistant-head, .steps, .msg-actions)",
+            css_text,
+        )
+        self.assertIn(
+            ".chat-turn-container.is-collapsed.has-running-chat .sub-agent-dock > .nested-sub-agent-card:not(.is-running-chat)",
+            css_text,
+        )
+        js_text = MESSAGES_JS.read_text(encoding="utf-8")
+        self.assertIn("parentCard.classList.toggle('is-running-chat', normStatus === 'running')", js_text)
+        self.assertIn("turnContainerEl.classList.toggle('has-running-chat', stillRunning)", js_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -792,6 +792,14 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
         feedEl.textContent = finalReason;
       }
       const parentCard = slotCard.closest('.nested-sub-agent-card, .sub-agent-slot-row');
+      if (parentCard) {
+        parentCard.classList.toggle('is-running-chat', normStatus === 'running');
+        const turnContainerEl = parentCard.closest('.chat-turn-container');
+        if (turnContainerEl) {
+          const stillRunning = Boolean(turnContainerEl.querySelector('.is-running-chat'));
+          turnContainerEl.classList.toggle('has-running-chat', stillRunning);
+        }
+      }
       const badgeEl = slotCard.querySelector('.slot-status-pill') || (parentCard ? parentCard.querySelector('.slot-status-pill') : null);
       if (badgeEl) {
         badgeEl.classList.remove('is-running', 'is-queued', 'is-done', 'is-error');
@@ -2664,6 +2672,13 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
     if (hasRunningChat) {
       turnContainer.classList.add('has-running-chat');
+      const headerRight = headerBar.querySelector('.turn-header-right');
+      if (headerRight && !headerRight.querySelector('.turn-live-badge')) {
+        headerRight.insertAdjacentHTML(
+          'afterbegin',
+          '<span class="turn-live-badge"><span class="slot-spin-dot"></span><span>실행 중</span></span>'
+        );
+      }
     }
 
     const footerBar = document.createElement('div');

@@ -2062,7 +2062,32 @@ body.app-ready #sb-initial-skeleton {
   border-top: 1px dashed var(--border);
 }
 
-.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat) {
+.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):not(:has(.is-running-chat)) {
+  display: none;
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):has(.is-running-chat) > :is(.assistant-head, .steps, .msg-actions) {
+  display: none;
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):has(.is-running-chat) > .md {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):has(.is-running-chat) > .md > :not(.sub-agent-dock) {
+  display: none;
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):has(.is-running-chat) > .md > .sub-agent-dock {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .sub-agent-dock > .nested-sub-agent-card:not(.is-running-chat) {
   display: none;
 }
 
