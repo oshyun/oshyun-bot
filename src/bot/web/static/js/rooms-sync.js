@@ -128,6 +128,77 @@ function _formatAgentSlotSubMeta(roomId, isRunning) {
   return { text: relTime || '대기', title };
 }
 
+const AGENT_NODE_COLLAPSE_STORAGE_KEY = 'oshyun_sidebar_collapsed_agents';
+
+function _loadAgentNodeCollapsedMap() {
+  try {
+    const raw = localStorage.getItem(AGENT_NODE_COLLAPSE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function _saveAgentNodeCollapsedMap() {
+  try {
+    localStorage.setItem(AGENT_NODE_COLLAPSE_STORAGE_KEY, JSON.stringify(window._agentNodeCollapsedMap || {}));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+window._agentNodeCollapsedMap = window._agentNodeCollapsedMap || _loadAgentNodeCollapsedMap();
+window._agentNodeCollapseSnapshot = window._agentNodeCollapseSnapshot || {};
+
+function isAgentNodeCollapsed(agentId) {
+  if (!agentId) return false;
+  return Boolean(window._agentNodeCollapsedMap && window._agentNodeCollapsedMap[agentId]);
+}
+
+function applyAgentNodeCollapseUi(agentId, hasChildren, effectiveCollapsed) {
+  if (!agentId) return;
+  window._agentNodeCollapseSnapshot[agentId] = {
+    hasChildren: Boolean(hasChildren),
+    effectiveCollapsed: Boolean(effectiveCollapsed),
+  };
+  const toggleBtn = document.getElementById(`btn-toggle-${agentId}`);
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('is-leaf', !hasChildren);
+    toggleBtn.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
+    toggleBtn.setAttribute('aria-expanded', String(!effectiveCollapsed));
+    const chev = toggleBtn.querySelector('.sb-node-chev');
+    if (chev) chev.textContent = effectiveCollapsed ? '▸' : '▾';
+  }
+  const branchId = (agentId === CORE_ROOM_ID) ? 'sb-master-branch' : `branch-${agentId}`;
+  const branchEl = document.getElementById(branchId);
+  if (branchEl) {
+    branchEl.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
+  }
+  if (agentId !== CORE_ROOM_ID) {
+    const nodeEl = document.getElementById(`expert-node-${agentId}`);
+    if (nodeEl) {
+      nodeEl.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
+    }
+  }
+}
+
+function toggleAgentNodeCollapsed(event, agentId) {
+  if (event) event.stopPropagation();
+  if (!agentId) return;
+  if (!window._agentNodeCollapsedMap) {
+    window._agentNodeCollapsedMap = _loadAgentNodeCollapsedMap();
+  }
+  window._agentNodeCollapsedMap[agentId] = !window._agentNodeCollapsedMap[agentId];
+  _saveAgentNodeCollapsedMap();
+  if (typeof renderRoomList === 'function') {
+    renderRoomList();
+  } else {
+    updateCoreAgentSlotUi();
+  }
+}
+
 function updateCoreAgentSlotUi() {
   ensureCoreRoom();
   const updateSlot = (slotId, subId, roomId, titleId = null) => {
@@ -227,10 +298,16 @@ function updateCoreAgentSlotUi() {
       // 하위 에이전트 재귀 중첩 렌더링
       const subAgentsHtml = renderAgentBranch(agent.id);
       const subMeta = _formatAgentSlotSubMeta(agent.id, isRunning);
+      const snap = window._agentNodeCollapseSnapshot && window._agentNodeCollapseSnapshot[agent.id];
+      const initHasChildren = snap ? Boolean(snap.hasChildren) : Boolean(subAgentsHtml);
+      const initEffectiveCollapsed = snap ? Boolean(snap.effectiveCollapsed) : false;
 
       return `
-        <div class="expert-agent-node" id="expert-node-${safeId}">
+        <div class="expert-agent-node ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="expert-node-${safeId}">
           <div class="sb-expert-row">
+            <button type="button" class="sb-node-toggle-btn ${initHasChildren ? '' : 'is-leaf'} ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="btn-toggle-${safeId}" onclick="toggleAgentNodeCollapsed(event, '${safeId}')" title="${name} 하위 트리 접기/펼치기" aria-label="${name} 하위 트리 접기/펼치기" aria-expanded="${!initEffectiveCollapsed}">
+              <span class="sb-node-chev">${initEffectiveCollapsed ? '▸' : '▾'}</span>
+            </button>
             <div class="core-agent-slot expert-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="${slotId}" onclick="selectRoom('${safeId}')" title="${desc}">
               <div class="core-agent-icon" style="${colorStyle}">
                 ${iconHtml}
@@ -247,7 +324,7 @@ function updateCoreAgentSlotUi() {
             </button>
           </div>
           <!-- 📂 하위 브랜치 (직속 채팅 + 산하 에이전트 통합) -->
-          <div class="sb-agent-branch" id="branch-${safeId}">
+          <div class="sb-agent-branch ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="branch-${safeId}">
             <!-- 직속 하위 채팅 트리 -->
             <div class="sb-core-tree sb-subtask-tree" id="${treeId}"></div>
             <!-- 산하 하위 에이전트 브랜치 (중첩 트리) -->

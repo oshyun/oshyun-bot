@@ -82,7 +82,7 @@
   </script>
   <link rel="stylesheet" href="/css/automation.css?v=22">
   <link rel="stylesheet" href="/css/base.css?v=24">
-  <link rel="stylesheet" href="/css/layout.css?v=26">
+  <link rel="stylesheet" href="/css/layout.css?v=27">
   <link rel="stylesheet" href="/css/chat.css?v=34">
   <link rel="stylesheet" href="/css/views-modals.css?v=26">
   <link rel="stylesheet" href="/css/responsive.css?v=24">
@@ -151,6 +151,9 @@
           </button>
         </div>
         <div class="sb-core-row">
+          <button type="button" class="sb-node-toggle-btn" id="btn-toggle-__core__" onclick="toggleAgentNodeCollapsed(event, '__core__')" title="하위 트리 접기/펼치기" aria-label="하위 트리 접기/펼치기" aria-expanded="true">
+            <span class="sb-node-chev">▾</span>
+          </button>
           <div class="core-agent-slot master-root-slot" id="core-agent-slot" onclick="selectRoom('__core__')" title="모든 하위 에이전트 및 채팅방을 총괄 조율하는 마스터 에이전트">
             <div class="core-agent-icon" id="core-agent-icon">
               <svg class="i" viewBox="0 0 16 16" stroke-width="1.5"><circle cx="8" cy="2" r="0.8"/><line x1="8" y1="2.9" x2="8" y2="5"/><rect x="2.5" y="5" width="11" height="8.5" rx="1.5"/><circle cx="6" cy="9" r="0.8"/><circle cx="10" cy="9" r="0.8"/><line x1="5.5" y1="13.5" x2="5.5" y2="15"/><line x1="10.5" y1="13.5" x2="10.5" y2="15"/></svg>
@@ -177,6 +180,9 @@
             <!-- 💬 일반 대화 전문가 에이전트 (기본 범용 비서) -->
             <div class="expert-agent-node" id="expert-node-__expert_general__">
               <div class="sb-expert-row">
+                <button type="button" class="sb-node-toggle-btn" id="btn-toggle-__expert_general__" onclick="toggleAgentNodeCollapsed(event, '__expert_general__')" title="일반 대화 하위 트리 접기/펼치기" aria-label="일반 대화 하위 트리 접기/펼치기" aria-expanded="true">
+                  <span class="sb-node-chev">▾</span>
+                </button>
                 <div class="core-agent-slot expert-slot" id="expert-general-slot" onclick="selectRoom('__expert_general__')" title="사전 제약 없이 자유롭게 대화하는 순수 범용 비서">
                   <div class="core-agent-icon" id="expert-general-icon" style="background:rgba(100,116,139,0.15);color:#64748b;">
                     <svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -212,6 +218,9 @@
             <!-- 🧠 세컨브레인 전문가 에이전트 초기 플레이스홀더 (JS 초기화 시 계층 트리에 따라 동적 갱신) -->
             <div class="expert-agent-node" id="expert-node-__expert_vault__">
               <div class="sb-expert-row">
+                <button type="button" class="sb-node-toggle-btn" id="btn-toggle-__expert_vault__" onclick="toggleAgentNodeCollapsed(event, '__expert_vault__')" title="세컨브레인 하위 트리 접기/펼치기" aria-label="세컨브레인 하위 트리 접기/펼치기" aria-expanded="true">
+                  <span class="sb-node-chev">▾</span>
+                </button>
                 <div class="core-agent-slot expert-slot" id="expert-vault-slot" onclick="selectRoom('__expert_vault__')" title="Obsidian 볼트 지식·5대 도메인 동기화 전문 에이전트">
                   <div class="core-agent-icon" id="expert-vault-icon" style="background:rgba(217,119,6,0.15);color:#d97706;">
                     <svg class="i" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>
@@ -236,6 +245,9 @@
             <!-- 💻 봇개발 전문가 에이전트 초기 플레이스홀더 -->
             <div class="expert-agent-node" id="expert-node-__expert_coding__">
               <div class="sb-expert-row">
+                <button type="button" class="sb-node-toggle-btn" id="btn-toggle-__expert_coding__" onclick="toggleAgentNodeCollapsed(event, '__expert_coding__')" title="봇개발 하위 트리 접기/펼치기" aria-label="봇개발 하위 트리 접기/펼치기" aria-expanded="true">
+                  <span class="sb-node-chev">▾</span>
+                </button>
                 <div class="core-agent-slot expert-slot" id="expert-coding-slot" onclick="selectRoom('__expert_coding__')" title="oshyun-bot 소스코드 개발·테스트·토큰버닝 전문 에이전트">
                   <div class="core-agent-icon" id="expert-coding-icon" style="background:rgba(59,130,246,0.15);color:#3b82f6;">
                     <svg class="i" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -1723,7 +1735,7 @@
   <script src="/js/ws.js?v=30"></script>
   <script src="/js/markdown.js?v=25"></script>
   <script src="/js/composer.js?v=30"></script>
-  <script src="/js/rooms-ui.js?v=29"></script>
+  <script src="/js/rooms-ui.js?v=30"></script>
   <script src="/js/messages.js?v=41"></script>
   <script src="/js/gestures.js?v=26"></script>
   <script src="/js/voice.js?v=25"></script>
