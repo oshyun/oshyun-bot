@@ -1368,7 +1368,6 @@ function handleWsEvent(data) {
     liveState.steps = [];
     liveState.streamText = '';
     liveState.startedAt = data.startedAt || Date.now();
-    if (data.rawPrompt) liveState.rawPrompt = data.rawPrompt;
     if (data.model) liveState.model = data.model;
     if (data.effort) liveState.effort = data.effort;
     syncLiveElapsedTimer();
@@ -1797,7 +1796,6 @@ function handleWsEvent(data) {
       effort: data.effort,
       groupId: data.groupId || targetRoom.activeGroupId || undefined,
       sessionId: data.sessionId || undefined,
-      rawPrompt: data.rawPrompt || liveState.rawPrompt || undefined,
       elapsedSeconds: data.elapsedSeconds,
       createdAt: data.createdAt || Date.now()
     }, { beforeQueued: true, updateTimestamp: true });

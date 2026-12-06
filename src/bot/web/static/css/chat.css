@@ -1066,17 +1066,6 @@
   word-break: break-all;
   user-select: text;
 }
-.msg.assistant > .steps:has(.raw-prompt-step),
-.msg.assistant > .steps.has-raw-prompt {
-  display: block !important;
-}
-.step.raw-prompt-step {
-  border-left: 2px solid var(--accent);
-}
-.step.raw-prompt-step > summary .step-action {
-  color: var(--accent);
-  font-weight: 600;
-}
 
 /* 실시간 생각 중 표시 & 스트리밍 본문 */
 .live-stream-md { margin-bottom: 4px; animation: msgFadeIn .15s ease-out; }

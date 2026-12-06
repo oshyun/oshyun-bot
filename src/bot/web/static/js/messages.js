@@ -1185,28 +1185,6 @@ function copyRawPromptByIndex(idx, ev) {
   });
 }
 
-function copyLiveRawPrompt(ev) {
-  if (ev) {
-    ev.preventDefault();
-    ev.stopPropagation();
-  }
-  const curRoom = getCurrentRoom();
-  const live = curRoom && roomLiveStates && roomLiveStates[curRoom.id];
-  const textToCopy = (live && live.rawPrompt) || '';
-  if (!textToCopy) return;
-  navigator.clipboard.writeText(textToCopy).then(() => {
-    if (typeof showToast === 'function') showToast('주입된 전체 프롬프트(Raw Prompt)가 복사되었습니다.', 'success');
-  }).catch(() => {
-    const ta = document.createElement('textarea');
-    ta.value = textToCopy;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    if (typeof showToast === 'function') showToast('주입된 전체 프롬프트(Raw Prompt)가 복사되었습니다.', 'success');
-  });
-}
-
 function buildMessageRowDom(m, idx, qOrder = 0) {
   if (m.isHtml && typeof m.text === 'string' && m.text.includes('welcome-box')) return null;
   const sender = m.sender || m.role || 'assistant';
@@ -1473,38 +1451,21 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     row.appendChild(head);
 
     const toolSteps = filterToolSteps(m.steps);
-    const showRawInAssistant = Boolean(
-      typeof isShowRawPromptEnabled === 'function' && isShowRawPromptEnabled() && m.rawPrompt
-    );
-    if (toolSteps.length > 0 || showRawInAssistant) {
+    if (toolSteps.length > 0) {
       const thinkingCount = toolSteps.filter(s => s && s.kind === 'thinking').length;
       const toolCount = toolSteps.length - thinkingCount;
       let labelText = `${toolSteps.length} tools`;
       if (thinkingCount > 0 && toolCount === 0) {
-        labelText = showRawInAssistant ? 'thinking + raw prompt' : 'thinking';
+        labelText = 'thinking';
       } else if (thinkingCount > 0 && toolCount > 0) {
-        labelText = showRawInAssistant ? `thinking + ${toolCount} tools + raw` : `thinking + ${toolCount} tools`;
-      } else if (toolSteps.length === 0 && showRawInAssistant) {
-        labelText = 'raw prompt';
+        labelText = `thinking + ${toolCount} tools`;
       }
-      const stepsIconSvg = (thinkingCount > 0 && toolCount === 0) ? (ICONS.brain || ICONS.spark) : (toolCount > 0 ? ICONS.tool : (ICONS.spark || '✨'));
+      const stepsIconSvg = (thinkingCount > 0 && toolCount === 0) ? (ICONS.brain || ICONS.spark) : ICONS.tool;
       const stepsDetails = document.createElement('details');
-      stepsDetails.className = 'steps' + (showRawInAssistant ? ' has-raw-prompt' : '');
-      const rawStepHtml = showRawInAssistant ? `
-        <details class="step raw-prompt-step">
-          <summary>
-            <span class="steps-icon">${ICONS.spark || '✨'}</span>
-            <span class="st"><span class="step-action">raw_prompt</span> <span class="step-target">주입된 전체 프롬프트 (${(m.rawPrompt || '').length.toLocaleString()}자)</span></span>
-            <button type="button" class="btn xs ghost raw-prompt-copy-btn" onclick="copyRawPromptByIndex(${idx}, event)" title="전체 프롬프트 복사">복사</button>
-          </summary>
-          <div class="step-detail">
-            <pre class="step-code"><code>${escapeHtml(m.rawPrompt)}</code></pre>
-          </div>
-        </details>
-      ` : '';
+      stepsDetails.className = 'steps';
       stepsDetails.innerHTML = `
         <summary><span class="steps-icon">${stepsIconSvg}</span>${ICONS.chevRight}<span>${labelText}</span></summary>
-        <div class="steps-list">${toolSteps.map(s => `<details class="step">${buildStepItemHtml(s, true)}</details>`).join('')}${rawStepHtml}</div>
+        <div class="steps-list">${toolSteps.map(s => `<details class="step">${buildStepItemHtml(s, true)}</details>`).join('')}</div>
       `;
       row.appendChild(stepsDetails);
     }
@@ -2014,21 +1975,6 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
   prevStepEls.forEach((el, idx) => {
     if (el.hasAttribute('open')) openStepIndices.add(idx);
   });
-  const showLiveRaw = Boolean(
-    typeof isShowRawPromptEnabled === 'function' && isShowRawPromptEnabled() && liveState.rawPrompt
-  );
-  const liveRawStepHtml = showLiveRaw ? `
-    <details class="step raw-prompt-step" open>
-      <summary>
-        <span class="steps-icon">${ICONS.spark || '✨'}</span>
-        <span class="st"><span class="step-action">raw_prompt</span> <span class="step-target">주입된 전체 프롬프트 (${(liveState.rawPrompt || '').length.toLocaleString()}자)</span></span>
-        <button type="button" class="btn xs ghost raw-prompt-copy-btn" onclick="copyLiveRawPrompt(event)" title="전체 프롬프트 복사">복사</button>
-      </summary>
-      <div class="step-detail">
-        <pre class="step-code"><code>${escapeHtml(liveState.rawPrompt)}</code></pre>
-      </div>
-    </details>
-  ` : '';
   const liveRow = document.createElement('div');
   liveRow.className = 'msg assistant live-generating';
   const stepsArr = filterToolSteps(liveState.steps);
@@ -2051,9 +1997,9 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       ${queueBadgeHtml}
       ${buildMsgTimeHtml(liveState.startedAt)}
     </div>
-    <details class="steps ${showLiveRaw ? 'has-raw-prompt' : ''}" id="live-steps-details" ${wasStepsOpen ? 'open' : ''} ${(stepsArr.length > 0 || showLiveRaw) ? '' : 'style="display:none"'}>
-      <summary><span class="steps-icon">${(stepsArr.length === 0 && showLiveRaw) ? (ICONS.spark || '✨') : ICONS.tool}</span>${ICONS.chevRight}<span id="live-steps-count">${(stepsArr.length === 0 && showLiveRaw) ? 'raw prompt' : formatLiveStepsSummaryLabel(stepsArr)}</span></summary>
-      <div class="steps-list" id="live-steps-list">${stepsArr.map((s, sIdx) => `<details class="step" ${openStepIndices.has(sIdx) ? 'open' : ''}>${buildStepItemHtml(s, false)}</details>`).join('')}${liveRawStepHtml}</div>
+    <details class="steps" id="live-steps-details" ${wasStepsOpen ? 'open' : ''} ${stepsArr.length > 0 ? '' : 'style="display:none"'}>
+      <summary><span class="steps-icon">${ICONS.tool}</span>${ICONS.chevRight}<span id="live-steps-count">${formatLiveStepsSummaryLabel(stepsArr)}</span></summary>
+      <div class="steps-list" id="live-steps-list">${stepsArr.map((s, sIdx) => `<details class="step" ${openStepIndices.has(sIdx) ? 'open' : ''}>${buildStepItemHtml(s, false)}</details>`).join('')}</div>
     </details>
     <div class="md live-stream-md${hasStream ? ' is-streaming' : ''}" id="live-stream-md" ${hasStream ? '' : 'style="display:none"'}>${streamHtml}</div>
     <div class="thinking-line" id="live-thinking-line" ${hasStream ? 'style="display:none"' : ''}>
