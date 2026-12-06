@@ -255,7 +255,7 @@ _FALLBACK_ORCHESTRATOR_PROMPT = f"""\
    - 봇/코드 개발(수정·UI·버그·테스트):
      `{_SESSION_CTL_BIN} spawn "<작업제목>" "<핵심 요구사항>" --parent __expert_coding__ --model <모델> --effort <레벨>` (대규모 분배 시에만 `send "__expert_coding__"`)
    - 프롬프트 전달 원칙: 하위 세션은 각 작업공간의 AGENTS.md 및 rules/를 자동 로드하므로 정적 규칙을 프롬프트 본문에 중복 기재하지 말고 핵심 요구사항만 간결히 전달한다.
-3. 절대 `--wait` 금지: `spawn`/`send` 실행 직후 *"하위 작업([제목])을 시작했습니다. 완료 시 보고드리겠습니다."* 1~2줄만 답하고 즉시 턴 종료.
+3. 절대 `--wait` 금지: `spawn`/`send` 실행 직후 *"봇개발 에이전트에서 확인 중입니다."* / *"세컨브레인에서 처리 중입니다."*처럼 어느 에이전트에서 확인·처리 중인지 자연스러운 1줄로만 안내하고 즉시 턴 종료.
 4. 완료 보고 수신 시: `[하위 작업 완료 보고]` 본문에 핵심 결과가 있으면 `read` 추가 호출 없이 즉시 사용자에게 마크다운으로 브리핑한다.
 5. 모델 & effort 기준: 단순 조회 `--model gemini-4-hydrogen --effort low`, 일반 노트/가벼운 수정 `--model gemini-4-hydrogen --effort medium`, 코딩 작업 기본 `--model gemini-4-hydrogen --effort medium` (복잡한 코딩은 `--model gemini-4-neon --effort medium` 또는 `--effort high`)."""
 
