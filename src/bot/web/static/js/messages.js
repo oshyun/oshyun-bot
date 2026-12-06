@@ -791,7 +791,8 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
       if (feedEl && finalReason) {
         feedEl.textContent = finalReason;
       }
-      const badgeEl = slotCard.querySelector('.slot-status-pill');
+      const parentCard = slotCard.closest('.nested-sub-agent-card, .sub-agent-slot-row');
+      const badgeEl = slotCard.querySelector('.slot-status-pill') || (parentCard ? parentCard.querySelector('.slot-status-pill') : null);
       if (badgeEl) {
         badgeEl.classList.remove('is-running', 'is-queued', 'is-done', 'is-error');
         badgeEl.classList.add(`is-${normStatus}`);
@@ -1185,6 +1186,308 @@ function copyRawPromptByIndex(idx, ev) {
   });
 }
 
+function extractSlotMetadata(m) {
+  const childRoomId = getChildAgentRoomId(m);
+  const headEffort = m.effort || (typeof serverStatus !== 'undefined' && serverStatus && serverStatus.effort ? serverStatus.effort : '');
+  const agentInfo = getAssistantDisplayInfo(getCurrentRoom(), m);
+
+  let targetThreadRoomId = m.bypassedFromRoomId || '';
+  let targetThreadTaskId = m.slotTaskId || null;
+  let targetThreadTitle = m.subagentTitle || '';
+  let bypassStepObj = null;
+  if (Array.isArray(m.steps)) {
+    const bStep = m.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'));
+    if (bStep) {
+      bypassStepObj = bStep;
+      if (!targetThreadRoomId) targetThreadRoomId = bStep.roomId || bStep.bypassedFromRoomId || '';
+      if (!targetThreadTaskId) targetThreadTaskId = bStep.taskId || null;
+      if (!targetThreadTitle) targetThreadTitle = bStep.title || '';
+    }
+  }
+  const isBypassOrSlot = Boolean(
+    m.channel === 'thread_bypass' ||
+    m.isSlotPlaceholder ||
+    bypassStepObj ||
+    m.bypassedFromRoomId
+  );
+  const slotOrderNum = (typeof m._slotOrder === 'number' && m._slotOrder > 0) ? m._slotOrder : 0;
+  const subRoom = childRoomId ? getRoomById(childRoomId) : null;
+  const subRoomTitle = (subRoom && subRoom.title) || (targetThreadTitle || childRoomId || '');
+  const effectiveThreadRoomId = targetThreadRoomId || childRoomId || '';
+  const effectiveThreadTitle = targetThreadTitle || subRoomTitle || agentInfo.name;
+
+  const showHeaderThreadBtn = Boolean(effectiveThreadRoomId && (isBypassOrSlot || agentInfo.role !== 'master'));
+  const threadBtnHtml = showHeaderThreadBtn
+    ? `<button type="button" class="btn sm ghost btn-open-thread-inline" onclick="event.stopPropagation();openThreadPanel('${escapeHtml(targetThreadTaskId || '')}', '${escapeHtml(effectiveThreadRoomId)}', '${escapeHtml(effectiveThreadTitle)}')" title="우측 스레드 패널에서 실행 단계 및 로그 보기"><svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>스레드</span></button>`
+    : '';
+
+  let slotStatusPillHtml = '';
+  let slotStatusText = '';
+  let isSlotPending = false;
+  let isErr = false;
+  if (isBypassOrSlot) {
+    const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
+    isSlotPending = !String(m.text || '').trim() && (
+      Boolean(m.isSlotPlaceholder) ||
+      (bypassStepObj && (bypassStepObj.isSlotPlaceholder || bypassStepObj.status === 'running' || bypassStepObj.status === 'queued')) ||
+      Boolean(childLive && childLive.isRunning)
+    );
+    isErr = Boolean(
+      m.isError ||
+      (bypassStepObj && (bypassStepObj.status === 'error' || bypassStepObj.status === 'failed' || bypassStepObj.status === 'cancelled' || bypassStepObj.status === 'lost')) ||
+      (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑')))
+    );
+    if (isSlotPending) {
+      const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !(childLive && childLive.isRunning);
+      slotStatusText = isQ ? '대기 중' : '실행 중';
+      slotStatusPillHtml = `<span class="model-tag slot-status-pill ${isQ ? 'is-queued' : 'is-running'}"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
+    } else if (isErr) {
+      slotStatusText = '중단/오류';
+      slotStatusPillHtml = `<span class="model-tag slot-status-pill is-error"><span class="slot-status-label">중단/오류</span></span>`;
+    } else {
+      slotStatusText = '완료';
+    }
+  }
+
+  const toolSteps = filterToolSteps(m.steps);
+  let displayBody = (m.text || '').trim();
+  if (displayBody === '(도구 실행 완료)' || displayBody === '(도구 실행이 완료되었습니다)') {
+    displayBody = '';
+  }
+  const isErrorMsg = Boolean(m.isError || (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑'))));
+
+  return {
+    childRoomId,
+    headEffort,
+    agentInfo,
+    targetThreadRoomId,
+    targetThreadTaskId,
+    targetThreadTitle,
+    bypassStepObj,
+    isBypassOrSlot,
+    slotOrderNum,
+    effectiveThreadRoomId,
+    effectiveThreadTitle,
+    threadBtnHtml,
+    slotStatusPillHtml,
+    slotStatusText,
+    isSlotPending,
+    isErr,
+    toolSteps,
+    displayBody,
+    isErrorMsg
+  };
+}
+
+function buildSlotStepsDetailsDom(toolSteps) {
+  if (!Array.isArray(toolSteps) || toolSteps.length === 0) return null;
+  const thinkingCount = toolSteps.filter(s => s && s.kind === 'thinking').length;
+  const toolCount = toolSteps.length - thinkingCount;
+  let labelText = `${toolSteps.length} tools`;
+  if (thinkingCount > 0 && toolCount === 0) {
+    labelText = 'thinking';
+  } else if (thinkingCount > 0 && toolCount > 0) {
+    labelText = `thinking + ${toolCount} tools`;
+  }
+  const stepsIconSvg = (thinkingCount > 0 && toolCount === 0) ? (ICONS.brain || ICONS.spark) : ICONS.tool;
+  const stepsDetails = document.createElement('details');
+  stepsDetails.className = 'steps';
+  stepsDetails.innerHTML = `
+    <summary><span class="steps-icon">${stepsIconSvg}</span>${ICONS.chevRight}<span>${labelText}</span></summary>
+    <div class="steps-list">${toolSteps.map(s => `<details class="step">${buildStepItemHtml(s, true)}</details>`).join('')}</div>
+  `;
+  return stepsDetails;
+}
+
+function buildSlotBodyDom(m, meta, isNested = false) {
+  const { childRoomId, targetThreadTitle, bypassStepObj, isBypassOrSlot, toolSteps, displayBody, isErrorMsg } = meta;
+
+  if (displayBody && !isErrorMsg) {
+    const md = document.createElement('div');
+    md.className = 'md' + (isBypassOrSlot ? ' sub-agent-md' : '') + (childRoomId ? ' is-child-clickable' : '');
+    if (childRoomId) {
+      const subRoom = getRoomById(childRoomId);
+      const subRoomTitle = (subRoom && subRoom.title) || (targetThreadTitle || childRoomId);
+      md.setAttribute('title', `클릭 시 [${subRoomTitle}] 채팅방으로 이동`);
+      if (isNested) {
+        md.addEventListener('click', (ev) => handleSafeChildRoomNavigation(ev, childRoomId));
+      }
+    }
+    if (isBypassOrSlot && !m.isHtml) {
+      populateCollapsibleSubAgentMarkdownDom(md, m, displayBody);
+    } else {
+      md.innerHTML = m.isHtml ? displayBody : formatMarkdown(displayBody);
+    }
+    return md;
+  }
+
+  if (isErrorMsg) {
+    const errCard = document.createElement('div');
+    errCard.className = 'msg-error-card is-compact';
+    let errCategory = '실행 오류';
+    if (displayBody.includes('서버 재시작')) errCategory = '서버 재시작';
+    else if (displayBody.includes('중단')) errCategory = '작업 중단';
+    else if (displayBody.includes('기동 실패')) errCategory = '에이전트 기동 실패';
+    else if (displayBody.includes('세션')) errCategory = '세션 만료/오류';
+    else if (displayBody.includes('취소')) errCategory = '사용자 취소';
+
+    const lastStep = toolSteps && toolSteps.length > 0 ? toolSteps[toolSteps.length - 1] : null;
+    let stepDiag = '';
+    if (lastStep) {
+      stepDiag = `마지막 도구 단계: [${lastStep.tool || lastStep.kind || 'tool'}] ${lastStep.title || ''}\n상태: ${lastStep.status || 'unknown'}`;
+      if (lastStep.detail) stepDiag += `\n상세: ${String(lastStep.detail).slice(0, 300)}`;
+    }
+
+    const catSubHtml = (errCategory && errCategory !== '작업 중단')
+      ? `<span class="msg-error-cat">${escapeHtml(errCategory)}</span>`
+      : '';
+    errCard.innerHTML = `
+      <details class="msg-error-details">
+        <summary class="msg-error-summary">
+          <span class="msg-error-dot"></span>
+          <span class="msg-error-label">작업 중단</span>
+          ${catSubHtml}
+          <span class="msg-error-chev">${ICONS.chevDown || '▾'}</span>
+        </summary>
+        <div class="msg-error-body">
+          <div class="msg-card-desc">${displayBody ? formatMarkdown(displayBody) : '작업 실행 중 예외가 발생하거나 비정상적으로 중단되었습니다.'}</div>
+          <pre class="msg-error-diag">${escapeHtml([
+            `• 원인 분류: ${errCategory}`,
+            m.session_id || m.sessionId ? `• 세션 ID: ${m.session_id || m.sessionId}` : '',
+            m.model ? `• 사용 모델: ${m.model}` : '',
+            stepDiag ? `• ${stepDiag}` : '',
+            `• 조치 안내: 네트워크/로그 확인 후 '다시 질문하기' 버튼을 누르거나 ➕ 새 대화로 시작해 보세요.`
+          ].filter(Boolean).join('\n'))}</pre>
+        </div>
+      </details>
+    `;
+    return errCard;
+  }
+
+  if (!displayBody && isBypassOrSlot) {
+    const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
+    const liveFeed = (childLive && childLive.isRunning && childLive.feed)
+      ? childLive.feed
+      : ((bypassStepObj && bypassStepObj.reason) || '하위 에이전트가 작업을 실행하고 있습니다…');
+    const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
+    const isReusedSlot = Boolean(bypassStepObj && bypassStepObj.reused);
+    const slotCard = document.createElement('div');
+    slotCard.className = 'msg-slot-placeholder' + (childRoomId ? ' is-child-clickable' : '');
+    if (childRoomId) {
+      slotCard.setAttribute('data-child-room-id', childRoomId);
+      slotCard.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        handleSafeChildRoomNavigation(ev, childRoomId);
+      });
+    }
+    slotCard.innerHTML = `
+      <div class="slot-placeholder-top">
+        <span class="spinner sm"></span>
+        <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
+        ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 맥락 이어하기</span>` : ''}
+      </div>
+      ${instPreview ? `<div class="slot-instruction-preview">${escapeHtml(instPreview)}</div>` : ''}
+      <div class="slot-skeleton-bars" aria-hidden="true">
+        <div class="skeleton-shimmer skeleton-line" style="width: 88%; height: 12px;"></div>
+        <div class="skeleton-shimmer skeleton-line" style="width: 62%; height: 12px;"></div>
+      </div>
+    `;
+    return slotCard;
+  }
+
+  const emptyCard = document.createElement('div');
+  emptyCard.className = 'msg-empty-card';
+  const hasTools = toolSteps && toolSteps.length > 0;
+  emptyCard.innerHTML = `
+    <div class="msg-card-head">
+      <span class="card-icon">⚠️</span>
+      <span>${hasTools ? '답변 텍스트 미작성' : '응답 없음 (빈 응답)'}</span>
+      <span class="card-badge">${hasTools ? '도구 실행만 완료됨' : '출력 누락'}</span>
+    </div>
+    <div class="msg-card-desc">
+      ${hasTools
+        ? '도구 실행은 모두 완료되었으나 모델이 최종 응답 텍스트를 작성하지 않고 종료했습니다. 위 도구 단계 카드를 펼쳐 실행 결과를 확인하실 수 있습니다.'
+        : '모델 프로세스는 정상 종료되었으나 반환된 텍스트 응답이 비어 있습니다.'}
+    </div>
+    <details class="msg-card-details">
+      <summary>🔍 원인 분석 및 재시도 안내</summary>
+      <pre>${escapeHtml([
+        `• 사유: ${hasTools ? '모델이 도구 호출 후 최종 응답을 출력하지 않고 종료됨' : '세션 응답 누락 또는 프로세스 조기 종료'}`,
+        m.session_id || m.sessionId ? `• 세션 ID: ${m.session_id || m.sessionId}` : '',
+        m.model ? `• 사용 모델: ${m.model}` : '',
+        `• 해결 방법: 하단 '다시 질문하기'를 클릭해 재전송하거나, ➕ 새 대화를 생성하여 질문해 보세요.`
+      ].filter(Boolean).join('\n'))}</pre>
+    </details>
+  `;
+  return emptyCard;
+}
+
+function buildNestedSubAgentSlotDom(m, idx) {
+  const meta = extractSlotMetadata(m);
+  const {
+    childRoomId, agentInfo, targetThreadTaskId, slotOrderNum,
+    threadBtnHtml, slotStatusPillHtml, isSlotPending, isErr, toolSteps
+  } = meta;
+
+  const card = document.createElement('div');
+  const statusCls = isSlotPending ? 'is-pending' : (isErr ? 'is-error' : 'is-done');
+  card.className = `nested-sub-agent-card ${statusCls}`;
+  if (isSlotPending) {
+    card.classList.add('is-running-chat');
+  }
+  card.setAttribute('data-msg-idx', String(idx));
+  if (childRoomId) {
+    card.setAttribute('data-child-room-id', childRoomId);
+  }
+  if (slotOrderNum > 0) {
+    card.setAttribute('data-slot-order', String(slotOrderNum));
+  }
+  if (targetThreadTaskId) {
+    card.setAttribute('data-task-id', String(targetThreadTaskId));
+  }
+
+  const head = document.createElement('div');
+  head.className = 'nested-sub-agent-head';
+  head.innerHTML = `<span class="assistant-avatar ${agentInfo.avatarCls || ''}">${safeAvatarIcon(agentInfo.avatarIcon)}</span><span class="assistant-name" title="${escapeHtml(agentInfo.fullName)}">${escapeHtml(agentInfo.name)}</span>${slotStatusPillHtml}${buildMsgTimeHtml(m.createdAt)}${threadBtnHtml}`;
+  card.appendChild(head);
+
+  const stepsDetails = buildSlotStepsDetailsDom(toolSteps);
+  if (stepsDetails) {
+    card.appendChild(stepsDetails);
+  }
+
+  const bodyEl = buildSlotBodyDom(m, meta, true);
+  if (bodyEl) {
+    card.appendChild(bodyEl);
+  }
+  return card;
+}
+
+function attachNestedSlotToRow(targetRow, slotCardEl) {
+  if (!targetRow || !slotCardEl) return;
+  let dock = targetRow.querySelector('#live-sub-agent-dock');
+  if (!dock) {
+    let bubbleEl = targetRow.querySelector(':scope > .md');
+    if (!bubbleEl) {
+      bubbleEl = document.createElement('div');
+      bubbleEl.className = 'md is-slot-host';
+      const actionsEl = targetRow.querySelector(':scope > .msg-actions');
+      if (actionsEl) {
+        targetRow.insertBefore(bubbleEl, actionsEl);
+      } else {
+        targetRow.appendChild(bubbleEl);
+      }
+    }
+    dock = bubbleEl.querySelector(':scope > .sub-agent-dock');
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.className = 'sub-agent-dock';
+      bubbleEl.appendChild(dock);
+    }
+  }
+  dock.appendChild(slotCardEl);
+}
+
 function buildMessageRowDom(m, idx, qOrder = 0) {
   if (m.isHtml && typeof m.text === 'string' && m.text.includes('welcome-box')) return null;
   const sender = m.sender || m.role || 'assistant';
@@ -1362,80 +1665,28 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     }
     row.appendChild(uFooter);
   } else {
-    const childRoomId = getChildAgentRoomId(m);
+    const meta = extractSlotMetadata(m);
+    const {
+      childRoomId, headEffort, agentInfo, targetThreadTaskId, isBypassOrSlot,
+      slotOrderNum, threadBtnHtml, slotStatusPillHtml, slotStatusText, isSlotPending, toolSteps
+    } = meta;
+
     if (childRoomId) {
       row.setAttribute('data-child-room-id', childRoomId);
     }
 
     const head = document.createElement('div');
     head.className = 'assistant-head';
-    const headEffort = m.effort || (typeof serverStatus !== 'undefined' && serverStatus && serverStatus.effort ? serverStatus.effort : '');
-    const modelLabel = m.model ? `<span class="model-tag">${escapeHtml(m.model + (headEffort ? ` (${headEffort})` : ''))}</span>` : '';
-    const agentInfo = getAssistantDisplayInfo(getCurrentRoom(), m);
-
-    let targetThreadRoomId = m.bypassedFromRoomId || '';
-    let targetThreadTaskId = m.slotTaskId || null;
-    let targetThreadTitle = m.subagentTitle || '';
-    let bypassStepObj = null;
-    if (Array.isArray(m.steps)) {
-      const bStep = m.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'));
-      if (bStep) {
-        bypassStepObj = bStep;
-        if (!targetThreadRoomId) targetThreadRoomId = bStep.roomId || bStep.bypassedFromRoomId || '';
-        if (!targetThreadTaskId) targetThreadTaskId = bStep.taskId || null;
-        if (!targetThreadTitle) targetThreadTitle = bStep.title || '';
-      }
-    }
-    const isBypassOrSlot = Boolean(
-      m.channel === 'thread_bypass' ||
-      m.isSlotPlaceholder ||
-      bypassStepObj ||
-      m.bypassedFromRoomId
-    );
-    const slotOrderNum = (typeof m._slotOrder === 'number' && m._slotOrder > 0) ? m._slotOrder : 0;
     if (isBypassOrSlot) {
       row.classList.add('sub-agent-slot-row');
+      if (isSlotPending) {
+        row.classList.add('is-running-chat');
+      }
       if (slotOrderNum > 0) {
         row.setAttribute('data-slot-order', String(slotOrderNum));
       }
       if (targetThreadTaskId) {
         row.setAttribute('data-task-id', String(targetThreadTaskId));
-      }
-    }
-    const subRoom = childRoomId ? getRoomById(childRoomId) : null;
-    const subRoomTitle = (subRoom && subRoom.title) || (targetThreadTitle || childRoomId || '');
-    const effectiveThreadRoomId = targetThreadRoomId || childRoomId || '';
-    const effectiveThreadTitle = targetThreadTitle || subRoomTitle || agentInfo.name;
-
-    const showHeaderThreadBtn = Boolean(effectiveThreadRoomId && (isBypassOrSlot || agentInfo.role !== 'master'));
-    const threadBtnHtml = showHeaderThreadBtn
-      ? `<button type="button" class="btn sm ghost btn-open-thread-inline" onclick="event.stopPropagation();openThreadPanel('${escapeHtml(targetThreadTaskId || '')}', '${escapeHtml(effectiveThreadRoomId)}', '${escapeHtml(effectiveThreadTitle)}')" title="우측 스레드 패널에서 실행 단계 및 로그 보기"><svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>스레드</span></button>`
-      : '';
-
-    let slotStatusPillHtml = '';
-    let slotStatusText = '';
-    if (isBypassOrSlot) {
-      const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
-      const isSlotPending = !String(m.text || '').trim() && (
-        Boolean(m.isSlotPlaceholder) ||
-        (bypassStepObj && (bypassStepObj.isSlotPlaceholder || bypassStepObj.status === 'running' || bypassStepObj.status === 'queued')) ||
-        Boolean(childLive && childLive.isRunning)
-      );
-      const isErr = Boolean(
-        m.isError ||
-        (bypassStepObj && (bypassStepObj.status === 'error' || bypassStepObj.status === 'failed' || bypassStepObj.status === 'cancelled' || bypassStepObj.status === 'lost')) ||
-        (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑')))
-      );
-      if (isSlotPending) {
-        row.classList.add('is-running-chat');
-        const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !(childLive && childLive.isRunning);
-        slotStatusText = isQ ? '대기 중' : '실행 중';
-        slotStatusPillHtml = `<span class="model-tag slot-status-pill ${isQ ? 'is-queued' : 'is-running'}"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
-      } else if (isErr) {
-        slotStatusText = '중단/오류';
-        slotStatusPillHtml = `<span class="model-tag slot-status-pill is-error"><span class="slot-status-label">중단/오류</span></span>`;
-      } else {
-        slotStatusText = '완료';
       }
     }
 
@@ -1451,142 +1702,14 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     head.innerHTML = `<span class="assistant-avatar ${agentInfo.avatarCls || ''}"${avatarTitleAttr}${avatarClickAttr}>${safeAvatarIcon(agentInfo.avatarIcon)}</span><span class="assistant-name" title="${escapeHtml(agentInfo.fullName)}">${escapeHtml(agentInfo.name)}</span>${agentInfo.roleBadgeHtml}${slotStatusPillHtml}${buildMsgTimeHtml(m.createdAt)}${threadBtnHtml}`;
     row.appendChild(head);
 
-    const toolSteps = filterToolSteps(m.steps);
-    if (toolSteps.length > 0) {
-      const thinkingCount = toolSteps.filter(s => s && s.kind === 'thinking').length;
-      const toolCount = toolSteps.length - thinkingCount;
-      let labelText = `${toolSteps.length} tools`;
-      if (thinkingCount > 0 && toolCount === 0) {
-        labelText = 'thinking';
-      } else if (thinkingCount > 0 && toolCount > 0) {
-        labelText = `thinking + ${toolCount} tools`;
-      }
-      const stepsIconSvg = (thinkingCount > 0 && toolCount === 0) ? (ICONS.brain || ICONS.spark) : ICONS.tool;
-      const stepsDetails = document.createElement('details');
-      stepsDetails.className = 'steps';
-      stepsDetails.innerHTML = `
-        <summary><span class="steps-icon">${stepsIconSvg}</span>${ICONS.chevRight}<span>${labelText}</span></summary>
-        <div class="steps-list">${toolSteps.map(s => `<details class="step">${buildStepItemHtml(s, true)}</details>`).join('')}</div>
-      `;
+    const stepsDetails = buildSlotStepsDetailsDom(toolSteps);
+    if (stepsDetails) {
       row.appendChild(stepsDetails);
     }
 
-    let displayBody = (m.text || '').trim();
-    const isToolOnly = (displayBody === '(도구 실행 완료)' || displayBody === '(도구 실행이 완료되었습니다)');
-    if (isToolOnly) {
-      displayBody = '';
-    }
-
-    const isErrorMsg = Boolean(m.isError || (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑'))));
-
-    if (displayBody && !isErrorMsg) {
-      const md = document.createElement('div');
-      md.className = 'md' + (isBypassOrSlot ? ' sub-agent-md' : '') + (childRoomId ? ' is-child-clickable' : '');
-      if (childRoomId) {
-        const subRoom = getRoomById(childRoomId);
-        const subRoomTitle = (subRoom && subRoom.title) || (targetThreadTitle || childRoomId);
-        md.setAttribute('title', `클릭 시 [${subRoomTitle}] 채팅방으로 이동`);
-      }
-      if (isBypassOrSlot && !m.isHtml) {
-        populateCollapsibleSubAgentMarkdownDom(md, m, displayBody);
-      } else {
-        md.innerHTML = m.isHtml ? displayBody : formatMarkdown(displayBody);
-      }
-      row.appendChild(md);
-    } else if (isErrorMsg) {
-      const errCard = document.createElement('div');
-      errCard.className = 'msg-error-card';
-      let errCategory = '실행 오류';
-      if (displayBody.includes('서버 재시작')) errCategory = '서버 재시작';
-      else if (displayBody.includes('중단')) errCategory = '작업 중단';
-      else if (displayBody.includes('기동 실패')) errCategory = '에이전트 기동 실패';
-      else if (displayBody.includes('세션')) errCategory = '세션 만료/오류';
-      else if (displayBody.includes('취소')) errCategory = '사용자 취소';
-
-      const lastStep = toolSteps && toolSteps.length > 0 ? toolSteps[toolSteps.length - 1] : null;
-      let stepDiag = '';
-      if (lastStep) {
-        stepDiag = `마지막 도구 단계: [${lastStep.tool || lastStep.kind || 'tool'}] ${lastStep.title || ''}\n상태: ${lastStep.status || 'unknown'}`;
-        if (lastStep.detail) stepDiag += `\n상세: ${String(lastStep.detail).slice(0, 300)}`;
-      }
-
-      const catSubHtml = (errCategory && errCategory !== '작업 중단')
-        ? `<span class="msg-error-cat">${escapeHtml(errCategory)}</span>`
-        : '';
-      errCard.className = 'msg-error-card is-compact';
-      errCard.innerHTML = `
-        <details class="msg-error-details">
-          <summary class="msg-error-summary">
-            <span class="msg-error-dot"></span>
-            <span class="msg-error-label">작업 중단</span>
-            ${catSubHtml}
-            <span class="msg-error-chev">${ICONS.chevDown || '▾'}</span>
-          </summary>
-          <div class="msg-error-body">
-            <div class="msg-card-desc">${displayBody ? formatMarkdown(displayBody) : '작업 실행 중 예외가 발생하거나 비정상적으로 중단되었습니다.'}</div>
-            <pre class="msg-error-diag">${escapeHtml([
-              `• 원인 분류: ${errCategory}`,
-              m.session_id || m.sessionId ? `• 세션 ID: ${m.session_id || m.sessionId}` : '',
-              m.model ? `• 사용 모델: ${m.model}` : '',
-              stepDiag ? `• ${stepDiag}` : '',
-              `• 조치 안내: 네트워크/로그 확인 후 '다시 질문하기' 버튼을 누르거나 ➕ 새 대화로 시작해 보세요.`
-            ].filter(Boolean).join('\n'))}</pre>
-          </div>
-        </details>
-      `;
-      row.appendChild(errCard);
-    } else if (!displayBody && isBypassOrSlot) {
-      const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
-      const liveFeed = (childLive && childLive.isRunning && childLive.feed)
-        ? childLive.feed
-        : ((bypassStepObj && bypassStepObj.reason) || '하위 에이전트가 작업을 실행하고 있습니다…');
-      const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
-      const isReusedSlot = Boolean(bypassStepObj && bypassStepObj.reused);
-      const slotCard = document.createElement('div');
-      slotCard.className = 'msg-slot-placeholder' + (childRoomId ? ' is-child-clickable' : '');
-      if (childRoomId) {
-        slotCard.setAttribute('data-child-room-id', childRoomId);
-        slotCard.addEventListener('click', (ev) => handleSafeChildRoomNavigation(ev, childRoomId));
-      }
-      slotCard.innerHTML = `
-        <div class="slot-placeholder-top">
-          <span class="spinner sm"></span>
-          <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
-          ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 맥락 이어하기</span>` : ''}
-        </div>
-        ${instPreview ? `<div class="slot-instruction-preview">${escapeHtml(instPreview)}</div>` : ''}
-        <div class="slot-skeleton-bars" aria-hidden="true">
-          <div class="skeleton-shimmer skeleton-line" style="width: 88%; height: 12px;"></div>
-          <div class="skeleton-shimmer skeleton-line" style="width: 62%; height: 12px;"></div>
-        </div>
-      `;
-      row.appendChild(slotCard);
-    } else if (!displayBody) {
-      const emptyCard = document.createElement('div');
-      emptyCard.className = 'msg-empty-card';
-      const hasTools = toolSteps && toolSteps.length > 0;
-      emptyCard.innerHTML = `
-        <div class="msg-card-head">
-          <span class="card-icon">⚠️</span>
-          <span>${hasTools ? '답변 텍스트 미작성' : '응답 없음 (빈 응답)'}</span>
-          <span class="card-badge">${hasTools ? '도구 실행만 완료됨' : '출력 누락'}</span>
-        </div>
-        <div class="msg-card-desc">
-          ${hasTools
-            ? '도구 실행은 모두 완료되었으나 모델이 최종 응답 텍스트를 작성하지 않고 종료했습니다. 위 도구 단계 카드를 펼쳐 실행 결과를 확인하실 수 있습니다.'
-            : '모델 프로세스는 정상 종료되었으나 반환된 텍스트 응답이 비어 있습니다.'}
-        </div>
-        <details class="msg-card-details">
-          <summary>🔍 원인 분석 및 재시도 안내</summary>
-          <pre>${escapeHtml([
-            `• 사유: ${hasTools ? '모델이 도구 호출 후 최종 응답을 출력하지 않고 종료됨' : '세션 응답 누락 또는 프로세스 조기 종료'}`,
-            m.session_id || m.sessionId ? `• 세션 ID: ${m.session_id || m.sessionId}` : '',
-            m.model ? `• 사용 모델: ${m.model}` : '',
-            `• 해결 방법: 하단 '다시 질문하기'를 클릭해 재전송하거나, ➕ 새 대화를 생성하여 질문해 보세요.`
-          ].filter(Boolean).join('\n'))}</pre>
-        </details>
-      `;
-      row.appendChild(emptyCard);
+    const bodyEl = buildSlotBodyDom(m, meta, false);
+    if (bodyEl) {
+      row.appendChild(bodyEl);
     }
 
     // 메시지 하단에 별도로 표시되던 하위 채팅 영역 제거 (본문 내 채팅 링크 칩으로 상태 통합)
@@ -2032,11 +2155,14 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       <summary><span class="steps-icon">${ICONS.tool}</span>${ICONS.chevRight}<span id="live-steps-count">${formatLiveStepsSummaryLabel(stepsArr)}</span></summary>
       <div class="steps-list" id="live-steps-list">${stepsArr.map((s, sIdx) => `<details class="step" ${openStepIndices.has(sIdx) ? 'open' : ''}>${buildStepItemHtml(s, false)}</details>`).join('')}</div>
     </details>
-    <div class="md live-stream-md${hasStream ? ' is-streaming' : ''}" id="live-stream-md" ${hasStream ? '' : 'style="display:none"'}>${streamHtml}</div>
-    <div class="thinking-line" id="live-thinking-line" ${hasStream ? 'style="display:none"' : ''}>
-      <span class="spinner"></span>
-      <span class="feed shimmer" id="live-feed-text">${escapeHtml(liveState.feed || '생각하는 중…')}</span>
-      <span class="live-elapsed" id="live-elapsed-timer">${elapsedSec >= 1800 ? `${elapsedText} ⚠️` : elapsedText}</span>
+    <div class="live-bubble-shell">
+      <div class="md live-stream-md${hasStream ? ' is-streaming' : ''}" id="live-stream-md" ${hasStream ? '' : 'style="display:none"'}>${streamHtml}</div>
+      <div class="thinking-line" id="live-thinking-line" ${hasStream ? 'style="display:none"' : ''}>
+        <span class="spinner"></span>
+        <span class="feed shimmer" id="live-feed-text">${escapeHtml(liveState.feed || '생각하는 중…')}</span>
+        <span class="live-elapsed" id="live-elapsed-timer">${elapsedSec >= 1800 ? `${elapsedText} ⚠️` : elapsedText}</span>
+      </div>
+      <div class="sub-agent-dock" id="live-sub-agent-dock"></div>
     </div>
     ${elapsedSec >= 1800 ? `
       <div class="timeout-warning-banner" style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#f87171;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -2448,6 +2574,8 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       : null;
     let liveInsertBeforeNode = null;
     let hasRunningChat = false;
+    let lastParentAssistantRow = null;
+    const liveNestedSlots = [];
 
     if (turn.isLazyUnloaded) {
       if (turn.isLazyLoading) {
@@ -2455,10 +2583,36 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       }
     } else {
       turn.entries.forEach(({ m, idx }) => {
+        if (isSubAgentSlotMessage(m)) {
+          const entryId = (m && m.id !== undefined && m.id !== null && m.id !== '') ? Number(m.id) : null;
+          const attachToLive = shouldMountLiveHere && (
+            !lastParentAssistantRow ||
+            (Number.isFinite(liveAsstId) && liveAsstId > 0 && Number.isFinite(entryId) && entryId > liveAsstId)
+          );
+          if (attachToLive) {
+            liveNestedSlots.push({ m, idx });
+            return;
+          }
+          if (lastParentAssistantRow) {
+            const nestedCard = buildNestedSubAgentSlotDom(m, idx);
+            if (nestedCard.classList.contains('is-running-chat')) {
+              hasRunningChat = true;
+            }
+            attachNestedSlotToRow(lastParentAssistantRow, nestedCard);
+            return;
+          }
+        }
+
         const row = buildMessageRowDom(m, idx, 0);
         if (!row) return;
         if (row.classList.contains('is-running-chat')) {
           hasRunningChat = true;
+        }
+        const senderRole = m ? (m.sender || m.role || 'assistant') : 'assistant';
+        if (senderRole === 'assistant' && !isSubAgentReportMessage(m) && !isSubAgentSlotMessage(m)) {
+          lastParentAssistantRow = row;
+        } else if (senderRole === 'user') {
+          lastParentAssistantRow = null;
         }
         if (
           shouldMountLiveHere &&
@@ -2480,6 +2634,15 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
       if (liveRow) {
         hasRunningChat = true;
+        if (liveNestedSlots.length > 0) {
+          liveNestedSlots.forEach(({ m, idx }) => {
+            const nestedCard = buildNestedSubAgentSlotDom(m, idx);
+            if (nestedCard.classList.contains('is-running-chat')) {
+              hasRunningChat = true;
+            }
+            attachNestedSlotToRow(liveRow, nestedCard);
+          });
+        }
         if (liveInsertBeforeNode && liveInsertBeforeNode.parentNode === turnBody) {
           turnBody.insertBefore(liveRow, liveInsertBeforeNode);
         } else {

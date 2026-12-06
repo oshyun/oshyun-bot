@@ -1595,6 +1595,89 @@ body.app-ready #sb-initial-skeleton {
   line-height: 1.55;
 }
 
+/* ─── 상위봇 말풍선 내부 중첩 하위봇 진행 상태 도크 (Nested Sub-agent Dock) ─── */
+.live-bubble-shell:has(.sub-agent-dock:not(:empty)) {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px 16px 16px 16px;
+  padding: 10px 14px;
+}
+
+.live-bubble-shell:has(.sub-agent-dock:not(:empty)) > .md.live-stream-md {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+.md.is-slot-host {
+  padding: 10px 12px;
+}
+
+.sub-agent-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.sub-agent-dock:empty {
+  display: none;
+}
+
+.md.is-slot-host > .sub-agent-dock,
+.live-bubble-shell:not(:has(> .md.live-stream-md.is-streaming)):not(:has(> .thinking-line:not([style*="display: none"]))) > .sub-agent-dock {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.nested-sub-agent-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nested-sub-agent-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.nested-sub-agent-head .btn-open-thread-inline {
+  margin-left: auto;
+}
+
+.nested-sub-agent-card .msg-slot-placeholder {
+  padding: 8px 10px;
+  min-height: 58px;
+  border-radius: 8px;
+}
+
+.nested-sub-agent-card .sub-agent-md {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px 10px 10px 10px;
+  padding: 8px 12px;
+  font-size: calc(var(--chat-font-size, 15px) * 0.92);
+  line-height: 1.5;
+}
+
+.nested-sub-agent-card > .steps {
+  margin: 0;
+}
+
 /* ─── 대화 세트(턴) 단일 컨테이너 및 아코디언 (Turn Accordion Container) ─── */
 .turns-global-bar {
   display: flex;

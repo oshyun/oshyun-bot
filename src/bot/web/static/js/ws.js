@@ -1586,7 +1586,8 @@ function handleWsEvent(data) {
         if (feedEl) feedEl.textContent = '🛑 사용자에 의해 실행이 중단되었습니다.';
         const spinner = slotCard.querySelector('.spinner');
         if (spinner) spinner.style.display = 'none';
-        const badgeEl = slotCard.querySelector('.slot-status-pill');
+        const parentCard = slotCard.closest('.nested-sub-agent-card, .sub-agent-slot-row');
+        const badgeEl = slotCard.querySelector('.slot-status-pill') || (parentCard ? parentCard.querySelector('.slot-status-pill') : null);
         if (badgeEl) {
           badgeEl.classList.remove('is-running', 'is-queued', 'is-done');
           badgeEl.classList.add('is-error');
