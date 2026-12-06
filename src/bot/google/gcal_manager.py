@@ -79,7 +79,7 @@ def parse_datetime_input(val: datetime | date | str, default_hour: int = 9) -> t
 
 
 def _format_iso_time(iso_str: str) -> tuple[str, bool]:
-    """ISO 날짜/일시 문자열을 읽어 ('M/D (요일) HH:MM', all_day 여부) 반환."""
+    """ISO 날짜/일시 문자열을 읽어 ('MM.DD (요일) HH:MM', all_day 여부) 반환."""
     if not iso_str:
         return "", False
     # 종일 일정: 'YYYY-MM-DD'
@@ -87,7 +87,7 @@ def _format_iso_time(iso_str: str) -> tuple[str, bool]:
         try:
             d = datetime.strptime(iso_str, "%Y-%m-%d").date()
             wd = _WEEKDAYS[d.weekday()]
-            return f"{d.month}/{d.day} ({wd})", True
+            return f"{d.month:02d}.{d.day:02d} ({wd})", True
         except ValueError:
             return iso_str, True
     # 시간 일정: 'YYYY-MM-DDTHH:MM:SS...'
@@ -97,7 +97,7 @@ def _format_iso_time(iso_str: str) -> tuple[str, bool]:
         # 로컬 시간대로 변환
         local_dt = dt.astimezone()
         wd = _WEEKDAYS[local_dt.weekday()]
-        return f"{local_dt.month}/{local_dt.day} ({wd}) {local_dt.strftime('%H:%M')}", False
+        return f"{local_dt.month:02d}.{local_dt.day:02d} ({wd}) {local_dt.strftime('%H:%M')}", False
     except Exception:
         return iso_str, False
 
