@@ -1136,8 +1136,17 @@ function renderMasterSubtaskTree(masterChildRooms) {
   }
 
   const allAgentIdSet = new Set(allAgents.map(a => a.id));
+  const directRoomsByAgentId = new Map([[CORE_ROOM_ID, masterRooms]]);
+  const childAgentsByParentId = new Map();
 
   for (const agent of allAgents) {
+    let parentId = String(agent.parentAgentId || '').trim();
+    if (!parentId || parentId === CORE_ROOM_ID || !allAgentIdSet.has(parentId) || parentId === agent.id) {
+      parentId = CORE_ROOM_ID;
+    }
+    if (!childAgentsByParentId.has(parentId)) childAgentsByParentId.set(parentId, []);
+    childAgentsByParentId.get(parentId).push(agent);
+
     const isGeneral = (agent.id === EXPERT_GENERAL_ROOM_ID);
     const isVault = (agent.id === EXPERT_VAULT_ROOM_ID);
     const isCoding = (agent.id === EXPERT_CODING_ROOM_ID);
@@ -1159,7 +1168,45 @@ function renderMasterSubtaskTree(masterChildRooms) {
         ))
       : masterChildRooms.filter(r => r.parentAgentId === agent.id);
 
+    directRoomsByAgentId.set(agent.id, agentRooms);
     renderTree(containerId, agentRooms, `${agent.name || agent.id} 직속 채팅`);
+  }
+
+  // 마스터 및 모든 전문가 노드 접기/펼치기 상태 동기화 (접힘 상태여도 실행 중/활성 하위 채팅·에이전트가 있으면 자동 노출)
+  const isRoomActiveOrRunning = (r) => Boolean(r && (r.id === currentRoomId || (roomLiveStates[r.id] && roomLiveStates[r.id].isRunning)));
+  const isAgentActiveOrRunning = (aid) => Boolean(aid === currentRoomId || (roomLiveStates[aid] && roomLiveStates[aid].isRunning));
+  const nodeStateCache = new Map();
+  const computeNodeCollapseState = (nodeId, visiting = new Set()) => {
+    if (nodeStateCache.has(nodeId)) return nodeStateCache.get(nodeId);
+    if (visiting.has(nodeId)) return { hasChildren: false, hasActiveOrRunningDescendant: false };
+    visiting.add(nodeId);
+    const dRooms = directRoomsByAgentId.get(nodeId) || [];
+    const cAgents = childAgentsByParentId.get(nodeId) || [];
+    const hasChildren = dRooms.length > 0 || cAgents.length > 0;
+    let hasActiveOrRunningDescendant = dRooms.some(isRoomActiveOrRunning);
+    if (!hasActiveOrRunningDescendant) {
+      for (const child of cAgents) {
+        const childState = computeNodeCollapseState(child.id, visiting);
+        if (isAgentActiveOrRunning(child.id) || childState.hasActiveOrRunningDescendant) {
+          hasActiveOrRunningDescendant = true;
+          break;
+        }
+      }
+    }
+    visiting.delete(nodeId);
+    const res = { hasChildren, hasActiveOrRunningDescendant };
+    nodeStateCache.set(nodeId, res);
+    return res;
+  };
+
+  const nodeIdsToSync = [CORE_ROOM_ID, ...allAgents.map(a => a.id)];
+  for (const nodeId of nodeIdsToSync) {
+    const { hasChildren, hasActiveOrRunningDescendant } = computeNodeCollapseState(nodeId);
+    const isCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(nodeId) : false;
+    const effectiveCollapsed = hasChildren && isCollapsed && !hasActiveOrRunningDescendant;
+    if (typeof applyAgentNodeCollapseUi === 'function') {
+      applyAgentNodeCollapseUi(nodeId, hasChildren, effectiveCollapsed);
+    }
   }
 }
 
