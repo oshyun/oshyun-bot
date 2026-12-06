@@ -1658,6 +1658,7 @@ body.app-ready #sb-initial-skeleton {
 .chat-turn-container {
   position: relative;
   margin-bottom: 18px;
+  scroll-margin-top: 12px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1960,6 +1961,49 @@ body.app-ready #sb-initial-skeleton {
 
 .turn-body > .msg {
   margin-bottom: 0;
+}
+
+.turn-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.chat-turn-container.is-collapsed .turn-footer-bar {
+  display: none;
+}
+
+.btn-turn-collapse-bottom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-turn-collapse-bottom:hover {
+  color: var(--text-2);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-turn-collapse-bottom:active {
+  background: var(--bg-subtle);
+}
+
+.turn-footer-chev {
+  font-size: 10px;
+  line-height: 1;
 }
 
 

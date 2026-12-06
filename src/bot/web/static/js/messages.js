@@ -1665,7 +1665,7 @@ function setTurnCollapsed(roomId, turnId, collapsed) {
   window._roomTurnCollapsedMap[key] = Boolean(collapsed);
 }
 
-function toggleTurnAccordion(roomId, turnId) {
+function toggleTurnAccordion(roomId, turnId, options = {}) {
   if (!roomId || !turnId) return;
   const turnEl = document.getElementById(`turn-${turnId}`);
   const lastTs = turnEl ? turnEl.getAttribute('data-last-created-at') : null;
@@ -1689,6 +1689,13 @@ function toggleTurnAccordion(roomId, turnId) {
       btn.innerHTML = chevIcon;
       if (document.activeElement === btn && !btn.matches(':focus-visible')) {
         btn.blur();
+      }
+    }
+    if (next && options && options.scrollToHeader) {
+      const container = document.getElementById('messages-container');
+      const containerTop = container ? container.getBoundingClientRect().top : 0;
+      if (turnEl.getBoundingClientRect().top < containerTop) {
+        turnEl.scrollIntoView({ block: 'start', behavior: 'auto' });
       }
     }
   }
@@ -2400,9 +2407,19 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
       }
     }
 
+    const footerBar = document.createElement('div');
+    footerBar.className = 'turn-footer-bar';
+    footerBar.innerHTML = `
+      <button type="button" class="btn-turn-collapse-bottom" aria-label="대화 접기" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}', { scrollToHeader: true })">
+        <span>대화 접기</span>
+        <span class="turn-footer-chev" aria-hidden="true">▴</span>
+      </button>
+    `;
+
     turnContainer.appendChild(headerBar);
     turnContainer.appendChild(collapsedSummary);
     turnContainer.appendChild(turnBody);
+    turnContainer.appendChild(footerBar);
     thread.appendChild(turnContainer);
   });
 
