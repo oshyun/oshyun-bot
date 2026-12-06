@@ -821,11 +821,11 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   if (!targetId) return;
   const reqSeq = (_historyFetchSeq[targetId] = (_historyFetchSeq[targetId] || 0) + 1);
   const reqStartedAt = Date.now();
-  const isMasterLazy = (roomId === CORE_ROOM_ID || sessionId === CORE_ROOM_ID) && !(options && options.forceFull);
+  const useLazyHistory = !(options && options.forceFull);
   try {
     const url = '/api/chat/history?roomId=' + encodeURIComponent(roomId || '') +
                 '&sessionId=' + encodeURIComponent(sessionId || '') +
-                (isMasterLazy ? '&lazy=1' : '');
+                (useLazyHistory ? '&lazy=1' : '');
     const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
     const res = await fetchFn(url, {}, 5000);
     const data = await res.json();
@@ -1924,8 +1924,8 @@ function initUsagePolling() {
   if (usagePollingInitialized) return;
   usagePollingInitialized = true;
 
-  // 최초 로드 시 forceRefresh=true로 즉시 조회하여 PWA standalone 화면에서도 대기 없이 배지 표시
-  fetchAgyUsage(true);
+  // 최초 로드 시 캐시 우선(SWR) 조회로 agy CLI 블로킹을 방지하고 만료 시 백그라운드 갱신
+  fetchAgyUsage(false);
 
   if (usagePollingTimer) clearInterval(usagePollingTimer);
   usagePollingTimer = setInterval(() => {

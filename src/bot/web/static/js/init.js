@@ -471,11 +471,12 @@ window.addEventListener('DOMContentLoaded', () => {
         if (typeof updatePwaManifestForRoom === 'function') {
           updatePwaManifestForRoom(initialRoom);
         }
-        setTimeout(() => {
-          if (typeof selectRoom === 'function') {
-            selectRoom(initialRoom, { historyMode: 'replace' });
-          }
-        }, 100);
+        // deepLinkRoom은 이미 loadChatRoomsFromServer 전에 currentRoomId로 반영되었으므로 중복 selectRoom 호출 방지
+        fetch('/api/orchestrator/room/mark-read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomId: initialRoom })
+        }).catch(() => {});
       } else if (currentRoomId && typeof syncRoomHistory === 'function') {
         syncRoomHistory(currentRoomId, 'replace');
         if (typeof updatePwaManifestForRoom === 'function') {

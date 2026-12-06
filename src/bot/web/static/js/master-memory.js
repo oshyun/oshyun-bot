@@ -1008,6 +1008,7 @@ function switchView(viewName) {
 
   if (viewName === 'vault') refreshVaultTree();
   else if (viewName === 'automation') { if (typeof loadAutomationData === 'function') loadAutomationData(); }
+  else if (viewName === 'settings') { if (typeof loadGoogleAuthStatus === 'function') loadGoogleAuthStatus(); }
   else if (viewName === 'settings') { loadStatusAndSettings(); updatePwaUi(); updateNotificationUi(); updateMobileAutofocusUi(); updateUiFontSizeUi(); updateFontSizeUi(); if (typeof updatePtrThresholdUi === 'function') updatePtrThresholdUi(); if (typeof initSettingsTabs === 'function') initSettingsTabs(); if (typeof renderTopbarSettingsManager === 'function') renderTopbarSettingsManager(); }
   else if (viewName === 'chat') {
     if (chatRooms.length === 0) {

@@ -84,9 +84,6 @@ async function loadStatusAndSettings() {
     const res = await fetchFn('/api/status', {}, 2500);
     applyStatusPayload(await res.json());
   } catch (_) {}
-  if (typeof loadGoogleAuthStatus === 'function') {
-    loadGoogleAuthStatus();
-  }
 }
 
 async function saveSettings() {

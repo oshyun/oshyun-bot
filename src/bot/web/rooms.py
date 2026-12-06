@@ -194,6 +194,25 @@ def _append_room_message(room_id: str, msg_record: dict) -> int | None:
         return None
 
 
+def _attach_delegated_subagents(room_id: str, msgs: list[dict], current_chat_db: Any) -> None:
+    """오케스트레이터 방의 어시스턴트 메시지에 위임 하위 에이전트(delegatedRooms) 칩 정보를 부착한다."""
+    if not msgs or not _is_orchestrator_room_id(room_id):
+        return
+    try:
+        import bot.web.orchestrator as web_orchestrator
+        for m in msgs:
+            if m.get("role") == "assistant" or m.get("sender") == "assistant":
+                chips = web_orchestrator.extract_delegated_subagents(
+                    m.get("steps"),
+                    m.get("text") or "",
+                    chat_db_module=current_chat_db,
+                )
+                if chips:
+                    m["delegatedRooms"] = chips
+    except Exception as orch_err:
+        logger.debug("[web_rooms] 위임 하위 에이전트 추출 오류: %s", orch_err)
+
+
 def _load_room_messages(room_id: str) -> list[dict]:
     """특정 대화방의 메시지 히스토리를 오직 SQLite DB(chat_db)에서만 반환한다 (단일 SSOT)."""
     if not room_id:
@@ -206,20 +225,7 @@ def _load_room_messages(room_id: str) -> list[dict]:
         return []
     try:
         msgs = current_chat_db.get_messages(clean_rid)
-        if _is_orchestrator_room_id(clean_rid) and msgs:
-            try:
-                import bot.web.orchestrator as web_orchestrator
-                for m in msgs:
-                    if m.get("role") == "assistant" or m.get("sender") == "assistant":
-                        chips = web_orchestrator.extract_delegated_subagents(
-                            m.get("steps"),
-                            m.get("text") or "",
-                            chat_db_module=current_chat_db,
-                        )
-                        if chips:
-                            m["delegatedRooms"] = chips
-            except Exception as orch_err:
-                logger.debug("[web_rooms] 위임 하위 에이전트 추출 오류: %s", orch_err)
+        _attach_delegated_subagents(clean_rid, msgs, current_chat_db)
         return msgs
     except Exception as exc:
         logger.warning("[chat_db] SQLite 메시지 로드 실패 (%s): %s", clean_rid, exc)
@@ -1170,6 +1176,7 @@ async def handle_chat_history(request: web.Request) -> web.Response:
         )
         containers = lazy_data.get("containers", [])
         messages = _filter_active_live_messages(lazy_data.get("messages", []), live_run)
+        _attach_delegated_subagents(resolved_room_id, messages, current_chat_db)
     else:
         current_load_msgs = _get_mod_attr("_load_room_messages", _load_room_messages)
         messages = current_load_msgs(room_id)
@@ -1250,6 +1257,7 @@ async def handle_chat_container_messages(request: web.Request) -> web.Response:
 
     messages = current_chat_db.get_container_messages(resolved_room_id, container_id)
     messages = _filter_active_live_messages(messages, live_run)
+    _attach_delegated_subagents(resolved_room_id, messages, current_chat_db)
     last_activity_at = max(
         (m.get("createdAt") for m in messages if m.get("createdAt") is not None),
         default=None,
