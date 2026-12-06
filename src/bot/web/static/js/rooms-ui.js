@@ -1016,12 +1016,6 @@ function toggleTopicContainerCollapsed(containerKey) {
   renderRoomList();
 }
 
-function collapseTopicContainer(containerKey) {
-  if (!containerKey) return;
-  window._topicContainerCollapsedMap[containerKey] = true;
-  renderRoomList();
-}
-
 function renderMasterSubtaskTree(masterChildRooms) {
   const renderRoomItemHtml = (r, fallbackLabel) => {
     const safeId = escapeHtml(r.id);
@@ -1116,12 +1110,6 @@ function renderMasterSubtaskTree(masterChildRooms) {
           <div class="sb-topic-items" style="${effectiveCollapsed ? 'display:none;' : ''}">
             ${blk.rooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('')}
           </div>
-          ${(!effectiveCollapsed && !hasActiveOrRunning) ? `
-            <button type="button" class="sb-topic-footer-btn" onclick="collapseTopicContainer('${safeKey}')" title="${escapeHtml(blk.containerTitle)} 접기" aria-label="${escapeHtml(blk.containerTitle)} 접기">
-              <span class="sb-topic-footer-label">접기</span>
-              <span class="sb-topic-footer-chev" aria-hidden="true">▴</span>
-            </button>
-          ` : ''}
         </div>
       `;
     }).join('');

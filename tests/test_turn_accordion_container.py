@@ -18,6 +18,8 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn("turn-header-bar", messages_js)
         self.assertIn("turn-collapsed-summary", messages_js)
         self.assertIn("turn-body", messages_js)
+        self.assertIn("turn-footer-bar", messages_js)
+        self.assertIn("btn-turn-collapse-bottom", messages_js)
         self.assertIn("turn-query-count-badge", messages_js)
         self.assertIn("function mergeTurnsByChildRoom", messages_js)
 
@@ -27,6 +29,8 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn(".turn-header-bar", chat_css)
         self.assertIn(".turn-collapsed-summary", chat_css)
         self.assertIn(".turn-body", chat_css)
+        self.assertIn(".turn-footer-bar", chat_css)
+        self.assertIn(".btn-turn-collapse-bottom", chat_css)
         self.assertIn(".turns-global-bar", chat_css)
         self.assertIn(".btn-turn-accordion-toggle", chat_css)
         self.assertIn(".turn-query-count-badge", chat_css)

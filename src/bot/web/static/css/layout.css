@@ -568,38 +568,6 @@
   border-left-color: var(--sb-tree-line-sub);
   border-bottom-color: var(--sb-tree-line-sub);
 }
-.sb-topic-footer-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: calc(100% - 13px);
-  margin: 2px 0 4px 13px;
-  height: 24px;
-  padding: 0 8px;
-  font-size: calc(11px * var(--ui-scale, 1));
-  font-weight: 500;
-  color: var(--text-3);
-  background: transparent;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  cursor: pointer;
-  user-select: none;
-  transition: background .12s, border-color .12s, border-style .12s, color .12s;
-}
-.sb-topic-footer-btn:hover {
-  color: var(--text);
-  background: var(--bg-hover);
-  border-style: solid;
-  border-color: var(--border-strong);
-}
-.sb-topic-footer-btn:active {
-  background: var(--bg-subtle);
-}
-.sb-topic-footer-chev {
-  font-size: 9px;
-  line-height: 1;
-}
 .sb-topic-container.is-merging-container > .sb-topic-header {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
