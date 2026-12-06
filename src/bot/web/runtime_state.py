@@ -132,6 +132,11 @@ _OWNER_STATE_MODULES = (
     "bot.web.agent_reporting",
     "bot.web.turn_execution",
     "bot.web.automation",
+    "bot.web.orchestrator_state",
+    "bot.web.orchestrator_similarity",
+    "bot.web.orchestrator_api",
+    "bot.web.orchestrator_dispatch",
+    "bot.web.orchestrator_agents",
 )
 
 def _is_test_double(value: Any) -> bool:

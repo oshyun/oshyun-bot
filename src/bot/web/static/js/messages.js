@@ -2223,16 +2223,8 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
   let room = getCurrentRoom();
   if (!container) return;
   if (!room) {
-    if (currentRoomId && /^room-[a-zA-Z0-9_\-]+$/.test(currentRoomId)) {
-      if (!container.querySelector('.chat-skeleton-thread')) {
-        container.innerHTML = renderMessagesSkeleton();
-      }
-      return;
-    }
-    if (typeof isInitialRoomsLoading !== 'undefined' && isInitialRoomsLoading) {
-      if (!container.querySelector('.chat-skeleton-thread')) {
-        container.innerHTML = renderMessagesSkeleton();
-      }
+    if ((currentRoomId && /^room-[a-zA-Z0-9_\-]+$/.test(currentRoomId)) || (typeof isInitialRoomsLoading !== 'undefined' && isInitialRoomsLoading)) {
+      if (!container.querySelector('.chat-skeleton-thread')) container.innerHTML = renderMessagesSkeleton();
       return;
     }
     if (typeof ensureCoreRoom === 'function') ensureCoreRoom();
@@ -2254,118 +2246,29 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
   const msgs = room.messages || [];
   const liveState = ensureRoomLiveState(room.id);
-
-  // 서버 히스토리 로딩 대기 중(초기 방 로딩 또는 과거 대화 내역 미수신 상태)
   const isHistoryPending = !room.historyLoaded && !room.userCreatedEmpty && (
     (typeof room.messageCount === 'number' && room.messageCount > 0) ||
     (typeof isInitialRoomsLoading !== 'undefined' && isInitialRoomsLoading)
   );
-
   const hasLazyContainers = Array.isArray(room.lazyContainers) && room.lazyContainers.length > 0;
   if (isHistoryPending && msgs.length === 0 && !hasLazyContainers && !liveState.isRunning) {
     if (typeof isInitialRoomsLoading !== 'undefined' && !isInitialRoomsLoading && typeof isAppInitialized !== 'undefined' && isAppInitialized) {
       room.historyLoaded = true;
     } else {
-      if (!container.querySelector('.chat-skeleton-thread')) {
-        container.innerHTML = renderMessagesSkeleton();
-      }
+      if (!container.querySelector('.chat-skeleton-thread')) container.innerHTML = renderMessagesSkeleton();
       updateScrollBottomButton();
       return;
     }
   }
 
   if (msgs.length === 0 && !hasLazyContainers && !liveState.isRunning) {
-    const isCore = room.id === CORE_ROOM_ID;
-    const isVault = room.id === EXPERT_VAULT_ROOM_ID;
-    const isCoding = room.id === EXPERT_CODING_ROOM_ID;
-    const items = isCore
-      ? CORE_ORCHESTRATOR_SUGGESTIONS
-      : DEFAULT_SUGGESTIONS.slice(0, 4);
-    const cards = items.map((it, idx) => `
-      <button class="suggestion" onclick="onSuggestionClick(${idx})">
-        <div class="s-tag">${escapeHtml(it.tag || '추천')}</div>
-        <div class="s-title">${escapeHtml(it.title)}</div>
-      </button>
-    `).join('');
-    let emptyTitle = '무엇을 도와드릴까요?';
-    let emptyDesc = '옵시디언 볼트의 노트·일정·할 일을 읽고 답변합니다';
-    const roomAgentCfg = getAgentConfigById(room.id);
-    if (isCore) {
-      emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '마스터 에이전트';
-      emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || '모든 채팅방(AGY 세션)의 대화를 열람·요약하고 특정 세션에 작업을 지시하거나 새 세션을 생성합니다';
-    } else if (isVault) {
-      emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '세컨브레인 에이전트';
-      emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'Obsidian 볼트 지식·5대 도메인(건강, 할일, 식재료, 금융, 차량) 동기화를 전담합니다';
-    } else if (isCoding) {
-      emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '봇개발 에이전트';
-      emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'oshyun-bot 소스코드 개발·단위 테스트·토큰버닝·리팩토링을 전담합니다';
-    } else if (roomAgentCfg) {
-      emptyTitle = `${roomAgentCfg.emoji || '🤖'} ${roomAgentCfg.name || room.id}`;
-      emptyDesc = roomAgentCfg.roleDescription || '사용자 정의 전문 에이전트입니다';
-    }
-    container.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-logo">${ICONS.spark}</div>
-        <h2>${escapeHtml(emptyTitle)}</h2>
-        <p>${escapeHtml(emptyDesc)}</p>
-        <div class="suggestions">${cards}</div>
-      </div>
-    `;
-    updateScrollBottomButton();
+    _renderEmptyRoomView(container, room);
     return;
   }
 
   const thread = document.createElement('div');
   thread.className = 'thread';
-
-  const activeEntries = [];
-  const queuedEntries = [];
-  msgs.forEach((m, idx) => {
-    if (!m) return;
-    const sender = m.sender || m.role || 'assistant';
-    if ((sender === 'user' || isSubAgentReportMessage(m)) && m.queued) {
-      queuedEntries.push({ m, idx });
-    } else {
-      activeEntries.push({ m, idx });
-    }
-  });
-
-  // 1. 현재 진행 중이거나 완료된 메시지 먼저 렌더링
-  // 단, 현재 liveState.isRunning 중인데 마지막 메시지가 텍스트 없는 일반 어시스턴트 플레이스홀더라면
-  // liveRow 와 중복되므로 렌더링에서 제외 (단, 하위 에이전트 사전 예약 슬롯은 절대 제거하지 않고 유지!)
-  if (liveState.isRunning && activeEntries.length > 0) {
-    const liveAsstIdx = liveState.asstMsgId
-      ? activeEntries.findIndex(({ m }) => m && (m.sender === 'assistant' || m.role === 'assistant') && m.id === liveState.asstMsgId)
-      : -1;
-    if (liveAsstIdx !== -1) {
-      activeEntries.splice(liveAsstIdx, 1);
-    } else {
-      const lastEntry = activeEntries[activeEntries.length - 1];
-      const lastM = lastEntry.m;
-      const lastSender = lastM.sender || lastM.role || '';
-      if (lastSender === 'assistant') {
-        const isPlaceholder = !String(lastM.text || '').trim() && !isSubAgentSlotMessage(lastM);
-        if (isPlaceholder) {
-          activeEntries.pop();
-        }
-      }
-    }
-  }
-
-  // 패턴 E: 동일 사용자 질문(턴) 산하에 연속 생성된 하위 작업 슬롯에 발주 순서(#1, #2, #3...) 번호 부여
-  let currentTurnSlotSeq = 0;
-  activeEntries.forEach(({ m }) => {
-    if (!m || typeof m !== 'object') return;
-    const role = m.sender || m.role || 'assistant';
-    if (role === 'user') {
-      currentTurnSlotSeq = 0;
-      return;
-    }
-    if (isSubAgentSlotMessage(m)) {
-      currentTurnSlotSeq += 1;
-      m._slotOrder = currentTurnSlotSeq;
-    }
-  });
+  const { activeEntries, queuedEntries } = _collectActiveAndQueuedEntries(msgs, liveState);
 
   let lastDateKey = '';
   const appendDateDividerIfNeeded = (ts) => {
@@ -2383,356 +2286,25 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
   };
 
   const turns = groupEntriesIntoTurns(activeEntries);
-  if (Array.isArray(room.lazyContainers) && room.lazyContainers.length > 0) {
-    const presentCids = new Set();
-    turns.forEach(t => {
-      if (t.containerId) presentCids.add(t.containerId);
-      if (t.groupId) presentCids.add(t.groupId);
-    });
-    const loadedSet = room.loadedContainerIds instanceof Set ? room.loadedContainerIds : null;
-    const fetchingMap = (typeof window !== 'undefined' && window._lazyContainerFetchingMap) ? window._lazyContainerFetchingMap : {};
-    room.lazyContainers.forEach(lc => {
-      if (!lc || !lc.containerId) return;
-      if (presentCids.has(lc.containerId)) return;
-      if (loadedSet && loadedSet.has(lc.containerId)) return;
-      turns.push({
-        turnId: `turn_g_${lc.containerId}`,
-        groupId: lc.containerId,
-        containerId: lc.containerId,
-        isPendingContainer: false,
-        isLazyUnloaded: true,
-        isLazyLoading: Boolean(fetchingMap[`${room.id}__${lc.containerId}`]),
-        turnTitle: lc.turnTitle || lc.containerTitle || null,
-        containerTitle: lc.containerTitle || lc.turnTitle || null,
-        isAiReanchored: Boolean(lc.isAiReanchored),
-        sessionId: null,
-        userEntry: null,
-        userEntries: [],
-        userCount: Number(lc.userCount) || 0,
-        entries: [],
-        subAgentSlots: [],
-        subAgentCount: Number(lc.subAgentCount) || 0,
-        previewText: lc.previewText || '',
-        responseSummary: lc.responseSummary || '',
-        hasError: false,
-        createdAt: lc.createdAt || Date.now(),
-        lastCreatedAt: lc.lastCreatedAt || lc.lastActivityAt || lc.createdAt || Date.now(),
-        lastActivityAt: lc.lastActivityAt || lc.lastCreatedAt || lc.createdAt || Date.now()
-      });
-    });
-    const toMs = (ts) => (typeof parseTimestampMs === 'function' ? parseTimestampMs(ts) : Number(ts)) || 0;
-    turns.sort((a, b) => toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt));
-  }
-
-  // 대화 세트가 2개 이상일 때 상단에 글로벌 컨트롤(모두 접기/모두 펼치기) 추가
+  _mergeLazyContainersIntoTurns(turns, room);
   if (turns.length >= 2) {
-    const globalBar = document.createElement('div');
-    globalBar.className = 'turns-global-bar';
-    globalBar.innerHTML = `
-      <div class="turns-global-meta">
-        <span class="turns-global-dot"></span>
-        <span class="turns-global-count">대화 세트 ${turns.length}개</span>
-      </div>
-      <div class="turns-global-actions">
-        <button type="button" class="btn sm ghost btn-turns-ctrl" onclick="toggleAllTurnsInCurrentRoom(true)" title="모든 대화 세트 접기">
-          ${ICONS.chevDown || '▼'}<span>모두 접기</span>
-        </button>
-        <button type="button" class="btn sm ghost btn-turns-ctrl" onclick="toggleAllTurnsInCurrentRoom(false)" title="모든 대화 세트 펼치기">
-          ${ICONS.chevUp || '▲'}<span>모두 펼치기</span>
-        </button>
-      </div>
-    `;
-    thread.appendChild(globalBar);
+    thread.appendChild(_buildTurnsGlobalBar(turns.length));
   }
 
   turns.forEach((turn, turnIdx) => {
     appendDateDividerIfNeeded(turn.createdAt);
-
-    const isLastTurn = (turnIdx === turns.length - 1);
-    const turnId = turn.turnId;
-    let isCollapsed = isTurnCollapsed(room.id, turnId, turn.lastCreatedAt);
-    // 현재 답변 생성 중인 턴, 답장 대상 턴, 또는 타임라인 최하단 마지막 턴은 접지 않고 강제 펼침
-    const replyTargetGid = liveState && liveState.replyGroupId ? liveState.replyGroupId : null;
-    const isTargetReplyNow = Boolean(replyTargetGid && (turn.groupId === replyTargetGid || turn.turnId === replyTargetGid));
-    if (isLastTurn || isTargetReplyNow || liveState.isRunning) {
-      if (isLastTurn || isTargetReplyNow) {
-        isCollapsed = false;
-        setTurnCollapsed(room.id, turnId, false);
-      }
-    }
-
-    const turnContainer = document.createElement('div');
-    turnContainer.className = 'chat-turn-container'
-      + (isCollapsed ? ' is-collapsed' : '')
-      + (turn.isPendingContainer ? ' is-pending-container' : '');
-    turnContainer.id = `turn-${turnId}`;
-    turnContainer.setAttribute('data-turn-id', turnId);
-    const lastActivityTs = turn.lastActivityAt || turn.lastCreatedAt || turn.createdAt;
-    if (lastActivityTs) {
-      turnContainer.setAttribute('data-last-created-at', String(lastActivityTs));
-      turnContainer.setAttribute('data-last-activity-at', String(lastActivityTs));
-    }
-    const resolvedCidAttr = turn.containerId || turn.groupId || turnId;
-    turnContainer.setAttribute('data-group-id', resolvedCidAttr);
-    turnContainer.setAttribute('data-container-id', resolvedCidAttr);
-    if (turn.isLazyUnloaded) {
-      turnContainer.setAttribute('data-lazy-unloaded', '1');
-    }
-
-    // 1. 헤더 요약 텍스트 (Gemini 요약 제목 우선, 없으면 첫 질문 미리보기)
-    const userMsgText = turn.userEntry && turn.userEntry.m ? String(turn.userEntry.m.text || '').trim() : '';
-    let primaryUserText = userMsgText;
-    if (turn.userEntries && turn.userEntries.length > 1) {
-      const latestUserEntry = turn.userEntries[turn.userEntries.length - 1];
-      const latestUserText = latestUserEntry && latestUserEntry.m ? String(latestUserEntry.m.text || '').trim() : '';
-      if (latestUserText && (primaryUserText.startsWith('[정기 스케줄 실행 요청]') || primaryUserText.startsWith('[System Event]'))) {
-        primaryUserText = latestUserText;
-      }
-    }
-    const fallbackPreview = primaryUserText
-      ? (primaryUserText.length > 45 ? primaryUserText.slice(0, 45) + '…' : primaryUserText)
-      : (turn.previewText || (turnIdx === 0 ? '시작 대화' : `대화 #${turnIdx + 1}`));
-    const savedTitle = turn.turnTitle || (room.turnTitles && turn.groupId ? room.turnTitles[turn.groupId] : null);
-    const userPreview = savedTitle || fallbackPreview;
-    turnContainer.setAttribute('data-turn-preview', userPreview);
-
-    // 연속 질문 수 뱃지
-    const queryCount = turn.isLazyUnloaded
-      ? (turn.userCount || 0)
-      : (turn.userEntries ? turn.userEntries.length : (turn.userEntry ? 1 : 0));
-    const queryCountBadgeHtml = queryCount > 1
-      ? `<span class="turn-query-count-badge" title="이 대화 세트의 연속 질문 ${queryCount}건">대화 ${queryCount}건</span>`
-      : '';
-    const aiReanchoredBadgeHtml = turn.isAiReanchored
-      ? `<span class="turn-ai-badge" title="AI가 대화 주제를 판별해 동일 컨테이너로 연결했습니다">주제연결</span>`
-      : '';
-    const pendingBadgeHtml = turn.isPendingContainer
-      ? `<span class="turn-pending-badge" title="백그라운드에서 대화 주제를 분류 중입니다">분류 중…</span>`
-      : '';
-
-    // 하위 보고 뱃지
-    const subAgentCount = turn.isLazyUnloaded ? (turn.subAgentCount || 0) : turn.subAgentSlots.length;
-    let subAgentBadgeHtml = '';
-    if (subAgentCount > 0) {
-      const allDone = turn.isLazyUnloaded ? true : turn.subAgentSlots.every(s => !s.m || !s.m.isSlotPlaceholder);
-      subAgentBadgeHtml = `
-        <span class="turn-subagent-badge ${allDone ? 'is-done' : 'is-running'}" title="이 질문에서 생성된 하위 작업 ${subAgentCount}건">
-          <span class="subagent-dot"></span>
-          <span>하위 보고 ${subAgentCount}건</span>
-        </span>
-      `;
-    }
-
-    // 턴 진행 뱃지
-    let turnStatusBadgeHtml = '';
-    if (isLastTurn && liveState.isRunning) {
-      turnStatusBadgeHtml = `<span class="turn-live-badge"><span class="slot-spin-dot"></span><span>답변 생성 중</span></span>`;
-    }
-
-    // 답변 요약 텍스트 (접혔을 때 노출할 텍스트)
-    let responseSummary = turn.isLazyUnloaded ? (turn.responseSummary || '') : '';
-    if (!responseSummary) {
-      for (let i = turn.entries.length - 1; i >= 0; i--) {
-        const em = turn.entries[i].m;
-        if (em && (em.sender === 'assistant' || em.role === 'assistant') && em.text) {
-          const clean = String(em.text).replace(/^[#\s\-*`>]+/gm, '').trim();
-          if (clean && !clean.startsWith('(')) {
-            responseSummary = clean.length > 70 ? clean.slice(0, 70) + '…' : clean;
-            break;
-          }
-        }
-      }
-    }
-    if (!responseSummary && subAgentCount > 0) {
-      responseSummary = `${subAgentCount}건의 하위 작업 보고 완료`;
-    } else if (!responseSummary) {
-      responseSummary = '응답 완료';
-    }
-
-    const headerBar = document.createElement('div');
-    headerBar.className = 'turn-header-bar';
-    headerBar.setAttribute('onclick', `toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')`);
-    headerBar.setAttribute('title', '클릭하여 질문-응답-하위 보고 세트 접기/펼치기');
-    const chevIcon = isCollapsed ? (ICONS.chevDown || '▼') : (ICONS.chevUp || '▲');
-    const lastActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function' && lastActivityTs)
-      ? buildTurnActivityTimeHtml(lastActivityTs)
-      : '';
-    headerBar.innerHTML = `
-      <div class="turn-header-left">
-        <span class="turn-query-preview">${escapeHtml(userPreview)}</span>
-        ${queryCountBadgeHtml}
-        ${aiReanchoredBadgeHtml}
-        ${pendingBadgeHtml}
-      </div>
-      <div class="turn-header-right">
-        ${turnStatusBadgeHtml}
-        ${lastActivityTimeHtml}
-        <button type="button" class="btn sm ghost btn-turn-accordion-toggle" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '대화 펼치기' : '대화 접기'}" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')">
-          ${chevIcon}
-        </button>
-      </div>
-    `;
-
-    const collapsedSummary = document.createElement('div');
-    collapsedSummary.className = 'turn-collapsed-summary';
-    collapsedSummary.style.display = isCollapsed ? 'flex' : 'none';
-    collapsedSummary.setAttribute('onclick', `toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')`);
-    collapsedSummary.innerHTML = `
-      <div class="turn-summary-content">
-        <span class="turn-summary-pill">${queryCount > 1 ? `최종 응답 (대화 ${queryCount}건)` : '답변 요약'}</span>
-        <span class="turn-summary-text">${escapeHtml(responseSummary)}</span>
-      </div>
-    `;
-
-    const turnBody = document.createElement('div');
-    turnBody.className = 'turn-body';
-
-    const shouldMountLiveHere = liveState.isRunning && (isTargetReplyNow || (!replyTargetGid && isLastTurn));
-    const liveAsstId = (liveState && liveState.asstMsgId !== undefined && liveState.asstMsgId !== null && liveState.asstMsgId !== '')
-      ? Number(liveState.asstMsgId)
-      : null;
-    let liveInsertBeforeNode = null;
-    let hasRunningChat = false;
-    let lastParentAssistantRow = null;
-    const liveNestedSlots = [];
-
-    if (turn.isLazyUnloaded) {
-      if (turn.isLazyLoading) {
-        turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
-      }
-    } else {
-      turn.entries.forEach(({ m, idx }) => {
-        if (isSubAgentSlotMessage(m)) {
-          const entryId = (m && m.id !== undefined && m.id !== null && m.id !== '') ? Number(m.id) : null;
-          const attachToLive = shouldMountLiveHere && (
-            !lastParentAssistantRow ||
-            (Number.isFinite(liveAsstId) && liveAsstId > 0 && Number.isFinite(entryId) && entryId > liveAsstId)
-          );
-          if (attachToLive) {
-            liveNestedSlots.push({ m, idx });
-            return;
-          }
-          if (lastParentAssistantRow) {
-            const nestedCard = buildNestedSubAgentSlotDom(m, idx);
-            if (nestedCard.classList.contains('is-running-chat')) {
-              hasRunningChat = true;
-            }
-            attachNestedSlotToRow(lastParentAssistantRow, nestedCard);
-            return;
-          }
-        }
-
-        const row = buildMessageRowDom(m, idx, 0);
-        if (!row) return;
-        if (row.classList.contains('is-running-chat')) {
-          hasRunningChat = true;
-        }
-        const senderRole = m ? (m.sender || m.role || 'assistant') : 'assistant';
-        if (senderRole === 'assistant' && !isSubAgentReportMessage(m) && !isSubAgentSlotMessage(m)) {
-          lastParentAssistantRow = row;
-        } else if (senderRole === 'user') {
-          lastParentAssistantRow = null;
-        }
-        if (
-          shouldMountLiveHere &&
-          !liveInsertBeforeNode &&
-          Number.isFinite(liveAsstId) &&
-          liveAsstId > 0 &&
-          m && m.id !== undefined && m.id !== null && m.id !== ''
-        ) {
-          const entryId = Number(m.id);
-          if (Number.isFinite(entryId) && entryId > liveAsstId) {
-            liveInsertBeforeNode = row;
-          }
-        }
-        turnBody.appendChild(row);
-      });
-    }
-
-    if (shouldMountLiveHere) {
-      const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
-      if (liveRow) {
-        hasRunningChat = true;
-        if (liveNestedSlots.length > 0) {
-          liveNestedSlots.forEach(({ m, idx }) => {
-            const nestedCard = buildNestedSubAgentSlotDom(m, idx);
-            if (nestedCard.classList.contains('is-running-chat')) {
-              hasRunningChat = true;
-            }
-            attachNestedSlotToRow(liveRow, nestedCard);
-          });
-        }
-        if (liveInsertBeforeNode && liveInsertBeforeNode.parentNode === turnBody) {
-          turnBody.insertBefore(liveRow, liveInsertBeforeNode);
-        } else {
-          turnBody.appendChild(liveRow);
-        }
-      }
-    }
-
-    if (hasRunningChat) {
-      turnContainer.classList.add('has-running-chat');
-      const headerRight = headerBar.querySelector('.turn-header-right');
-      if (headerRight && !headerRight.querySelector('.turn-live-badge')) {
-        headerRight.insertAdjacentHTML(
-          'afterbegin',
-          '<span class="turn-live-badge"><span class="slot-spin-dot"></span><span>실행 중</span></span>'
-        );
-      }
-    }
-
-    const footerBar = document.createElement('div');
-    footerBar.className = 'turn-footer-bar';
-    footerBar.innerHTML = `
-      <button type="button" class="btn-turn-collapse-bottom" aria-label="대화 접기" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}', { scrollToHeader: true })">
-        <span>대화 접기</span>
-        <span class="turn-footer-chev" aria-hidden="true">▴</span>
-      </button>
-    `;
-
-    turnContainer.appendChild(headerBar);
-    turnContainer.appendChild(collapsedSummary);
-    turnContainer.appendChild(turnBody);
-    turnContainer.appendChild(footerBar);
-    thread.appendChild(turnContainer);
+    thread.appendChild(_buildTurnContainerDom(turn, turnIdx, turns.length, room, liveState, queuedEntries));
   });
 
-  // 특수 케이스: 대화 항목이 전혀 없는데 liveState.isRunning 만 있는 경우
   if (turns.length === 0 && liveState.isRunning) {
     appendDateDividerIfNeeded(liveState.startedAt || Date.now());
-    const liveTurnContainer = document.createElement('div');
-    liveTurnContainer.className = 'chat-turn-container';
-    liveTurnContainer.id = 'turn-live-initial';
-    const headerBar = document.createElement('div');
-    headerBar.className = 'turn-header-bar';
-    const liveActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function')
-      ? buildTurnActivityTimeHtml(liveState.startedAt || Date.now())
-      : '';
-    headerBar.innerHTML = `
-      <div class="turn-header-left">
-        <span class="turn-seq-badge">#1</span>
-        <span class="turn-query-preview">질문 처리 중…</span>
-      </div>
-      <div class="turn-header-right">
-        <span class="turn-live-badge"><span class="slot-spin-dot"></span><span>답변 생성 중</span></span>
-        ${liveActivityTimeHtml}
-      </div>
-    `;
-    const turnBody = document.createElement('div');
-    turnBody.className = 'turn-body';
-    const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
-    if (liveRow) turnBody.appendChild(liveRow);
-    liveTurnContainer.appendChild(headerBar);
-    liveTurnContainer.appendChild(turnBody);
-    thread.appendChild(liveTurnContainer);
+    thread.appendChild(_buildInitialLiveTurnDom(liveState, room, queuedEntries));
   }
 
-  // 3. 대기열(Queued)에 등록된 새 질문들은 답변 생성 중 말풍선 아래쪽에 렌더링!
   if (queuedEntries.length > 0) {
     const divider = document.createElement('div');
     divider.className = 'queue-divider';
     thread.appendChild(divider);
-
     queuedEntries.forEach(({ m, idx }, qIdx) => {
       const row = buildMessageRowDom(m, idx, qIdx + 1);
       if (row) thread.appendChild(row);
@@ -2745,60 +2317,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
   container.innerHTML = '';
   container.appendChild(thread);
-
-  // 지연 병합(Lazy Merge) 시각적 전환 애니메이션 (FLIP + 컨테이너 하이라이트)
-  if (typeof window !== 'undefined' && window._pendingContainerMergeAnim) {
-    const anim = window._pendingContainerMergeAnim;
-    window._pendingContainerMergeAnim = null;
-    if (anim && anim.roomId === room.id && anim.containerId) {
-      const targetEl = container.querySelector(`.chat-turn-container[data-container-id="${anim.containerId}"]`);
-      if (targetEl) {
-        if (anim.isMerge) {
-          targetEl.classList.add('is-merging-container');
-          setTimeout(() => targetEl.classList.remove('is-merging-container'), 1100);
-          const msgIds = Array.isArray(anim.msgIds) ? anim.msgIds : [];
-          let targetRows = [];
-          if (msgIds.length > 0) {
-            targetRows = msgIds
-              .map(mid => targetEl.querySelector(`.msg[data-msg-id="${mid}"]`))
-              .filter(Boolean);
-          }
-          if (targetRows.length === 0) {
-            const allRows = targetEl.querySelectorAll('.turn-body > .msg');
-            if (allRows.length > 0) {
-              targetRows = [allRows[allRows.length - 1]];
-            }
-          }
-          targetRows.forEach(rowEl => {
-            rowEl.classList.add('is-merging-msg');
-            if (typeof anim.firstTop === 'number' && !isNaN(anim.firstTop)) {
-              const newTop = rowEl.getBoundingClientRect().top;
-              const deltaY = Math.max(-360, Math.min(360, anim.firstTop - newTop));
-              if (Math.abs(deltaY) > 4) {
-                rowEl.style.transform = `translateY(${deltaY}px)`;
-                rowEl.style.opacity = '0.72';
-                void rowEl.offsetHeight;
-                requestAnimationFrame(() => {
-                  rowEl.style.transition = 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease';
-                  rowEl.style.transform = '';
-                  rowEl.style.opacity = '';
-                });
-              }
-            }
-            setTimeout(() => {
-              rowEl.style.transition = '';
-              rowEl.style.transform = '';
-              rowEl.style.opacity = '';
-              rowEl.classList.remove('is-merging-msg');
-            }, 950);
-          });
-        } else {
-          targetEl.classList.add('is-container-settled');
-          setTimeout(() => targetEl.classList.remove('is-container-settled'), 850);
-        }
-      }
-    }
-  }
+  _applyPendingContainerMergeAnimation(container, room);
 
   if (forceScroll || wasPinned) {
     scrollToBottomIfNear(forceScroll);
@@ -2809,12 +2328,456 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     updateScrollBottomButton();
   }
 
-  // 4. 화면에 렌더링된 모든 인라인 대화방/하위작업 칩 상태를 최신 SSOT 로 동기화
   if (typeof updateAllInlineChatChips === 'function') {
     updateAllInlineChatChips();
   }
 }
 
+
+function _renderEmptyRoomView(container, room) {
+  const isCore = room.id === CORE_ROOM_ID;
+  const isVault = room.id === EXPERT_VAULT_ROOM_ID;
+  const isCoding = room.id === EXPERT_CODING_ROOM_ID;
+  const items = isCore ? CORE_ORCHESTRATOR_SUGGESTIONS : DEFAULT_SUGGESTIONS.slice(0, 4);
+  const cards = items.map((it, idx) => `
+    <button class="suggestion" onclick="onSuggestionClick(${idx})">
+      <div class="s-tag">${escapeHtml(it.tag || '추천')}</div>
+      <div class="s-title">${escapeHtml(it.title)}</div>
+    </button>
+  `).join('');
+  let emptyTitle = '무엇을 도와드릴까요?';
+  let emptyDesc = '옵시디언 볼트의 노트·일정·할 일을 읽고 답변합니다';
+  const roomAgentCfg = getAgentConfigById(room.id);
+  if (isCore) {
+    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '마스터 에이전트';
+    emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || '모든 채팅방(AGY 세션)의 대화를 열람·요약하고 특정 세션에 작업을 지시하거나 새 세션을 생성합니다';
+  } else if (isVault) {
+    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '세컨브레인 에이전트';
+    emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'Obsidian 볼트 지식·5대 도메인(건강, 할일, 식재료, 금융, 차량) 동기화를 전담합니다';
+  } else if (isCoding) {
+    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '봇개발 에이전트';
+    emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'oshyun-bot 소스코드 개발·단위 테스트·토큰버닝·리팩토링을 전담합니다';
+  } else if (roomAgentCfg) {
+    emptyTitle = `${roomAgentCfg.emoji || '🤖'} ${roomAgentCfg.name || room.id}`;
+    emptyDesc = roomAgentCfg.roleDescription || '사용자 정의 전문 에이전트입니다';
+  }
+  container.innerHTML = `
+    <div class="empty-state">
+      <div class="empty-logo">${ICONS.spark}</div>
+      <h2>${escapeHtml(emptyTitle)}</h2>
+      <p>${escapeHtml(emptyDesc)}</p>
+      <div class="suggestions">${cards}</div>
+    </div>
+  `;
+  updateScrollBottomButton();
+}
+
+function _collectActiveAndQueuedEntries(msgs, liveState) {
+  const activeEntries = [];
+  const queuedEntries = [];
+  msgs.forEach((m, idx) => {
+    if (!m) return;
+    const sender = m.sender || m.role || 'assistant';
+    if ((sender === 'user' || isSubAgentReportMessage(m)) && m.queued) {
+      queuedEntries.push({ m, idx });
+    } else {
+      activeEntries.push({ m, idx });
+    }
+  });
+
+  // 실행 중일 때 중복 플레이스홀더 제거 (사전 예약 하위 슬롯은 유지)
+  if (liveState.isRunning && activeEntries.length > 0) {
+    const liveAsstIdx = liveState.asstMsgId
+      ? activeEntries.findIndex(({ m }) => m && (m.sender === 'assistant' || m.role === 'assistant') && m.id === liveState.asstMsgId)
+      : -1;
+    if (liveAsstIdx !== -1) {
+      activeEntries.splice(liveAsstIdx, 1);
+    } else {
+      const lastEntry = activeEntries[activeEntries.length - 1];
+      const lastM = lastEntry.m;
+      const lastSender = lastM.sender || lastM.role || '';
+      if (lastSender === 'assistant' && !String(lastM.text || '').trim() && !isSubAgentSlotMessage(lastM)) {
+        activeEntries.pop();
+      }
+    }
+  }
+
+  let currentTurnSlotSeq = 0;
+  activeEntries.forEach(({ m }) => {
+    if (!m || typeof m !== 'object') return;
+    const role = m.sender || m.role || 'assistant';
+    if (role === 'user') {
+      currentTurnSlotSeq = 0;
+      return;
+    }
+    if (isSubAgentSlotMessage(m)) {
+      currentTurnSlotSeq += 1;
+      m._slotOrder = currentTurnSlotSeq;
+    }
+  });
+  return { activeEntries, queuedEntries };
+}
+
+function _mergeLazyContainersIntoTurns(turns, room) {
+  if (!Array.isArray(room.lazyContainers) || room.lazyContainers.length === 0) return;
+  const presentCids = new Set();
+  turns.forEach(t => {
+    if (t.containerId) presentCids.add(t.containerId);
+    if (t.groupId) presentCids.add(t.groupId);
+  });
+  const loadedSet = room.loadedContainerIds instanceof Set ? room.loadedContainerIds : null;
+  const fetchingMap = (typeof window !== 'undefined' && window._lazyContainerFetchingMap) ? window._lazyContainerFetchingMap : {};
+  room.lazyContainers.forEach(lc => {
+    if (!lc || !lc.containerId) return;
+    if (presentCids.has(lc.containerId)) return;
+    if (loadedSet && loadedSet.has(lc.containerId)) return;
+    turns.push({
+      turnId: `turn_g_${lc.containerId}`,
+      groupId: lc.containerId,
+      containerId: lc.containerId,
+      isPendingContainer: false,
+      isLazyUnloaded: true,
+      isLazyLoading: Boolean(fetchingMap[`${room.id}__${lc.containerId}`]),
+      turnTitle: lc.turnTitle || lc.containerTitle || null,
+      containerTitle: lc.containerTitle || lc.turnTitle || null,
+      isAiReanchored: Boolean(lc.isAiReanchored),
+      sessionId: null,
+      userEntry: null,
+      userEntries: [],
+      userCount: Number(lc.userCount) || 0,
+      entries: [],
+      subAgentSlots: [],
+      subAgentCount: Number(lc.subAgentCount) || 0,
+      previewText: lc.previewText || '',
+      responseSummary: lc.responseSummary || '',
+      hasError: false,
+      createdAt: lc.createdAt || Date.now(),
+      lastCreatedAt: lc.lastCreatedAt || lc.lastActivityAt || lc.createdAt || Date.now(),
+      lastActivityAt: lc.lastActivityAt || lc.lastCreatedAt || lc.createdAt || Date.now()
+    });
+  });
+  const toMs = (ts) => (typeof parseTimestampMs === 'function' ? parseTimestampMs(ts) : Number(ts)) || 0;
+  turns.sort((a, b) => toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt));
+}
+
+function _buildTurnsGlobalBar(turnsCount) {
+  const globalBar = document.createElement('div');
+  globalBar.className = 'turns-global-bar';
+  globalBar.innerHTML = `
+    <div class="turns-global-meta">
+      <span class="turns-global-dot"></span>
+      <span class="turns-global-count">대화 세트 ${turnsCount}개</span>
+    </div>
+    <div class="turns-global-actions">
+      <button type="button" class="btn sm ghost btn-turns-ctrl" onclick="toggleAllTurnsInCurrentRoom(true)" title="모든 대화 세트 접기">
+        ${ICONS.chevDown || '▼'}<span>모두 접기</span>
+      </button>
+      <button type="button" class="btn sm ghost btn-turns-ctrl" onclick="toggleAllTurnsInCurrentRoom(false)" title="모든 대화 세트 펼치기">
+        ${ICONS.chevUp || '▲'}<span>모두 펼치기</span>
+      </button>
+    </div>
+  `;
+  return globalBar;
+}
+
+function _buildTurnContainerDom(turn, turnIdx, totalTurns, room, liveState, queuedEntries) {
+  const isLastTurn = (turnIdx === totalTurns - 1);
+  const turnId = turn.turnId;
+  let isCollapsed = isTurnCollapsed(room.id, turnId, turn.lastCreatedAt);
+  const replyTargetGid = liveState && liveState.replyGroupId ? liveState.replyGroupId : null;
+  const isTargetReplyNow = Boolean(replyTargetGid && (turn.groupId === replyTargetGid || turn.turnId === replyTargetGid));
+  if (isLastTurn || isTargetReplyNow) {
+    isCollapsed = false;
+    setTurnCollapsed(room.id, turnId, false);
+  }
+
+  const turnContainer = document.createElement('div');
+  turnContainer.className = 'chat-turn-container'
+    + (isCollapsed ? ' is-collapsed' : '')
+    + (turn.isPendingContainer ? ' is-pending-container' : '');
+  turnContainer.id = `turn-${turnId}`;
+  turnContainer.setAttribute('data-turn-id', turnId);
+  const lastActivityTs = turn.lastActivityAt || turn.lastCreatedAt || turn.createdAt;
+  if (lastActivityTs) {
+    turnContainer.setAttribute('data-last-created-at', String(lastActivityTs));
+    turnContainer.setAttribute('data-last-activity-at', String(lastActivityTs));
+  }
+  const resolvedCidAttr = turn.containerId || turn.groupId || turnId;
+  turnContainer.setAttribute('data-group-id', resolvedCidAttr);
+  turnContainer.setAttribute('data-container-id', resolvedCidAttr);
+  if (turn.isLazyUnloaded) {
+    turnContainer.setAttribute('data-lazy-unloaded', '1');
+  }
+
+  const userMsgText = turn.userEntry && turn.userEntry.m ? String(turn.userEntry.m.text || '').trim() : '';
+  let primaryUserText = userMsgText;
+  if (turn.userEntries && turn.userEntries.length > 1) {
+    const latestUserEntry = turn.userEntries[turn.userEntries.length - 1];
+    const latestUserText = latestUserEntry && latestUserEntry.m ? String(latestUserEntry.m.text || '').trim() : '';
+    if (latestUserText && (primaryUserText.startsWith('[정기 스케줄 실행 요청]') || primaryUserText.startsWith('[System Event]'))) {
+      primaryUserText = latestUserText;
+    }
+  }
+  const fallbackPreview = primaryUserText
+    ? (primaryUserText.length > 45 ? primaryUserText.slice(0, 45) + '…' : primaryUserText)
+    : (turn.previewText || (turnIdx === 0 ? '시작 대화' : `대화 #${turnIdx + 1}`));
+  const savedTitle = turn.turnTitle || (room.turnTitles && turn.groupId ? room.turnTitles[turn.groupId] : null);
+  const userPreview = savedTitle || fallbackPreview;
+  turnContainer.setAttribute('data-turn-preview', userPreview);
+
+  const queryCount = turn.isLazyUnloaded
+    ? (turn.userCount || 0)
+    : (turn.userEntries ? turn.userEntries.length : (turn.userEntry ? 1 : 0));
+  const queryCountBadgeHtml = queryCount > 1
+    ? `<span class="turn-query-count-badge" title="이 대화 세트의 연속 질문 ${queryCount}건">대화 ${queryCount}건</span>`
+    : '';
+  const aiReanchoredBadgeHtml = turn.isAiReanchored
+    ? `<span class="turn-ai-badge" title="AI가 대화 주제를 판별해 동일 컨테이너로 연결했습니다">주제연결</span>`
+    : '';
+  const pendingBadgeHtml = turn.isPendingContainer
+    ? `<span class="turn-pending-badge" title="백그라운드에서 대화 주제를 분류 중입니다">분류 중…</span>`
+    : '';
+
+  const subAgentCount = turn.isLazyUnloaded ? (turn.subAgentCount || 0) : turn.subAgentSlots.length;
+  const turnStatusBadgeHtml = (isLastTurn && liveState.isRunning)
+    ? `<span class="turn-live-badge"><span class="slot-spin-dot"></span><span>답변 생성 중</span></span>`
+    : '';
+
+  let responseSummary = turn.isLazyUnloaded ? (turn.responseSummary || '') : '';
+  if (!responseSummary) {
+    for (let i = turn.entries.length - 1; i >= 0; i--) {
+      const em = turn.entries[i].m;
+      if (em && (em.sender === 'assistant' || em.role === 'assistant') && em.text) {
+        const clean = String(em.text).replace(/^[#\s\-*`>]+/gm, '').trim();
+        if (clean && !clean.startsWith('(')) {
+          responseSummary = clean.length > 70 ? clean.slice(0, 70) + '…' : clean;
+          break;
+        }
+      }
+    }
+  }
+  if (!responseSummary && subAgentCount > 0) {
+    responseSummary = `${subAgentCount}건의 하위 작업 보고 완료`;
+  } else if (!responseSummary) {
+    responseSummary = '응답 완료';
+  }
+
+  const headerBar = document.createElement('div');
+  headerBar.className = 'turn-header-bar';
+  headerBar.setAttribute('onclick', `toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')`);
+  headerBar.setAttribute('title', '클릭하여 질문-응답-하위 보고 세트 접기/펼치기');
+  const chevIcon = isCollapsed ? (ICONS.chevDown || '▼') : (ICONS.chevUp || '▲');
+  const lastActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function' && lastActivityTs)
+    ? buildTurnActivityTimeHtml(lastActivityTs)
+    : '';
+  headerBar.innerHTML = `
+    <div class="turn-header-left">
+      <span class="turn-query-preview">${escapeHtml(userPreview)}</span>
+      ${queryCountBadgeHtml}
+      ${aiReanchoredBadgeHtml}
+      ${pendingBadgeHtml}
+    </div>
+    <div class="turn-header-right">
+      ${turnStatusBadgeHtml}
+      ${lastActivityTimeHtml}
+      <button type="button" class="btn sm ghost btn-turn-accordion-toggle" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '대화 펼치기' : '대화 접기'}" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')">
+        ${chevIcon}
+      </button>
+    </div>
+  `;
+
+  const collapsedSummary = document.createElement('div');
+  collapsedSummary.className = 'turn-collapsed-summary';
+  collapsedSummary.style.display = isCollapsed ? 'flex' : 'none';
+  collapsedSummary.setAttribute('onclick', `toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')`);
+  collapsedSummary.innerHTML = `
+    <div class="turn-summary-content">
+      <span class="turn-summary-pill">${queryCount > 1 ? `최종 응답 (대화 ${queryCount}건)` : '답변 요약'}</span>
+      <span class="turn-summary-text">${escapeHtml(responseSummary)}</span>
+    </div>
+  `;
+
+  const turnBody = document.createElement('div');
+  turnBody.className = 'turn-body';
+
+  const shouldMountLiveHere = liveState.isRunning && (isTargetReplyNow || (!replyTargetGid && isLastTurn));
+  const liveAsstId = (liveState && liveState.asstMsgId !== undefined && liveState.asstMsgId !== null && liveState.asstMsgId !== '')
+    ? Number(liveState.asstMsgId)
+    : null;
+  let liveInsertBeforeNode = null;
+  let hasRunningChat = false;
+  let lastParentAssistantRow = null;
+  const liveNestedSlots = [];
+
+  if (turn.isLazyUnloaded) {
+    if (turn.isLazyLoading) {
+      turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
+    }
+  } else {
+    turn.entries.forEach(({ m, idx }) => {
+      if (isSubAgentSlotMessage(m)) {
+        const entryId = (m && m.id !== undefined && m.id !== null && m.id !== '') ? Number(m.id) : null;
+        const attachToLive = shouldMountLiveHere && (
+          !lastParentAssistantRow ||
+          (Number.isFinite(liveAsstId) && liveAsstId > 0 && Number.isFinite(entryId) && entryId > liveAsstId)
+        );
+        if (attachToLive) {
+          liveNestedSlots.push({ m, idx });
+          return;
+        }
+        if (lastParentAssistantRow) {
+          const nestedCard = buildNestedSubAgentSlotDom(m, idx);
+          if (nestedCard.classList.contains('is-running-chat')) hasRunningChat = true;
+          attachNestedSlotToRow(lastParentAssistantRow, nestedCard);
+          return;
+        }
+      }
+
+      const row = buildMessageRowDom(m, idx, 0);
+      if (!row) return;
+      if (row.classList.contains('is-running-chat')) hasRunningChat = true;
+      const senderRole = m ? (m.sender || m.role || 'assistant') : 'assistant';
+      if (senderRole === 'assistant' && !isSubAgentReportMessage(m) && !isSubAgentSlotMessage(m)) {
+        lastParentAssistantRow = row;
+      } else if (senderRole === 'user') {
+        lastParentAssistantRow = null;
+      }
+      if (
+        shouldMountLiveHere &&
+        !liveInsertBeforeNode &&
+        Number.isFinite(liveAsstId) &&
+        liveAsstId > 0 &&
+        m && m.id !== undefined && m.id !== null && m.id !== ''
+      ) {
+        const entryId = Number(m.id);
+        if (Number.isFinite(entryId) && entryId > liveAsstId) {
+          liveInsertBeforeNode = row;
+        }
+      }
+      turnBody.appendChild(row);
+    });
+  }
+
+  if (shouldMountLiveHere) {
+    const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
+    if (liveRow) {
+      hasRunningChat = true;
+      liveNestedSlots.forEach(({ m, idx }) => {
+        const nestedCard = buildNestedSubAgentSlotDom(m, idx);
+        if (nestedCard.classList.contains('is-running-chat')) hasRunningChat = true;
+        attachNestedSlotToRow(liveRow, nestedCard);
+      });
+      if (liveInsertBeforeNode && liveInsertBeforeNode.parentNode === turnBody) {
+        turnBody.insertBefore(liveRow, liveInsertBeforeNode);
+      } else {
+        turnBody.appendChild(liveRow);
+      }
+    }
+  }
+
+  if (hasRunningChat) {
+    turnContainer.classList.add('has-running-chat');
+    const headerRight = headerBar.querySelector('.turn-header-right');
+    if (headerRight && !headerRight.querySelector('.turn-live-badge')) {
+      headerRight.insertAdjacentHTML(
+        'afterbegin',
+        '<span class="turn-live-badge"><span class="slot-spin-dot"></span><span>실행 중</span></span>'
+      );
+    }
+  }
+
+  const footerBar = document.createElement('div');
+  footerBar.className = 'turn-footer-bar';
+  footerBar.innerHTML = `
+    <button type="button" class="btn-turn-collapse-bottom" aria-label="대화 접기" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}', { scrollToHeader: true })">
+      <span>대화 접기</span>
+      <span class="turn-footer-chev" aria-hidden="true">▴</span>
+    </button>
+  `;
+
+  turnContainer.appendChild(headerBar);
+  turnContainer.appendChild(collapsedSummary);
+  turnContainer.appendChild(turnBody);
+  turnContainer.appendChild(footerBar);
+  return turnContainer;
+}
+
+function _buildInitialLiveTurnDom(liveState, room, queuedEntries) {
+  const liveTurnContainer = document.createElement('div');
+  liveTurnContainer.className = 'chat-turn-container';
+  liveTurnContainer.id = 'turn-live-initial';
+  const headerBar = document.createElement('div');
+  headerBar.className = 'turn-header-bar';
+  const liveActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function')
+    ? buildTurnActivityTimeHtml(liveState.startedAt || Date.now())
+    : '';
+  headerBar.innerHTML = `
+    <div class="turn-header-left">
+      <span class="turn-seq-badge">#1</span>
+      <span class="turn-query-preview">질문 처리 중…</span>
+    </div>
+    <div class="turn-header-right">
+      <span class="turn-live-badge"><span class="slot-spin-dot"></span><span>답변 생성 중</span></span>
+      ${liveActivityTimeHtml}
+    </div>
+  `;
+  const turnBody = document.createElement('div');
+  turnBody.className = 'turn-body';
+  const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
+  if (liveRow) turnBody.appendChild(liveRow);
+  liveTurnContainer.appendChild(headerBar);
+  liveTurnContainer.appendChild(turnBody);
+  return liveTurnContainer;
+}
+
+function _applyPendingContainerMergeAnimation(container, room) {
+  if (typeof window === 'undefined' || !window._pendingContainerMergeAnim) return;
+  const anim = window._pendingContainerMergeAnim;
+  window._pendingContainerMergeAnim = null;
+  if (!anim || anim.roomId !== room.id || !anim.containerId) return;
+  const targetEl = container.querySelector(`.chat-turn-container[data-container-id="${anim.containerId}"]`);
+  if (!targetEl) return;
+
+  if (!anim.isMerge) {
+    targetEl.classList.add('is-container-settled');
+    setTimeout(() => targetEl.classList.remove('is-container-settled'), 850);
+    return;
+  }
+
+  targetEl.classList.add('is-merging-container');
+  setTimeout(() => targetEl.classList.remove('is-merging-container'), 1100);
+  const msgIds = Array.isArray(anim.msgIds) ? anim.msgIds : [];
+  let targetRows = msgIds.length > 0
+    ? msgIds.map(mid => targetEl.querySelector(`.msg[data-msg-id="${mid}"]`)).filter(Boolean)
+    : [];
+  if (targetRows.length === 0) {
+    const allRows = targetEl.querySelectorAll('.turn-body > .msg');
+    if (allRows.length > 0) targetRows = [allRows[allRows.length - 1]];
+  }
+  targetRows.forEach(rowEl => {
+    rowEl.classList.add('is-merging-msg');
+    if (typeof anim.firstTop === 'number' && !isNaN(anim.firstTop)) {
+      const newTop = rowEl.getBoundingClientRect().top;
+      const deltaY = Math.max(-360, Math.min(360, anim.firstTop - newTop));
+      if (Math.abs(deltaY) > 4) {
+        rowEl.style.transform = `translateY(${deltaY}px)`;
+        rowEl.style.opacity = '0.72';
+        void rowEl.offsetHeight;
+        requestAnimationFrame(() => {
+          rowEl.style.transition = 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease';
+          rowEl.style.transform = '';
+          rowEl.style.opacity = '';
+        });
+      }
+    }
+    setTimeout(() => {
+      rowEl.style.transition = '';
+      rowEl.style.transform = '';
+      rowEl.style.opacity = '';
+      rowEl.classList.remove('is-merging-msg');
+    }, 950);
+  });
+}
 function cancelQueuedMessageByIndex(idx) {
   const room = getCurrentRoom();
   if (!room || !Array.isArray(room.messages)) return;
