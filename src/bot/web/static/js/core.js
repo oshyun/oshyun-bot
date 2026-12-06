@@ -337,7 +337,7 @@ function formatDate(ts) {
     const day = String(d.getDate()).padStart(2, '0');
     const h = String(d.getHours()).padStart(2, '0');
     const min = String(d.getMinutes()).padStart(2, '0');
-    return `${m}/${day} ${h}:${min}`;
+    return `${m}.${day} ${h}:${min}`;
   } catch (_) {
     return String(ts);
   }
@@ -445,7 +445,9 @@ function formatRelativeTime(ts) {
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}시간 전`;
   if (diffSec < 172800) return '어제';
   const d = new Date(ms);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${m}.${day}`;
 }
 
 function triggerHaptic(ms = 22) {

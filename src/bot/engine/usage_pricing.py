@@ -189,7 +189,7 @@ def _format_agy_usage_json(raw: str) -> str:
             if reset_raw:
                 try:
                     dt = datetime.datetime.fromisoformat(reset_raw.replace("Z", "+00:00"))
-                    time_str = dt.astimezone(kst).strftime("%m/%d %H:%M KST")
+                    time_str = dt.astimezone(kst).strftime("%m.%d %H:%M KST")
                     rel_str = _format_rel_time(dt)
                     lines.append(
                         f"• {b_label}: {icon} **{pct}%** (초기화: {time_str}, {rel_str})"

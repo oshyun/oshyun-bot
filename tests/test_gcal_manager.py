@@ -35,13 +35,14 @@ class TestGoogleCalendarManager(unittest.TestCase):
         start = {"date": "2026-11-05"}
         end = {"date": "2026-11-05"}
         formatted = format_event_range(start, end)
-        self.assertIn("11/5", formatted)
+        self.assertIn("11.05", formatted)
         self.assertIn("종일", formatted)
 
         # 시간 지정 일정 (동일 날짜)
         start_dt = {"dateTime": "2026-11-05T14:00:00+09:00"}
         end_dt = {"dateTime": "2026-11-05T15:00:00+09:00"}
         formatted_dt = format_event_range(start_dt, end_dt)
+        self.assertIn("11.05", formatted_dt)
         self.assertIn("14:00", formatted_dt)
         self.assertIn("15:00", formatted_dt)
 
