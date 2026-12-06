@@ -1203,7 +1203,7 @@ function handleWsEvent(data) {
     }
     if (targetRoom && data.text) {
       const liveState = ensureRoomLiveState(targetRoom.id);
-      const isQueuedDispatch = Boolean(data.queued || liveState.isRunning || getQueuedMessagesCount(targetRoom) > 0);
+      const isQueuedDispatch = Boolean(!data.steered && (data.queued || liveState.isRunning || getQueuedMessagesCount(targetRoom) > 0));
       upsertRoomMessage(targetRoom, {
         id: data.msgId || undefined,
         clientMsgId: data.clientMsgId || undefined,
@@ -1427,6 +1427,48 @@ function handleWsEvent(data) {
       renderMessagesForCurrentRoom(true);
       updateSendButtonState();
     }
+  } else if (data.type === 'steered') {
+    if (typeof flushLiveStreamBuffer === 'function') {
+      flushLiveStreamBuffer();
+    }
+    liveState.isRunning = true;
+    liveState.feed = '방향 전환(steer) 실행 중…';
+    liveState.steps = [];
+    liveState.streamText = '';
+    if (!liveState.startedAt) liveState.startedAt = Date.now();
+    syncLiveElapsedTimer();
+    if (Array.isArray(targetRoom.messages) && (data.text || data.clientMsgId || data.userMsgId)) {
+      const sRole = data.channel === 'task_report' ? 'sub-agent' : 'user';
+      upsertRoomMessage(targetRoom, {
+        id: data.userMsgId || undefined,
+        clientMsgId: data.clientMsgId || undefined,
+        sender: sRole,
+        role: sRole,
+        text: data.text || '',
+        channel: data.channel || 'web',
+        queued: false,
+        createdAt: data.createdAt || Date.now()
+      }, { beforeQueued: true });
+      liveState.queueCount = renumberQueuedMessages(targetRoom);
+      saveChatRoomsToStorage();
+    }
+    if (data.supersededTaskId) {
+      document.querySelectorAll(`.msg-slot-placeholder[data-task-id="${data.supersededTaskId}"]`).forEach(slotCard => {
+        const feedEl = slotCard.querySelector('.slot-live-feed-text');
+        if (feedEl) feedEl.textContent = '🔄 후속 지시(steer)로 방향 전환되었습니다.';
+        const spinner = slotCard.querySelector('.spinner');
+        if (spinner) spinner.style.display = 'none';
+      });
+    }
+    renderRoomList();
+    if (isCurrentRoom) {
+      setOrbState('thinking', liveState.feed);
+      renderMessagesForCurrentRoom(true);
+      updateSendButtonState();
+    }
+    if (isThreadRoom && typeof renderThreadPanelBody === 'function') {
+      renderThreadPanelBody();
+    }
   } else if (data.type === 'queued_cancelled') {
     if (Array.isArray(data.cancelledClientMsgIds) && data.cancelledClientMsgIds.length > 0) {
       const cancelSet = new Set(data.cancelledClientMsgIds);
@@ -1544,6 +1586,18 @@ function handleWsEvent(data) {
   } else if (data.type === 'cancelled') {
     if (typeof flushLiveStreamBuffer === 'function') {
       flushLiveStreamBuffer();
+    }
+    if (data.steered) {
+      liveState.steps = [];
+      liveState.streamText = '';
+      if (isCurrentRoom) {
+        setOrbState('thinking', liveState.feed || '방향 전환(steer) 실행 중…');
+        renderMessagesForCurrentRoom();
+      }
+      if (isThreadRoom && typeof renderThreadPanelBody === 'function') {
+        renderThreadPanelBody();
+      }
+      return;
     }
     liveState.isRunning = false;
     if (typeof updateInlineChatChipsStatus === 'function') {

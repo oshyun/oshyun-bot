@@ -198,6 +198,8 @@ def interrupt_active_run_for_steer(
     task = _active_watch_tasks.pop(r_key, None)
     if task is not None and not task.done():
         task.cancel()
+    else:
+        _steered_rooms.discard(r_key)
     _room_live_feeds.pop(r_key, None)
     _room_live_snapshots.pop(r_key, None)
     return snap_tid

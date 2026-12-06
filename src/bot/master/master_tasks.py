@@ -20,6 +20,7 @@
     failed    — 실행 오류/중단 (검토 필요)
     lost      — 재시작 등으로 추적이 끊기고 결과도 찾지 못함 (검토 필요)
     cancelled — 사용자가 취소함
+    superseded — 후속 지시(steer)로 방향 전환됨
     closed    — 마스터(또는 사용자)가 검토를 마치고 종결함
 """
 
@@ -35,18 +36,18 @@ from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import MASTER_TASKS_FILE
 
 ACTIVE_STATUSES = ("queued", "running", "stalled")
-TERMINAL_STATUSES = ("done", "failed", "lost", "cancelled", "closed")
-ALL_STATUSES = ACTIVE_STATUSES + ("done", "failed", "lost", "cancelled", "closed")
+TERMINAL_STATUSES = ("done", "failed", "lost", "cancelled", "superseded", "closed")
+ALL_STATUSES = ACTIVE_STATUSES + TERMINAL_STATUSES
 
 
 def is_task_aborted(task: dict | None) -> bool:
-    """사용자가 명시적으로 중단(cancelled)했거나 중단 확인(user_confirmed/user_cancelled)된 작업인지 판별한다."""
+    """사용자가 명시적으로 중단(cancelled/superseded)했거나 중단 확인(user_confirmed/user_cancelled)된 작업인지 판별한다."""
     if not isinstance(task, dict):
         return False
     return bool(
         task.get("user_cancelled")
         or task.get("user_confirmed")
-        or task.get("status") == "cancelled"
+        or task.get("status") in ("cancelled", "superseded")
     )
 
 # 종결 작업 및 채팅 요약은 최신 N건만 보존한다(원장 비대화 방지). 진행 중 작업은 항상 보존.
@@ -497,10 +498,18 @@ def update_task(task_id: str, *, note: str | None = None, **fields: Any) -> dict
                 fields.pop("status", None)
                 new_status = task.get("status")
 
+        # 작업이 superseded 로 변경되는 경우:
+        # user_confirmed/reviewed 를 True 로 확정하되 status="superseded" 를 유지한다(cancelled 로 덮어쓰지 않음).
+        if new_status == "superseded":
+            fields["status"] = "superseded"
+            fields["user_confirmed"] = True
+            fields["reviewed"] = True
+            if "reviewedAt" not in fields:
+                fields["reviewedAt"] = now
         # 작업이 cancelled 로 변경되거나 명시적 취소 플래그가 들어온 경우:
         # user_cancelled, user_confirmed, reviewed 를 True 로 강제 확정하여
         # 상위 에이전트 감독/재시도 루프에서 영구 배제한다.
-        if (
+        elif (
             new_status == "cancelled"
             or fields.get("user_cancelled")
             or fields.get("user_confirmed")
@@ -591,7 +600,7 @@ def unreported_async_tasks(*, now: float, max_age: float, min_age: float = 20.0)
     """종결됐지만 마스터에게 아직 보고되지 않은 비동기 위임 작업(안전망 대상)."""
     out = []
     for t in _load()["tasks"].values():
-        if is_task_aborted(t) or t.get("status") in ("cancelled", "lost") or t.get("reviewed"):
+        if is_task_aborted(t) or t.get("status") in ("cancelled", "superseded", "lost") or t.get("reviewed"):
             continue
         if t.get("status") not in ("done", "failed") or t.get("wait") or t.get("reportedAt"):
             continue
@@ -662,7 +671,7 @@ def handle_rooms_deleted(room_ids: list[str]) -> int:
         data = _load()
         for task in data["tasks"].values():
             if str(task.get("roomId") or "").strip() in room_set:
-                if task.get("status") not in ("closed", "cancelled"):
+                if task.get("status") not in ("closed", "cancelled", "superseded"):
                     task["status"] = "closed"
                     task["reviewed"] = True
                     task["notes"] = (task.get("notes") or [])[-MAX_NOTES + 1:] + [{
@@ -759,7 +768,7 @@ def list_tasks(*, include_closed: bool = True, limit: int = 100) -> list[dict]:
     """작업 목록을 최신 생성순으로 반환한다."""
     tasks = [
         dict(t) for t in _load()["tasks"].values()
-        if include_closed or t.get("status") not in ("closed", "cancelled")
+        if include_closed or t.get("status") not in ("closed", "cancelled", "superseded")
     ]
     tasks.sort(key=lambda t: float(t.get("createdAt") or 0), reverse=True)
     return tasks[: max(1, int(limit))]

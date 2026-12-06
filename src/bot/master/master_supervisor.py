@@ -71,6 +71,7 @@ STATUS_LABELS = {
     "failed": "실패",
     "lost": "유실",
     "cancelled": "취소",
+    "superseded": "방향전환",
     "closed": "종결",
 }
 
@@ -496,7 +497,7 @@ class MasterSupervisor:
             st = upd.get("status")
             if st:
                 logger.info("[master] 작업 %s 상태 → %s", tid, st)
-                if st in ("lost", "failed", "cancelled"):
+                if st in ("lost", "failed", "cancelled", "superseded"):
                     task_rec = master_tasks.get_task(tid) or {}
                     slot_id = task_rec.get("slotMsgId")
                     if isinstance(slot_id, int) and slot_id > 0:
@@ -531,7 +532,7 @@ class MasterSupervisor:
             if not t.get("reviewed")
             and (
                 (t.get("status") == "done" and (t.get("reportedAt") or t.get("wait")))
-                or t.get("status") in ("lost", "cancelled")
+                or t.get("status") in ("lost", "cancelled", "superseded")
                 or master_tasks.is_task_aborted(t)
             )
         ]
