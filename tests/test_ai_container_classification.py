@@ -506,6 +506,8 @@ class TestFrontendContainerRendering(unittest.TestCase):
         self.assertIn("sb-topic-container", rooms_ui_js)
         self.assertIn("is-merging-room", rooms_ui_js)
         self.assertIn("toggleTopicContainerCollapsed", rooms_ui_js)
+        self.assertIn("collapseTopicContainer", rooms_ui_js)
+        self.assertIn("sb-topic-footer-btn", rooms_ui_js)
         self.assertIn("containerId: sRoom.containerId", rooms_sync_js)
         self.assertIn("turn-ai-badge", messages_js)
         self.assertIn("is-pending-container", messages_js)
@@ -515,6 +517,7 @@ class TestFrontendContainerRendering(unittest.TestCase):
         self.assertIn(".sb-core-tree > .sb-topic-container::before", layout_css)
         self.assertIn(".sb-core-tree > .sb-topic-container::after", layout_css)
         self.assertIn(".sb-topic-items > .sb-tree-item-wrap::before", layout_css)
+        self.assertIn(".sb-topic-footer-btn", layout_css)
         self.assertIn(".turn-ai-badge", chat_css)
 
         topic_css = layout_css[layout_css.find("/* AI 주제 컨테이너 그룹"):]
