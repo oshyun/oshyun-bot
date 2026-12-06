@@ -1959,6 +1959,20 @@ body.app-ready #sb-initial-skeleton {
   gap: 14px;
 }
 
+.chat-turn-container.is-collapsed:not(.has-running-chat) .turn-body {
+  display: none;
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .turn-body {
+  display: flex;
+  padding: 10px 16px 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat) {
+  display: none;
+}
+
 .turn-body > .msg {
   margin-bottom: 0;
 }

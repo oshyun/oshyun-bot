@@ -257,5 +257,25 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn("groupId: targetGroupId || null", composer_js)
         self.assertIn("containerId: targetGroupId || null", composer_js)
 
+    def test_collapsed_container_shows_running_chats(self):
+        """접힘(is-collapsed) 상태에서도 내부에 실행 중인 채팅이 있으면 노출되는지 검증."""
+        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        chat_css = (self.static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+
+        # 1. JS에서 실행 중인 슬롯 및 라이브 행에 .is-running-chat 부여
+        self.assertIn("row.classList.add('is-running-chat');", messages_js)
+        self.assertIn("liveRow.classList.add('is-running-chat');", messages_js)
+        self.assertIn("turnContainer.classList.add('has-running-chat');", messages_js)
+
+        # 2. JS에서 인라인 turnBody/body.style.display 로 CSS 제어를 덮어쓰지 않아야 함
+        self.assertNotIn("turnBody.style.display = 'none'", messages_js)
+        self.assertNotIn("body.style.display = next ? 'none' : ''", messages_js)
+        self.assertNotIn("body.style.display = collapseAll ? 'none' : ''", messages_js)
+
+        # 3. CSS에서 실행 중 채팅이 없는 접힘만 숨기고, 있는 접힘은 .is-running-chat 행만 표시
+        self.assertIn(".chat-turn-container.is-collapsed:not(.has-running-chat) .turn-body", chat_css)
+        self.assertIn(".chat-turn-container.is-collapsed.has-running-chat .turn-body", chat_css)
+        self.assertIn(".chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat)", chat_css)
+
 if __name__ == "__main__":
     unittest.main()

@@ -1427,6 +1427,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
         (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑')))
       );
       if (isSlotPending) {
+        row.classList.add('is-running-chat');
         const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !(childLive && childLive.isRunning);
         slotStatusText = isQ ? '대기 중' : '실행 중';
         slotStatusPillHtml = `<span class="model-tag slot-status-pill ${isQ ? 'is-queued' : 'is-running'}"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
@@ -1673,10 +1674,6 @@ function toggleTurnAccordion(roomId, turnId, options = {}) {
   setTurnCollapsed(roomId, turnId, next);
   if (turnEl) {
     turnEl.classList.toggle('is-collapsed', next);
-    const body = turnEl.querySelector('.turn-body');
-    if (body) {
-      body.style.display = next ? 'none' : '';
-    }
     const summary = turnEl.querySelector('.turn-collapsed-summary');
     if (summary) {
       summary.style.display = next ? 'flex' : 'none';
@@ -1712,10 +1709,6 @@ function toggleAllTurnsInCurrentRoom(collapseAll) {
     if (!turnId) return;
     setTurnCollapsed(room.id, turnId, collapseAll);
     turnEl.classList.toggle('is-collapsed', collapseAll);
-    const body = turnEl.querySelector('.turn-body');
-    if (body) {
-      body.style.display = collapseAll ? 'none' : '';
-    }
     const summary = turnEl.querySelector('.turn-collapsed-summary');
     if (summary) {
       summary.style.display = collapseAll ? 'flex' : 'none';
@@ -1984,6 +1977,7 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
   });
   const liveRow = document.createElement('div');
   liveRow.className = 'msg assistant live-generating';
+  liveRow.classList.add('is-running-chat');
   const stepsArr = filterToolSteps(liveState.steps);
   const queueBadgeHtml = `<span class="live-queue-badge" id="live-queue-badge" style="display:none"></span>`;
   const liveEffort = liveState.effort || (typeof serverStatus !== 'undefined' && serverStatus && serverStatus.effort ? serverStatus.effort : '');
@@ -2370,17 +2364,20 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
     const turnBody = document.createElement('div');
     turnBody.className = 'turn-body';
-    if (isCollapsed) turnBody.style.display = 'none';
 
     const shouldMountLiveHere = liveState.isRunning && (isTargetReplyNow || (!replyTargetGid && isLastTurn));
     const liveAsstId = (liveState && liveState.asstMsgId !== undefined && liveState.asstMsgId !== null && liveState.asstMsgId !== '')
       ? Number(liveState.asstMsgId)
       : null;
     let liveInsertBeforeNode = null;
+    let hasRunningChat = false;
 
     turn.entries.forEach(({ m, idx }) => {
       const row = buildMessageRowDom(m, idx, 0);
       if (!row) return;
+      if (row.classList.contains('is-running-chat')) {
+        hasRunningChat = true;
+      }
       if (
         shouldMountLiveHere &&
         !liveInsertBeforeNode &&
@@ -2399,12 +2396,17 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
     if (shouldMountLiveHere) {
       const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
       if (liveRow) {
+        hasRunningChat = true;
         if (liveInsertBeforeNode && liveInsertBeforeNode.parentNode === turnBody) {
           turnBody.insertBefore(liveRow, liveInsertBeforeNode);
         } else {
           turnBody.appendChild(liveRow);
         }
       }
+    }
+
+    if (hasRunningChat) {
+      turnContainer.classList.add('has-running-chat');
     }
 
     const footerBar = document.createElement('div');
