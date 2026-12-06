@@ -1165,12 +1165,6 @@ function handleWsEvent(data) {
     sortChatRooms();
     saveChatRoomsToStorage();
     renderRoomList();
-    if (data.byOrchestrator) {
-      let creatorLabel = '마스터 에이전트';
-      if (resolvedParent === EXPERT_VAULT_ROOM_ID) creatorLabel = '세컨브레인 전문가';
-      else if (resolvedParent === EXPERT_CODING_ROOM_ID) creatorLabel = '봇개발 전문가';
-      showToast(`${creatorLabel}가 새 세션 '${sRoom.title || rId}'을 생성했습니다.`, { roomId: sRoom.id || rId });
-    }
     return;
   }
   if (data.type === 'orchestrator_dispatch') {
@@ -1387,8 +1381,6 @@ function handleWsEvent(data) {
       setOrbState('thinking', liveState.feed);
       renderMessagesForCurrentRoom();
       updateSendButtonState();
-    } else if (targetRoom.isOrchestratorChild || data.channel === 'orchestrator' || data.channel === 'task_report' || targetRoom.byOrchestrator) {
-      showToast(`[${targetRoom.title}] 작업이 시작되었습니다.`, { roomId: targetRoom.id });
     }
     if (typeof updateSubAgentChipsStatus === 'function') {
       updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed || '생각하는 중…', targetRoom.title);
