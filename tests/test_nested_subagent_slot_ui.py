@@ -282,6 +282,67 @@ ctx.currentRoom = {
 ctx.renderMessagesForCurrentRoom(false);
 const orphanStandaloneCount = msgContainer.querySelectorAll('.sub-agent-slot-row').length;
 
+// Case 4: Multi-turn container with prior thread_bypass slots + new running prompt (with liveAsstId)
+// Earlier slots (18:17, 18:37) must NOT be pulled into liveRow's #live-sub-agent-dock!
+msgContainer.children = [];
+ctx.currentLiveState = { isRunning: true, asstMsgId: 405, steps: [], streamText: '', feed: '생각하는 중…', startedAt: 4005 };
+ctx.currentRoom = {
+  id: '__core__',
+  title: '마스터 에이전트',
+  messages: [
+    { id: 400, role: 'user', sender: 'user', text: 'pdrn 4% 조사', groupId: 'g4', createdAt: 4000 },
+    {
+      id: 401, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '18:17 결과', bypassedFromRoomId: 'r-41', subagentTitle: '스킨케어',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-41', taskId: 't-41', title: '스킨케어', status: 'done' }],
+      groupId: 'g4', createdAt: 4001
+    },
+    { id: 402, role: 'user', sender: 'user', text: '나이아신아마이드 있어?', groupId: 'g4', createdAt: 4002 },
+    {
+      id: 403, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '18:37 결과', bypassedFromRoomId: 'r-42', subagentTitle: '스킨케어',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-42', taskId: 't-42', title: '스킨케어', status: 'done' }],
+      groupId: 'g4', createdAt: 4003
+    },
+    { id: 404, role: 'user', sender: 'user', text: '왜 안가지고있는거 대답했어?', groupId: 'g4', createdAt: 4004 },
+    { id: 405, role: 'assistant', sender: 'assistant', text: '', groupId: 'g4', createdAt: 4005 },
+    {
+      id: 406, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '', isSlotPlaceholder: true, bypassedFromRoomId: 'r-43', subagentTitle: '스킨케어',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', isSlotPlaceholder: true, roomId: 'r-43', taskId: 't-43', title: '스킨케어', status: 'running', reason: '확인 중…' }],
+      groupId: 'g4', createdAt: 4006
+    }
+  ]
+};
+ctx.renderMessagesForCurrentRoom(false);
+const case4StandaloneCount = msgContainer.querySelectorAll('.sub-agent-slot-row').length;
+const case4LiveRowEl = msgContainer.querySelector('.live-generating');
+const case4LiveDock = case4LiveRowEl ? (case4LiveRowEl.querySelector('#live-sub-agent-dock') || case4LiveRowEl.querySelector('.sub-agent-dock')) : null;
+const case4LiveNestedIds = case4LiveDock ? case4LiveDock.querySelectorAll('.nested-sub-agent-card').map(c => c.getAttribute('data-task-id')) : [];
+
+// Case 5: Multi-turn container with optimistic send (asstMsgId = null) before started arrives
+msgContainer.children = [];
+ctx.currentLiveState = { isRunning: true, asstMsgId: null, steps: [], streamText: '', feed: '생각하는 중…', startedAt: 4010 };
+ctx.currentRoom = {
+  id: '__core__',
+  title: '마스터 에이전트',
+  messages: [
+    { id: 400, role: 'user', sender: 'user', text: 'pdrn 4% 조사', groupId: 'g4', createdAt: 4000 },
+    {
+      id: 401, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '18:17 결과', bypassedFromRoomId: 'r-41', subagentTitle: '스킨케어',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-41', taskId: 't-41', title: '스킨케어', status: 'done' }],
+      groupId: 'g4', createdAt: 4001
+    },
+    { id: 404, role: 'user', sender: 'user', text: '새 질문', groupId: 'g4', createdAt: 4010 }
+  ]
+};
+ctx.renderMessagesForCurrentRoom(false);
+const case5StandaloneCount = msgContainer.querySelectorAll('.sub-agent-slot-row').length;
+const case5LiveRowEl = msgContainer.querySelector('.live-generating');
+const case5LiveDock = case5LiveRowEl ? (case5LiveRowEl.querySelector('#live-sub-agent-dock') || case5LiveRowEl.querySelector('.sub-agent-dock')) : null;
+const case5LiveNestedCount = case5LiveDock ? case5LiveDock.querySelectorAll('.nested-sub-agent-card').length : 0;
+
 console.log(JSON.stringify({
   case1TopLevelRows: topLevelRows.length,
   case1StandaloneSlotRows: standaloneSlotRows.length,
@@ -290,6 +351,10 @@ console.log(JSON.stringify({
   case1Placeholders: placeholders.length,
   case2LiveNestedCount: liveNestedCount,
   case3OrphanStandaloneCount: orphanStandaloneCount,
+  case4StandaloneCount,
+  case4LiveNestedIds,
+  case5StandaloneCount,
+  case5LiveNestedCount,
 }));
 """
         res = subprocess.run(
@@ -309,6 +374,12 @@ console.log(JSON.stringify({
         self.assertEqual(data["case2LiveNestedCount"], 1)
         # Case 3: Orphan slot still renders standalone
         self.assertEqual(data["case3OrphanStandaloneCount"], 1)
+        # Case 4: Earlier thread_bypass slots stay standalone; only current turn's slot nests in liveRow
+        self.assertEqual(data["case4StandaloneCount"], 2)
+        self.assertEqual(data["case4LiveNestedIds"], ["t-43"])
+        # Case 5: Optimistic send (asstMsgId=null) does not pull earlier slot into liveRow
+        self.assertEqual(data["case5StandaloneCount"], 1)
+        self.assertEqual(data["case5LiveNestedCount"], 0)
 
     def test_collapsed_container_shows_nested_running_card(self):
         css_text = CHAT_CSS.read_text(encoding="utf-8")

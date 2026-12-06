@@ -2614,13 +2614,27 @@ function _buildTurnContainerDom(turn, turnIdx, totalTurns, room, liveState, queu
       turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
     }
   } else {
-    turn.entries.forEach(({ m, idx }) => {
+    let lastUserEntryIdx = -1;
+    for (let i = turn.entries.length - 1; i >= 0; i--) {
+      const em = turn.entries[i] && turn.entries[i].m;
+      const eRole = em ? (em.sender || em.role || 'assistant') : 'assistant';
+      if (eRole === 'user') {
+        lastUserEntryIdx = i;
+        break;
+      }
+    }
+    turn.entries.forEach(({ m, idx }, entryIdx) => {
       if (isSubAgentSlotMessage(m)) {
         const entryId = (m && m.id !== undefined && m.id !== null && m.id !== '') ? Number(m.id) : null;
-        const attachToLive = shouldMountLiveHere && (
-          !lastParentAssistantRow ||
-          (Number.isFinite(liveAsstId) && liveAsstId > 0 && Number.isFinite(entryId) && entryId > liveAsstId)
-        );
+        const isAfterLastUser = (lastUserEntryIdx === -1) || (entryIdx > lastUserEntryIdx);
+        let attachToLive = false;
+        if (shouldMountLiveHere && isAfterLastUser) {
+          if (Number.isFinite(liveAsstId) && liveAsstId > 0 && Number.isFinite(entryId) && entryId > 0) {
+            attachToLive = entryId > liveAsstId;
+          } else {
+            attachToLive = !lastParentAssistantRow;
+          }
+        }
         if (attachToLive) {
           liveNestedSlots.push({ m, idx });
           return;
