@@ -1962,5 +1962,12 @@ body.app-ready #sb-initial-skeleton {
   margin-bottom: 0;
 }
 
+.turn-lazy-loading {
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  text-align: center;
+}
+
 
 
