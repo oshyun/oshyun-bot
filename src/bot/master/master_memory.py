@@ -181,12 +181,12 @@ _RE_TASK_ID = re.compile(r"\b(mt-[0-9a-f]{6,12}|task_[0-9a-zA-Z_]+)\b")
 _RE_ROOM_ID = re.compile(r"\b(room-\d+-[0-9a-f]+)\b")
 
 _RE_DISPATCH_HEADER = re.compile(
-    r"^\[(?:디스패치|위임):([^\|\]]+?)(?:\|[^|\]]+)*\]\s*(.+?)\s*\(([^)]+)\)\s*(?:—|-|:)\s*(.*)$",
+    r"^\[(?:디스패치|위임|진행중):([^\|\]]+?)(?:\|[^|\]]+)*\]\s*(.+?)\s*\(([^)]+)\)\s*(?:—|-|:)\s*(.*)$",
     re.DOTALL,
 )
-_RE_DISPATCH_TAG_PREFIX = re.compile(r"^\[(?:디스패치|위임):([^\]]+)\]\s*")
+_RE_DISPATCH_TAG_PREFIX = re.compile(r"^\[(?:(?:디스패치|위임):([^\]]+)|진행중(?:\|([^\]]*))?)\]\s*")
 _RE_NOTIFY_HEADER = re.compile(
-    r"^\[(?:(성공|실패)\s*보고\s*[·|]\s*([^\]|]+)(?:\|([^\]|]+))?|보고:([^\|\]]+)(?:\|([^\]|]+))*)\]\s*(.*)$",
+    r"^\[(?:(성공|실패)\s*보고\s*[·|]\s*([^\]|]+)(?:\|([^\]|]+))?|(완료|실패|보고:[^\|\]]+)(?:\|([^\]|]+))*)\]\s*(.*)$",
     re.DOTALL,
 )
 _RE_TASK_EVENT_HEADER = re.compile(
@@ -214,6 +214,16 @@ _RE_UI_CHROME_START = re.compile(
 _RE_DELEGATION_REPLY = re.compile(
     r"(?:하위\s*에이전트\(([^)]+)\)\s*에게\s*(.+?)\s*(?:작업을\s*)?(?:비동기로\s*)?(?:위임|전달|재지시)했습니다\.?|"
     r"(.+?)\s*작업을\s*하위\s*에이전트(?:\(([^)]+)\))?에게\s*(?:비동기로\s*)?(?:위임|전달|재지시)했습니다\.?)"
+)
+_RE_NATURAL_DELEGATION_REPLY = re.compile(
+    r"(?:"
+    r"(.+?)\s*(?:하위\s*작업|세션\s*작업)(?:을|를)?\s*(?:기존\s*.+?\s*작업방(?:에|에서)\s*)?(?:이어서\s*)?(?:시작함|시작했(?:습니다|다)?|위임함|위임했(?:습니다|다)?|요청함|요청했(?:습니다|다)?)(?:\s*[^.\n]*?(?:연결됨|연결된다))?\.?"
+    r"|(.+?)\s*작업방(?:에|에서)\s*(.+?)\s*(?:을|를)?\s*(?:지시함|지시했(?:습니다|다)?|요청함|요청했(?:습니다|다)?|위임함|위임했(?:습니다|다)?|시작함|시작했(?:습니다|다)?)\.?"
+    r")"
+)
+_RE_TRIVIAL_CHAT_USER = re.compile(
+    r"^(?:안녕|안녕하세요|하이|ㅎㅇ|ㅇㅇ|응|네|넵|예|고마워|고맙습니다|감사합니다|감사|확인|좋아|좋아요|알겠어|알겠습니다|오키|ok|수고|수고했어|수고하세요)[.!?\s~]*$",
+    re.IGNORECASE,
 )
 
 _RE_TABLE_SEP_LINE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+(?:\s*:?-{2,}:?\s*)?\|?\s*$")
@@ -714,15 +724,24 @@ def _extract_delegation_info(reply_text: str) -> tuple[str, str, bool]:
     if not s:
         return "", "", False
     m = _RE_DELEGATION_REPLY.search(s)
-    if not m:
-        return "", "", True
-
-    if m.group(1) is not None:
-        agent_meta = m.group(1)
-        raw_desc = m.group(2) or ""
+    if m:
+        if m.group(1) is not None:
+            agent_meta = m.group(1)
+            raw_desc = m.group(2) or ""
+        else:
+            agent_meta = m.group(4) or ""
+            raw_desc = m.group(3) or ""
     else:
-        agent_meta = m.group(4) or ""
-        raw_desc = m.group(3) or ""
+        m = _RE_NATURAL_DELEGATION_REPLY.search(s)
+        if not m:
+            return "", "", True
+        agent_meta = ""
+        if m.group(1) is not None:
+            raw_desc = m.group(1) or ""
+        else:
+            room_hint = (m.group(2) or "").strip()
+            task_hint = (m.group(3) or "").strip()
+            raw_desc = f"{room_hint} {task_hint}".strip()
 
     rid_m = _RE_ROOM_ID.search(agent_meta) or _RE_ROOM_ID.search(s)
     room_id = rid_m.group(1) if rid_m else ""
@@ -738,6 +757,19 @@ def _extract_delegation_info(reply_text: str) -> tuple[str, str, bool]:
     return room_id, delegated_desc, has_extra
 
 
+def _is_trivial_chat_turn(user_text: str, reply_text: str) -> bool:
+    """단순 인사·맞장구·단답 확인처럼 메모리 가치가 없는 잡담 턴인지 판별한다."""
+    u = str(user_text or "").strip()
+    r = str(reply_text or "").strip()
+    if not u or not r:
+        return False
+    if len(u) <= 20 and _RE_TRIVIAL_CHAT_USER.match(u):
+        # 응답에 숫자/경로/작업ID 등 구체적 사실이 없고 60자 이내면 잡담으로 간주
+        if len(r) <= 60 and not _RE_TASK_ID.search(r) and not re.search(r"\d", r):
+            return True
+    return False
+
+
 def format_dispatch_memory(
     *,
     action: str,
@@ -747,15 +779,25 @@ def format_dispatch_memory(
     message: str,
     max_chars: int = AUTO_SUMMARY_MAX_CHARS,
 ) -> str:
-    """디스패치(spawn/send) 내역을 ID·핵심 목표 중심의 짧은 요약문으로 생성한다."""
-    act = str(action or "spawn").strip().lower() or "spawn"
-    tag = _format_id_tag(f"위임:{act}", room_id, task_id)
+    """디스패치(spawn/send) 내역을 상태([진행중])·ID·핵심 목표 중심의 짧은 요약문으로 생성한다."""
+    _ = str(action or "spawn").strip().lower() or "spawn"
+    tag = _format_id_tag("진행중", room_id, task_id)
     body = _strip_boilerplate(message, kind="dispatch")
     avail = max(24, max_chars - len(tag) - 1)
     condensed = _condense_segments(body, avail).rstrip(" ·,;:-—")
     if not condensed:
         condensed = _smart_clip(room_title or "작업 위임", avail)
     return _smart_clip(f"{tag} {condensed}", max_chars)
+
+
+def _normalize_notify_status_label(status_label: str) -> str:
+    label = str(status_label or "완료").strip() or "완료"
+    low = label.lower()
+    if label in ("성공", "완료") or low in ("done", "success", "completed"):
+        return "완료"
+    if label in ("실패", "오류", "중단") or low in ("failed", "aborted", "error"):
+        return "실패"
+    return f"보고:{label}"
 
 
 def format_notify_memory(
@@ -766,8 +808,8 @@ def format_notify_memory(
     result_text: str = "",
     max_chars: int = AUTO_SUMMARY_MAX_CHARS,
 ) -> str:
-    """하위 작업 보고 내역을 상태·ID·핵심 결과/수치 중심으로 압축 생성한다."""
-    label = str(status_label or "보고").strip() or "보고"
+    """하위 작업 보고 내역을 상태([완료]/[실패])·ID·핵심 결과/수치 중심으로 압축 생성한다."""
+    label = str(status_label or "완료").strip() or "완료"
     body = str(result_text or "").strip()
     if body.startswith(("[하위 작업 완료 보고]", "[하위 작업 중단/오류 보고]")):
         _, r_id, t_id, extracted_body = _strip_report_template(body)
@@ -777,7 +819,8 @@ def format_notify_memory(
         if "중단/오류" in result_text:
             label = "실패"
     body = _strip_boilerplate(body, kind="notify")
-    tag = _format_id_tag(f"보고:{label}", room_id, task_id)
+    norm_label = _normalize_notify_status_label(label)
+    tag = _format_id_tag(norm_label, room_id, task_id)
     avail = max(20, max_chars - len(tag) - 1)
     condensed = _condense_segments(body, avail)
     return _smart_clip(f"{tag} {condensed}" if condensed else tag, max_chars)
@@ -873,8 +916,8 @@ def summarize_memory_entry(
             )
         m2 = _RE_DISPATCH_TAG_PREFIX.match(raw)
         if m2:
-            inner_tag = m2.group(1)
-            act = inner_tag.split("|", 1)[0].strip()
+            inner_tag = (m2.group(1) or m2.group(2) or "spawn").strip()
+            act = inner_tag.split("|", 1)[0].strip() or "spawn"
             body = raw[m2.end() :].strip()
             if title and body.startswith(title):
                 body = body[len(title) :].lstrip(" —:-")
@@ -904,8 +947,9 @@ def summarize_memory_entry(
                 r_id = room_id or m.group(2).strip()
                 t_id = task_id or (m.group(3) or "").strip()
                 body = m.group(6).strip()
-            else:  # [보고:channel]
-                lbl = (m.group(4) or "보고").strip()
+            else:  # [완료|...], [실패|...], [보고:channel|...]
+                raw_lbl = (m.group(4) or "완료").strip()
+                lbl = raw_lbl.split(":", 1)[1].strip() if raw_lbl.startswith("보고:") else raw_lbl
                 if lbl == "task_report":
                     lbl = "완료"
                 r_id = room_id
@@ -919,7 +963,7 @@ def summarize_memory_entry(
                 max_chars=limit,
             )
         return format_notify_memory(
-            status_label="보고",
+            status_label="완료",
             room_id=room_id,
             task_id=task_id,
             result_text=raw,
@@ -1398,6 +1442,26 @@ def _demote_item_payload(
     return moved
 
 
+def _infer_item_status(kind: str, text: str, explicit_status: str = "") -> str:
+    """메모리 항목의 작업 상태('진행중' | '완료' | '실패' | '')를 판별한다."""
+    st = str(explicit_status or "").strip()
+    if st in ("진행중", "완료", "실패"):
+        return st
+    k = str(kind or "").strip()
+    s = str(text or "").strip()
+    if s.startswith(("[실패", "[보고:실패", "[실패 보고", "[FAILED:", "[PARTIAL_SUCCESS:")):
+        return "실패"
+    if s.startswith(("[진행중", "[위임:", "[디스패치:", "[INTERIM_REPORT")):
+        return "진행중"
+    if k == "dispatch":
+        return "진행중"
+    if s.startswith(("[완료", "[완료응답", "[보고:성공", "[보고:완료", "[성공 보고", "[COMPLETED:")):
+        return "완료"
+    if k == "notify":
+        return "완료"
+    return ""
+
+
 def _cascade_overflow_unlocked(data: dict[str, Any], *, now: float | None = None) -> dict[str, int]:
     """모든 계층(hot → warm → cold → freeze)의 길이/개수 초과분을 하위 캐시로 연쇄 이동한다."""
     ts = float(now if now is not None else _now())
@@ -1415,7 +1479,14 @@ def _cascade_overflow_unlocked(data: dict[str, Any], *, now: float | None = None
         next_tier = NEXT_TIER[tier]
 
         while len(items) > max_items or _tier_chars(items) > max_chars:
-            oldest = items.pop(0)
+            pop_idx = 0
+            if tier == "hot":
+                # 진행중인 작업은 가능한 한 HOT에 고정하고, 완료/실패/일반 항목부터 하위 계층으로 이동한다.
+                for idx, cand in enumerate(items):
+                    if _infer_item_status(cand.get("kind", ""), cand.get("text", ""), cand.get("status", "")) != "진행중":
+                        pop_idx = idx
+                        break
+            oldest = items.pop(pop_idx)
             if next_tier is not None:
                 next_lim = limits[next_tier]
                 demoted = _demote_item_payload(
@@ -1553,6 +1624,7 @@ def _try_merge_report_unlocked(
             else:
                 cand["text"] = _merge_texts(str(cand.get("text") or ""), clean_text, max_chars=summary_limit)
             cand["chars"] = len(cand["text"])
+            cand["status"] = _infer_item_status(cand_kind, cand["text"], cand.get("status", ""))
             cand["updatedAt"] = now
             if len(clean_task) > len(str(cand.get("taskId") or "")):
                 cand["taskId"] = clean_task
@@ -1590,11 +1662,17 @@ def _try_merge_report_unlocked(
                 if m_tag:
                     final_text = _smart_clip(f"{m_tag.group(1)} {d_title} — {m_tag.group(2)}", summary_limit)
 
+            d_goal = str(disp.get("taskGoal") or "").strip()
+            if not d_goal:
+                d_goal = _RE_DISPATCH_TAG_PREFIX.sub("", str(disp.get("text") or "")).strip() or d_title
+
             folded = {
                 "id": disp.get("id") or f"mm-{uuid.uuid4().hex[:8]}",
                 "tier": target_tier,
                 "kind": clean_kind,
+                "status": _infer_item_status(clean_kind, final_text),
                 "title": resolved_title,
+                "taskGoal": _smart_clip(d_goal, 120) if d_goal else "",
                 "text": final_text,
                 "chars": len(final_text),
                 "roomId": clean_room or disp.get("roomId") or "",
@@ -1893,6 +1971,7 @@ def add_memory(
                     "id": f"mm-{uuid.uuid4().hex[:8]}",
                     "tier": target_tier,
                     "kind": clean_kind,
+                    "status": _infer_item_status(clean_kind, clean_text),
                     "title": clean_title,
                     "text": clean_text,
                     "chars": len(clean_text),
@@ -1940,6 +2019,7 @@ def record_orchestrator_turn_memory(
     room_id: str = "__core__",
     agent_id: str | None = None,
     upward_report_to_master: bool = True,
+    delegated_rooms: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """마스터 또는 전문가 에이전트 턴 결과를 맥락에 맞게 정제·병합하여 메모리에 저장한다."""
     reply_clean = str(reply_text or "").strip()
@@ -2030,11 +2110,20 @@ def record_orchestrator_turn_memory(
         ))
 
     # 3. 일반 사용자 Q&A 턴
+    if _is_trivial_chat_turn(user_str, reply_clean):
+        return None
+
     q_summary = summarize_user_query(user_str, max_chars=44)
     delegated_rid, delegated_desc, has_extra_answer = _extract_delegation_info(reply_clean)
+    delegated_list = [d for d in (delegated_rooms or []) if isinstance(d, dict)]
+    delegated_rids = [str(d.get("roomId") or "").strip() for d in delegated_list if str(d.get("roomId") or "").strip()]
+    if delegated_rid and delegated_rid not in delegated_rids:
+        delegated_rids.append(delegated_rid)
 
-    # 직전 dispatch 항목과 동일한 방(또는 방금 생성된 위임 작업)에 대한 단순 위임 안내 턴이면 dispatch 항목에 병합해 중복 적재 방지
-    if (delegated_rid or delegated_desc) and not has_extra_answer:
+    # 도구 호출(delegated_rooms) 또는 위임 안내 문구가 감지되고 독립적인 추가 사실 답변이 없으면
+    # 직전 dispatch 항목에 병합하고, 이미 완료·정리된 경우라도 고아 '시작함' turn 적재를 차단한다.
+    is_delegation_turn = bool(delegated_list or delegated_rid or delegated_desc)
+    if is_delegation_turn and not has_extra_answer:
         now = _now()
         with _lock:
             data = _load_unlocked(resolved_agent)
@@ -2044,40 +2133,47 @@ def record_orchestrator_turn_memory(
                 for it in hot_items
                 if it.get("kind") == "dispatch" and now - float(it.get("createdAt") or 0) <= 300
             ]
-            matched_cand: dict[str, Any] | None = None
-            if delegated_rid:
+            matched_cands: list[dict[str, Any]] = []
+            if delegated_rids:
                 for cand in reversed(recent_dispatches):
-                    if cand.get("roomId") == delegated_rid:
-                        matched_cand = cand
-                        break
-            elif recent_dispatches:
+                    if str(cand.get("roomId") or "").strip() in delegated_rids and cand not in matched_cands:
+                        matched_cands.append(cand)
+            if not matched_cands and recent_dispatches:
                 desc_norm = _norm_plain(delegated_desc)
+                titles_norm = [_norm_plain(str(d.get("title") or "")) for d in delegated_list if d.get("title")]
                 for cand in reversed(recent_dispatches):
                     if now - float(cand.get("createdAt") or 0) > 120:
                         continue
                     title_norm = _norm_plain(str(cand.get("title") or ""))
-                    if (title_norm and desc_norm and (title_norm in desc_norm or desc_norm in title_norm)):
-                        matched_cand = cand
+                    if (title_norm and desc_norm and (title_norm in desc_norm or desc_norm in title_norm)) or (
+                        title_norm and any(tn and (tn in title_norm or title_norm in tn) for tn in titles_norm)
+                    ):
+                        matched_cands.append(cand)
                         break
-                if matched_cand is None and len(recent_dispatches) == 1 and (now - float(recent_dispatches[0].get("createdAt") or 0) <= 90):
-                    matched_cand = recent_dispatches[0]
+                if not matched_cands and len(recent_dispatches) == 1 and (now - float(recent_dispatches[0].get("createdAt") or 0) <= 90):
+                    matched_cands.append(recent_dispatches[0])
 
-            if matched_cand is not None:
-                if q_summary and q_summary not in str(matched_cand.get("text") or ""):
-                    cand_limit = min(int(data["limits"]["hot"]["itemMaxChars"]), AUTO_SUMMARY_MAX_CHARS)
-                    merged_txt = _merge_texts(
-                        str(matched_cand.get("text") or ""),
-                        f"요청: {q_summary}",
-                        max_chars=cand_limit,
-                    )
-                    matched_cand["text"] = merged_txt
-                    matched_cand["chars"] = len(merged_txt)
-                matched_cand["updatedAt"] = now
+            if matched_cands:
+                cand_limit = min(int(data["limits"]["hot"]["itemMaxChars"]), AUTO_SUMMARY_MAX_CHARS)
+                for cand in matched_cands:
+                    if q_summary and q_summary not in str(cand.get("text") or ""):
+                        merged_txt = _merge_texts(
+                            str(cand.get("text") or ""),
+                            f"요청: {q_summary}",
+                            max_chars=cand_limit,
+                        )
+                        cand["text"] = merged_txt
+                        cand["chars"] = len(merged_txt)
+                    cand["status"] = _infer_item_status("dispatch", str(cand.get("text") or ""), "진행중")
+                    cand["updatedAt"] = now
                 _save_unlocked(data, now=now, agent_id=resolved_agent)
                 snap = _snapshot_unlocked(data, agent_id=resolved_agent)
-                snap["addedItem"] = dict(matched_cand)
+                snap["addedItem"] = dict(matched_cands[0])
                 snap["lastOperation"] = {"action": "add", "tier": "hot", "merged": True, "cascaded": 0, "dropped": 0}
                 return snap
+            # tool_calls 상 명확히 위임한 턴인데 이미 완료되었거나 dispatch가 소거된 경우 중복 turn 적재 생략
+            if delegated_list:
+                return None
 
     a_clean = _strip_boilerplate(reply_clean, kind="turn")
     if (delegated_rid or delegated_desc) and not has_extra_answer:
@@ -2653,7 +2749,10 @@ def get_memory_snapshot(*, tier: str | None = None, limit_per_tier: int = 50, ag
 
 _RE_PROMPT_TAG = re.compile(
     r"^\[(?:"
-    r"보고:([^\]|]+)(?:\|[^\]]*)?"
+    r"진행중(?:\|[^\]]*)?"
+    r"|완료(?:\|[^\]]*)?"
+    r"|실패(?:\|[^\]]*)?"
+    r"|보고:([^\]|]+)(?:\|[^\]]*)?"
     r"|완료응답(?:\|[^\]]*)?"
     r"|위임:[^\]|]+(?:\|[^\]]*)?"
     r"|정기점검"
@@ -2667,19 +2766,21 @@ _RE_PROMPT_NOISE_ID = re.compile(
 
 
 def _compact_prompt_tag(text: str) -> tuple[str, str]:
-    """프롬프트 주입용으로 긴 메타태그(`[보고:성공|room-...|mt-...]`)를 짧은 상태 태그로 축약한다."""
+    """프롬프트 주입용으로 긴 메타태그(`[진행중|...]`, `[완료|...]`, `[실패|...]`)를 짧은 상태 태그로 축약한다."""
     m = _RE_PROMPT_TAG.match(text)
     if not m:
         return "", text
     raw_tag = m.group(0)
     rest = text[m.end() :].strip()
+    if raw_tag.startswith(("[진행중", "[위임:", "[INTERIM_REPORT")):
+        return "[진행중]", rest
+    if raw_tag.startswith(("[완료", "[완료응답", "[COMPLETED:")):
+        return "[완료]", rest
+    if raw_tag.startswith(("[실패", "[보고:실패", "[FAILED:", "[PARTIAL_SUCCESS:")):
+        return "[실패]", rest
     if m.group(1):
         lbl = m.group(1).strip()
         return f"[{lbl}]", rest
-    if raw_tag.startswith("[완료응답"):
-        return "[완료]", rest
-    if raw_tag.startswith("[위임:"):
-        return "[위임]", rest
     if raw_tag.startswith("[정기점검"):
         return "[점검]", rest
     if m.group(2):
@@ -2739,6 +2840,25 @@ def _item_fingerprint(item: dict[str, Any]) -> tuple[float, str]:
     return (float(item.get("updatedAt") or 0), str(item.get("text") or ""))
 
 
+def _select_prompt_hot_items(hot_list: list[dict[str, Any]], max_hot: int) -> list[dict[str, Any]]:
+    """프롬프트 주입용 HOT 항목 선택 시 `[진행중]` 작업을 우선 포함하고 나머지는 최신순으로 채운다."""
+    limit = max(0, int(max_hot))
+    if limit == 0 or len(hot_list) <= limit:
+        return hot_list[-limit:] if limit > 0 else []
+    active = [
+        it
+        for it in hot_list
+        if _infer_item_status(it.get("kind", ""), it.get("text", ""), it.get("status", "")) == "진행중"
+    ]
+    if not active:
+        return hot_list[-limit:]
+    active_ids = {it.get("id") for it in active}
+    recent_rest = [it for it in hot_list if it.get("id") not in active_ids]
+    rem = max(0, limit - len(active))
+    selected_ids = {it.get("id") for it in (active[:limit] + (recent_rest[-rem:] if rem else []))}
+    return [it for it in hot_list if it.get("id") in selected_ids]
+
+
 def commit_memory_prompt_checkpoint(session_key: str | None, *, max_hot: int = 6, agent_id: str = "master") -> None:
     """해당 세션에 현재 HOT 컨텍스트가 주입·반영되었음을 기록해 다음 턴부터 변경분만 주입하게 한다."""
     skey = str(session_key or "").strip()
@@ -2747,7 +2867,7 @@ def commit_memory_prompt_checkpoint(session_key: str | None, *, max_hot: int = 6
     norm_agent = normalize_agent_id(agent_id)
     with _lock:
         data = _load_unlocked(norm_agent)
-        hot_items = data["tiers"]["hot"][-max(0, int(max_hot)) :]
+        hot_items = _select_prompt_hot_items(data["tiers"]["hot"], max_hot)
         snap = {
             str(it.get("id") or ""): _item_fingerprint(it)
             for it in hot_items
@@ -2760,6 +2880,81 @@ def commit_memory_prompt_checkpoint(session_key: str | None, *, max_hot: int = 6
             _prompt_checkpoints.pop(oldest_key, None)
 
 
+def reconcile_task_statuses(*, agent_id: str = "master") -> bool:
+    """HOT 메모리에 남아있는 `[진행중]` 작업 항목을 `master_tasks` 원장 상태와 대조해 `[완료]`/`[실패]`로 갱신한다."""
+    norm_agent = normalize_agent_id(agent_id)
+    now = _now()
+    try:
+        from bot.master import master_tasks
+    except Exception:
+        return False
+
+    with _lock:
+        data = _load_unlocked(norm_agent)
+        hot_items = data["tiers"]["hot"]
+        changed = False
+        item_limit = min(int(data["limits"]["hot"]["itemMaxChars"]), AUTO_SUMMARY_MAX_CHARS)
+
+        for idx in range(len(hot_items) - 1, -1, -1):
+            it = hot_items[idx]
+            st = _infer_item_status(it.get("kind", ""), it.get("text", ""), it.get("status", ""))
+            if st != "진행중":
+                continue
+            tid = str(it.get("taskId") or "").strip()
+            if not tid:
+                continue
+            try:
+                task = master_tasks.get_task(tid)
+            except Exception:
+                task = None
+            if not isinstance(task, dict):
+                continue
+
+            t_status = str(task.get("status") or "").strip().lower()
+            rid = str(it.get("roomId") or task.get("roomId") or "").strip()
+            goal = str(it.get("taskGoal") or it.get("title") or _RE_DISPATCH_TAG_PREFIX.sub("", str(it.get("text") or ""))).strip()
+            item_changed = False
+            if t_status == "done":
+                res_preview = str(task.get("resultPreview") or "").strip()
+                new_text = format_notify_memory(
+                    status_label="완료",
+                    room_id=rid,
+                    task_id=tid,
+                    result_text=res_preview or goal or "작업 완료",
+                    max_chars=item_limit,
+                )
+                it["kind"] = "notify"
+                it["status"] = "완료"
+                it["text"] = new_text
+                it["chars"] = len(new_text)
+                it["updatedAt"] = now
+                item_changed = True
+            elif t_status in ("failed", "aborted"):
+                err_msg = str(task.get("error") or task.get("resultPreview") or "작업 중단됨").strip()
+                summary = f"{goal} — {err_msg}" if goal and goal not in err_msg else err_msg
+                new_text = format_notify_memory(
+                    status_label="실패",
+                    room_id=rid,
+                    task_id=tid,
+                    result_text=summary,
+                    max_chars=item_limit,
+                )
+                it["kind"] = "notify"
+                it["status"] = "실패"
+                it["text"] = new_text
+                it["chars"] = len(new_text)
+                it["updatedAt"] = now
+                item_changed = True
+            if item_changed:
+                # 방금 완료/실패로 갱신된 항목은 최신 활성 순서로 HOT 끝으로 이동
+                hot_items.append(hot_items.pop(idx))
+                changed = True
+
+        if changed:
+            _save_unlocked(data, now=now, agent_id=norm_agent)
+        return changed
+
+
 def build_memory_prompt_context(
     *,
     max_hot: int = 6,
@@ -2770,12 +2965,16 @@ def build_memory_prompt_context(
     """마스터 또는 전문가 에이전트 턴 프롬프트에 주입할 컴팩트 4계층 메모리 컨텍스트를 생성한다."""
     skey = str(session_key or "").strip()
     norm_agent = normalize_agent_id(agent_id)
+    try:
+        reconcile_task_statuses(agent_id=norm_agent)
+    except Exception:
+        pass
     with _lock:
         data = _load_unlocked(norm_agent)
         seen_hot = _prompt_checkpoints.get(skey) if skey else None
 
     tiers = data["tiers"]
-    hot_items = tiers["hot"][-max(0, int(max_hot)) :]
+    hot_items = _select_prompt_hot_items(tiers["hot"], max_hot)
     warm_items = tiers["warm"][-max(0, int(max_warm)) :]
     cold_count = len(tiers["cold"])
     freeze_count = len(tiers["freeze"])

@@ -1253,23 +1253,6 @@ async def execute_chat_turn(
         user_text=user_text,
         asst_msg_id=asst_msg_id,
     )
-    if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
-        try:
-            orch_agent = master_memory.normalize_agent_id(room_key)
-            master_memory.record_orchestrator_turn_memory(
-                user_text=user_text or "",
-                reply_text=reply_text,
-                channel=channel,
-                task_id=task_id or "",
-                room_id=room_key,
-                agent_id=orch_agent,
-            )
-            if resolved_session_id:
-                master_memory.commit_memory_prompt_checkpoint(resolved_session_id, agent_id=orch_agent)
-        except Exception:
-            pass
-    poke_master_supervisor()
-
     # 턴 알림 레벨 및 유형 결정:
     # 1. 내부 보고/정기 점검 턴 -> internal_report (silent)
     # 2. 상위 에이전트가 하위 작업을 스폰/위임하고 남긴 중간 안내 -> delegation_ack (silent, 알림 억제)
@@ -1303,6 +1286,24 @@ async def execute_chat_turn(
             turn_type = "delegation_ack"
             notify_level = "silent"
             is_silent_notification = True
+
+    if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
+        try:
+            orch_agent = master_memory.normalize_agent_id(room_key)
+            master_memory.record_orchestrator_turn_memory(
+                user_text=user_text or "",
+                reply_text=reply_text,
+                channel=channel,
+                task_id=task_id or "",
+                room_id=room_key,
+                agent_id=orch_agent,
+                delegated_rooms=delegated_subagents,
+            )
+            if resolved_session_id:
+                master_memory.commit_memory_prompt_checkpoint(resolved_session_id, agent_id=orch_agent)
+        except Exception:
+            pass
+    poke_master_supervisor()
 
     logger.info(
         "[web_turn_execution] 턴 알림 분류: room=%s, turn_type=%s, notify_level=%s (delegated=%d)",

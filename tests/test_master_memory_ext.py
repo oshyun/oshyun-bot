@@ -455,7 +455,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         updated_snap = master_memory.get_memory_snapshot(tier="hot")
         updated_item = next(it for it in updated_snap["tiers"]["hot"]["items"] if it["id"] == item_id)
         self.assertTrue(updated_item.get("llmSummarized"))
-        self.assertIn("[성공]", updated_item["text"])
+        self.assertIn("[완료]", updated_item["text"])
         self.assertIn("택시 10% 할인 카드 2종 보유 확인 및 비교 완료", updated_item["text"])
 
     def test_rebalance_memory_with_llm_summarizes_promotes_and_demotes(self):
@@ -657,6 +657,115 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         all_ids = {it["id"] for t in master_memory.TIERS for it in snap["tiers"][t]["items"]}
         self.assertNotIn(id_noise, all_ids)
         self.assertIn(id_keep, all_ids)
+
+    def test_hot_memory_status_lifecycle_and_natural_delegation_dedup(self):
+        """자연어 위임 응답 중복 차단, 상태 태그([진행중]->[완료]/[실패]) 전환, 단순 잡담 필터링을 검증."""
+        # 1. 단순 잡담 발화는 HOT에 적재하지 않음
+        trivial = master_memory.record_orchestrator_turn_memory(
+            user_text="고마워!",
+            reply_text="네, 언제든 말씀하세요.",
+            channel="web",
+        )
+        self.assertIsNone(trivial)
+
+        # 2. dispatch 등록 시 [진행중] 상태 부여
+        disp_text = master_memory.format_dispatch_memory(
+            action="send",
+            room_title="2026년 12월 카드테크 전략 보고",
+            room_id="room-1796459441574-2127",
+            task_id="mt-430c26b6",
+            message="이번 달 주력 카드 전략을 정리해 주세요.",
+        )
+        self.assertTrue(disp_text.startswith("[진행중|"))
+        master_memory.add_memory(
+            disp_text,
+            title="2026년 12월 카드테크 전략 보고",
+            kind="dispatch",
+            room_id="room-1796459441574-2127",
+            task_id="mt-430c26b6",
+        )
+
+        # 3. 자연어 위임 응답('하위 작업을 기존 작업방에 이어서 시작함')이 와도 고아 turn 대신 dispatch에 병합
+        turn_snap = master_memory.record_orchestrator_turn_memory(
+            user_text="이번달 카드테크 전략",
+            reply_text="2026년 12월 카드테크 전략 보고 하위 작업을 기존 카드테크 작업방에 이어서 시작했으며 완료 시 결과가 연결된다.",
+            channel="web",
+            delegated_rooms=[{"roomId": "room-1796459441574-2127", "title": "2026년 12월 카드테크 전략 보고", "status": "running"}],
+        )
+        self.assertIsNotNone(turn_snap)
+        self.assertTrue(turn_snap["lastOperation"].get("merged"))
+        self.assertEqual(turn_snap["tiers"]["hot"]["itemCount"], 1)
+        self.assertEqual(turn_snap["tiers"]["hot"]["items"][0]["status"], "진행중")
+
+        ctx_running = master_memory.build_memory_prompt_context()
+        self.assertIn("[진행중]", ctx_running)
+
+        # 4. 완료 보고가 오면 [진행중] dispatch를 [완료]로 대체하고 원 작업 제목/목표를 보존
+        done_notify = master_memory.format_notify_memory(
+            status_label="성공",
+            room_id="room-1796459441574-2127",
+            task_id="mt-430c26b6",
+            result_text="우리 카드의정석2 SUPER(2.0% 무실적)를 주력 설정함.",
+        )
+        self.assertTrue(done_notify.startswith("[완료|"))
+        snap_done = master_memory.add_memory(
+            done_notify,
+            title="보고: mt-430c26b6",
+            kind="notify",
+            room_id="room-1796459441574-2127",
+            task_id="mt-430c26b6",
+        )
+        self.assertEqual(snap_done["tiers"]["hot"]["itemCount"], 1)
+        done_item = snap_done["tiers"]["hot"]["items"][0]
+        self.assertEqual(done_item["status"], "완료")
+        self.assertEqual(done_item["title"], "2026년 12월 카드테크 전략 보고")
+        self.assertTrue(done_item.get("taskGoal"))
+
+        ctx_done = master_memory.build_memory_prompt_context()
+        self.assertIn("[완료]", ctx_done)
+        self.assertNotIn("[진행중]", ctx_done)
+
+    def test_hot_pins_in_progress_tasks_and_reconciles_with_master_tasks(self):
+        """HOT 초과 시 [진행중] 작업은 우선 보존되고, master_tasks 원장 완료/실패 시 자동 갱신되는지 검증."""
+        # 1. [진행중] 작업 1건을 먼저 HOT에 추가
+        disp = master_memory.format_dispatch_memory(
+            action="spawn",
+            room_title="장기 분석 작업",
+            room_id="room-1796485030961-7ce1",
+            task_id="mt-9999aaaa",
+            message="DB 스키마 응답 시간 분석",
+        )
+        master_memory.add_memory(
+            disp,
+            title="장기 분석 작업",
+            kind="dispatch",
+            room_id="room-1796485030961-7ce1",
+            task_id="mt-9999aaaa",
+        )
+        # 2. 이후 8건의 일반 완료/노트 항목을 추가해 HOT(maxItems=8) 초과 유발
+        for i in range(8):
+            master_memory.add_memory(f"완료된 일반 노트 항목 {i} 결과 100원", title=f"일반{i}", kind="note")
+
+        snap = master_memory.get_memory_snapshot(tier="hot")
+        hot_tids = [it.get("taskId") for it in snap["tiers"]["hot"]["items"]]
+        self.assertIn("mt-9999aaaa", hot_tids)
+
+        # 3. master_tasks 원장에서 실패(failed)로 전환된 경우 build_memory_prompt_context 시 [실패]로 자동 동기화
+        fake_task = {
+            "taskId": "mt-9999aaaa",
+            "roomId": "room-1796485030961-7ce1",
+            "status": "failed",
+            "error": "실행 타임아웃",
+        }
+        with patch("bot.master.master_tasks.get_task", return_value=fake_task):
+            ctx = master_memory.build_memory_prompt_context()
+
+        self.assertIn("[실패]", ctx)
+        self.assertIn("실행 타임아웃", ctx)
+        after_snap = master_memory.get_memory_snapshot(tier="hot")
+        target = next(it for it in after_snap["tiers"]["hot"]["items"] if it.get("taskId") == "mt-9999aaaa")
+        self.assertEqual(target["status"], "실패")
+        self.assertEqual(target["kind"], "notify")
 
 
 if __name__ == "__main__":
