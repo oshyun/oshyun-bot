@@ -298,5 +298,66 @@ class TestSessionCtlSendModes(unittest.TestCase):
             self.assertEqual(mock_api.call_args[1]["payload"]["mode"], "queue")
 
 
+class TestSupersededTaskLedgerIntegration(unittest.TestCase):
+    """master_tasks / interrupt_active_run_for_steer 의 superseded 상태 영속화 통합 검증."""
+
+    def test_update_task_superseded_preserves_status_and_marks_aborted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tasks_file = os.path.join(tmp, "master_tasks.json")
+            with patch("bot.master.master_tasks.MASTER_TASKS_FILE", tasks_file):
+                rec = master_tasks.create_task(
+                    room_id="room-sup-1",
+                    instruction="초기 작업",
+                    title="초기 방",
+                    origin="dispatch",
+                    task_id="mt-sup-1",
+                )
+                self.assertEqual(rec["status"], "queued")
+
+                updated = master_tasks.update_task(
+                    "mt-sup-1",
+                    status="superseded",
+                    user_confirmed=True,
+                    reviewed=True,
+                    error="후속 지시(steer)로 방향 전환됨",
+                )
+                self.assertIsNotNone(updated)
+                self.assertEqual(updated["status"], "superseded")
+                self.assertFalse(updated["user_cancelled"])
+                self.assertTrue(updated["user_confirmed"])
+                self.assertTrue(updated["reviewed"])
+                self.assertTrue(master_tasks.is_task_aborted(updated))
+                self.assertEqual(master_tasks.unreported_async_tasks(now=9999999999.0, max_age=9999999999.0, min_age=0.0), [])
+
+    def test_interrupt_active_run_for_steer_real_master_tasks(self):
+        room_id = "room-sup-steer-1"
+        with tempfile.TemporaryDirectory() as tmp:
+            tasks_file = os.path.join(tmp, "master_tasks.json")
+            db_file = os.path.join(tmp, "chat.db")
+            with patch("bot.master.master_tasks.MASTER_TASKS_FILE", tasks_file), \
+                 patch("bot.core.chat_db.CHAT_DB_FILE", db_file), \
+                 patch.object(room_queue, "kill_job"):
+                master_tasks.create_task(
+                    room_id=room_id,
+                    instruction="기존 작업",
+                    title="기존 방",
+                    origin="dispatch",
+                    task_id="mt-sup-2",
+                )
+                runtime_state._room_live_snapshots[room_id] = {"taskId": "mt-sup-2"}
+                runtime_state._active_agent_pids[room_id] = 88888
+                # watch_task 가 없을 때는 _steered_rooms 가 잔류하지 않아야 한다
+                runtime_state._active_watch_tasks.pop(room_id, None)
+                runtime_state._steered_rooms.discard(room_id)
+
+                tid = room_queue.interrupt_active_run_for_steer(room_id)
+                self.assertEqual(tid, "mt-sup-2")
+                self.assertNotIn(room_id, runtime_state._steered_rooms)
+
+                saved = master_tasks.get_task("mt-sup-2")
+                self.assertIsNotNone(saved)
+                self.assertEqual(saved["status"], "superseded")
+
+
 if __name__ == "__main__":
     unittest.main()

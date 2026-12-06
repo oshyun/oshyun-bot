@@ -1300,7 +1300,6 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     }
     if matched_similarity is not None:
         dispatch_event["matchedSimilarity"] = matched_similarity
-    await current_broadcast(dispatch_event)
 
     try:
         dispatch_summary = master_memory.format_dispatch_memory(
@@ -1359,6 +1358,13 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
             master_tasks.update_task(task_id, supersedesTaskId=superseded_task_id)
         except Exception:
             pass
+
+    dispatch_event["queued"] = bool(is_already_running and actual_mode == "queue")
+    dispatch_event["steered"] = actual_steer
+    dispatch_event["deliveryMode"] = actual_mode
+    if superseded_task_id:
+        dispatch_event["supersededTaskId"] = superseded_task_id
+    await current_broadcast(dispatch_event)
 
     if not wait_for_result or result_future is None:
         status_val = "steered" if actual_steer else ("queued" if (is_already_running and actual_mode == "queue") else "started")
