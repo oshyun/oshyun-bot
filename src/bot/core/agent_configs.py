@@ -395,8 +395,8 @@ def _normalize_agent_record(
         order_val = order_fallback
 
     if not is_builtin and not raw_workdir:
-        if name in ("화장품", "코스메틱", "cosmetics") or "cosmetic" in agent_id.lower():
-            cosm_dir = os.path.join(WORKDIR, "개인", "생활정보", "화장품")
+        if name in ("화장품", "스킨케어", "코스메틱", "cosmetics") or "cosmetic" in agent_id.lower() or "skincare" in agent_id.lower():
+            cosm_dir = os.path.join(WORKDIR, "개인", "스킨케어")
             if os.path.isdir(cosm_dir):
                 workdir = cosm_dir
 
@@ -690,8 +690,8 @@ def build_custom_agent_instruction(
 
 
 def ensure_cosmetics_agent_directory() -> str:
-    """화장품 에이전트를 위한 볼트 하위 전용 디렉토리(`개인/생활정보/화장품`)와 AGENTS.md를 보장한다."""
-    cosmetics_dir = os.path.join(WORKDIR, "개인", "생활정보", "화장품")
+    """스킨케어(화장품) 에이전트를 위한 볼트 하위 전용 디렉토리(`개인/스킨케어`)와 AGENTS.md를 보장한다."""
+    cosmetics_dir = os.path.join(WORKDIR, "개인", "스킨케어")
     try:
         os.makedirs(cosmetics_dir, exist_ok=True)
         agents_md = os.path.join(cosmetics_dir, "AGENTS.md")
@@ -699,7 +699,7 @@ def ensure_cosmetics_agent_directory() -> str:
             default_template = (
                 "# 맞춤형 스킨케어 아키텍트 & 포뮬레이션 안전성 전문 지침\n\n"
                 "너는 사용자 맞춤형 스킨케어 아키텍트이자 포뮬레이션 안전성 전문가다.\n"
-                "사용자의 볼트 `[[스킨케어 루틴]]`(`../스킨케어 루틴.md` 또는 `개인/생활정보/스킨케어 루틴.md`) 내 25종 인벤토리와 동적 쿨타임 원장을 단일 진실 원천(SSOT)으로 삼아, 피부 장벽 안전을 최우선으로 루틴을 설계·검증한다.\n\n"
+                "사용자의 볼트 `[[스킨케어 루틴]]`(`개인/스킨케어/스킨케어 루틴.md`) 내 25종 인벤토리와 동적 쿨타임 원장을 단일 진실 원천(SSOT)으로 삼아, 피부 장벽 안전을 최우선으로 루틴을 설계·검증한다.\n\n"
                 "## 1. 25종 보유 인벤토리 인덱스 및 핵심 활성 성분\n"
                 "- **1·2차 클렌징**: 에스네이처 라이스오일 (선크림/피지 1차), 에스트라 포밍클렌저 (버블/초진정), 비플레인 녹두클렌징폼 (약산성/모공)\n"
                 "- **토너/보습**: 라운드랩 약콩 판테놀 토너 (고보습 속건조 SOS, 장벽 부스팅)\n"
