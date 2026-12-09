@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 from aiohttp import web
@@ -9,12 +10,14 @@ from aiohttp import web
 import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 from bot.core.bot_logger import logger
+from bot.core.paths import normalize_workdir_path
+from bot.engine.agent_engine import clear_session
 from bot.web.orchestrator_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
     ensure_orchestrator_room,
     parse_json_dict,
 )
-from bot.web.runtime_state import _get_mod_attr
+from bot.web.runtime_state import _get_mod_attr, _room_session_ids
 
 
 async def _broadcast_prompt_layers_updated(target_id: str, detail: Any) -> None:
@@ -59,8 +62,12 @@ async def handle_orchestrator_agent_upsert(request: web.Request) -> web.Response
     assert payload is not None
 
     action = str(payload.get("action") or "upsert").strip().lower()
+    req_id = str(payload.get("id") or payload.get("agentId") or "").strip()
+    prev_cfg = agent_configs.get_agent_config(req_id) if req_id else None
+    prev_workdir = prev_cfg.get("workdir") if prev_cfg else None
+
     if action == "reset":
-        target_id = str(payload.get("id") or payload.get("agentId") or "").strip()
+        target_id = req_id
         try:
             saved = agent_configs.reset_builtin_agent_config(target_id)
         except ValueError as exc:
@@ -71,6 +78,25 @@ async def handle_orchestrator_agent_upsert(request: web.Request) -> web.Response
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    workdir_changed = bool(
+        prev_cfg
+        and normalize_workdir_path(prev_workdir) != normalize_workdir_path(saved.get("workdir"))
+    )
+    if workdir_changed:
+        _room_session_ids.pop(saved["id"], None)
+        server_mod = sys.modules.get("bot.web.server")
+        if server_mod is not None and isinstance(getattr(server_mod, "_room_session_ids", None), dict):
+            server_mod._room_session_ids.pop(saved["id"], None)
+        clear_session_fn = _get_mod_attr("clear_session", clear_session)
+        ns = str(saved.get("sessionNamespace") or "")
+        clear_session_fn(ns=ns)
+        logger.info(
+            "[orchestrator] 에이전트(%s) workdir 변경(%s -> %s)으로 활성 세션 초기화",
+            saved["id"],
+            prev_workdir,
+            saved.get("workdir"),
+        )
+
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     try:
         ensure_orchestrator_room(
@@ -79,15 +105,17 @@ async def handle_orchestrator_agent_upsert(request: web.Request) -> web.Response
             model=saved.get("model"),
             effort=saved.get("effort"),
         )
-        current_chat_db.update_room(
-            saved["id"],
-            title=saved.get("title") or saved.get("name"),
-            model=saved.get("model"),
-            effort=saved.get("effort"),
-            workdir=saved.get("workdir"),
-            parent_agent_id=saved.get("parentAgentId"),
-            force_title=True,
-        )
+        update_kwargs: dict[str, Any] = {
+            "title": saved.get("title") or saved.get("name"),
+            "model": saved.get("model"),
+            "effort": saved.get("effort"),
+            "workdir": saved.get("workdir"),
+            "parent_agent_id": saved.get("parentAgentId"),
+            "force_title": True,
+        }
+        if workdir_changed:
+            update_kwargs["clear_session_id"] = True
+        current_chat_db.update_room(saved["id"], **update_kwargs)
     except Exception as exc:
         logger.warning("[orchestrator] 에이전트 설정 DB 동기화 경고 (%s): %s", saved["id"], exc)
 

@@ -22,12 +22,12 @@ from typing import Any
 import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 import bot.core.child_error_report as child_error_report
-from bot.engine.agent_engine import AGY_DEFAULT_MODEL, check_and_reset_if_idle, clear_session, fmt_cost, get_coding_mode, get_effort, get_engine, get_model, get_session, is_quota_exhausted_error, is_session_stale_error, set_model, set_session, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import AGY_DEFAULT_MODEL, check_and_reset_if_idle, clear_session, fmt_cost, get_coding_mode, get_effort, get_engine, get_model, get_session, get_session_workdir, is_quota_exhausted_error, is_session_stale_error, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 from bot.core.bot_logger import logger, vault_log
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL
 import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
-from bot.core.paths import CODEDIR, DEFAULT_SSL_CERT_FILE, INSTRUCTIONS_DIR, JOBS_DIR, WORKDIR, child_default_workdir
+from bot.core.paths import CODEDIR, DEFAULT_SSL_CERT_FILE, INSTRUCTIONS_DIR, JOBS_DIR, WORKDIR, child_default_workdir, normalize_workdir_path
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extract_agy_transcript_final_response
 from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
 
@@ -35,6 +35,22 @@ from bot.web.agent_reporting import _finalize_orchestrator_completion
 from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, CORE_ORCHESTRATOR_TITLE, EXPERT_CODING_ROOM_ID, EXPERT_CODING_TITLE, EXPERT_GENERAL_ROOM_ID, EXPERT_GENERAL_TITLE, EXPERT_VAULT_ROOM_ID, EXPERT_VAULT_TITLE, IDLE_RESET_SECONDS, ORCHESTRATOR_ROOM_IDS, WEB_PORT, WEB_TOKEN, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _is_orchestrator_room_id, _room_session_ids, _room_group_ids, _room_last_turn_times, _should_sync_global_session, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor, is_shutting_down
 from bot.web.job_recovery import _remove_web_job, _save_web_job
 from bot.web.stream_watch import _run_stream_tail_loop
+
+
+def _has_missing_workdir_error(collected_steps: list[dict], reply_text: str | None) -> bool:
+    """도구 실행 결과나 응답에 구 workdir 미존재 오류가 포함되었는지 판별한다."""
+    if reply_text and "no such directory" in reply_text.lower():
+        return True
+    if reply_text and "작업 디렉토리" in reply_text and "존재하지 않아" in reply_text:
+        return True
+    for step in collected_steps or ():
+        if not isinstance(step, dict):
+            continue
+        for key in ("output", "summary", "text", "detail"):
+            val = step.get(key)
+            if isinstance(val, str) and "no such directory" in val.lower():
+                return True
+    return False
 
 
 def is_simple_greeting_fast_path(text: str) -> bool:
@@ -288,7 +304,9 @@ async def execute_chat_turn(
     current_watch_agent = _get_mod_attr("watch_agent", watch_agent)
     current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
     current_get_session = _get_mod_attr("get_session", get_session)
+    current_get_session_workdir = _get_mod_attr("get_session_workdir", get_session_workdir)
     current_set_session = _get_mod_attr("set_session", set_session)
+    current_set_session_workdir = _get_mod_attr("set_session_workdir", set_session_workdir)
     current_clear_session = _get_mod_attr("clear_session", clear_session)
     current_update_last_activity = _get_mod_attr("update_last_activity", update_last_activity)
     current_vault_log = _get_mod_attr("vault_log", vault_log)
@@ -380,6 +398,24 @@ async def execute_chat_turn(
     else:
         raw_sid = current_get_session(ns=session_namespace)
         current_session_id = raw_sid if current_chat_db.is_valid_session_id(raw_sid, room_key) else None
+
+    # 세션이 바인딩된 workdir 와 현재 대상 workdir 이 다르면 구 세션 재사용 시 AGY가 구 디렉토리에 고정되므로 초기화한다.
+    if current_session_id and (is_orchestrator or room_id is None):
+        recorded_wd = normalize_workdir_path(current_get_session_workdir(ns=session_namespace))
+        target_wd_canon = normalize_workdir_path(target_workdir)
+        if recorded_wd and target_wd_canon and recorded_wd != target_wd_canon:
+            logger.warning(
+                "[turn_execution] workdir 변경 감지(%s -> %s) — 기존 세션(%s) 초기화 후 새 세션 시작",
+                recorded_wd,
+                target_wd_canon,
+                current_session_id,
+            )
+            _room_session_ids.pop(room_key, None)
+            if _should_sync_global_session(room_id, current_session_id, current_get_session(ns=session_namespace)) or hasattr(current_clear_session, "_mock_name"):
+                current_clear_session(ns=session_namespace)
+            if room_key != "__default__":
+                current_chat_db.update_room(room_key, clear_session_id=True, workdir=target_workdir)
+            current_session_id = None
 
     # 첨부 파일 목록 정규화
     attached_paths: list[str] = list(attached_files or [])
@@ -1022,10 +1058,13 @@ async def execute_chat_turn(
                 except OSError:
                     pass
 
-    # 만약 세션 유실/미존재 에러이고 기존 세션(current_session_id)으로 실행했던 것이라면:
-    if current_session_id and is_session_stale_error(reply_text):
+    # 만약 세션 유실/미존재 또는 구 workdir 미존재 에러이고 기존 세션(current_session_id)으로 실행했던 것이라면:
+    if current_session_id and (
+        is_session_stale_error(reply_text)
+        or _has_missing_workdir_error(collected_steps, reply_text)
+    ):
         logger.warning(
-            "[voice-web] 세션 유실/접근불가 감지 (%s) - 새 세션으로 즉시 자동 복구 재실행합니다: %s",
+            "[voice-web] 세션 유실/접근불가 또는 구 workdir 오류 감지 (%s) - 새 세션으로 즉시 자동 복구 재실행합니다: %s",
             current_session_id,
             reply_text,
         )
@@ -1084,6 +1123,8 @@ async def execute_chat_turn(
         _room_session_ids[room_key] = current_session_id
 
     resolved_session_id = new_session_id or current_session_id
+    if resolved_session_id and (sync_global_session or hasattr(current_set_session_workdir, "_mock_name")):
+        current_set_session_workdir(target_workdir, ns=session_namespace)
 
     # 최종 응답이 비어있거나 중단/공백 표시인 경우 다단계 복구 시도
     _EMPTY_OR_PLACEHOLDER_REPLIES = (

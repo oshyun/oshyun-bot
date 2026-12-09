@@ -164,6 +164,7 @@ def update_room(
     is_archived: bool | None = None,
     updated_at: float | None = None,
     force_title: bool = True,
+    clear_session_id: bool = False,
     db_path: str | None = None,
 ) -> None:
     """방 메타데이터를 갱신한다."""
@@ -195,7 +196,9 @@ def update_room(
         if preview is not None:
             updates.append("preview = ?")
             params.append(preview)
-        if clean_sid:
+        if clear_session_id:
+            updates.append("session_id = NULL")
+        elif clean_sid:
             updates.append("session_id = ?")
             params.append(clean_sid)
         if channel:

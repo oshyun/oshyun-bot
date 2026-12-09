@@ -36,13 +36,13 @@ import bot.scheduler.scheduler as scheduler
 import bot.core.schedules as schedules
 from bot.core.bot_logger import logger, setup_web_logger, vault_log
 from bot.master.master_supervisor import CORE_ROOM_ID, MASTER_PATROL_CHANNEL, MasterSupervisor
-from bot.core.paths import CHATS_DIR, CHAT_ROOMS_FILE, CODEDIR, DEFAULT_SSL_CERT_FILE, DEFAULT_SSL_KEY_FILE, JOBS_DIR, LOGS_DIR, ROOT_DIR, STATE_DIR, WEB_JOBS_FILE, WORKDIR
+from bot.core.paths import CHATS_DIR, CHAT_ROOMS_FILE, CODEDIR, DEFAULT_SSL_CERT_FILE, DEFAULT_SSL_KEY_FILE, JOBS_DIR, LOGS_DIR, ROOT_DIR, STATE_DIR, WEB_JOBS_FILE, WORKDIR, normalize_workdir_path
 
 CHAT_ROOMS_BACKUP_FILE = os.path.join(STATE_DIR, "chat_rooms_backup.json")
 
 # ── agent_engine 심볼 Re-export (테스트 mock 호환용) ──────────────────────
 import bot.engine.agent_engine as agent_engine
-from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, run_agy_models_refresh_loop, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, run_agy_models_refresh_loop, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 
 # ── 서브모듈 심볼 Re-export (100% 하위 호환성 보장) ───────────────────────
 from bot.web.auth import (
@@ -406,6 +406,23 @@ async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) 
     )
     raw_sid = _room_session_ids.get(target_room_id) or get_session(ns=ns)
     target_sid = raw_sid if chat_db.is_valid_session_id(raw_sid, target_room_id) else None
+    expected_wd = str((agent_cfg or {}).get("workdir") or "").strip() or WORKDIR
+    recorded_wd = get_session_workdir(ns=ns)
+    if target_sid and recorded_wd:
+        exp_canon = normalize_workdir_path(expected_wd)
+        rec_canon = normalize_workdir_path(recorded_wd)
+        if exp_canon != rec_canon:
+            logger.warning(
+                "[scheduler] 에이전트(%s) workdir 변경 감지(%s -> %s) — 기존 세션(%s) 초기화",
+                target_room_id,
+                rec_canon,
+                exp_canon,
+                target_sid,
+            )
+            _room_session_ids.pop(target_room_id, None)
+            clear_session(ns=ns)
+            chat_db.update_room(target_room_id, clear_session_id=True, workdir=expected_wd)
+            target_sid = None
     await enqueue_room_turn(
         room_id=target_room_id,
         user_text=master_prompt,

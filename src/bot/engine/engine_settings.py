@@ -14,7 +14,7 @@ import time
 
 from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, ENGINE_REGISTRY, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, strip_agy_effort_suffix
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import BOT_SETTINGS_FILE as _SETTINGS_FILE
+from bot.core.paths import BOT_SETTINGS_FILE as _SETTINGS_FILE, normalize_workdir_path
 
 logger = logging.getLogger("oshyun-bot.engine_settings")
 
@@ -143,18 +143,38 @@ def get_session(ns: str = "") -> str | None:
     return _settings.get(f"{DEFAULT_ENGINE}_{ns}session_id") or None
 
 
+def get_session_workdir(ns: str = "") -> str | None:
+    """네임스페이스별 현재 세션이 바인딩된 작업 디렉토리 경로를 반환한다."""
+    _sync_from_disk()
+    return _settings.get(f"{DEFAULT_ENGINE}_{ns}session_workdir") or None
+
+
 def set_session(session_id: str, ns: str = "") -> None:
     _sync_from_disk()
     _settings[f"{DEFAULT_ENGINE}_{ns}session_id"] = session_id
     _save_settings(_settings)
 
 
+def set_session_workdir(workdir: str | None, ns: str = "") -> None:
+    """네임스페이스별 세션이 바인딩된 작업 디렉토리 경로를 저장한다."""
+    _sync_from_disk()
+    norm = normalize_workdir_path(workdir)
+    key = f"{DEFAULT_ENGINE}_{ns}session_workdir"
+    if _settings.get(key) != norm:
+        _settings[key] = norm
+        _save_settings(_settings)
+
+
 def clear_session(ns: str = "") -> None:
     _sync_from_disk()
     eng_key = f"{DEFAULT_ENGINE}_{ns}session_id"
+    wd_key = f"{DEFAULT_ENGINE}_{ns}session_workdir"
     changed = False
     if _settings.get(eng_key) is not None:
         _settings[eng_key] = None
+        changed = True
+    if _settings.get(wd_key) is not None:
+        _settings[wd_key] = None
         changed = True
     if _settings.get(f"{ns}last_activity") is not None:
         _settings[f"{ns}last_activity"] = None
@@ -198,6 +218,9 @@ def delete_session_files(session_id: str | None) -> dict[str, any]:
     for k in list(_settings.keys()):
         if "session_id" in k and _settings.get(k) == cleaned_id:
             _settings[k] = None
+            wd_k = f"{k[:-len('session_id')]}session_workdir"
+            if wd_k in _settings:
+                _settings[wd_k] = None
             changed = True
     if changed:
         _save_settings(_settings)

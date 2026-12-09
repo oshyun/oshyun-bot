@@ -21,7 +21,7 @@ def _append_log(path: str, entry: str) -> None:
         return
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a+", encoding="utf-8") as f:
+        with open(path, "a+", encoding="utf-8", errors="replace") as f:
             f.write(entry + "\n")
             f.seek(0)
             lines = f.readlines()

@@ -192,3 +192,14 @@ def child_default_workdir(parent_agent_id: str | None) -> str | None:
         except Exception:
             pass
     return None
+
+
+def normalize_workdir_path(workdir: str | None) -> str | None:
+    """작업 디렉토리 경로를 canonical realpath 로 정규화한다."""
+    clean = str(workdir or "").strip()
+    if not clean:
+        return None
+    try:
+        return os.path.realpath(os.path.abspath(os.path.expanduser(clean)))
+    except OSError:
+        return os.path.abspath(clean)

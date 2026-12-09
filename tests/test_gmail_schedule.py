@@ -135,6 +135,86 @@ class TestGmailScheduleIntegration(unittest.TestCase):
             self.assertIn("4건 수신 완료", passed_prompt)
             self.assertIn("미열람 2건", passed_prompt)
 
+    def test_gmail_sync_does_not_block_concurrent_schedule(self):
+        """동기 Gmail sync가 별도 스레드에서 실행되어 동시 시각 스케줄 트리거를 블로킹하지 않아야 한다."""
+        import threading
+        import time
+
+        sync_entered = threading.Event()
+        release_sync = threading.Event()
+        triggered_order: list[str] = []
+
+        def slow_sync():
+            sync_entered.set()
+            release_sync.wait(timeout=3.0)
+            return {
+                "ok": True,
+                "totalCount": 1,
+                "unreadCount": 0,
+                "vaultFile": "/tmp/메일.md",
+            }
+
+        async def fake_trigger_master(entry, _prompt):
+            triggered_order.append(entry["id"])
+
+        mock_gmail_mgr = MagicMock()
+        mock_gmail_mgr.sync_to_vault.side_effect = slow_sync
+
+        gmail_entry = {
+            "id": "ba182d",
+            "description": "메일",
+            "cron": "0 8 * * *",
+            "prompt": "메일 읽고 요약",
+            "kind": "gmail",
+        }
+        skincare_entry = {
+            "id": "539f77",
+            "description": "스킨케어",
+            "cron": "0 8 * * *",
+            "prompt": "아침 스킨케어",
+            "target_agent": "__custom_skincare__",
+        }
+
+        async def run_test():
+            with patch("bot.google.gmail_manager.default_gmail_manager", mock_gmail_mgr):
+                t_gmail = asyncio.create_task(
+                    scheduler._fire(
+                        bot=None,
+                        schedule_entry=gmail_entry,
+                        workdir="/tmp",
+                        extra_args=[],
+                        timeout=30,
+                        send_to_chat=None,
+                        trigger_master=fake_trigger_master,
+                    )
+                )
+                # slow_sync 가 스레드에 진입할 때까지 대기
+                for _ in range(50):
+                    if sync_entered.is_set():
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertTrue(sync_entered.is_set())
+
+                # Gmail 동기화가 진행 중인 동안에도 동시 0 8 * * * 스케줄은 블로킹 없이 완료되어야 함
+                await asyncio.wait_for(
+                    scheduler._fire(
+                        bot=None,
+                        schedule_entry=skincare_entry,
+                        workdir="/tmp",
+                        extra_args=[],
+                        timeout=30,
+                        send_to_chat=None,
+                        trigger_master=fake_trigger_master,
+                    ),
+                    timeout=1.0,
+                )
+                self.assertEqual(triggered_order, ["539f77"])
+                release_sync.set()
+                await asyncio.wait_for(t_gmail, timeout=1.0)
+                self.assertEqual(triggered_order, ["539f77", "ba182d"])
+
+        asyncio.run(run_test())
+
 
 if __name__ == "__main__":
     unittest.main()

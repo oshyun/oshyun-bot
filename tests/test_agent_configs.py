@@ -739,6 +739,123 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"--parent {cosm['id']}", captured_spawn_prompts[0])
         self.assertNotIn("순수 위임 오케스트레이터다", captured_spawn_prompts[1])
 
+    async def test_workdir_change_resets_stale_session_for_schedule_and_turn(self) -> None:
+        """에이전트 workdir 변경 시 기존 AGY session_id가 자동 무효화되어 구 디렉토리에 묶이지 않는다."""
+        import contextlib
+        import bot.engine.engine_settings as engine_settings
+        import bot.web.execution as web_execution
+        import bot.web.orchestrator_agents as orchestrator_agents
+        import bot.web.runtime_state as runtime_state
+        import bot.web.server as web_server
+
+        old_dir = str(self.vault_dir / "개인/생활정보/화장품")
+        new_dir = str(self.vault_dir / "개인/스킨케어")
+        os.makedirs(old_dir, exist_ok=True)
+        os.makedirs(new_dir, exist_ok=True)
+        settings_file = str(self.state_dir / "bot_settings.json")
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(engine_settings, "_SETTINGS_FILE", settings_file))
+            stack.enter_context(mock.patch.object(engine_settings, "_settings", dict(engine_settings._DEFAULTS)))
+
+            cosm = agent_configs.upsert_agent_config(
+                {
+                    "id": "__custom_skincare__",
+                    "name": "스킨케어",
+                    "parentAgentId": "__expert_vault__",
+                    "workdir": old_dir,
+                    "systemPrompt": "# 스킨케어 지침",
+                }
+            )
+            ns = cosm["sessionNamespace"]
+            chat_db.get_or_create_room(
+                cosm["id"],
+                session_id="stale-sid-old-dir",
+                title=cosm["name"],
+                channel="orchestrator",
+                workdir=old_dir,
+            )
+            engine_settings.set_session("stale-sid-old-dir", ns=ns)
+            engine_settings.set_session_workdir(old_dir, ns=ns)
+            runtime_state._room_session_ids[cosm["id"]] = "stale-sid-old-dir"
+            web_server._room_session_ids[cosm["id"]] = "stale-sid-old-dir"
+
+            # 1. API upsert 로 workdir 변경 시 활성 세션 즉시 초기화 검증
+            stack.enter_context(mock.patch("bot.web.orchestrator_agents.clear_session", side_effect=engine_settings.clear_session))
+            stack.enter_context(mock.patch("bot.web.runtime_state.broadcast_ws_json", new=mock.AsyncMock()))
+            resp = await orchestrator_agents.handle_orchestrator_agent_upsert(
+                DummyRequest(body={"id": cosm["id"], "workdir": new_dir})
+            )
+            self.assertEqual(resp.status, 200)
+
+            self.assertIsNone(engine_settings.get_session(ns=ns))
+            self.assertIsNone(engine_settings.get_session_workdir(ns=ns))
+            self.assertNotIn(cosm["id"], web_server._room_session_ids)
+            self.assertIsNone(chat_db.get_room(cosm["id"])["sessionId"])
+
+            # 2. 외부에서 agent_configs.json 만 변경되었을 때도 _trigger_schedule_in_master 와 execute_chat_turn 이
+            #    구 session_workdir 불일치를 감지해 stale session_id 를 버리고 새 세션으로 시작해야 함
+            engine_settings.set_session("stale-sid-external", ns=ns)
+            engine_settings.set_session_workdir(old_dir, ns=ns)
+            chat_db.update_room(cosm["id"], session_id="stale-sid-external")
+            web_server._room_session_ids[cosm["id"]] = "stale-sid-external"
+
+            captured_enqueue: dict = {}
+
+            async def fake_enqueue(**kwargs):
+                captured_enqueue.update(kwargs)
+                return {"already_running": False, "queue_size": 1, "delivery_mode": "immediate"}
+
+            with contextlib.ExitStack() as sched_stack:
+                sched_stack.enter_context(mock.patch.object(web_server, "chat_db", chat_db))
+                sched_stack.enter_context(mock.patch.object(web_server, "get_session", side_effect=engine_settings.get_session))
+                sched_stack.enter_context(mock.patch.object(web_server, "get_session_workdir", side_effect=engine_settings.get_session_workdir))
+                sched_stack.enter_context(mock.patch.object(web_server, "clear_session", side_effect=engine_settings.clear_session))
+                sched_stack.enter_context(mock.patch.object(web_server, "enqueue_room_turn", side_effect=fake_enqueue))
+                sched_stack.enter_context(mock.patch.object(web_server, "broadcast_ws_json", new=mock.AsyncMock()))
+                await web_server._trigger_schedule_in_master(
+                    {"id": "539f77", "description": "아침 스킨케어", "target_agent": cosm["id"]},
+                    "[정기 스케줄 실행 요청]\n테스트",
+                )
+
+            self.assertIsNone(captured_enqueue["client_session_id"])
+            self.assertIsNone(engine_settings.get_session(ns=ns))
+
+            # 3. execute_chat_turn 직접 호출 경로에서도 stale session_workdir 자동 초기화 + 새 workdir 기록 검증
+            engine_settings.set_session("stale-sid-turn", ns=ns)
+            engine_settings.set_session_workdir(old_dir, ns=ns)
+            seen_spawn_sessions: list[str | None] = []
+            seen_spawn_workdirs: list[str | None] = []
+
+            def fake_spawn(prompt, session_id, **kwargs):
+                seen_spawn_sessions.append(session_id)
+                seen_spawn_workdirs.append(kwargs.get("workdir"))
+                proc = mock.MagicMock()
+                proc.pid = 77771
+                proc.poll.return_value = 0
+                return proc
+
+            with contextlib.ExitStack() as turn_stack:
+                turn_stack.enter_context(mock.patch("bot.web.execution.spawn_agent", side_effect=fake_spawn))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.spawn_agent", side_effect=fake_spawn))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.get_session", side_effect=engine_settings.get_session))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.get_session_workdir", side_effect=engine_settings.get_session_workdir))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.set_session", side_effect=engine_settings.set_session))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.set_session_workdir", side_effect=engine_settings.set_session_workdir))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.clear_session", side_effect=engine_settings.clear_session))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.watch_agent", new=mock.AsyncMock(return_value={"result": "완료", "session_id": "fresh-sid-new-dir"})))
+                turn_stack.enter_context(mock.patch("bot.web.turn_execution.broadcast_ws_json", new=mock.AsyncMock()))
+                await web_execution.execute_chat_turn(
+                    "아침 스킨케어 루틴 알려줘",
+                    is_voice_mode=False,
+                    room_id=cosm["id"],
+                )
+
+            self.assertEqual(seen_spawn_sessions, [None])
+            self.assertEqual(seen_spawn_workdirs, [new_dir])
+            self.assertEqual(engine_settings.get_session(ns=ns), "fresh-sid-new-dir")
+            self.assertEqual(engine_settings.get_session_workdir(ns=ns), os.path.realpath(new_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

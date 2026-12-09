@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import weakref
 from datetime import datetime
 from typing import Awaitable, Callable
 
@@ -20,6 +21,29 @@ from bot.core.cron import Cron
 logger = logging.getLogger("oshyun-bot.scheduler")
 
 SCHEDULE_TRIGGER_CHANNEL = "schedule_trigger"
+
+_gmail_sync_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_gmail_sync_lock() -> asyncio.Lock:
+    """현재 이벤트 루프에 바인딩된 Gmail 동기화 직렬화 락을 반환한다."""
+    loop = asyncio.get_running_loop()
+    lock = _gmail_sync_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _gmail_sync_locks[loop] = lock
+    return lock
+
+
+def _on_fire_done(task: asyncio.Task, sid: object) -> None:
+    """백그라운드 스케줄 실행 태스크의 미처리 예외를 로깅한다."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error("정기 작업 [%s] 비동기 태스크 미처리 예외: %s", sid, exc, exc_info=exc)
 
 
 def _is_usage_report_prompt(prompt: str) -> bool:
@@ -120,7 +144,8 @@ async def _fire(
         try:
             from bot.google.gmail_manager import default_gmail_manager
 
-            sync_res = default_gmail_manager.sync_to_vault()
+            async with _get_gmail_sync_lock():
+                sync_res = await asyncio.to_thread(default_gmail_manager.sync_to_vault)
             mail_report = (
                 f"📬 메일 {sync_res['totalCount']}건 수신 완료 "
                 f"(미열람 {sync_res['unreadCount']}건). 볼트 노트({sync_res['vaultFile']})에 동기화되었습니다."
@@ -234,7 +259,7 @@ async def run_scheduler(
                 continue
             if cron.matches(now):
                 fired[sid] = stamp
-                asyncio.create_task(
+                task = asyncio.create_task(
                     _fire(
                         bot,
                         schedule_entry,
@@ -247,6 +272,7 @@ async def run_scheduler(
                         trigger_source="cron",
                     )
                 )
+                task.add_done_callback(lambda t, _sid=sid: _on_fire_done(t, _sid))
 
         # 오래된 fired 기록 정리 — 현재 분에 발사된 것만 남긴다(메모리 누수 방지).
         fired = {k: v for k, v in fired.items() if v == stamp}
