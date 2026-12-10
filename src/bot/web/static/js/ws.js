@@ -139,6 +139,7 @@ function upsertRoomMessage(room, msgObj, options = {}) {
     if (msgObj.role) existing.role = msgObj.role;
     if (msgObj.sender) existing.sender = msgObj.sender;
     if (Array.isArray(msgObj.steps) && msgObj.steps.length > 0) existing.steps = msgObj.steps;
+    if (msgObj.summaryText) existing.summaryText = msgObj.summaryText;
     if (Array.isArray(msgObj.attachments) && msgObj.attachments.length > 0) existing.attachments = msgObj.attachments;
     if (msgObj.model) existing.model = msgObj.model;
     if (msgObj.effort !== undefined && msgObj.effort !== null) existing.effort = msgObj.effort;
@@ -1953,6 +1954,35 @@ function handleWsEvent(data) {
           const previewEl = el.querySelector('.turn-query-preview');
           if (previewEl) previewEl.textContent = data.title;
         });
+      }
+    } else if (data.type === 'subagent_bypass_summary' && data.roomId && data.summaryText) {
+      const tRoom = getRoomById(data.roomId);
+      let targetMsg = null;
+      if (tRoom && Array.isArray(tRoom.messages)) {
+        if (data.msgId) {
+          targetMsg = tRoom.messages.find(m => m && m.id === data.msgId) || null;
+        }
+        if (!targetMsg && data.taskId) {
+          targetMsg = tRoom.messages.find(m => m && (m.slotTaskId === data.taskId || (Array.isArray(m.steps) && m.steps.some(s => s && s.taskId === data.taskId)))) || null;
+        }
+        if (targetMsg) {
+          targetMsg.summaryText = data.summaryText;
+          if (Array.isArray(data.steps) && data.steps.length > 0) {
+            targetMsg.steps = data.steps;
+          } else if (Array.isArray(targetMsg.steps)) {
+            const bStep = targetMsg.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'));
+            if (bStep) bStep.summaryText = data.summaryText;
+          }
+        }
+      }
+      if (data.roomId === currentRoomId && targetMsg) {
+        const msgRow = targetMsg.id ? document.querySelector(`.msg[data-msg-id="${targetMsg.id}"]`) : null;
+        const mdEl = msgRow ? msgRow.querySelector('.md.sub-agent-md') : null;
+        if (mdEl && typeof populateCollapsibleSubAgentMarkdownDom === 'function') {
+          populateCollapsibleSubAgentMarkdownDom(mdEl, targetMsg, targetMsg.text || '');
+        } else if (typeof renderMessagesForCurrentRoom === 'function') {
+          renderMessagesForCurrentRoom();
+        }
       }
     } else if (data.type === 'container_assigned' && data.roomId && (data.scope === 'turn' || data.newContainerId || data.newGroupId || data.msgIds)) {
       handleTurnContainerAssigned(data);

@@ -795,6 +795,24 @@ async def _notify_master_agent(
     except Exception as exc:
         logger.error("[web_jobs] 대상 방(%s) 바이패스 웹소켓 브로드캐스트 실패: %s", target_ui_room_id, exc)
 
+    # 3-1. 백그라운드 경량 요약 생성 후 DB 갱신 및 WS 푸시 (마스터 화면 요약 전체 노출용)
+    try:
+        from bot.web.bypass_summary import schedule_bypass_summary_update
+        schedule_bypass_summary_update(
+            room_id=target_ui_room_id,
+            msg_id=msg_id,
+            task_id=task_id,
+            child_room_id=room_id,
+            room_title=room_title,
+            result_text=clean_res,
+            steps=steps,
+            is_success=is_success,
+            chat_db_mod=current_chat_db,
+            broadcast_fn=_get_mod_attr("broadcast_ws_json", broadcast_ws_json),
+        )
+    except Exception as exc:
+        logger.debug("[web_jobs] 바이패스 백그라운드 요약 스케줄 실패: %s", exc)
+
     # 4. 완료 보고 vs 오류 보고 분기:
     # 정상 완료(is_success=True) 시: 마스터가 다시 정리해서 보고하지 않고 사용자에게 100% 바이패스 (2차 턴 차단)
     # 오류 발생(is_success=False) 시: 부모 에이전트(또는 마스터)에게 오류 보고를 전달하여 후속 조치/알림

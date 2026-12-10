@@ -1108,8 +1108,57 @@ function isSubAgentSlotMessage(m) {
   );
 }
 
+function getSubAgentBypassSummaryText(m) {
+  if (!m || typeof m !== 'object') return '';
+  if (typeof m.summaryText === 'string' && m.summaryText.trim()) {
+    return m.summaryText.trim();
+  }
+  if (Array.isArray(m.steps)) {
+    const bStep = m.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'));
+    if (bStep && typeof bStep.summaryText === 'string' && bStep.summaryText.trim()) {
+      return bStep.summaryText.trim();
+    }
+  }
+  return '';
+}
+
 function populateCollapsibleSubAgentMarkdownDom(mdEl, m, rawMarkdown) {
   const text = String(rawMarkdown || '').trim();
+  const summaryText = getSubAgentBypassSummaryText(m);
+  mdEl.innerHTML = '';
+  mdEl.classList.remove('is-expanded');
+
+  if (summaryText) {
+    const summaryDiv = document.createElement('div');
+    summaryDiv.className = 'sub-agent-summary';
+    summaryDiv.innerHTML = formatMarkdown(summaryText);
+    mdEl.appendChild(summaryDiv);
+
+    if (text && text !== summaryText) {
+      const details = document.createElement('details');
+      details.className = 'sub-agent-details sub-agent-original-details';
+      const summaryEl = document.createElement('summary');
+      const detailsBody = document.createElement('div');
+      detailsBody.className = 'sub-agent-details-body';
+      detailsBody.innerHTML = formatMarkdown(text);
+
+      const isExpanded = Boolean(m && m._expanded);
+      details.open = isExpanded;
+      summaryEl.textContent = isExpanded ? '원문 접기 ▴' : '원문 보기 ▾';
+
+      details.addEventListener('toggle', () => {
+        const isOpen = details.open;
+        if (m) m._expanded = isOpen;
+        summaryEl.textContent = isOpen ? '원문 접기 ▴' : '원문 보기 ▾';
+      });
+
+      details.appendChild(summaryEl);
+      details.appendChild(detailsBody);
+      mdEl.appendChild(details);
+    }
+    return;
+  }
+
   const bodyLines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
   if (bodyLines.length > 4 || text.length > 260) {
     const previewText = bodyLines.slice(0, 2).join('\n');

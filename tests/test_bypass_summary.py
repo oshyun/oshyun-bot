@@ -1,0 +1,180 @@
+"""바이패스 응답 백그라운드 핵심 요약 및 프론트엔드 계약 단위 테스트."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from bot.web import agent_reporting, bypass_summary
+
+
+class TestShouldSummarizeBypassText(unittest.TestCase):
+    def test_skips_short_and_error_responses(self):
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("짧은 완료 응답", is_success=True))
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("줄1\n줄2\n줄3\n줄4", is_success=True))
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("", is_success=True))
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 300, is_success=False))
+
+    def test_accepts_long_or_multiline_success_responses(self):
+        self.assertTrue(bypass_summary.should_summarize_bypass_text("a" * 261, is_success=True))
+        self.assertTrue(bypass_summary.should_summarize_bypass_text("1\n2\n3\n4\n5", is_success=True))
+
+
+class TestSummarizeBypassResultSync(unittest.TestCase):
+    def test_returns_none_without_api_key(self):
+        with patch.object(bypass_summary, "resolve_gemini_api_key", return_value=None):
+            self.assertIsNone(bypass_summary.summarize_bypass_result_sync("a" * 300))
+
+    def test_extracts_summary_from_gemini_response(self):
+        fake_body = {
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        {"text": "생각 중...", "thought": True},
+                        {"text": "핵심 결과: `/npay` 선파싱 구현 및 테스트 통과."},
+                    ]
+                }
+            }]
+        }
+        fake_resp = MagicMock()
+        fake_resp.read.return_value = json.dumps(fake_body).encode("utf-8")
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        with patch.object(bypass_summary, "resolve_gemini_api_key", return_value="AIzaFakeKey1234567890"), \
+             patch("urllib.request.urlopen", return_value=fake_resp) as mock_open:
+            res = bypass_summary.summarize_bypass_result_sync(
+                "요청을 받았습니다.\n" + ("세부 내용\n" * 10),
+                room_title="네이버페이 파싱",
+            )
+
+        self.assertEqual(res, "핵심 결과: `/npay` 선파싱 구현 및 테스트 통과.")
+        req = mock_open.call_args.args[0]
+        self.assertIn("X-goog-api-key", req.headers)
+
+    def test_returns_none_on_network_error(self):
+        with patch.object(bypass_summary, "resolve_gemini_api_key", return_value="AIzaFakeKey1234567890"), \
+             patch("urllib.request.urlopen", side_effect=OSError("timeout")):
+            self.assertIsNone(bypass_summary.summarize_bypass_result_sync("a" * 300))
+
+
+class TestScheduleBypassSummaryUpdate(unittest.IsolatedAsyncioTestCase):
+    async def test_updates_db_before_broadcasting_summary(self):
+        call_order: list[str] = []
+        mock_db = MagicMock()
+        mock_db.get_message.return_value = {
+            "id": 77,
+            "steps": [{"kind": "subagent_bypass", "tool": "bypass", "roomId": "sub-1", "taskId": "mt-1"}],
+        }
+
+        def _update_msg(msg_id, **kwargs):
+            call_order.append("db")
+            self.assertEqual(msg_id, 77)
+            self.assertFalse(kwargs.get("update_preview"))
+            self.assertEqual(kwargs["steps"][0]["summaryText"], "요약: 구현 완료 및 10건 통과")
+            return True
+
+        mock_db.update_message.side_effect = _update_msg
+
+        async def _broadcast(payload):
+            call_order.append("ws")
+            self.assertEqual(payload["type"], "subagent_bypass_summary")
+            self.assertEqual(payload["roomId"], "__core__")
+            self.assertEqual(payload["msgId"], 77)
+            self.assertEqual(payload["taskId"], "mt-1")
+            self.assertEqual(payload["summaryText"], "요약: 구현 완료 및 10건 통과")
+
+        with patch.object(
+            bypass_summary,
+            "summarize_bypass_result_sync",
+            return_value="요약: 구현 완료 및 10건 통과",
+        ):
+            bypass_summary.schedule_bypass_summary_update(
+                room_id="__core__",
+                msg_id=77,
+                task_id="mt-1",
+                child_room_id="sub-1",
+                room_title="테스트 작업",
+                result_text="줄1\n줄2\n줄3\n줄4\n줄5",
+                steps=[{"kind": "subagent_bypass", "tool": "bypass", "roomId": "sub-1"}],
+                is_success=True,
+                chat_db_mod=mock_db,
+                broadcast_fn=_broadcast,
+            )
+            await asyncio.sleep(0.05)
+
+        self.assertEqual(call_order, ["db", "ws"])
+
+    async def test_skips_non_int_msg_id(self):
+        mock_db = MagicMock()
+        broadcast = AsyncMock()
+        with patch.object(bypass_summary, "summarize_bypass_result_sync") as mock_sum:
+            bypass_summary.schedule_bypass_summary_update(
+                room_id="__core__",
+                msg_id=MagicMock(),  # type: ignore[arg-type]
+                task_id="mt-1",
+                child_room_id="sub-1",
+                room_title="테스트",
+                result_text="a" * 300,
+                steps=[],
+                is_success=True,
+                chat_db_mod=mock_db,
+                broadcast_fn=broadcast,
+            )
+            await asyncio.sleep(0.02)
+        mock_sum.assert_not_called()
+        mock_db.update_message.assert_not_called()
+        broadcast.assert_not_awaited()
+
+
+class TestNotifyMasterAgentSchedulesSummary(unittest.IsolatedAsyncioTestCase):
+    async def test_notify_schedules_background_summary_after_immediate_bypass(self):
+        mock_db = MagicMock()
+        mock_db.get_room.return_value = {"id": "sub-99", "title": "작업방", "parentAgentId": "__expert_coding__"}
+        mock_db.add_message.return_value = 501
+        mock_broadcast = AsyncMock()
+
+        with patch.object(agent_reporting, "chat_db", mock_db), \
+             patch.object(agent_reporting, "broadcast_ws_json", mock_broadcast), \
+             patch.object(agent_reporting.master_tasks, "claim_report", return_value=True), \
+             patch.object(agent_reporting.master_tasks, "get_task", return_value={}), \
+             patch.object(agent_reporting.master_memory, "add_memory"), \
+             patch.object(agent_reporting, "poke_master_supervisor"), \
+             patch("bot.web.bypass_summary.schedule_bypass_summary_update") as mock_sched:
+            await agent_reporting._notify_master_agent(
+                room_id="sub-99",
+                task_id="mt-99",
+                result_text="진행 중입니다.\n" + ("세부 내용\n" * 6),
+                is_success=True,
+            )
+
+        mock_db.add_message.assert_called_once()
+        mock_broadcast.assert_awaited_once()
+        mock_sched.assert_called_once()
+        kwargs = mock_sched.call_args.kwargs
+        self.assertEqual(kwargs["room_id"], "__expert_coding__")
+        self.assertEqual(kwargs["msg_id"], 501)
+        self.assertEqual(kwargs["task_id"], "mt-99")
+        self.assertTrue(kwargs["is_success"])
+
+
+class TestFrontendBypassSummaryContract(unittest.TestCase):
+    def test_frontend_files_contain_summary_rendering_and_ws_handler(self):
+        static_dir = Path(__file__).resolve().parents[1] / "src" / "bot" / "web" / "static"
+        messages_js = (static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        ws_js = (static_dir / "js" / "ws.js").read_text(encoding="utf-8")
+        chat_css = (static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+
+        self.assertIn("getSubAgentBypassSummaryText", messages_js)
+        self.assertIn("sub-agent-summary", messages_js)
+        self.assertIn("sub-agent-original-details", messages_js)
+        self.assertIn("원문 보기 ▾", messages_js)
+        self.assertIn("subagent_bypass_summary", ws_js)
+        self.assertIn(".sub-agent-summary", chat_css)
+
+
+if __name__ == "__main__":
+    unittest.main()

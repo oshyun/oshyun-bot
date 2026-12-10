@@ -596,6 +596,15 @@
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.3; transform: scale(0.85); }
 }
+.sub-agent-summary {
+  display: block;
+}
+.sub-agent-summary > *:first-child {
+  margin-top: 0 !important;
+}
+.sub-agent-summary > *:last-child {
+  margin-bottom: 0 !important;
+}
 .sub-agent-preview {
   display: block;
 }
@@ -609,7 +618,7 @@
   padding-top: 6px;
 }
 .sub-agent-md.is-expanded .sub-agent-details,
-.sub-agent-details[open] {
+.sub-agent-details[open]:not(.sub-agent-original-details) {
   margin-top: 0;
   border-top: none;
   padding-top: 0;
