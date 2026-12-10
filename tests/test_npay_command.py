@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 import tempfile
@@ -60,10 +61,12 @@ class TestNpayCommandParsing(unittest.TestCase):
         self.assertIn("비바리퍼블리카", body3)
 
     def test_prepare_direct_mode_and_artifacts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                tempfile.TemporaryDirectory() as vault_dir:
             res = npay_command.prepare_npay_turn(
                 f"/npay\n{SAMPLE_TEXT}",
                 output_dir=tmpdir,
+                vault_dir=vault_dir,
             )
             self.assertIsNotNone(res)
             self.assertEqual(res.mode, "direct")
@@ -72,23 +75,73 @@ class TestNpayCommandParsing(unittest.TestCase):
             self.assertEqual(res.effective_transactions, 1)
             self.assertTrue(os.path.isfile(res.json_path))
             self.assertTrue(os.path.isfile(res.summary_path))
+            self.assertTrue(os.path.isfile(res.vault_analysis_path))
+            self.assertTrue(os.path.isfile(res.vault_ledger_path))
             self.assertIn("AGY 미호출", res.reply_text)
             self.assertIn("카드의정석2 SUPER", res.reply_text)
+            self.assertIn("Obsidian 볼트 자동 저장 완료", res.reply_text)
+
+            with open(res.vault_ledger_path, "r", encoding="utf-8") as lf:
+                ledger_txt = lf.read()
+            self.assertIn("비바리퍼블리카", ledger_txt)
+            self.assertIn("➖ 제외(내계좌이체)", ledger_txt)
+            self.assertIn("✅ 실지출", ledger_txt)
+
+            # 멱등 재실행: 마커 구간만 갱신되고 .bak 생성 안 됨
+            res2 = npay_command.prepare_npay_turn(
+                f"/npay\n{SAMPLE_TEXT}",
+                output_dir=tmpdir,
+                vault_dir=vault_dir,
+            )
+            self.assertEqual(res2.vault_ledger_path, res.vault_ledger_path)
+            baks = [f for f in os.listdir(vault_dir) if f.endswith(".bak")]
+            self.assertEqual(baks, [])
 
             with open(res.json_path, "r", encoding="utf-8") as jf:
                 data = json.load(jf)
             self.assertEqual(data["reconciliation"]["count_mismatches"], [])
 
+    def test_vault_manual_note_backup_and_year_inference(self) -> None:
+        self.assertEqual(
+            npay_command._infer_statement_year(12, datetime.date(2027, 1, 5)),
+            2026,
+        )
+        self.assertEqual(
+            npay_command._infer_statement_year(11, datetime.date(2026, 12, 11)),
+            2026,
+        )
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                tempfile.TemporaryDirectory() as vault_dir:
+            year = npay_command._infer_statement_year(11)
+            manual_path = os.path.join(vault_dir, f"{year}년 11월 거래내역.md")
+            with open(manual_path, "w", encoding="utf-8") as mf:
+                mf.write("# 수동 가계부 메모\n중요 메모 보존\n")
+
+            res = npay_command.prepare_npay_turn(
+                f"/npay\n{SAMPLE_TEXT}",
+                output_dir=tmpdir,
+                vault_dir=vault_dir,
+            )
+            with open(res.vault_ledger_path, "r", encoding="utf-8") as lf:
+                content = lf.read()
+            self.assertIn("중요 메모 보존", content)
+            self.assertIn(npay_command.NPAY_AUTO_START, content)
+            baks = [f for f in os.listdir(vault_dir) if f.endswith(".bak")]
+            self.assertEqual(len(baks), 1)
+
     def test_prepare_agent_mode_compresses_prompt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                tempfile.TemporaryDirectory() as vault_dir:
             res = npay_command.prepare_npay_turn(
                 f"/npay 볼트에 11월 가계부 반영해줘\n{SAMPLE_TEXT}",
                 output_dir=tmpdir,
+                vault_dir=vault_dir,
             )
             self.assertIsNotNone(res)
             self.assertEqual(res.mode, "agent")
             self.assertIn("볼트에 11월 가계부 반영해줘", res.agent_prompt)
             self.assertIn(res.json_path, res.agent_prompt)
+            self.assertIn(res.vault_analysis_path, res.agent_prompt)
             self.assertNotIn("토스 → 토스뱅크", res.agent_prompt)
 
     def test_prepare_empty_or_attached_file(self) -> None:
@@ -101,7 +154,7 @@ class TestNpayCommandParsing(unittest.TestCase):
             with open(sample_file, "w", encoding="utf-8") as sf:
                 sf.write(SAMPLE_TEXT)
             file_res = npay_command.prepare_npay_turn(
-                "/npay", attached_files=[sample_file], output_dir=tmpdir
+                "/npay", attached_files=[sample_file], output_dir=tmpdir, vault_dir=""
             )
             self.assertEqual(file_res.mode, "direct")
             self.assertEqual(file_res.total_transactions, 2)
@@ -121,7 +174,9 @@ class TestTurnExecutionNpayHook(unittest.TestCase):
         fake_db.add_message.return_value = 101
 
         with tempfile.TemporaryDirectory() as tmpdir, \
+            tempfile.TemporaryDirectory() as vault_dir, \
             mock.patch.object(npay_command, "NPAY_PARSED_DIR", tmpdir), \
+            mock.patch.object(npay_command, "WORKDIR", vault_dir), \
             mock.patch.object(turn_execution, "chat_db", fake_db), \
             mock.patch.object(turn_execution, "broadcast_ws_json", fake_broadcast), \
             mock.patch.object(turn_execution, "spawn_agent") as mock_spawn:

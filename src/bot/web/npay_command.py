@@ -8,18 +8,20 @@ AGY 호출 전에 백엔드에서 즉시 파싱·검증하여 JSON 및 요약 �
 
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import logging
 import os
 import re
+import shutil
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any
 
-from bot.core.paths import DATA_DIR
+from bot.core.paths import DATA_DIR, WORKDIR
 
 logger = logging.getLogger("bot.web.npay_command")
 
@@ -27,6 +29,9 @@ DEFAULT_NPAY_PARSER_PATH = os.path.expanduser(
     "~/.agents/skills/naverpay-parser/scripts/parse_naverpay.py"
 )
 NPAY_PARSED_DIR = os.path.join(DATA_DIR, "npay", "parsed")
+NPAY_VAULT_SUBDIR = os.path.join("개인", "금융 💰", "가계부")
+NPAY_AUTO_START = "<!-- NPAY_AUTO_START -->"
+NPAY_AUTO_END = "<!-- NPAY_AUTO_END -->"
 
 _CMD_LINE_RE = re.compile(r"^\s*(/npay|/네이버페이)(?:(?:\s+)(.*))?$", re.IGNORECASE)
 _NPAY_BODY_START_RE = re.compile(
@@ -45,6 +50,8 @@ class NpayPreparseResult:
     agent_prompt: str = ""
     json_path: str = ""
     summary_path: str = ""
+    vault_analysis_path: str = ""
+    vault_ledger_path: str = ""
     month: int | None = None
     total_transactions: int = 0
     effective_transactions: int = 0
@@ -172,12 +179,197 @@ def _save_parsed_artifacts(
     return json_path, summary_path
 
 
+def _infer_statement_year(month: int | None, today: datetime.date | None = None) -> int:
+    """파싱된 월과 현재 날짜를 기준으로 연도를 추론한다 (연말·연초 경계 보정)."""
+    ref = today or datetime.date.today()
+    if month is None:
+        return ref.year
+    if month - ref.month >= 2:
+        return ref.year - 1
+    return ref.year
+
+
+def _atomic_write_text(path: str, content: str) -> None:
+    """임시 파일에 쓴 뒤 os.replace로 원자적으로 교체한다."""
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{path}.{uuid.uuid4().hex[:6]}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as tf:
+        tf.write(content)
+    os.replace(tmp_path, path)
+
+
+def _upsert_vault_note(path: str, header_prefix: str, auto_body: str) -> None:
+    """기존 수동 노트를 보존하면서 NPAY_AUTO 마커 구간만 멱등 갱신한다."""
+    marked_block = f"{NPAY_AUTO_START}\n{auto_body.rstrip()}\n{NPAY_AUTO_END}\n"
+    if not os.path.exists(path):
+        _atomic_write_text(path, header_prefix.rstrip() + "\n\n" + marked_block)
+        return
+
+    with open(path, "r", encoding="utf-8") as rf:
+        existing = rf.read()
+
+    if NPAY_AUTO_START in existing and NPAY_AUTO_END in existing:
+        start_idx = existing.index(NPAY_AUTO_START)
+        end_idx = existing.index(NPAY_AUTO_END) + len(NPAY_AUTO_END)
+        updated = existing[:start_idx] + marked_block.rstrip() + existing[end_idx:]
+        _atomic_write_text(path, updated)
+        return
+
+    # 수동 작성 노트가 이미 있는 경우 백업 후 하단에 자동 파싱 섹션 추가
+    bak_path = f"{path}.{time.strftime('%Y%m%d_%H%M%S')}.bak"
+    shutil.copy2(path, bak_path)
+    sep = "\n\n---\n\n" if existing.strip() else ""
+    _atomic_write_text(path, existing.rstrip() + sep + marked_block)
+
+
+def _esc_md_cell(text: str) -> str:
+    return (text or "").replace("|", "\\|").replace("\n", " ").strip()
+
+
+def _format_ledger_amount_and_flag(tx: Any) -> tuple[str, str]:
+    amt = tx.raw_amount
+    if tx.is_own_transfer:
+        return f"{amt:+,}원", "➖ 제외(내계좌이체)"
+    if tx.is_card_bill:
+        return f"{amt:+,}원", "➖ 제외(카드청구서)"
+    if tx.is_void_cancel:
+        return f"{amt:+,}원", "➖ 제외(미청구취소)"
+    if amt > 0:
+        return f'<span style="color:#2e9b3f">{amt:+,}원</span>', "✅ 실수입"
+    if amt < 0:
+        return f'<span style="color:#e03131">{amt:+,}원</span>', "✅ 실지출"
+    return "0원", "✅ 0원"
+
+
+def _build_vault_ledger_note(stmt: Any, rec: dict[str, Any], year: int, month: int) -> tuple[str, str]:
+    header = (
+        "---\n"
+        "tags: [가계부, 거래내역, 금융]\n"
+        "---\n\n"
+        f"관련 문서: [[가계부 대시보드]] · [[{year}년 {month}월 수입 및 지출 분석]]"
+    )
+    lines = [
+        f"## 📒 {year}년 {month}월 전체 거래내역 원장 (네이버페이 자동 파싱)",
+        "",
+        f"> 파싱 일시: {time.strftime('%Y-%m-%d %H:%M')} · 총 **{rec['days_total']}일 / 원본 {rec['total_transactions']}건** "
+        f"(실거래 **{rec['effective_transactions']}건**, 제외 {rec['total_transactions'] - rec['effective_transactions']}건)",
+        f"> 요약 분석: [[{year}년 {month}월 수입 및 지출 분석]]",
+        "",
+        "| 일자 | 카테고리 | 가맹점 / 내역 | 결제수단 | 금액 | 상태(구분) | 실가계부 반영 |",
+        "| :---: | :--- | :--- | :--- | ---: | :--- | :--- |",
+    ]
+    for tx in stmt.all_transactions:
+        date_col = f"{tx.day}일 ({tx.weekday})"
+        cat_col = _esc_md_cell(tx.point_profile if tx.is_point and tx.point_profile else tx.category)
+        merch_col = _esc_md_cell(tx.merchant)
+        if tx.detail_memo:
+            merch_col += f" *({_esc_md_cell(tx.detail_memo)})*"
+        method_col = _esc_md_cell(tx.payment_method)
+        if tx.is_point and tx.point_count is not None:
+            method_col = f"{tx.point_count}건"
+        elif tx.extra_methods:
+            method_col = f"{method_col} {tx.extra_methods}".strip()
+        amt_col, flag_col = _format_ledger_amount_and_flag(tx)
+        status_col = _esc_md_cell(tx.status)
+        lines.append(
+            f"| {date_col} | {cat_col} | {merch_col} | {method_col} | {amt_col} | {status_col} | {flag_col} |"
+        )
+    return header, "\n".join(lines)
+
+
+def _build_vault_analysis_note(
+    stmt: Any, rec: dict[str, Any], np_mod: Any, year: int, month: int
+) -> tuple[str, str]:
+    ms = stmt.month_summary
+    eff_tx = [t for t in stmt.all_transactions if t.is_effective]
+    by_cat = np_mod.aggregate_by_field(eff_tx, "category")
+    by_method = np_mod.aggregate_by_field(eff_tx, "payment_method")
+
+    header = (
+        "---\n"
+        "tags:\n"
+        "  - 금융\n"
+        "  - 지출\n"
+        "  - 가계부\n"
+        "---\n\n"
+        f"관련 문서: [[가계부 대시보드]] · [[{year}년 {month}월 거래내역]] · [[고정지출 현황]]"
+    )
+    lines = [
+        f"# 📊 {year}년 {month}월 수입 및 지출 분석 (네이버페이 자동 파싱)",
+        "",
+        f"> 파싱 일시: {time.strftime('%Y-%m-%d %H:%M')} · 원본 **{rec['total_transactions']}건** 중 실거래 **{rec['effective_transactions']}건** 집계 "
+        f"(일별 건수 불일치 {len(rec['count_mismatches'])}일 · 금액 차이 {len(rec['amount_mismatches'])}일)",
+        "",
+        f"## 📌 1. {month}월 월간 총괄 요약",
+        "",
+        "| 구분 | 네이버페이 원본 요약 | 실거래 파싱 집계 | 비고 |",
+        "| :--- | :---: | :---: | :--- |",
+        f"| 🟢 **총 수입** | **{ms.income or 0:+,}원** | **{rec['effective_income']:+,}원** | 양수 결제취소(환불) {rec['positive_refunds']}건 포함 |",
+        f"| 🔴 **총 지출** | **{ms.expense or 0:+,}원** | **{rec['effective_expense']:+,}원** | 내계좌이체 {rec['own_transfers_excluded']}·청구서 {rec['card_bills_excluded']}·음수취소 {rec['void_cancels_excluded']}건 제외 |",
+        f"| ⚖️ **월간 수지차** | **{ms.net or 0:+,}원** | **{rec['effective_net']:+,}원** | 상세 원장: [[{year}년 {month}월 거래내역]] |",
+        "",
+        f"## 💳 2. {month}월 결제수단·카드별 집계 (실거래)",
+        "",
+        "| 결제수단 / 카드 | 건수 | 수입 | 지출 | 순합계 |",
+        "| :--- | :---: | ---: | ---: | ---: |",
+    ]
+    for method, v in by_method.items():
+        lines.append(
+            f"| **{_esc_md_cell(method)}** | {v['count']}건 | {v['income']:+,}원 | {v['expense']:+,}원 | **{v['net']:+,}원** |"
+        )
+    lines.extend([
+        "",
+        f"## 💰 3. {month}월 카테고리별 집계 (실거래)",
+        "",
+        "| 카테고리 | 건수 | 수입 | 지출 | 순합계 |",
+        "| :--- | :---: | ---: | ---: | ---: |",
+    ])
+    for cat, v in by_cat.items():
+        lines.append(
+            f"| **{_esc_md_cell(cat)}** | {v['count']}건 | {v['income']:+,}원 | {v['expense']:+,}원 | **{v['net']:+,}원** |"
+        )
+    return header, "\n".join(lines)
+
+
+def _save_vault_notes(
+    stmt: Any,
+    rec: dict[str, Any],
+    np_mod: Any,
+    vault_dir: str | None = None,
+) -> tuple[str, str]:
+    """Obsidian 볼트 가계부 폴더에 거래내역 및 수입·지출 분석 노트를 저장한다."""
+    if vault_dir is None:
+        if not WORKDIR or not os.path.isdir(WORKDIR):
+            return "", ""
+        target_dir = os.path.join(WORKDIR, NPAY_VAULT_SUBDIR)
+    elif not vault_dir:
+        return "", ""
+    else:
+        target_dir = vault_dir
+
+    month = stmt.month_summary.month or datetime.date.today().month
+    year = _infer_statement_year(month)
+
+    ledger_path = os.path.join(target_dir, f"{year}년 {month}월 거래내역.md")
+    analysis_path = os.path.join(target_dir, f"{year}년 {month}월 수입 및 지출 분석.md")
+
+    l_hdr, l_body = _build_vault_ledger_note(stmt, rec, year, month)
+    a_hdr, a_body = _build_vault_analysis_note(stmt, rec, np_mod, year, month)
+
+    _upsert_vault_note(ledger_path, l_hdr, l_body)
+    _upsert_vault_note(analysis_path, a_hdr, a_body)
+    return analysis_path, ledger_path
+
+
 def _format_direct_reply(
     stmt: Any,
     rec: dict[str, Any],
     np_mod: Any,
     json_path: str,
     summary_path: str,
+    vault_analysis_path: str = "",
+    vault_ledger_path: str = "",
 ) -> str:
     ms = stmt.month_summary
     month_label = f"{ms.month}월" if ms.month else "전체"
@@ -220,6 +412,12 @@ def _format_direct_reply(
         f"- JSON: `{json_path}`",
         f"- 요약 MD: `{summary_path}`",
     ])
+    if vault_analysis_path or vault_ledger_path:
+        lines.extend(["", "#### 🗂️ Obsidian 볼트 자동 저장 완료"])
+        if vault_analysis_path:
+            lines.append(f"- 분석 노트: `{vault_analysis_path}`")
+        if vault_ledger_path:
+            lines.append(f"- 거래원장: `{vault_ledger_path}`")
     return "\n".join(lines)
 
 
@@ -229,13 +427,22 @@ def _format_agent_prompt(
     json_path: str,
     summary_path: str,
     raw_char_count: int,
+    vault_analysis_path: str = "",
+    vault_ledger_path: str = "",
 ) -> str:
+    vault_lines = ""
+    if vault_analysis_path or vault_ledger_path:
+        vault_lines = (
+            f"- 저장된 볼트 분석 노트: `{vault_analysis_path}`\n"
+            f"- 저장된 볼트 거래원장: `{vault_ledger_path}`\n"
+        )
     return (
         "[네이버페이 선(先)파싱 완료 — 압축 요약 및 저장 경로]\n"
-        f"백엔드 파서가 사용자의 네이버페이 원본 텍스트({raw_char_count:,}자)를 사전 파싱·검증해 저장했습니다.\n"
-        "원본 전체를 다시 요청하지 말고 아래 요약과 저장된 JSON/요약 파일을 활용해 사용자 지시를 처리하세요.\n\n"
+        f"백엔드 파서가 사용자의 네이버페이 원본 텍스트({raw_char_count:,}자)를 사전 파싱·검증해 Obsidian 볼트와 내부 캐시에 저장했습니다.\n"
+        "원본 전체를 다시 요청하지 말고 아래 요약과 저장된 파일을 활용해 사용자 지시를 처리하세요.\n\n"
         f"- 저장된 JSON 경로: `{json_path}`\n"
-        f"- 저장된 요약 MD 경로: `{summary_path}`\n\n"
+        f"- 저장된 요약 MD 경로: `{summary_path}`\n"
+        f"{vault_lines}\n"
         f"[사용자 지시]\n{instruction}\n\n"
         f"[사전 파싱 요약]\n{summary_text}"
     )
@@ -246,6 +453,7 @@ def prepare_npay_turn(
     *,
     attached_files: list[str] | None = None,
     output_dir: str = NPAY_PARSED_DIR,
+    vault_dir: str | None = None,
 ) -> NpayPreparseResult | None:
     """'/npay' 또는 '/네이버페이' 커맨드를 감지하고 선파싱 결과를 반환한다."""
     extracted = extract_npay_command(user_text)
@@ -302,6 +510,9 @@ def prepare_npay_turn(
     json_path, summary_path = _save_parsed_artifacts(
         stmt, rec, summary_text, np_mod, output_dir=output_dir
     )
+    vault_analysis_path, vault_ledger_path = _save_vault_notes(
+        stmt, rec, np_mod, vault_dir=vault_dir
+    )
 
     if instruction:
         agent_prompt = _format_agent_prompt(
@@ -310,6 +521,8 @@ def prepare_npay_turn(
             json_path=json_path,
             summary_path=summary_path,
             raw_char_count=len(body),
+            vault_analysis_path=vault_analysis_path,
+            vault_ledger_path=vault_ledger_path,
         )
         return NpayPreparseResult(
             mode="agent",
@@ -318,12 +531,22 @@ def prepare_npay_turn(
             agent_prompt=agent_prompt,
             json_path=json_path,
             summary_path=summary_path,
+            vault_analysis_path=vault_analysis_path,
+            vault_ledger_path=vault_ledger_path,
             month=stmt.month_summary.month,
             total_transactions=rec["total_transactions"],
             effective_transactions=rec["effective_transactions"],
         )
 
-    reply_text = _format_direct_reply(stmt, rec, np_mod, json_path, summary_path)
+    reply_text = _format_direct_reply(
+        stmt,
+        rec,
+        np_mod,
+        json_path,
+        summary_path,
+        vault_analysis_path=vault_analysis_path,
+        vault_ledger_path=vault_ledger_path,
+    )
     return NpayPreparseResult(
         mode="direct",
         command=cmd,
@@ -331,6 +554,8 @@ def prepare_npay_turn(
         reply_text=reply_text,
         json_path=json_path,
         summary_path=summary_path,
+        vault_analysis_path=vault_analysis_path,
+        vault_ledger_path=vault_ledger_path,
         month=stmt.month_summary.month,
         total_transactions=rec["total_transactions"],
         effective_transactions=rec["effective_transactions"],
