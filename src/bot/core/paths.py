@@ -143,6 +143,8 @@ MASTER_MEMORY_FILE = os.path.join(STATE_DIR, "master_memory.json")
 AGENT_CONFIGS_FILE = os.path.join(STATE_DIR, "agent_configs.json")
 # 동적으로 생성/편집된 에이전트 지침(AGENTS.md) 디렉토리.
 RUNTIME_INSTRUCTIONS_DIR = os.path.join(STATE_DIR, "agent_instructions")
+# 에이전트 유휴 자동 compact 상태(마지막 컴팩트된 활동 시각) 영속화 파일.
+IDLE_COMPACT_STATE_FILE = os.path.join(STATE_DIR, "idle_compact_state.json")
 
 
 def _resolve_google_auth_path(env_key: str, default_filename: str, legacy_filename: str) -> str:

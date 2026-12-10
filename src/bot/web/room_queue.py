@@ -325,7 +325,15 @@ async def enqueue_room_turn(
     )
 
     superseded_task_id: str | None = None
+    try:
+        from bot.web.idle_compact import cancel_idle_compact_for_room, record_room_activity
+        cancel_idle_compact_for_room(room_key)
+    except Exception:
+        record_room_activity = None
+
     async with _get_room_queue_lock(room_key):
+        if record_room_activity is not None:
+            record_room_activity(room_key)
         if room_key == CORE_ORCHESTRATOR_ROOM_ID and channel != MASTER_PATROL_CHANNEL:
             q_existing = _room_queues.get(room_key)
             if q_existing is not None and not q_existing.empty():
