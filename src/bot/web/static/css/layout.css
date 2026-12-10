@@ -369,12 +369,106 @@
   user-select: none; -webkit-user-select: none;
   transition: background .14s, border-color .14s, box-shadow .14s;
 }
+.core-agent-slot.master-root-slot {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.core-agent-slot.master-root-slot.active {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  box-shadow: 0 0 0 1px var(--selection-border);
+}
 .core-agent-slot:hover { background: var(--bg-hover); }
 .core-agent-slot.active {
-  background: rgba(59, 130, 246, 0.12);
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.25);
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  box-shadow: 0 0 0 1px var(--selection-border);
   font-weight: 600;
+}
+/* 마스터 산하 1-스텝 펼치기 토글 바 (라이트 테마 SSOT) */
+.sb-sub-expand-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 6px 0 4px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.sb-sub-expand-bar:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.sb-sub-expand-chev {
+  font-size: 10px;
+  color: var(--text-3);
+  width: 10px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.sb-sub-expand-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-sub-expand-count {
+  flex-shrink: 0;
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-3);
+}
+.sb-sub-expand-count.has-running {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  color: var(--accent-text);
+}
+/* 상단바 마스터 복귀 필 버튼 (하위 방 진입 시 노출) */
+.topbar-back-master-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 30px;
+  padding: 0 10px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--selection-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: background .14s, border-color .14s, transform .12s;
+}
+.topbar-back-master-pill:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+.topbar-back-master-pill svg.i {
+  width: 14px;
+  height: 14px;
 }
 .core-agent-reset-btn,
 .core-agent-cfg-btn {

@@ -154,7 +154,10 @@ window._agentNodeCollapseSnapshot = window._agentNodeCollapseSnapshot || {};
 
 function isAgentNodeCollapsed(agentId) {
   if (!agentId) return false;
-  return Boolean(window._agentNodeCollapsedMap && window._agentNodeCollapsedMap[agentId]);
+  if (window._agentNodeCollapsedMap && Object.prototype.hasOwnProperty.call(window._agentNodeCollapsedMap, agentId)) {
+    return Boolean(window._agentNodeCollapsedMap[agentId]);
+  }
+  return true;
 }
 
 function applyAgentNodeCollapseUi(agentId, hasChildren, effectiveCollapsed) {
@@ -176,7 +179,15 @@ function applyAgentNodeCollapseUi(agentId, hasChildren, effectiveCollapsed) {
   if (branchEl) {
     branchEl.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
   }
-  if (agentId !== CORE_ROOM_ID) {
+  if (agentId === CORE_ROOM_ID) {
+    const expandBar = document.getElementById('sb-sub-expand-bar');
+    if (expandBar) {
+      expandBar.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
+      expandBar.setAttribute('aria-expanded', String(!effectiveCollapsed));
+      const chevEl = document.getElementById('sb-sub-expand-chev');
+      if (chevEl) chevEl.textContent = effectiveCollapsed ? '▸' : '▾';
+    }
+  } else {
     const nodeEl = document.getElementById(`expert-node-${agentId}`);
     if (nodeEl) {
       nodeEl.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
@@ -190,7 +201,7 @@ function toggleAgentNodeCollapsed(event, agentId) {
   if (!window._agentNodeCollapsedMap) {
     window._agentNodeCollapsedMap = _loadAgentNodeCollapsedMap();
   }
-  window._agentNodeCollapsedMap[agentId] = !window._agentNodeCollapsedMap[agentId];
+  window._agentNodeCollapsedMap[agentId] = !isAgentNodeCollapsed(agentId);
   _saveAgentNodeCollapsedMap();
   if (typeof renderRoomList === 'function') {
     renderRoomList();
@@ -300,7 +311,7 @@ function updateCoreAgentSlotUi() {
       const subMeta = _formatAgentSlotSubMeta(agent.id, isRunning);
       const snap = window._agentNodeCollapseSnapshot && window._agentNodeCollapseSnapshot[agent.id];
       const initHasChildren = snap ? Boolean(snap.hasChildren) : Boolean(subAgentsHtml);
-      const initEffectiveCollapsed = snap ? Boolean(snap.effectiveCollapsed) : false;
+      const initEffectiveCollapsed = snap ? Boolean(snap.effectiveCollapsed) : true;
 
       return `
         <div class="expert-agent-node ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="expert-node-${safeId}">
@@ -563,11 +574,8 @@ function loadChatRoomsFromStorage() {
   try {
     localStorage.removeItem(STORAGE_KEY_ROOMS);
     localStorage.removeItem(STORAGE_KEY_DELETED_ROOMS);
-    const savedCur = localStorage.getItem(STORAGE_KEY_CURRENT_ROOM);
-    if (savedCur) {
-      currentRoomId = savedCur;
-    }
   } catch (_) {}
+  currentRoomId = CORE_ROOM_ID;
   chatRooms = [];
   return false;
 }
@@ -673,23 +681,6 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
         newChatRooms.unshift(...freshToRestore);
       }
 
-      // 5. 방이 하나도 없으면 기본 빈 방 1개 생성
-      if (newChatRooms.length === 0) {
-        const defaultId = 'room-' + Date.now();
-        newChatRooms.push({
-          id: defaultId,
-          roomId: defaultId,
-          title: '새 대화',
-          preview: '',
-          messageCount: 0,
-          messages: [],
-          isNewSession: true,
-          userCreatedEmpty: true,
-          sessionId: null,
-          updatedAt: Date.now()
-        });
-      }
-
       chatRooms = newChatRooms;
       // 마스터 및 전문가 에이전트(ORCHESTRATOR_ROOM_IDS) 방은 항상 chatRooms에 상시 보장
       ensureCoreRoom();
@@ -703,9 +694,9 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
         autoSelectFirst
       ) {
         if (isOrchRoom && !autoSelectFirst) {
-          // 오케스트레이터(마스터/전문가) 룸 컨텍스트는 임의로 첫 방으로 fallback되지 않고 완벽 보존
-        } else if (chatRooms.length > 0) {
-          currentRoomId = chatRooms[0].id;
+          // 오케스트레이터(마스터/전문가) 룸 컨텍스트는 임의로 폴백되지 않고 보존
+        } else {
+          currentRoomId = CORE_ROOM_ID;
         }
       } else if (currentRoomId !== CORE_ROOM_ID && !isOrchRoom) {
         const matchedCur = chatRooms.find(r => r.id === currentRoomId || (r.sessionId && r.sessionId === currentRoomId));
@@ -771,23 +762,8 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
       reportClientError('ROOMS_FETCH_FAILURE', err.message || String(err));
     }
     ensureCoreRoom();
-    if (!chatRooms.some(r => r && !ORCHESTRATOR_ROOM_IDS.includes(r.id))) {
-      const defaultId = 'room-' + Date.now();
-      chatRooms.push({
-        id: defaultId,
-        roomId: defaultId,
-        title: '새 대화',
-        preview: '',
-        messageCount: 0,
-        messages: [],
-        isNewSession: true,
-        userCreatedEmpty: true,
-        sessionId: null,
-        updatedAt: Date.now()
-      });
-    }
     if (!currentRoomId || !chatRooms.some(r => r && (r.id === currentRoomId || r.sessionId === currentRoomId))) {
-      currentRoomId = chatRooms[0].id;
+      currentRoomId = CORE_ROOM_ID;
     }
     renderRoomList();
     updateSessionBar({ skipMasterUi: true });
@@ -883,7 +859,7 @@ function resetLocalChatCacheAndSync() {
         localStorage.removeItem(STORAGE_KEY_DELETED_ROOMS);
       } catch (_) {}
       chatRooms = [];
-      currentRoomId = '';
+      currentRoomId = CORE_ROOM_ID;
       await loadChatRoomsFromServer(true, true);
       showToast('로컬 캐시를 초기화하고 서버와 동기화했습니다.');
     }
@@ -1272,11 +1248,8 @@ async function executeBatchDeleteRooms(targetRoomIds) {
   }
 
   if (wasCurrentDeleted) {
-    if (chatRooms.length > 0) {
-      selectRoom(chatRooms[0].id, { keepDrawerOpen: sidebarWasOpen, historyMode: 'replace' });
-    } else {
-      createNewChat(true, { keepDrawerOpen: sidebarWasOpen, historyMode: 'replace' });
-    }
+    ensureCoreRoom();
+    selectRoom(CORE_ROOM_ID, { keepDrawerOpen: sidebarWasOpen, historyMode: 'replace' });
   } else {
     renderRoomList();
   }

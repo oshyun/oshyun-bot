@@ -188,7 +188,7 @@
   max-width: 540px;
   max-height: 90vh;
   overflow-y: auto;
-  background: var(--bg-elevated, var(--bg, #1c1c1e));
+  background: var(--bg-elevated, var(--bg));
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   padding: 18px 20px;

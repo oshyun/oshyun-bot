@@ -387,16 +387,19 @@ async def handle_fallback_dashboard(request: web.Request) -> web.Response:
 
 
 async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) -> None:
-    """정기 작업 시점 도래/수동 실행 시 지정된 에이전트(기본: 마스터 __core__) 턴을 트리거한다."""
+    """정기 작업 시점 도래/수동 실행 시 항상 마스터 에이전트(__core__) 턴을 트리거한다.
+
+    schedule_entry 에 target_agent 가 지정되어 있어도 하위 에이전트를 직접 실행하지 않고,
+    마스터(__core__)가 프롬프트 내 권장 위임 힌트를 해석해 전문화된 하위 에이전트를 트리거하고
+    결과는 마스터 방(__core__)에 보고/노출되도록 일원화한다.
+    """
     if not master_prompt:
         return
     import bot.core.agent_configs as agent_configs
-    target_room_id = str(schedule_entry.get("target_agent") or "").strip() or CORE_ROOM_ID
-    agent_cfg = agent_configs.get_agent_config(target_room_id)
-    if not agent_cfg and target_room_id != CORE_ROOM_ID:
-        target_room_id = CORE_ROOM_ID
-        agent_cfg = agent_configs.get_agent_config(CORE_ROOM_ID)
-    room_title = (agent_cfg.get("name") if agent_cfg else None) or "총괄 에이전트 (Core)"
+
+    target_room_id = CORE_ROOM_ID
+    agent_cfg = agent_configs.get_agent_config(CORE_ROOM_ID)
+    room_title = (agent_cfg.get("name") if agent_cfg else None) or "마스터 오케스트레이터"
     ns = (agent_cfg.get("sessionNamespace") if agent_cfg else None) or "core_"
 
     chat_db.get_or_create_room(
@@ -414,7 +417,7 @@ async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) 
         rec_canon = normalize_workdir_path(recorded_wd)
         if exp_canon != rec_canon:
             logger.warning(
-                "[scheduler] 에이전트(%s) workdir 변경 감지(%s -> %s) — 기존 세션(%s) 초기화",
+                "[scheduler] 마스터 에이전트(%s) workdir 변경 감지(%s -> %s) — 기존 세션(%s) 초기화",
                 target_room_id,
                 rec_canon,
                 exp_canon,
@@ -434,12 +437,25 @@ async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) 
     )
     sid = schedule_entry.get("id") or ""
     desc = schedule_entry.get("description") or sid or "정기 작업"
+    delegated_target = str(schedule_entry.get("target_agent") or "").strip()
+    delegated_cfg = (
+        agent_configs.get_agent_config(delegated_target)
+        if (delegated_target and delegated_target != CORE_ROOM_ID)
+        else None
+    )
+    delegated_label = (delegated_cfg.get("name") if delegated_cfg else None) or delegated_target
+    route_note = (
+        f"마스터({CORE_ROOM_ID}) → {delegated_label}"
+        if (delegated_target and delegated_target != CORE_ROOM_ID)
+        else f"마스터({CORE_ROOM_ID})"
+    )
     try:
         await broadcast_ws_json({
             "type": "scheduler_notice",
-            "roomId": target_room_id,
+            "roomId": CORE_ROOM_ID,
+            "targetAgent": delegated_target or CORE_ROOM_ID,
             "scheduleId": sid,
-            "text": f"🔔 스케줄 [{desc}] → {room_title}({target_room_id}) 트리거",
+            "text": f"🔔 스케줄 [{desc}] → {route_note} 트리거",
         })
     except Exception:
         pass

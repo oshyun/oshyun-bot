@@ -156,10 +156,10 @@
   display: flex;
   gap: 4px;
   margin-bottom: 10px;
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--bg-subtle);
   padding: 3px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
 }
 .msb-agent-tabs .tab {
   flex: 1;
@@ -170,20 +170,20 @@
   justify-content: center;
   gap: 5px;
   border-radius: 6px;
-  color: var(--text-3);
+  color: var(--text-2);
   background: transparent;
   border: 1px solid transparent;
   transition: all 0.14s ease;
 }
 .msb-agent-tabs .tab:hover {
-  color: var(--text-1);
-  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  background: var(--bg-hover);
 }
 .msb-agent-tabs .tab.active {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-1);
-  border-color: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
 }
 .msb-agent-tabs .tab svg.i {
   width: 13px;

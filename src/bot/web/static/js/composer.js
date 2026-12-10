@@ -445,7 +445,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
 
   const clientMsgId = 'c-' + now + '-' + Math.random().toString(36).slice(2, 7);
   const room = getCurrentRoom();
-  const targetRoomId = room ? room.id : 'room-default';
+  const targetRoomId = room ? room.id : CORE_ROOM_ID;
   const targetSessionId = room ? (room.sessionId || null) : null;
   const hasPriorMessages = Boolean(
     room && ((Array.isArray(room.messages) && room.messages.length > 0) || Number(room.messageCount || 0) > 0)

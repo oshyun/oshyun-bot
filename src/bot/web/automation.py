@@ -66,6 +66,16 @@ def _format_schedule_view(entry: dict[str, Any]) -> dict[str, Any]:
         "burn": "토큰버닝",
         "gmail": "메일 동기화",
     }
+    target_agent = str(entry.get("target_agent") or "").strip() or "__core__"
+    target_agent_label = ""
+    try:
+        import bot.core.agent_configs as agent_configs
+
+        cfg = agent_configs.get_agent_config(target_agent)
+        if isinstance(cfg, dict) and cfg.get("name"):
+            target_agent_label = str(cfg["name"]).strip()
+    except Exception:
+        pass
     return {
         "id": entry.get("id", ""),
         "cron": entry.get("cron", ""),
@@ -73,7 +83,9 @@ def _format_schedule_view(entry: dict[str, Any]) -> dict[str, Any]:
         "description": entry.get("description") or entry.get("prompt", ""),
         "model": entry.get("model") or "",
         "effort": entry.get("effort") or "",
-        "targetAgent": entry.get("target_agent") or "__core__",
+        "targetAgent": target_agent,
+        "targetAgentLabel": target_agent_label,
+        "executionEntry": "__core__",
         "kind": kind,
         "kindLabel": kind_labels.get(kind, "스케줄"),
         "enabled": enabled,

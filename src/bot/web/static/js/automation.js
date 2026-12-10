@@ -169,7 +169,7 @@
           <div class="auto-card" style="margin-bottom: 10px;">
             <div class="auto-row">
               <span class="auto-badge ${item.enabled ? 'on' : ''}">${esc(item.statusLabel)}</span>
-              <span class="auto-badge">${esc(getAgentLabel(item.targetAgent))}</span>
+              <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? `👑 마스터 → ${esc(item.targetAgentLabel || getAgentLabel(item.targetAgent))}` : '👑 마스터 자율 위임'}</span>
               <span class="auto-mono">${esc(item.cron)}</span>
               ${item.model ? `<span class="auto-badge">${esc(item.model)}</span>` : ''}
               ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}
@@ -204,8 +204,9 @@
           <textarea id="auto-prompt-input" class="auto-textarea" rows="3" placeholder="에이전트 실행 프롬프트"></textarea>
         `}
         <div class="auto-field-group">
-          <label class="auto-field-label" for="auto-target-agent">실행 / 보고 에이전트</label>
+          <label class="auto-field-label" for="auto-target-agent">권장 위임 에이전트 (마스터 경유)</label>
           <select id="auto-target-agent" class="auto-select">${buildAgentOptionsHtml('__core__')}</select>
+          <span class="auto-field-hint">모든 스케줄은 마스터(__core__)가 먼저 수신해 지정 에이전트에 위임하고 결과를 마스터 방에 보고합니다.</span>
         </div>
         <div class="auto-row" style="justify-content: flex-end;">
           <button class="auto-btn primary" onclick="submitNewSchedule()">등록</button>
@@ -241,8 +242,9 @@
             <textarea id="edit-sched-prompt" class="auto-textarea" rows="4" placeholder="에이전트에게 시킬 작업 지시">${esc(item.prompt)}</textarea>
           </div>
           <div class="auto-field-group">
-            <label class="auto-field-label" for="edit-sched-target-agent">실행 / 보고 에이전트</label>
+            <label class="auto-field-label" for="edit-sched-target-agent">권장 위임 에이전트 (마스터 경유)</label>
             <select id="edit-sched-target-agent" class="auto-select">${buildAgentOptionsHtml(item.targetAgent || '__core__')}</select>
+            <span class="auto-field-hint">모든 스케줄은 마스터(__core__)가 먼저 수신해 지정 에이전트에 위임하고 결과를 마스터 방에 보고합니다.</span>
           </div>
           <div class="auto-grid-2">
             <div class="auto-field-group">

@@ -2411,8 +2411,9 @@ function _renderEmptyRoomView(container, room) {
     emptyDesc = roomAgentCfg.roleDescription || '사용자 정의 전문 에이전트입니다';
   }
   container.innerHTML = `
-    <div class="empty-state">
+    <div class="empty-state ${isCore ? 'is-master-empty' : ''}">
       <div class="empty-logo">${ICONS.spark}</div>
+      ${isCore ? '<div class="empty-master-pill">👑 통합 오케스트레이터 허브</div>' : ''}
       <h2>${escapeHtml(emptyTitle)}</h2>
       <p>${escapeHtml(emptyDesc)}</p>
       <div class="suggestions">${cards}</div>

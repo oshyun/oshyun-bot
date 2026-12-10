@@ -58,9 +58,11 @@ function applyMasterModeElements() {
   const viewChat = document.getElementById('view-chat');
   const toggleBtn = document.getElementById('btn-toggle-master-sidebar');
   const memPillBtn = document.getElementById('btn-topbar-memory-pill');
+  const backMasterBtn = document.getElementById('btn-topbar-back-master');
   if (viewChat) viewChat.classList.toggle('master-mode', isMaster);
   if (toggleBtn) toggleBtn.style.display = isMaster ? 'inline-flex' : 'none';
   if (memPillBtn) memPillBtn.style.display = 'inline-flex';
+  if (backMasterBtn) backMasterBtn.style.display = isMaster ? 'none' : 'inline-flex';
   return isMaster;
 }
 
@@ -1011,10 +1013,9 @@ function switchView(viewName) {
   else if (viewName === 'settings') { if (typeof loadGoogleAuthStatus === 'function') loadGoogleAuthStatus(); }
   else if (viewName === 'settings') { loadStatusAndSettings(); updatePwaUi(); updateNotificationUi(); updateMobileAutofocusUi(); updateUiFontSizeUi(); updateFontSizeUi(); if (typeof updatePtrThresholdUi === 'function') updatePtrThresholdUi(); if (typeof initSettingsTabs === 'function') initSettingsTabs(); if (typeof renderTopbarSettingsManager === 'function') renderTopbarSettingsManager(); }
   else if (viewName === 'chat') {
-    if (chatRooms.length === 0) {
-      createNewChat();
-    } else if (!currentRoomId || (currentRoomId !== CORE_ROOM_ID && !chatRooms.some(r => r.id === currentRoomId))) {
-      selectRoom(chatRooms[0].id);
+    if (typeof ensureCoreRoom === 'function') ensureCoreRoom();
+    if (!currentRoomId || (currentRoomId !== CORE_ROOM_ID && !chatRooms.some(r => r.id === currentRoomId))) {
+      selectRoom(CORE_ROOM_ID);
     }
     syncMasterModeUi();
     focusChatInput();

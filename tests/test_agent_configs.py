@@ -793,12 +793,13 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(cosm["id"], web_server._room_session_ids)
             self.assertIsNone(chat_db.get_room(cosm["id"])["sessionId"])
 
-            # 2. 외부에서 agent_configs.json 만 변경되었을 때도 _trigger_schedule_in_master 와 execute_chat_turn 이
-            #    구 session_workdir 불일치를 감지해 stale session_id 를 버리고 새 세션으로 시작해야 함
-            engine_settings.set_session("stale-sid-external", ns=ns)
-            engine_settings.set_session_workdir(old_dir, ns=ns)
-            chat_db.update_room(cosm["id"], session_id="stale-sid-external")
-            web_server._room_session_ids[cosm["id"]] = "stale-sid-external"
+            # 2. 외부에서 agent_configs.json 만 변경되었을 때도 _trigger_schedule_in_master 는 항상 마스터(__core__)로 라우팅하고,
+            #    마스터 세션의 workdir 불일치 감지 + execute_chat_turn 의 하위 에이전트 stale session_workdir 정리를 검증
+            engine_settings.set_session("stale-sid-core", ns="core_")
+            engine_settings.set_session_workdir(old_dir, ns="core_")
+            chat_db.get_or_create_room("__core__", title="마스터 오케스트레이터", channel="orchestrator")
+            chat_db.update_room("__core__", session_id="stale-sid-core")
+            web_server._room_session_ids["__core__"] = "stale-sid-core"
 
             captured_enqueue: dict = {}
 
@@ -818,8 +819,9 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
                     "[정기 스케줄 실행 요청]\n테스트",
                 )
 
+            self.assertEqual(captured_enqueue["room_id"], "__core__")
             self.assertIsNone(captured_enqueue["client_session_id"])
-            self.assertIsNone(engine_settings.get_session(ns=ns))
+            self.assertIsNone(engine_settings.get_session(ns="core_"))
 
             # 3. execute_chat_turn 직접 호출 경로에서도 stale session_workdir 자동 초기화 + 새 workdir 기록 검증
             engine_settings.set_session("stale-sid-turn", ns=ns)

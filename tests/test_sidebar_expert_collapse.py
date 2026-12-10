@@ -20,9 +20,12 @@ class TestSidebarExpertCollapse(unittest.TestCase):
         with open(os.path.join(STATIC_DIR, "js", "rooms-ui.js"), "r", encoding="utf-8") as f:
             rooms_ui = f.read()
 
-        # 1. 마스터 및 기본 전문가 토글 버튼
+        # 1. 마스터 및 기본 전문가 토글 버튼 + 1-스텝 펼치기 바 + 마스터 복귀 버튼
         self.assertIn('id="btn-toggle-__core__"', html)
         self.assertIn("toggleAgentNodeCollapsed(event, '__core__')", html)
+        self.assertIn('id="sb-sub-expand-bar"', html)
+        self.assertIn('class="sb-master-branch is-collapsed" id="sb-master-branch"', html)
+        self.assertIn('id="btn-topbar-back-master"', html)
         self.assertIn('id="btn-toggle-__expert_vault__"', html)
         self.assertIn('id="btn-toggle-__expert_coding__"', html)
 
@@ -39,7 +42,7 @@ class TestSidebarExpertCollapse(unittest.TestCase):
         self.assertIn("effectiveCollapsed = hasChildren && isCollapsed && !hasActiveOrRunningDescendant", rooms_ui)
 
     def test_js_syntax_and_runtime_collapse_behavior(self):
-        node_bin = shutil.which("node") or "/Users/user/.local/bin/node"
+        node_bin = shutil.which("node") or "/Users/user/.nvm/versions/node/v24.18.0/bin/node"
         if not os.path.isfile(node_bin):
             self.skipTest("node binary not available")
 
@@ -80,7 +83,7 @@ function makeClassList(el) {
 
 function makeEl(id) {
   const attrs = {};
-  const chevEl = { textContent: '▾' };
+  const chevEl = { textContent: '▸' };
   const el = {
     id,
     innerHTML: '',
@@ -176,28 +179,43 @@ vm.createContext(sandbox);
 vm.runInContext(syncCode, sandbox);
 vm.runInContext(uiCode, sandbox);
 
-// 초기 렌더링: 하위 채팅이 있는 노드는 leaf 아님, 없는 __custom_sheet_music__ 은 leaf
+// 초기 렌더링(마스터 중심): 마스터 및 하위 노드는 모두 기본 접힘(is-collapsed === true), 리프 노드는 is-leaf
 sandbox.renderRoomList();
 assert.strictEqual(ensureEl('btn-toggle-__expert_vault__').classList.contains('is-leaf'), false);
 assert.strictEqual(ensureEl('btn-toggle-__custom_skincare__').classList.contains('is-leaf'), false);
 assert.strictEqual(ensureEl('btn-toggle-__custom_sheet_music__').classList.contains('is-leaf'), true);
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), true);
+assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), true);
+assert.strictEqual(ensureEl('branch-__expert_coding__').classList.contains('is-collapsed'), true);
+assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is-collapsed'), true);
 
-// 1. 전문가 노드 접기 -> branch-__expert_vault__ 및 branch-__custom_skincare__ 접힘
+// 1. 마스터 및 전문가 노드 1-스텝 펼치기/접기 토글 & localStorage 영속화
+sandbox.toggleAgentNodeCollapsed(null, '__core__');
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), false);
+assert.strictEqual(ensureEl('sb-sub-expand-chev').textContent, '▾');
+// 마스터만 펼쳐도 하위 전문가의 직속 채팅 트리는 여전히 접힘 유지
+assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), true);
+
 sandbox.toggleAgentNodeCollapsed(null, '__expert_vault__');
-sandbox.toggleAgentNodeCollapsed(null, '__custom_skincare__');
+assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), false);
+assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▾');
+
+// 다시 접기
+sandbox.toggleAgentNodeCollapsed(null, '__expert_vault__');
 assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), true);
 assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▸');
-assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is-collapsed'), true);
-assert.strictEqual(ensureEl('branch-__expert_coding__').classList.contains('is-collapsed'), false);
+sandbox.toggleAgentNodeCollapsed(null, '__core__');
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), true);
 
 // localStorage 영속화 확인
 const saved = JSON.parse(storage['oshyun_sidebar_collapsed_agents']);
+assert.strictEqual(saved['__core__'], true);
 assert.strictEqual(saved['__expert_vault__'], true);
-assert.strictEqual(saved['__custom_skincare__'], true);
 
-// 2. 접힌 노드 하위 채팅이 실행 중이면 자동 노출 (effectiveCollapsed === false)
+// 2. 접힌 노드 하위 채팅이 실행 중이면 마스터+전문가 계층 자동 노출 (effectiveCollapsed === false)
 sandbox.roomLiveStates['room_vault_1'] = { isRunning: true };
 sandbox.renderRoomList();
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), false);
 assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), false);
 assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▾');
 // 다른 접힌 노드는 여전히 접힘 유지
@@ -206,12 +224,11 @@ assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is
 // 3. 실행 종료 시 기존 접힘 상태로 자동 복원
 sandbox.roomLiveStates['room_vault_1'] = { isRunning: false };
 sandbox.renderRoomList();
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), true);
 assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), true);
 
-// 4. 마스터(__core__) 접기/펼치기 및 하위 실행 중 채팅 시 자동 노출
-sandbox.toggleAgentNodeCollapsed(null, '__core__');
-assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), true);
-sandbox.roomLiveStates['room_skin_1'] = { isRunning: true };
+// 4. 딥링크/선택 등으로 하위 방(room_skin_1)이 현재 방이면 상위 브랜치 자동 노출
+sandbox.currentRoomId = 'room_skin_1';
 sandbox.renderRoomList();
 assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), false);
 assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is-collapsed'), false);

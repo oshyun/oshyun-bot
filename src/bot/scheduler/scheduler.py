@@ -67,6 +67,26 @@ def _is_gmail_schedule(schedule_entry: dict, prompt: str) -> bool:
     return False
 
 
+def _resolve_target_agent_hint(target_agent: str) -> tuple[str, str, bool, bool]:
+    """target_agent 식별자에 대한 (표시라벨, 위임모드, 등록여부, 하위스폰가능여부)를 반환한다."""
+    clean = str(target_agent or "").strip()
+    if not clean or clean == "__core__":
+        return "마스터(__core__) 자율 판단", "pure_orchestrator", True, True
+    cfg = None
+    try:
+        import bot.core.agent_configs as agent_configs
+
+        cfg = agent_configs.get_agent_config(clean)
+    except Exception:
+        cfg = None
+    if isinstance(cfg, dict) and cfg.get("id"):
+        name = str(cfg.get("name") or clean).strip()
+        del_mode = str(cfg.get("delegationMode") or "pure_orchestrator").strip().lower()
+        can_spawn = bool(cfg.get("canSpawnChildren", del_mode != "direct"))
+        return f"{name} ({clean})", del_mode, True, can_spawn
+    return f"{clean} (미등록/삭제됨)", "fallback", False, True
+
+
 def build_master_schedule_prompt(
     schedule_entry: dict,
     *,
@@ -81,6 +101,8 @@ def build_master_schedule_prompt(
     prompt = str(schedule_entry.get("prompt") or "").strip()
     model = str(schedule_entry.get("model") or "").strip()
     effort = str(schedule_entry.get("effort") or "").strip()
+    raw_target_agent = str(schedule_entry.get("target_agent") or "").strip()
+    target_label, del_mode, target_registered, target_can_spawn = _resolve_target_agent_hint(raw_target_agent)
     trigger_label = "수동 즉시 실행" if trigger_source == "manual" else "정기 도래(cron)"
 
     lines = [
@@ -89,6 +111,7 @@ def build_master_schedule_prompt(
         f"- 설명: {desc}",
         f"- 실행 주기(cron): {cron_expr}",
         f"- 트리거 유형: {trigger_label}",
+        f"- 권장 위임 에이전트: {target_label}",
         f"- 지정 모델: {model or '(기본 정책)'}",
     ]
     if effort:
@@ -106,15 +129,33 @@ def build_master_schedule_prompt(
     lines.extend([
         "",
         "[마스터 에이전트 실행 지침]",
-        "- 정기 스케줄이 시점에 도래하여 마스터(__core__)에 명시적으로 트리거되었습니다.",
-        "- 사전 조회 리포트 브리핑 등 1~2초 내 즉답 가능한 작업은 직접 정리해 보고하고, "
-        "볼트 조회·분석·코드·토큰버닝 등 시간이 걸리는 작업은 `session-ctl spawn` 또는 `session-ctl send`로 "
-        "하위 채팅에 비동기 위임(--async)한 뒤 완료 보고를 받아 최종 브리핑하세요.",
+        "- 모든 정기 스케줄은 하위 에이전트를 직접 실행하지 않고 마스터(__core__)가 단일 진입점으로 수신해 조율하며, 하위 작업 결과는 마스터 방(__core__)에 자동 바이패스 보고/노출됩니다.",
+        "- 사전 조회 리포트 브리핑 등 1~2초 내 즉답 가능한 작업만 직접 정리해 보고하고, "
+        "볼트 조회·분석·코드·토큰버닝 등 시간이 걸리는 작업은 `session-ctl`로 "
+        "하위 에이전트에 비동기 위임(--async)한 뒤 1줄 착수 안내만 남기고 즉시 턴을 종료하세요 (`--wait` 금지).",
     ])
+    if raw_target_agent and raw_target_agent != "__core__":
+        if target_registered:
+            if target_can_spawn and del_mode != "direct":
+                lines.append(
+                    f"- 권장 하위 에이전트(`{raw_target_agent}`)가 지정되어 있으므로 "
+                    f"`session-ctl spawn \"{desc}\" \"<수행 지시>\" --parent {raw_target_agent} --async` "
+                    f"(또는 종합 재분배 필요 시 `session-ctl send {raw_target_agent} \"<수행 지시>\" --async`)로 우선 위임하세요."
+                )
+            else:
+                lines.append(
+                    f"- 권장 하위 에이전트(`{raw_target_agent}`, direct 모드)가 지정되어 있으므로 "
+                    f"`session-ctl send {raw_target_agent} \"<수행 지시>\" --async` 로 직접 실행을 위임하세요."
+                )
+        else:
+            lines.append(
+                f"- 지정된 하위 에이전트(`{raw_target_agent}`)가 현재 등록되어 있지 않으므로, "
+                "오류로 중단하지 말고 작업 성격에 맞는 활성 하위 에이전트(`__expert_vault__`, `__expert_coding__` 등)로 폴백 위임하세요."
+            )
     if model:
-        lines.append(f"- 지정 모델(`{model}`)이 있으므로 하위 위임 시 해당 모델을 우선 적용하세요.")
+        lines.append(f"- 지정 모델(`{model}`)이 있으므로 하위 위임 시 `--model {model}` 을 우선 적용하세요.")
     if effort:
-        lines.append(f"- 지정 추론 강도(`{effort}`)를 우선 적용하세요.")
+        lines.append(f"- 지정 추론 강도(`{effort}`)가 있으므로 하위 위임 시 `--effort {effort}` 을 우선 적용하세요.")
     return "\n".join(lines)
 
 

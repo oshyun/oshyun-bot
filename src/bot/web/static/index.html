@@ -80,13 +80,13 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/automation.css?v=22">
+  <link rel="stylesheet" href="/css/automation.css?v=23">
   <link rel="stylesheet" href="/css/base.css?v=24">
-  <link rel="stylesheet" href="/css/layout.css?v=27">
-  <link rel="stylesheet" href="/css/chat.css?v=34">
+  <link rel="stylesheet" href="/css/layout.css?v=28">
+  <link rel="stylesheet" href="/css/chat.css?v=35">
   <link rel="stylesheet" href="/css/views-modals.css?v=26">
   <link rel="stylesheet" href="/css/responsive.css?v=24">
-  <link rel="stylesheet" href="/css/master-inspector.css?v=21">
+  <link rel="stylesheet" href="/css/master-inspector.css?v=22">
   <link rel="stylesheet" href="/css/prompts-center.css?v=23">
 </head>
 <body>
@@ -96,7 +96,7 @@
     <!-- ═══ 사이드바 (데스크톱 고정 / 모바일 드로어) ═══ -->
     <aside class="sidebar" id="room-sidebar">
       <div class="sb-top">
-        <div class="brand" onclick="switchView('chat')">
+        <div class="brand" onclick="switchView('chat'); if (typeof selectRoom === 'function') selectRoom(CORE_ROOM_ID);" title="마스터 에이전트 홈으로 이동">
           <div class="brand-logo"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="2" r="0.8"/><line x1="8" y1="2.9" x2="8" y2="5"/><rect x="2.5" y="5" width="11" height="8.5" rx="1.5"/><circle cx="6" cy="9" r="0.8"/><circle cx="10" cy="9" r="0.8"/><line x1="5.5" y1="13.5" x2="5.5" y2="15"/><line x1="10.5" y1="13.5" x2="10.5" y2="15"/></svg></div>
           <span class="brand-name">second-bot</span>
         </div>
@@ -151,10 +151,10 @@
           </button>
         </div>
         <div class="sb-core-row">
-          <button type="button" class="sb-node-toggle-btn" id="btn-toggle-__core__" onclick="toggleAgentNodeCollapsed(event, '__core__')" title="하위 트리 접기/펼치기" aria-label="하위 트리 접기/펼치기" aria-expanded="true">
-            <span class="sb-node-chev">▾</span>
+          <button type="button" class="sb-node-toggle-btn is-collapsed" id="btn-toggle-__core__" onclick="toggleAgentNodeCollapsed(event, '__core__')" title="하위 트리 접기/펼치기" aria-label="하위 트리 접기/펼치기" aria-expanded="false">
+            <span class="sb-node-chev">▸</span>
           </button>
-          <div class="core-agent-slot master-root-slot" id="core-agent-slot" onclick="selectRoom('__core__')" title="모든 하위 에이전트 및 채팅방을 총괄 조율하는 마스터 에이전트">
+          <div class="core-agent-slot master-root-slot active" id="core-agent-slot" onclick="selectRoom('__core__')" title="모든 하위 에이전트 및 채팅방을 총괄 조율하는 마스터 에이전트">
             <div class="core-agent-icon" id="core-agent-icon">
               <svg class="i" viewBox="0 0 16 16" stroke-width="1.5"><circle cx="8" cy="2" r="0.8"/><line x1="8" y1="2.9" x2="8" y2="5"/><rect x="2.5" y="5" width="11" height="8.5" rx="1.5"/><circle cx="6" cy="9" r="0.8"/><circle cx="10" cy="9" r="0.8"/><line x1="5.5" y1="13.5" x2="5.5" y2="15"/><line x1="10.5" y1="13.5" x2="10.5" y2="15"/></svg>
             </div>
@@ -169,9 +169,14 @@
             <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
         </div>
+        <button type="button" class="sb-sub-expand-bar is-collapsed" id="sb-sub-expand-bar" onclick="toggleAgentNodeCollapsed(event, '__core__')" aria-expanded="false" title="하위 에이전트 및 채팅방 펼치기/접기">
+          <span class="sb-sub-expand-chev" id="sb-sub-expand-chev">▸</span>
+          <span class="sb-sub-expand-label">하위 에이전트 · 채팅</span>
+          <span class="sb-sub-expand-count" id="sb-sub-expand-count">펼치기</span>
+        </button>
 
-        <!-- 📂 마스터 직속 하위 브랜치 (직속 채팅 + 에이전트 계층 트리) -->
-        <div class="sb-master-branch" id="sb-master-branch">
+        <!-- 📂 마스터 직속 하위 브랜치 (직속 채팅 + 에이전트 계층 트리, 기본 접힘) -->
+        <div class="sb-master-branch is-collapsed" id="sb-master-branch">
           <!-- 💬 1. 마스터 직속 하위 채팅 트리 -->
           <div class="sb-core-tree sb-subtask-tree master-direct-tree" id="master-subtask-tree"></div>
 
@@ -331,6 +336,10 @@
         </button>
         <div class="topbar-actions-scroll" id="topbar-actions-scroll">
           <div class="topbar-actions" id="chat-actions">
+            <button type="button" class="topbar-back-master-pill" id="btn-topbar-back-master" style="display:none;" onclick="selectRoom(CORE_ROOM_ID)" title="마스터 에이전트 대화방으로 돌아가기">
+              <svg class="i" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+              <span>마스터</span>
+            </button>
             <div class="topbar-title" data-action-id="title" id="topbar-title-wrap">
               <button type="button" class="topbar-title-btn" id="topbar-title-btn" onclick="onTopbarTitleClick()" title="클릭하여 대화 이름 변경">
                 <span class="t" id="topbar-title">새 대화</span>
@@ -1729,22 +1738,22 @@
 
   <div id="toast"></div>
 
-  <script src="/js/core.js?v=29"></script>
-  <script src="/js/rooms-sync.js?v=38"></script>
+  <script src="/js/core.js?v=30"></script>
+  <script src="/js/rooms-sync.js?v=39"></script>
   <script src="/js/agent-config-modal.js?v=1"></script>
-  <script src="/js/master-memory.js?v=28"></script>
-  <script src="/js/ws.js?v=30"></script>
+  <script src="/js/master-memory.js?v=29"></script>
+  <script src="/js/ws.js?v=31"></script>
   <script src="/js/markdown.js?v=25"></script>
-  <script src="/js/composer.js?v=30"></script>
-  <script src="/js/rooms-ui.js?v=30"></script>
-  <script src="/js/messages.js?v=41"></script>
+  <script src="/js/composer.js?v=31"></script>
+  <script src="/js/rooms-ui.js?v=31"></script>
+  <script src="/js/messages.js?v=42"></script>
   <script src="/js/gestures.js?v=26"></script>
   <script src="/js/voice.js?v=25"></script>
   <script src="/js/vault.js?v=25"></script>
   <script src="/js/settings.js?v=28"></script>
   <script src="/js/prompts-center.js?v=27"></script>
-  <script src="/js/init.js?v=27"></script>
-  <script src="/js/automation.js?v=27"></script>
+  <script src="/js/init.js?v=28"></script>
+  <script src="/js/automation.js?v=28"></script>
   <script src="/js/resizer.js?v=25"></script>
 </body>
 </html>

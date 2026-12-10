@@ -262,6 +262,58 @@ class TestScheduler(unittest.IsolatedAsyncioTestCase):
         self.assertIn("마스터 트리거 중 오류가 발생했습니다", sent_text)
         self.assertIn("마스터 큐 적재 실패", sent_text)
 
+    async def test_build_master_schedule_prompt_includes_target_agent_routing_hints(self):
+        with patch(
+            "bot.core.agent_configs.get_agent_config",
+            side_effect=lambda aid: {
+                "__custom_skincare__": {
+                    "id": "__custom_skincare__",
+                    "name": "스킨케어",
+                    "delegationMode": "pure_orchestrator",
+                    "canSpawnChildren": True,
+                },
+                "__expert_general__": {
+                    "id": "__expert_general__",
+                    "name": "일반 대화",
+                    "delegationMode": "direct",
+                    "canSpawnChildren": False,
+                },
+            }.get(aid),
+        ):
+            # 1. 하위 스폰 가능한 전문 에이전트 -> session-ctl spawn --parent 힌트
+            p1 = scheduler.build_master_schedule_prompt({
+                "id": "s1",
+                "description": "아침 스킨케어",
+                "cron": "0 8 * * *",
+                "prompt": "오늘 루틴 추천",
+                "target_agent": "__custom_skincare__",
+            })
+            self.assertIn("권장 위임 에이전트: 스킨케어 (__custom_skincare__)", p1)
+            self.assertIn("--parent __custom_skincare__", p1)
+            self.assertIn("마스터 방(__core__)에 자동 바이패스", p1)
+
+            # 2. direct 모드 에이전트 -> session-ctl send 힌트
+            p2 = scheduler.build_master_schedule_prompt({
+                "id": "s2",
+                "description": "일반 메일",
+                "cron": "0 8 * * *",
+                "prompt": "메일 확인",
+                "target_agent": "__expert_general__",
+            })
+            self.assertIn("일반 대화 (__expert_general__)", p2)
+            self.assertIn("session-ctl send __expert_general__", p2)
+
+            # 3. 삭제/미등록 에이전트 -> 폴백 라우팅 지침
+            p3 = scheduler.build_master_schedule_prompt({
+                "id": "s3",
+                "description": "삭제된 대상",
+                "cron": "0 9 * * *",
+                "prompt": "점검",
+                "target_agent": "__custom_deleted__",
+            })
+            self.assertIn("__custom_deleted__ (미등록/삭제됨)", p3)
+            self.assertIn("폴백 위임하세요", p3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -274,21 +274,8 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       if (typeof isInitialRoomsLoading !== 'undefined') isInitialRoomsLoading = false;
       if (typeof ensureCoreRoom === 'function') ensureCoreRoom();
-      if (Array.isArray(chatRooms) && chatRooms.length === 0) {
-        const fallbackId = 'room-' + Date.now();
-        chatRooms.push({
-          id: fallbackId,
-          roomId: fallbackId,
-          title: '새 대화',
-          preview: '',
-          messageCount: 0,
-          messages: [],
-          isNewSession: true,
-          userCreatedEmpty: true,
-          sessionId: null,
-          updatedAt: Date.now()
-        });
-        currentRoomId = fallbackId;
+      if (!currentRoomId || (Array.isArray(chatRooms) && !chatRooms.some(r => r && r.id === currentRoomId))) {
+        currentRoomId = CORE_ROOM_ID;
       }
       const cur = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
       if (cur) cur.historyLoaded = true;

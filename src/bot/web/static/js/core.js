@@ -63,10 +63,10 @@ function isOrchestratorAgentRoomId(roomId) {
   return Boolean(getAgentConfigById(clean));
 }
 const CORE_ORCHESTRATOR_SUGGESTIONS = [
-  { tag: '전체 세션 브리핑', title: '열려 있는 모든 채팅방(AGY 세션) 요약', prompt: '현재 열려 있는 모든 채팅방(AGY 세션) 목록을 조회하고 최근 진행 상황을 한눈에 브리핑해줘.' },
-  { tag: '세션 상세 열람', title: '가장 최근 채팅방 대화 내용 분석', prompt: '가장 최근에 대화한 채팅방의 내용을 읽고 핵심 결론과 남은 할 일을 정리해줘.' },
-  { tag: '원격 작업 지시', title: '특정 채팅방에 후속 작업 지시하기', prompt: '현재 활성 채팅방 목록을 보여주고, 어떤 방에 후속 지시를 보낼지 추천해줘.' },
-  { tag: '새 세션 스폰', title: '새 채팅방(AGY 세션) 생성 및 위임', prompt: '새 채팅방(AGY 세션)을 스폰해서 오늘의 주요 할 일과 볼트 상태를 점검하도록 작업을 위임해줘.' }
+  { tag: '오늘 브리핑', title: '오늘 일정·할 일·메일 한눈에 정리', prompt: '오늘 캘린더 일정과 할 일, 최근 중요 메일을 확인해서 핵심만 간결히 브리핑해줘.' },
+  { tag: '볼트 · 메모', title: '세컨브레인 볼트 최근 노트 요약', prompt: '세컨브레인 볼트에서 최근 수정된 노트와 미정리 메모를 확인해서 요약해줘.' },
+  { tag: '세션 현황', title: '활성 에이전트 및 채팅방 진행 상황', prompt: '현재 열려 있는 모든 하위 에이전트와 채팅방(AGY 세션) 진행 상황을 조회해 브리핑해줘.' },
+  { tag: '봇 개발', title: '봇개발 에이전트에 코드 점검 위임', prompt: '봇개발 에이전트에 현재 리포지토리 상태와 테스트 점검 작업을 위임해줘.' }
 ];
 const VIEW_TITLES = { chat: '', vault: '볼트', automation: '자동화', settings: '설정' };
 const DEFAULT_SUGGESTIONS = [
@@ -463,7 +463,7 @@ let currentView = 'chat';
 let socket = null;
 let serverStatus = null;
 let chatRooms = [];
-let currentRoomId = 'room-default';
+let currentRoomId = CORE_ROOM_ID;
 let lastRequestedRoomId = null;
 const roomLiveStates = {};
 let isVoiceRecording = false;

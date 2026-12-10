@@ -7,7 +7,7 @@ function getCurrentRoom() {
     ensureCoreRoom();
     return chatRooms.find(r => r && r.id === currentRoomId) || null;
   }
-  return chatRooms.find(r => r && r.id === currentRoomId) || chatRooms.find(r => r && !orchIds.includes(r.id)) || chatRooms[0];
+  return chatRooms.find(r => r && r.id === currentRoomId) || ensureCoreRoom() || chatRooms[0];
 }
 
 function getWorkdirForRoom(room) {
@@ -115,6 +115,12 @@ function updateSessionBar(options = {}) {
   }
   updateTopbarTitle();
   updateRoomConfigBar();
+  const placeholderText = (currentRoomId === CORE_ROOM_ID)
+    ? '마스터 에이전트에게 지시하세요 (하위 에이전트 자동 위임)'
+    : '무엇이든 물어보세요';
+  if (typeof setChatInputPlaceholder === 'function') {
+    setChatInputPlaceholder(placeholderText);
+  }
   if (!options.skipMasterUi) {
     syncMasterModeUi(options.masterUiOptions);
   }
@@ -1202,11 +1208,21 @@ function renderMasterSubtaskTree(masterChildRooms) {
   const nodeIdsToSync = [CORE_ROOM_ID, ...allAgents.map(a => a.id)];
   for (const nodeId of nodeIdsToSync) {
     const { hasChildren, hasActiveOrRunningDescendant } = computeNodeCollapseState(nodeId);
-    const isCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(nodeId) : false;
+    const isCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(nodeId) : true;
     const effectiveCollapsed = hasChildren && isCollapsed && !hasActiveOrRunningDescendant;
     if (typeof applyAgentNodeCollapseUi === 'function') {
       applyAgentNodeCollapseUi(nodeId, hasChildren, effectiveCollapsed);
     }
+  }
+
+  const expandCountEl = document.getElementById('sb-sub-expand-count');
+  if (expandCountEl) {
+    const runningSubCount = masterChildRooms.filter(r => r && roomLiveStates[r.id] && roomLiveStates[r.id].isRunning).length
+      + allAgents.filter(a => a && roomLiveStates[a.id] && roomLiveStates[a.id].isRunning).length;
+    expandCountEl.textContent = runningSubCount > 0
+      ? `${allAgents.length} 에이전트 · ${runningSubCount} 실행 중`
+      : `${allAgents.length} 에이전트 · ${masterChildRooms.length} 대화`;
+    expandCountEl.classList.toggle('has-running', runningSubCount > 0);
   }
 }
 

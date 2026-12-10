@@ -1129,8 +1129,8 @@ function handleWsEvent(data) {
         if (chatRooms.length !== beforeLen || wasCur) {
           saveChatRoomsToStorage(true);
           if (wasCur) {
-            if (chatRooms.length > 0) selectRoom(chatRooms[0].id);
-            else createNewChat(true);
+            if (typeof ensureCoreRoom === 'function') ensureCoreRoom();
+            selectRoom(CORE_ROOM_ID);
           } else {
             renderRoomList();
           }
