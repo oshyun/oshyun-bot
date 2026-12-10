@@ -750,6 +750,96 @@ async def execute_chat_turn(
     except Exception as cls_err:
         logger.debug("[turn_execution] 백그라운드 컨테이너 분류 예약 생략: %s", cls_err)
 
+    try:
+        from bot.web.npay_command import prepare_npay_turn
+        npay_res = prepare_npay_turn(user_text, attached_files=attached_paths)
+    except Exception as npay_err:
+        logger.error("[turn_execution] /npay 선파싱 예외: %s", npay_err, exc_info=True)
+        npay_res = None
+
+    if npay_res is not None:
+        if npay_res.mode in ("direct", "error_help"):
+            completed_at = time.time()
+            elapsed_seconds = round(max(0.0, completed_at - start_timestamp), 3)
+            reply_text = npay_res.reply_text
+            if asst_msg_id:
+                try:
+                    current_chat_db.update_message(
+                        asst_msg_id,
+                        text=reply_text,
+                        model="naverpay-parser",
+                        effort="direct",
+                        cost=0.0,
+                        created_at=completed_at,
+                        update_preview=True,
+                    )
+                except Exception as db_err:
+                    logger.warning("[turn_execution] /npay DB 메시지 갱신 실패: %s", db_err)
+            _remove_web_job(job_id)
+            _room_live_feeds.pop(room_key, None)
+            _room_live_snapshots.pop(room_key, None)
+            if current_chat_db and hasattr(current_chat_db, "update_room_status"):
+                try:
+                    current_chat_db.update_room_status(room_key, "completed", active_job_id=None, run_updated_at=completed_at)
+                except Exception:
+                    pass
+            await _finalize_orchestrator_completion(
+                room_id=room_key,
+                task_id=task_id,
+                channel=channel,
+                is_orchestrator=is_orchestrator,
+                is_success=True,
+                result_text=reply_text,
+                status="completed",
+                on_complete=on_complete,
+            )
+            final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
+            result_payload = {
+                "type": "result",
+                "jobId": job_id,
+                "msgId": asst_msg_id,
+                "userMsgId": actual_user_msg_id,
+                "clientMsgId": client_msg_id,
+                "roomId": room_id,
+                "text": reply_text,
+                "result": reply_text,
+                "speechText": reply_text[:300],
+                "steps": [],
+                "sessionId": current_session_id,
+                "groupId": final_group_id,
+                "rawPrompt": full_raw_prompt,
+                "model": "naverpay-parser",
+                "effort": "direct",
+                "engine": "naverpay-parser",
+                "cost": 0.0,
+                "elapsedSeconds": elapsed_seconds,
+                "createdAt": completed_at,
+                "voiceMode": is_voice_mode,
+                "channel": channel,
+                "interrupted": False,
+                "turnType": "direct_command",
+                "notifyLevel": "normal",
+                "silentNotification": False,
+            }
+            await current_broadcast(result_payload)
+            build_status_fn = _get_mod_attr("build_status_payload", None)
+            if build_status_fn:
+                await current_broadcast(build_status_fn())
+            return {
+                "ok": True,
+                "roomId": room_id,
+                "sessionId": current_session_id,
+                "reply": reply_text,
+                "elapsedSeconds": elapsed_seconds,
+                "steps": [],
+            }
+        elif npay_res.mode == "agent" and npay_res.agent_prompt:
+            effective_prompt = (
+                npay_res.agent_prompt + VOICE_MODE_PROMPT_SUFFIX
+                if is_voice_mode
+                else npay_res.agent_prompt
+            )
+
     spawn_kwargs: dict[str, Any] = {
         "workdir": target_workdir,
         "out_file": out_file_path,

@@ -165,7 +165,12 @@ function getChatInputText() {
   if (!pendingLongPastes || pendingLongPastes.length === 0) return typed;
   const longPart = pendingLongPastes.map(p => p.text).join('\n\n');
   const trimmedTyped = typed.trim();
-  return trimmedTyped ? `${longPart}\n\n${typed}` : longPart;
+  if (!trimmedTyped) return longPart;
+  // 슬래시 커맨드('/npay', '/네이버페이' 등)가 입력된 경우 커맨드가 맨 앞에 오도록 결합
+  if (trimmedTyped.startsWith('/')) {
+    return `${typed}\n\n${longPart}`;
+  }
+  return `${longPart}\n\n${typed}`;
 }
 
 function setChatInputText(text) {
@@ -257,6 +262,74 @@ function onChatInput() {
     }
   }
   updateSendButtonState();
+  updateSlashCommandMenu();
+}
+
+const SLASH_COMMANDS = [
+  { cmd: '/npay', alias: '/네이버페이', desc: '네이버페이 복붙 내역 선파싱·집계 (토큰 절약)' },
+  { cmd: '/네이버페이', alias: '/npay', desc: '네이버페이 수입·지출 복붙 내역 선파싱·집계' },
+];
+let _slashMenuIndex = 0;
+
+function getMatchingSlashCommands(typed) {
+  const s = (typed || '').trimStart();
+  if (!s.startsWith('/') || /\s/.test(s)) return [];
+  const q = s.toLowerCase();
+  return SLASH_COMMANDS.filter(item =>
+    item.cmd.toLowerCase().startsWith(q) || item.alias.toLowerCase().startsWith(q)
+  );
+}
+
+function hideSlashCommandMenu() {
+  const menu = document.getElementById('slash-command-menu');
+  if (menu) {
+    menu.style.display = 'none';
+    menu.innerHTML = '';
+  }
+  _slashMenuIndex = 0;
+}
+
+function selectSlashCommand(cmd) {
+  const input = document.getElementById('chat-input');
+  if (!input) return;
+  setChatInputText(`${cmd} `);
+  hideSlashCommandMenu();
+  updateSendButtonState();
+  if (typeof focusChatInput === 'function') focusChatInput();
+  // 커서를 텍스트 끝으로 이동
+  try {
+    const sel = window.getSelection();
+    if (sel && input.tagName !== 'TEXTAREA') {
+      const range = document.createRange();
+      range.selectNodeContents(input);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  } catch (_) {}
+}
+
+function updateSlashCommandMenu() {
+  const menu = document.getElementById('slash-command-menu');
+  const input = document.getElementById('chat-input');
+  if (!menu || !input) return;
+  const typed = getRawChatInputTypedText(input);
+  const matches = getMatchingSlashCommands(typed);
+  if (!matches.length) {
+    hideSlashCommandMenu();
+    return;
+  }
+  if (_slashMenuIndex >= matches.length) _slashMenuIndex = 0;
+  menu.innerHTML = matches.map((item, idx) => `
+    <div class="slash-command-item${idx === _slashMenuIndex ? ' active' : ''}" role="option" aria-selected="${idx === _slashMenuIndex}" onpointerdown="event.preventDefault(); selectSlashCommand('${item.cmd}')">
+      <div>
+        <span class="slash-command-name">${escapeHtml(item.cmd)}</span>
+        <span class="slash-command-alias">${escapeHtml(item.alias)}</span>
+      </div>
+      <span class="slash-command-desc">${escapeHtml(item.desc)}</span>
+    </div>
+  `).join('');
+  menu.style.display = 'flex';
 }
 
 function updateSendButtonState() {
@@ -505,6 +578,36 @@ function clearReplyContext() {
 }
 
 function handleInputKeyDown(e) {
+  const slashMenu = document.getElementById('slash-command-menu');
+  const isSlashMenuOpen = Boolean(slashMenu && slashMenu.style.display !== 'none');
+  if (isSlashMenuOpen) {
+    const input = document.getElementById('chat-input');
+    const matches = getMatchingSlashCommands(getRawChatInputTypedText(input));
+    if (matches.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        _slashMenuIndex = (_slashMenuIndex + 1) % matches.length;
+        updateSlashCommandMenu();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        _slashMenuIndex = (_slashMenuIndex - 1 + matches.length) % matches.length;
+        updateSlashCommandMenu();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        hideSlashCommandMenu();
+        return;
+      }
+      if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !isImeComposing) {
+        e.preventDefault();
+        selectSlashCommand(matches[_slashMenuIndex].cmd);
+        return;
+      }
+    }
+  }
   if (e.key === 'Enter') {
     if (e.isComposing || e.keyCode === 229 || isImeComposing) return;
     // 모바일/터치 기기에서는 Enter가 줄바꿈으로 동작 (전송은 전송 버튼 또는 Ctrl/Cmd+Enter)

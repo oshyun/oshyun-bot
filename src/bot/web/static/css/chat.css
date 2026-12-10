@@ -1232,6 +1232,55 @@
 
 /* 입력창 */
 .composer-wrap { padding: 0 24px 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); flex-shrink: 0; position: relative; }
+.slash-command-menu {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: calc(100% + 6px);
+  background: var(--bg-card, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  padding: 6px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slash-command-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+  transition: background-color 0.12s ease;
+}
+.slash-command-item:hover,
+.slash-command-item.active {
+  background: var(--bg-hover, var(--bg-subtle));
+}
+.slash-command-name {
+  font-weight: 600;
+  color: var(--accent, #10B981);
+  white-space: nowrap;
+}
+.slash-command-alias {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-left: 6px;
+}
+.slash-command-desc {
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .composer {
   max-width: var(--thread-w); margin: 0 auto;
   display: flex; align-items: flex-end; gap: 4px;
