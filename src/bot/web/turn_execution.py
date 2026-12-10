@@ -1491,6 +1491,7 @@ async def execute_chat_turn(
     build_status_fn = _get_mod_attr("build_status_payload", None)
     if build_status_fn:
         await current_broadcast(build_status_fn())
+    _room_last_turn_times[room_key] = time.time()
     return {
         "ok": True,
         "roomId": room_id,
