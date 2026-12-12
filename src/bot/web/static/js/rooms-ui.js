@@ -115,11 +115,8 @@ function updateSessionBar(options = {}) {
   }
   updateTopbarTitle();
   updateRoomConfigBar();
-  const placeholderText = (currentRoomId === CORE_ROOM_ID)
-    ? '마스터 에이전트에게 지시하세요 (하위 에이전트 자동 위임)'
-    : '무엇이든 물어보세요';
   if (typeof setChatInputPlaceholder === 'function') {
-    setChatInputPlaceholder(placeholderText);
+    setChatInputPlaceholder('무엇이든 물어보세요');
   }
   if (!options.skipMasterUi) {
     syncMasterModeUi(options.masterUiOptions);
