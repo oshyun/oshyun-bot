@@ -166,6 +166,34 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
         init_src = self._read_js("init.js")
         self.assertNotIn("selectRoom(initialRoom, { historyMode: 'replace' })", init_src)
 
+    def test_toggle_turn_accordion_defines_body_and_triggers_lazy_load(self):
+        msg_src = self._read_js("messages.js")
+        fn_start = msg_src.index("function toggleTurnAccordion(")
+        fn_end = msg_src.index("function toggleAllTurnsInCurrentRoom(")
+        fn_body = msg_src[fn_start:fn_end]
+        self.assertIn("const body = turnEl.querySelector('.turn-body');", fn_body)
+        self.assertLess(
+            fn_body.index("const body = turnEl.querySelector('.turn-body');"),
+            fn_body.index("if (body && !body.querySelector('.turn-lazy-loading'))"),
+        )
+        self.assertIn("loadContainerMessagesFromServer(roomId, containerId);", fn_body)
+
+    def test_expanded_lazy_unloaded_turn_triggers_fetch_and_handles_failure(self):
+        msg_src = self._read_js("messages.js")
+        build_start = msg_src.index("function _buildTurnContainerDom(")
+        build_end = msg_src.index("function _buildInitialLiveTurnDom(")
+        build_body = msg_src[build_start:build_end]
+        self.assertIn("else if (!isCollapsed && cid && typeof loadContainerMessagesFromServer === 'function')", build_body)
+        self.assertIn("loadContainerMessagesFromServer(room.id, cid);", build_body)
+        self.assertIn("failedMap[fetchKey]", build_body)
+
+        sync_src = self._read_js("rooms-sync.js")
+        load_start = sync_src.index("async function loadContainerMessagesFromServer(")
+        load_end = sync_src.index("function openConfirmModal(")
+        load_body = sync_src[load_start:load_end]
+        self.assertIn("window._lazyContainerFailedMap[fetchKey] = true;", load_body)
+        self.assertIn("if (!res || !res.ok)", load_body)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -868,6 +868,7 @@ function resetLocalChatCacheAndSync() {
 
 const _historyFetchSeq = {};
 window._lazyContainerFetchingMap = window._lazyContainerFetchingMap || {};
+window._lazyContainerFailedMap = window._lazyContainerFailedMap || {};
 
 async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   const targetId = roomId || sessionId;
@@ -1088,16 +1089,28 @@ async function loadContainerMessagesFromServer(roomId, containerId) {
   if (window._lazyContainerFetchingMap[fetchKey]) {
     return window._lazyContainerFetchingMap[fetchKey];
   }
+  delete window._lazyContainerFailedMap[fetchKey];
+  const markFailedAndRender = (targetRoomId) => {
+    window._lazyContainerFailedMap[fetchKey] = true;
+    delete window._lazyContainerFetchingMap[fetchKey];
+    if (targetRoomId === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
+      renderMessagesForCurrentRoom(false);
+    }
+    return false;
+  };
   const promise = (async () => {
     try {
       const url = '/api/chat/container-messages?roomId=' + encodeURIComponent(roomId) +
                   '&containerId=' + encodeURIComponent(containerId);
       const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
       const res = await fetchFn(url, {}, 5000);
+      if (!res || !res.ok) {
+        return markFailedAndRender(roomId);
+      }
       const data = await res.json();
       const room = getRoomById(roomId);
       if (!room || !data || !data.ok || !Array.isArray(data.messages)) {
-        return false;
+        return markFailedAndRender(room ? room.id : roomId);
       }
       if (!(room.loadedContainerIds instanceof Set)) {
         room.loadedContainerIds = new Set();
@@ -1124,10 +1137,7 @@ async function loadContainerMessagesFromServer(roomId, containerId) {
       }
       return true;
     } catch (err) {
-      if (typeof roomId === 'string' && roomId === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
-        renderMessagesForCurrentRoom(false);
-      }
-      return false;
+      return markFailedAndRender(roomId);
     } finally {
       delete window._lazyContainerFetchingMap[fetchKey];
     }

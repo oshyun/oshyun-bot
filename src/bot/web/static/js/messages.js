@@ -1878,8 +1878,12 @@ function toggleTurnAccordion(roomId, turnId, options = {}) {
     if (!next && turnEl.getAttribute('data-lazy-unloaded') === '1') {
       const containerId = turnEl.getAttribute('data-container-id') || turnEl.getAttribute('data-group-id');
       if (containerId && typeof loadContainerMessagesFromServer === 'function') {
+        const body = turnEl.querySelector('.turn-body');
         if (body && !body.querySelector('.turn-lazy-loading')) {
           body.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
+        }
+        if (window._lazyContainerFailedMap) {
+          delete window._lazyContainerFailedMap[`${roomId}__${containerId}`];
         }
         loadContainerMessagesFromServer(roomId, containerId);
       }
@@ -2660,8 +2664,18 @@ function _buildTurnContainerDom(turn, turnIdx, totalTurns, room, liveState, queu
   const liveNestedSlots = [];
 
   if (turn.isLazyUnloaded) {
+    const cid = turn.containerId || turn.groupId;
+    const fetchKey = (cid && room && room.id) ? `${room.id}__${cid}` : '';
+    const failedMap = (typeof window !== 'undefined' && window._lazyContainerFailedMap) ? window._lazyContainerFailedMap : {};
     if (turn.isLazyLoading) {
       turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
+    } else if (fetchKey && failedMap[fetchKey]) {
+      turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오지 못했습니다. 접었다가 다시 펼쳐 주세요.</div>';
+    } else if (!isCollapsed && cid && typeof loadContainerMessagesFromServer === 'function') {
+      turnBody.innerHTML = '<div class="turn-lazy-loading">대화 내용을 불러오는 중…</div>';
+      setTimeout(() => {
+        loadContainerMessagesFromServer(room.id, cid);
+      }, 0);
     }
   } else {
     let lastUserEntryIdx = -1;
