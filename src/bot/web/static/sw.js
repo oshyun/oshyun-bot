@@ -1,5 +1,5 @@
 // oshyun-bot PWA Service Worker
-const CACHE_NAME = 'oshyun-hub-v23';
+const CACHE_NAME = 'oshyun-hub-v24';
 const CORE_ASSETS = [
   '/manifest.json',
   '/favicon.svg',
@@ -90,6 +90,45 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+// Web Push 수신 (모바일/백그라운드/WS 단절 시 OS 레벨 알림 표시)
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (_) {
+    try {
+      payload = { body: event.data ? event.data.text() : '' };
+    } catch (__) {
+      payload = {};
+    }
+  }
+
+  const title = payload.title || '[oshyun-bot] 알림';
+  const roomId = payload.roomId || '';
+  const targetUrl = payload.url || (roomId ? `/?room=${encodeURIComponent(roomId)}` : '/');
+  const tag = payload.tag || (payload.msgId ? `msg-${payload.msgId}` : `room-${roomId || 'general'}`);
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      // 이미 포커스된 활성 창이 있으면 WS 핸들러(settings.js)가 사용자 설정(background/always/off)에 따라 처리함
+      const hasFocusedClient = clientList.some((c) => c && c.focused);
+      if (hasFocusedClient) return;
+
+      return self.registration.showNotification(title, {
+        body: payload.body || '답변이 도착했습니다.',
+        icon: '/icons/icon-192.png',
+        badge: '/favicon.svg',
+        tag,
+        renotify: true,
+        data: {
+          roomId,
+          url: targetUrl,
+        },
+      });
+    })
   );
 });
 

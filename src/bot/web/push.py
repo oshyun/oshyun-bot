@@ -1,0 +1,343 @@
+"""web_push — VAPID 기반 Web Push 구독 관리 및 백그라운드 푸시 발송 모듈."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import re
+import time
+from typing import Any
+from urllib.parse import quote
+
+from aiohttp import web
+
+from bot.core.bot_logger import logger
+from bot.core.json_store import read_json, write_json_atomic
+from bot.core.paths import STATE_DIR
+
+try:
+    from cryptography.hazmat.primitives import serialization
+    from py_vapid import Vapid
+    from pywebpush import WebPushException, webpush
+    _WEBPUSH_AVAILABLE = True
+except Exception:
+    Vapid = None  # type: ignore[assignment]
+    WebPushException = Exception  # type: ignore[assignment]
+    webpush = None  # type: ignore[assignment]
+    _WEBPUSH_AVAILABLE = False
+
+
+VAPID_KEYS_FILE = os.path.join(STATE_DIR, "vapid_keys.json")
+PUSH_SUBSCRIPTIONS_FILE = os.path.join(STATE_DIR, "push_subscriptions.json")
+DEFAULT_VAPID_SUBJECT = "mailto:admin@oshyun.duckdns.org"
+
+
+def _get_vapid_subject() -> str:
+    return (os.getenv("WEB__VAPID_SUBJECT") or os.getenv("VAPID_SUBJECT") or DEFAULT_VAPID_SUBJECT).strip()
+
+
+def ensure_vapid_keys() -> dict[str, str]:
+    """VAPID 공개키/개인키 쌍을 로드하거나 없으면 자동 생성하여 STATE_DIR에 저장한다."""
+    env_pub = (os.getenv("WEB__VAPID_PUBLIC_KEY") or os.getenv("VAPID_PUBLIC_KEY") or "").strip()
+    env_priv = (os.getenv("WEB__VAPID_PRIVATE_KEY") or os.getenv("VAPID_PRIVATE_KEY") or "").strip()
+    if env_pub and env_priv:
+        return {"publicKey": env_pub, "privatePem": env_priv.replace("\\n", "\n")}
+
+    stored = read_json(VAPID_KEYS_FILE, {}, expect_type=dict)
+    pub = str(stored.get("publicKey") or "").strip()
+    priv_pem = str(stored.get("privatePem") or "").strip()
+    if pub and priv_pem:
+        return {"publicKey": pub, "privatePem": priv_pem}
+
+    if not _WEBPUSH_AVAILABLE or Vapid is None:
+        return {"publicKey": "", "privatePem": ""}
+
+    vapid = Vapid()
+    vapid.generate_keys()
+    raw_pub = vapid.public_key.public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    pub = base64.urlsafe_b64encode(raw_pub).rstrip(b"=").decode("ascii")
+    priv_pem = vapid.private_pem().decode("utf-8")
+    write_json_atomic(VAPID_KEYS_FILE, {"publicKey": pub, "privatePem": priv_pem, "createdAt": time.time()}, indent=2)
+    try:
+        os.chmod(VAPID_KEYS_FILE, 0o600)
+    except OSError:
+        pass
+    logger.info("[web_push] 새 VAPID 키 쌍 생성 완료: %s", VAPID_KEYS_FILE)
+    return {"publicKey": pub, "privatePem": priv_pem}
+
+
+def get_vapid_public_key() -> str:
+    """클라이언트 PushManager.subscribe()용 VAPID 공개키(URL-safe base64)를 반환한다."""
+    return ensure_vapid_keys().get("publicKey", "")
+
+
+def list_subscriptions() -> list[dict[str, Any]]:
+    """저장된 모든 Web Push 구독 레코드 목록을 반환한다."""
+    raw = read_json(PUSH_SUBSCRIPTIONS_FILE, [], expect_type=list)
+    return [item for item in raw if isinstance(item, dict) and item.get("endpoint")]
+
+
+def upsert_subscription(subscription: dict[str, Any], *, user_agent: str = "") -> bool:
+    """Web Push 구독 정보를 endpoint 기준으로 추가/갱신한다."""
+    if not isinstance(subscription, dict):
+        return False
+    endpoint = str(subscription.get("endpoint") or "").strip()
+    keys = subscription.get("keys")
+    if not endpoint or not isinstance(keys, dict):
+        return False
+    p256dh = str(keys.get("p256dh") or "").strip()
+    auth = str(keys.get("auth") or "").strip()
+    if not p256dh or not auth:
+        return False
+
+    now = time.time()
+    subs = list_subscriptions()
+    updated = False
+    for entry in subs:
+        if entry.get("endpoint") == endpoint:
+            entry["keys"] = {"p256dh": p256dh, "auth": auth}
+            entry["userAgent"] = user_agent or entry.get("userAgent", "")
+            entry["updatedAt"] = now
+            updated = True
+            break
+    if not updated:
+        subs.append({
+            "endpoint": endpoint,
+            "keys": {"p256dh": p256dh, "auth": auth},
+            "userAgent": user_agent,
+            "createdAt": now,
+            "updatedAt": now,
+        })
+    write_json_atomic(PUSH_SUBSCRIPTIONS_FILE, subs, indent=2)
+    return True
+
+
+def remove_subscription(endpoint: str) -> bool:
+    """만료되었거나 해제된 Web Push 구독을 endpoint로 삭제한다."""
+    clean = str(endpoint or "").strip()
+    if not clean:
+        return False
+    subs = list_subscriptions()
+    filtered = [s for s in subs if s.get("endpoint") != clean]
+    if len(filtered) == len(subs):
+        return False
+    write_json_atomic(PUSH_SUBSCRIPTIONS_FILE, filtered, indent=2)
+    return True
+
+
+def clean_push_body(raw: str | None, max_len: int = 120) -> str:
+    """마크다운·HTML 태그를 제거하고 알림 본문용 단문 텍스트로 정제한다."""
+    if not raw:
+        return "답변이 완료되었습니다."
+    text = str(raw)
+    text = re.sub(r"```[\s\S]*?```", " [코드] ", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\[(?:link:)?([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", text)
+    text = re.sub(r"^[#>\-*+]+\s+", "", text, flags=re.MULTILINE)
+    text = re.sub(r"[*_~]{1,3}([^*_~]+)[*_~]{1,3}", r"\1", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return "답변이 완료되었습니다."
+    return (text[: max_len - 1] + "…") if len(text) > max_len else text
+
+
+def _resolve_room_info(room_id: str) -> tuple[str, bool]:
+    """(방 제목, 하위 에이전트 방 여부)를 반환한다."""
+    if not room_id:
+        return "대화방", False
+    try:
+        import bot.core.chat_db as chat_db
+        room = chat_db.get_room(room_id)
+        if isinstance(room, dict):
+            title = str(room.get("title") or "").strip() or room_id
+            is_child = bool(room.get("parentAgentId") or room.get("isOrchestratorChild"))
+            return title, is_child
+    except Exception:
+        pass
+    return room_id, False
+
+
+def should_push_for_payload(payload: dict[str, Any]) -> bool:
+    """WebSocket 브로드캐스트 페이로드가 Web Push 발송 대상인지 판별한다."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("type") not in ("result", "error"):
+        return False
+    notify_level = str(payload.get("notifyLevel") or ("silent" if payload.get("silentNotification") else "alert")).lower()
+    if notify_level == "silent" or bool(payload.get("silentNotification")):
+        return False
+
+    room_id = str(payload.get("roomId") or "").strip()
+    turn_type = str(payload.get("turnType") or "").strip()
+    is_bypass = bool(payload.get("bypassedFromRoomId") or turn_type == "delegation_result")
+    if not is_bypass and room_id:
+        _, is_child = _resolve_room_info(room_id)
+        if is_child:
+            return False
+    return True
+
+
+def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
+    """WS result/error 페이로드로부터 Service Worker용 Web Push JSON을 생성한다."""
+    room_id = str(payload.get("roomId") or "").strip()
+    msg_id = payload.get("msgId") or payload.get("slotMsgId") or ""
+    turn_type = str(payload.get("turnType") or "").strip()
+    is_error = (payload.get("type") == "error") or (payload.get("isSuccess") is False)
+    room_title, _ = _resolve_room_info(room_id)
+    if room_title == room_id and payload.get("agentName"):
+        room_title = str(payload.get("agentName"))
+
+    if turn_type == "delegation_result":
+        sub_title = str(payload.get("subagentTitle") or "하위 작업").strip()
+        title = f"[{room_title}] 하위 작업 오류 ({sub_title})" if is_error else f"[{room_title}] 하위 작업 완료 ({sub_title})"
+    else:
+        title = f"[{room_title}] 실행 오류" if is_error else f"[{room_title}] 답변 완료"
+
+    raw_text = payload.get("message") or payload.get("error") or payload.get("text") or payload.get("result") or ""
+    body = clean_push_body(str(raw_text))
+    tag = f"msg-{msg_id}" if msg_id else f"room-{room_id or 'general'}"
+    url = f"/?room={quote(room_id)}" if room_id else "/"
+
+    return {
+        "title": title,
+        "body": body,
+        "roomId": room_id,
+        "msgId": msg_id,
+        "tag": tag,
+        "url": url,
+        "turnType": turn_type,
+        "isError": is_error,
+    }
+
+
+async def send_push_notification(notification: dict[str, Any]) -> dict[str, int]:
+    """등록된 모든 Web Push 구독자에게 알림을 비동기 발송하고 만료 구독을 정리한다."""
+    if not _WEBPUSH_AVAILABLE or webpush is None:
+        return {"sent": 0, "failed": 0, "removed": 0}
+
+    subs = list_subscriptions()
+    if not subs:
+        return {"sent": 0, "failed": 0, "removed": 0}
+
+    keys = ensure_vapid_keys()
+    priv_pem = keys.get("privatePem") or ""
+    if not priv_pem:
+        return {"sent": 0, "failed": 0, "removed": 0}
+
+    payload_json = json.dumps(notification, ensure_ascii=False)
+    vapid_claims = {"sub": _get_vapid_subject()}
+
+    async def _send_one(sub: dict[str, Any]) -> str:
+        endpoint = str(sub.get("endpoint") or "")
+        sub_info = {"endpoint": endpoint, "keys": sub.get("keys") or {}}
+        try:
+            await asyncio.to_thread(
+                webpush,
+                subscription_info=sub_info,
+                data=payload_json,
+                vapid_private_key=priv_pem,
+                vapid_claims=dict(vapid_claims),
+                timeout=5,
+            )
+            return "sent"
+        except WebPushException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (404, 410):
+                remove_subscription(endpoint)
+                logger.info("[web_push] 만료된 구독 제거 (status=%s): %s", status, endpoint[:64])
+                return "removed"
+            logger.warning("[web_push] 푸시 발송 실패 (status=%s): %s", status, exc)
+            return "failed"
+        except Exception as exc:
+            logger.warning("[web_push] 푸시 발송 예외: %s", exc)
+            return "failed"
+
+    results = await asyncio.gather(*(_send_one(s) for s in subs), return_exceptions=True)
+    counts = {"sent": 0, "failed": 0, "removed": 0}
+    for r in results:
+        if isinstance(r, str) and r in counts:
+            counts[r] += 1
+        else:
+            counts["failed"] += 1
+    return counts
+
+
+def _on_push_task_done(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("[web_push] 백그라운드 푸시 태스크 예외: %s", exc)
+
+
+def schedule_push_for_ws_payload(payload: dict[str, Any]) -> None:
+    """WS 브로드캐스트 페이로드가 알림 대상이면 비동기 Web Push 태스크를 예약한다."""
+    if not should_push_for_payload(payload):
+        return
+    if not list_subscriptions():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    notification = build_push_notification(payload)
+    task = loop.create_task(send_push_notification(notification))
+    task.add_done_callback(_on_push_task_done)
+
+
+def register_push_routes(web_app: web.Application) -> None:
+    """Web Push 구독·공개키 조회·테스트 REST 엔드포인트를 등록한다."""
+
+    async def handle_vapid_public_key(_request: web.Request) -> web.Response:
+        pub = get_vapid_public_key()
+        if not pub:
+            return web.json_response({"ok": False, "error": "Web Push가 지원되지 않습니다."}, status=503)
+        return web.json_response({"ok": True, "publicKey": pub})
+
+    async def handle_subscribe(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "잘못된 JSON 요청입니다."}, status=400)
+        sub = data.get("subscription") if isinstance(data, dict) and "subscription" in data else data
+        ua = request.headers.get("User-Agent", "")
+        if not upsert_subscription(sub, user_agent=ua):
+            return web.json_response({"ok": False, "error": "유효하지 않은 푸시 구독 정보입니다."}, status=400)
+        return web.json_response({"ok": True})
+
+    async def handle_unsubscribe(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "잘못된 JSON 요청입니다."}, status=400)
+        endpoint = str((data or {}).get("endpoint") or "").strip()
+        removed = remove_subscription(endpoint)
+        return web.json_response({"ok": True, "removed": removed})
+
+    async def handle_push_test(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        room_id = str((data or {}).get("roomId") or "").strip()
+        notif = {
+            "title": "[oshyun-bot] 테스트 푸시 알림",
+            "body": "백그라운드 Web Push 알림이 정상적으로 동작합니다.",
+            "roomId": room_id,
+            "tag": "oshyun-push-test",
+            "url": f"/?room={quote(room_id)}" if room_id else "/",
+        }
+        res = await send_push_notification(notif)
+        return web.json_response({"ok": True, **res})
+
+    web_app.router.add_get("/api/push/vapid-public-key", handle_vapid_public_key)
+    web_app.router.add_post("/api/push/subscribe", handle_subscribe)
+    web_app.router.add_post("/api/push/unsubscribe", handle_unsubscribe)
+    web_app.router.add_post("/api/push/test", handle_push_test)

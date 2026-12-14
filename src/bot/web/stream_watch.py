@@ -779,6 +779,8 @@ async def _watch_and_finish_web_job(
             except Exception:
                 pass
 
+        reattach_channel = rec.get("channel", "web")
+        reattach_silent = reattach_channel in ("task_report", "master_patrol")
         try:
             await current_broadcast({
                 "type": "result",
@@ -800,8 +802,11 @@ async def _watch_and_finish_web_job(
                 "elapsedSeconds": int(time.time() - started_at),
                 "createdAt": completed_at,
                 "voiceMode": bool(rec.get("voice_mode", False)),
-                "channel": rec.get("channel", "web"),
+                "channel": reattach_channel,
                 "interrupted": bool(agent_output.get("interrupted")),
+                "turnType": "internal_report" if reattach_silent else ("schedule_report" if reattach_channel == "schedule_trigger" else "direct_answer"),
+                "notifyLevel": "silent" if reattach_silent else "alert",
+                "silentNotification": reattach_silent,
             })
             build_status_fn = _get_mod_attr("build_status_payload", None)
             if build_status_fn:

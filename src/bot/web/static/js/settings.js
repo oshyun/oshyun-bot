@@ -235,7 +235,7 @@ function playNotificationChime() {
   } catch (_) {}
 }
 
-async function triggerSystemNotification({ title, body, roomId }) {
+async function triggerSystemNotification({ title, body, roomId, msgId }) {
   if (!('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
@@ -243,7 +243,7 @@ async function triggerSystemNotification({ title, body, roomId }) {
     body: body || '답변이 도착했습니다.',
     icon: '/icons/icon-192.png',
     badge: '/favicon.svg',
-    tag: `room-${roomId || 'general'}`,
+    tag: msgId ? `msg-${msgId}` : `room-${roomId || 'general'}`,
     renotify: true,
     data: {
       roomId: roomId || '',
@@ -316,23 +316,101 @@ function handleAgentResponseNotification(targetRoom, replyText, opts = {}) {
   triggerSystemNotification({
     title,
     body: cleanBody,
-    roomId: targetRoom ? targetRoom.id : ''
+    roomId: targetRoom ? targetRoom.id : '',
+    msgId: opts && opts.msgId ? opts.msgId : ''
   });
 
   // 알림음 재생
   playNotificationChime();
 }
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+let _pushSubscribeInFlight = null;
+
+async function ensureWebPushSubscription() {
+  if (_pushSubscribeInFlight) return _pushSubscribeInFlight;
+  _pushSubscribeInFlight = (async () => {
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+      if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+      if (getNotificationMode() === 'off') return false;
+
+      const reg = await navigator.serviceWorker.ready;
+      if (!reg || !reg.pushManager) return false;
+
+      const res = await fetch('/api/push/vapid-public-key');
+      if (!res.ok) return false;
+      const keyData = await res.json();
+      const publicKey = keyData && keyData.publicKey;
+      if (!publicKey) return false;
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey)
+        });
+      }
+      if (!sub) return false;
+
+      const subRes = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub.toJSON() })
+      });
+      return subRes.ok;
+    } catch (err) {
+      console.warn('[WebPush] 구독 등록 실패:', err);
+      return false;
+    } finally {
+      _pushSubscribeInFlight = null;
+    }
+  })();
+  return _pushSubscribeInFlight;
+}
+
+async function unsubscribeWebPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg || !reg.pushManager) return;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    const endpoint = sub.endpoint;
+    await sub.unsubscribe().catch(() => {});
+    await fetch('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint })
+    }).catch(() => {});
+  } catch (_) {}
+}
+
 function maybeRequestNotificationPermission() {
   if (!('Notification' in window)) return;
+  if (Notification.permission === 'granted') {
+    ensureWebPushSubscription();
+    return;
+  }
   if (Notification.permission !== 'default') return;
   if (getNotificationMode() === 'off') return;
   if (hasAutoPromptedNotification) return;
 
   hasAutoPromptedNotification = true;
   try {
-    Notification.requestPermission().then(() => {
+    Notification.requestPermission().then((perm) => {
       updateNotificationUi();
+      if (perm === 'granted') ensureWebPushSubscription();
     }).catch(() => {});
   } catch (_) {}
 }
@@ -346,6 +424,7 @@ async function requestNotificationPermissionManual() {
     const perm = await Notification.requestPermission();
     updateNotificationUi();
     if (perm === 'granted') {
+      ensureWebPushSubscription();
       showToast('브라우저 알림 권한이 허용되었습니다.');
       triggerSystemNotification({
         title: '알림 설정 완료',
@@ -421,9 +500,13 @@ function onNotificationModeChange() {
   try {
     localStorage.setItem(STORAGE_KEY_NOTIFICATION_MODE, sel.value);
   } catch (_) {}
-  if (sel.value !== 'off' && 'Notification' in window && Notification.permission === 'default') {
+  if (sel.value === 'off') {
+    unsubscribeWebPush();
+    showToast('알림 모드가 저장되었습니다.');
+  } else if ('Notification' in window && Notification.permission === 'default') {
     requestNotificationPermissionManual();
   } else {
+    ensureWebPushSubscription();
     showToast('알림 모드가 저장되었습니다.');
   }
 }
@@ -448,6 +531,7 @@ if ('serviceWorker' in navigator) {
         if (reg.waiting) {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         }
+        ensureWebPushSubscription();
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
           if (newWorker) {

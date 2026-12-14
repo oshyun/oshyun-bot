@@ -1385,15 +1385,16 @@ async def execute_chat_turn(
         asst_msg_id=asst_msg_id,
     )
     # 턴 알림 레벨 및 유형 결정:
-    # 1. 내부 보고/정기 점검 턴 -> internal_report (silent)
+    # 1. 내부 보고/정기 점검 턴(task_report, master_patrol) -> internal_report (silent)
     # 2. 상위 에이전트가 하위 작업을 스폰/위임하고 남긴 중간 안내 -> delegation_ack (silent, 알림 억제)
-    # 3. 일반 직접 응답 -> direct_answer (alert, 정상 알림)
+    # 3. 정기 스케줄 직접 응답(위임 없이 즉시 브리핑) -> schedule_report (alert)
+    # 4. 일반 직접 응답 -> direct_answer (alert, 정상 알림)
     turn_type = "direct_answer"
     notify_level = "alert"
     is_silent_notification = False
     delegated_subagents: list[dict] = []
 
-    if channel in ("task_report", "master_patrol", "schedule_trigger"):
+    if channel in ("task_report", "master_patrol"):
         turn_type = "internal_report"
         notify_level = "silent"
         is_silent_notification = True
@@ -1417,6 +1418,10 @@ async def execute_chat_turn(
             turn_type = "delegation_ack"
             notify_level = "silent"
             is_silent_notification = True
+        elif channel == "schedule_trigger":
+            turn_type = "schedule_report"
+            notify_level = "alert"
+            is_silent_notification = False
 
     if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
         try:

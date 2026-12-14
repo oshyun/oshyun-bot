@@ -1880,7 +1880,12 @@ function handleWsEvent(data) {
     }
 
     if (!isSilent && (!isChildRoom || isDelegationResult) && typeof handleAgentResponseNotification === 'function') {
-      handleAgentResponseNotification(targetRoom, replyText);
+      handleAgentResponseNotification(targetRoom, replyText, {
+        turnType: data.turnType,
+        subagentTitle: data.subagentTitle,
+        isBypass: Boolean(data.bypassedFromRoomId || isDelegationResult),
+        msgId: data.msgId || data.slotMsgId || '',
+      });
     }
 
     const ttsMode = getTtsMode();
@@ -1931,7 +1936,13 @@ function handleWsEvent(data) {
       showToast(`[${targetRoom.title}] 실행 오류가 발생했습니다.`, { roomId: targetRoom.id });
     }
     if (!isSilent && (!isChildRoom || isDelegationResult) && typeof handleAgentResponseNotification === 'function') {
-      handleAgentResponseNotification(targetRoom, errMsg, { isError: true });
+      handleAgentResponseNotification(targetRoom, errMsg, {
+        isError: true,
+        turnType: data.turnType,
+        subagentTitle: data.subagentTitle,
+        isBypass: Boolean(data.bypassedFromRoomId || isDelegationResult),
+        msgId: data.msgId || '',
+      });
     }
   }
 

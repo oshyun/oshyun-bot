@@ -726,6 +726,10 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
     web_app.router.add_post("/api/gmail/trash", handle_gmail_trash)
     web_app.router.add_post("/api/schedules/ensure-gmail", handle_schedules_ensure_gmail)
 
+    # Web Push (VAPID) 구독 및 테스트 API
+    from bot.web.push import register_push_routes
+    register_push_routes(web_app)
+
     resolved_static_dir = static_dir if static_dir is not None else WEB_STATIC_DIR
     index_html_path = os.path.join(resolved_static_dir, "index.html")
     sw_js_path = os.path.join(resolved_static_dir, "sw.js")

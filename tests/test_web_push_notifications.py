@@ -1,0 +1,195 @@
+"""Web Push 및 마스터/위임/정기스케줄 브라우저 알림 트리거 단위 테스트."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from bot.web import push
+
+
+class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._vapid_file = os.path.join(self._tmp.name, "vapid_keys.json")
+        self._subs_file = os.path.join(self._tmp.name, "push_subscriptions.json")
+        self._patches = [
+            mock.patch.object(push, "VAPID_KEYS_FILE", self._vapid_file),
+            mock.patch.object(push, "PUSH_SUBSCRIPTIONS_FILE", self._subs_file),
+        ]
+        for p in self._patches:
+            p.start()
+
+    def tearDown(self) -> None:
+        for p in reversed(self._patches):
+            p.stop()
+        self._tmp.cleanup()
+
+    def test_vapid_key_generation_and_persistence(self) -> None:
+        pub1 = push.get_vapid_public_key()
+        self.assertTrue(pub1)
+        self.assertEqual(len(pub1), 87)
+        self.assertTrue(os.path.isfile(self._vapid_file))
+        pub2 = push.get_vapid_public_key()
+        self.assertEqual(pub1, pub2)
+
+    def test_subscription_crud(self) -> None:
+        sub = {
+            "endpoint": "https://fcm.googleapis.com/fcm/send/abc123",
+            "keys": {"p256dh": "p256dh-key-1", "auth": "auth-key-1"},
+        }
+        self.assertTrue(push.upsert_subscription(sub, user_agent="TestUA/1.0"))
+        self.assertEqual(len(push.list_subscriptions()), 1)
+
+        # 동일 endpoint 갱신
+        sub_updated = {
+            "endpoint": "https://fcm.googleapis.com/fcm/send/abc123",
+            "keys": {"p256dh": "p256dh-key-2", "auth": "auth-key-2"},
+        }
+        self.assertTrue(push.upsert_subscription(sub_updated))
+        subs = push.list_subscriptions()
+        self.assertEqual(len(subs), 1)
+        self.assertEqual(subs[0]["keys"]["p256dh"], "p256dh-key-2")
+
+        # 잘못된 구독 거부
+        self.assertFalse(push.upsert_subscription({"endpoint": "https://example.com"}))
+
+        # 삭제
+        self.assertTrue(push.remove_subscription("https://fcm.googleapis.com/fcm/send/abc123"))
+        self.assertEqual(push.list_subscriptions(), [])
+
+    def test_should_push_for_payload_filtering(self) -> None:
+        with mock.patch("bot.core.chat_db.get_room") as mock_get_room:
+            mock_get_room.side_effect = lambda rid: (
+                {"id": rid, "title": "하위 방", "parentAgentId": "__core__"}
+                if rid == "room-child"
+                else {"id": rid, "title": "마스터 에이전트"}
+            )
+
+            self.assertFalse(push.should_push_for_payload({"type": "progress", "roomId": "__core__"}))
+            self.assertFalse(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "notifyLevel": "silent",
+                "silentNotification": True,
+            }))
+            self.assertFalse(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "room-child",
+                "turnType": "direct_answer",
+                "notifyLevel": "alert",
+            }))
+            self.assertTrue(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "delegation_result",
+                "bypassedFromRoomId": "room-child",
+                "notifyLevel": "alert",
+                "silentNotification": False,
+            }))
+            self.assertTrue(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "schedule_report",
+                "notifyLevel": "alert",
+                "silentNotification": False,
+            }))
+            self.assertTrue(push.should_push_for_payload({
+                "type": "error",
+                "roomId": "__core__",
+                "message": "오류 발생",
+            }))
+
+    def test_build_push_notification_formats_title_and_tag(self) -> None:
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 에이전트"}):
+            notif = push.build_push_notification({
+                "type": "result",
+                "roomId": "__core__",
+                "msgId": 999,
+                "turnType": "delegation_result",
+                "subagentTitle": "메일 요약",
+                "text": "### 오늘 요약\n- **중요 메일** 2건 [확인](https://example.com)",
+                "isSuccess": True,
+            })
+        self.assertEqual(notif["title"], "[마스터 에이전트] 하위 작업 완료 (메일 요약)")
+        self.assertEqual(notif["tag"], "msg-999")
+        self.assertEqual(notif["url"], "/?room=__core__")
+        self.assertIn("중요 메일 2건 확인", notif["body"])
+        self.assertNotIn("**", notif["body"])
+
+    async def test_send_push_notification_and_prune_gone_subscription(self) -> None:
+        push.upsert_subscription({
+            "endpoint": "https://push.example/valid",
+            "keys": {"p256dh": "p1", "auth": "a1"},
+        })
+        push.upsert_subscription({
+            "endpoint": "https://push.example/expired",
+            "keys": {"p256dh": "p2", "auth": "a2"},
+        })
+
+        def _fake_webpush(*, subscription_info, **_kwargs):
+            if subscription_info["endpoint"].endswith("/expired"):
+                raise push.WebPushException("Gone", response=SimpleNamespace(status_code=410))
+            return None
+
+        with mock.patch.object(push, "webpush", side_effect=_fake_webpush):
+            res = await push.send_push_notification({
+                "title": "테스트",
+                "body": "본문",
+                "roomId": "__core__",
+                "tag": "msg-1",
+                "url": "/?room=__core__",
+            })
+
+        self.assertEqual(res["sent"], 1)
+        self.assertEqual(res["removed"], 1)
+        self.assertEqual(res["failed"], 0)
+        remaining = push.list_subscriptions()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["endpoint"], "https://push.example/valid")
+
+
+class TestNotificationTriggerFixes(unittest.IsolatedAsyncioTestCase):
+    async def test_notify_master_agent_emits_alert_delegation_result(self) -> None:
+        from bot.web import agent_reporting
+
+        captured: list[dict] = []
+
+        async def _fake_broadcast(payload: dict) -> None:
+            captured.append(payload)
+
+        fake_db = SimpleNamespace(
+            get_room=lambda rid: {"id": rid, "title": "스킨케어 루틴", "parentAgentId": "__core__"},
+            add_message=lambda **_kw: 4321,
+        )
+        with (
+            mock.patch.object(agent_reporting, "chat_db", fake_db),
+            mock.patch.object(agent_reporting, "broadcast_ws_json", _fake_broadcast),
+            mock.patch.object(agent_reporting, "_get_mod_attr", side_effect=lambda name, default=None: _fake_broadcast if name == "broadcast_ws_json" else default),
+            mock.patch("bot.master.master_tasks.claim_report", return_value=True),
+            mock.patch("bot.master.master_tasks.get_task", return_value={"id": "mt-1", "originRoomId": "__core__"}),
+            mock.patch("bot.master.master_memory.add_memory"),
+            mock.patch("bot.web.bypass_summary.schedule_bypass_summary_update"),
+            mock.patch.object(agent_reporting, "poke_master_supervisor"),
+        ):
+            await agent_reporting._notify_master_agent(
+                room_id="room-sub-1",
+                task_id="mt-1",
+                result_text="아침 루틴 정리 완료",
+                is_success=True,
+            )
+
+        self.assertTrue(captured)
+        payload = captured[0]
+        self.assertEqual(payload["type"], "result")
+        self.assertEqual(payload["roomId"], "__core__")
+        self.assertEqual(payload["turnType"], "delegation_result")
+        self.assertEqual(payload["notifyLevel"], "alert")
+        self.assertFalse(payload["silentNotification"])
+
+
+if __name__ == "__main__":
+    unittest.main()

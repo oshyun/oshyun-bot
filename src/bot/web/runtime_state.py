@@ -329,6 +329,11 @@ def build_active_runs_payload() -> list[dict[str, Any]]:
 
 async def broadcast_ws_json(message_dict: dict) -> None:
     """연결된 모든 WebSocket 클라이언트에 JSON 이벤트를 브로드캐스트한다."""
+    try:
+        from bot.web.push import schedule_push_for_ws_payload
+        schedule_push_for_ws_payload(message_dict)
+    except Exception:
+        pass
     if not _connected_websockets:
         return
     payload_str = json.dumps(message_dict, ensure_ascii=False)
