@@ -46,12 +46,12 @@ class TestThreadOrchestration(unittest.TestCase):
         self.assertIn('id="thread-panel-status"', html)
         self.assertIn('onclick="closeThreadPanel()"', html)
 
-        # 본문 및 푸터
+        # 본문 (읽기 전용 열람 유지, 입력/전송 푸터는 제거됨)
         self.assertIn('id="thread-panel-body"', html)
-        self.assertIn('id="thread-panel-footer"', html)
-        self.assertIn('id="thread-user-input"', html)
-        self.assertIn('id="btn-thread-send"', html)
-        self.assertIn('onclick="sendThreadMessage()"', html)
+        self.assertNotIn('id="thread-panel-footer"', html)
+        self.assertNotIn('id="thread-user-input"', html)
+        self.assertNotIn('id="btn-thread-send"', html)
+        self.assertNotIn('onclick="sendThreadMessage()"', html)
 
         # 백드롭
         self.assertIn('id="thread-drawer-backdrop"', html)
@@ -133,8 +133,8 @@ class TestThreadOrchestration(unittest.TestCase):
         self.assertIn("function openThreadPanel(", js)
         self.assertIn("function closeThreadPanel(", js)
         self.assertIn("function renderThreadPanelBody(", js)
-        self.assertIn("async function sendThreadMessage(", js)
-        self.assertIn("function handleThreadInputKeyDown(", js)
+        self.assertNotIn("sendThreadMessage", js)
+        self.assertNotIn("handleThreadInputKeyDown", js)
 
     def test_thread_escape_key_binding(self):
         """init.js 의 Escape 키 핸들러에 closeThreadPanel 연동이 등록되어 있는지 검증."""
@@ -251,14 +251,14 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(b_payload["bypassedFromRoomId"], "room-subtask-123")
 
     def test_thread_panel_autofocus_and_bypass_in_frontend_js(self):
-        """rooms-ui.js 및 messages.js에 모바일 자동 포커스 방지 및 subagent_bypass 추출이 정확히 구현되었는지 검증."""
+        """rooms-ui.js에서 스레드 입력창 참조가 제거되었고, messages.js에 subagent_bypass 추출이 유지되는지 검증."""
         base_dir = os.path.dirname(os.path.dirname(__file__))
         rooms_ui_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "rooms-ui.js")
         with open(rooms_ui_js, "r", encoding="utf-8") as f:
             rooms_ui_content = f.read()
 
-        # openThreadPanel 에서 모바일 설정 검사 가드 확인
-        self.assertIn("!isTouchOrMobileDevice() || (typeof getMobileAutofocus === 'function' && getMobileAutofocus())", rooms_ui_content)
+        # openThreadPanel 등에서 제거된 스레드 입력창 참조가 없는지 확인
+        self.assertNotIn("thread-user-input", rooms_ui_content)
 
         messages_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "messages.js")
         with open(messages_js, "r", encoding="utf-8") as f:

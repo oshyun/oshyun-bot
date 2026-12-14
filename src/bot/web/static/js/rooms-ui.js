@@ -1694,21 +1694,6 @@ async function openThreadPanel(taskId, roomId, title = '') {
       renderThreadPanelBody();
     }
   }
-
-  const inputEl = document.getElementById('thread-user-input');
-  if (inputEl) {
-    // 모바일/터치 기기에서는 '설정 > 모바일 대화창 선택 시 키보드(자동 포커스)' 설정을 따름 (기본값: false, 키보드 자동 팝업 차단)
-    const shouldAutofocus = !isTouchOrMobileDevice() || (typeof getMobileAutofocus === 'function' && getMobileAutofocus());
-    if (shouldAutofocus) {
-      setTimeout(() => {
-        try {
-          inputEl.focus({ preventScroll: true });
-        } catch (_) {
-          inputEl.focus();
-        }
-      }, 120);
-    }
-  }
 }
 
 function closeThreadPanel() {
@@ -1915,61 +1900,6 @@ function renderThreadPanelBody() {
         <button type="button" class="btn sm ghost" onclick="renderThreadPanelBody()">다시 시도</button>
       </div>
     `;
-  }
-}
-
-async function sendThreadMessage() {
-  const inputEl = document.getElementById('thread-user-input');
-  const sendBtn = document.getElementById('btn-thread-send');
-  if (!inputEl || !currentThreadRoomId) return;
-  const text = inputEl.value.trim();
-  if (!text) return;
-
-  inputEl.value = '';
-  if (sendBtn) sendBtn.disabled = true;
-
-  const targetRoom = getRoomById(currentThreadRoomId);
-  const sid = targetRoom ? targetRoom.sessionId : null;
-
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        roomId: currentThreadRoomId,
-        message: text,
-        sessionId: sid,
-        channel: 'orchestrator'
-      })
-    });
-    const data = await res.json();
-    if (data && data.ok) {
-      if (targetRoom && Array.isArray(targetRoom.messages)) {
-        targetRoom.messages.push({
-          id: 'user-' + Date.now(),
-          role: 'user',
-          text: text,
-          timestamp: Date.now() / 1000
-        });
-      }
-      renderThreadPanelBody();
-    } else {
-      showToast((data && data.error) || '메시지 전송에 실패했습니다.');
-      inputEl.value = text;
-    }
-  } catch (err) {
-    console.error('스레드 메시지 전송 실패:', err);
-    showToast('메시지 전송에 실패했습니다.');
-    inputEl.value = text;
-  } finally {
-    if (sendBtn) sendBtn.disabled = false;
-  }
-}
-
-function handleThreadInputKeyDown(e) {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    sendThreadMessage();
   }
 }
 
