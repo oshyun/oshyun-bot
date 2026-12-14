@@ -19,7 +19,7 @@ import time
 from typing import Any
 
 import bot.core.chat_db as chat_db
-from bot.engine.agent_engine import detached_pid_alive, get_effort, get_engine, get_model, kill_job, watch_agent
+from bot.engine.agent_engine import detached_pid_alive, get_effort, get_engine, get_model, kill_job, schedule_agy_quota_refresh_debounced, watch_agent
 from bot.core.bot_logger import logger
 import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
@@ -811,6 +811,7 @@ async def _watch_and_finish_web_job(
             build_status_fn = _get_mod_attr("build_status_payload", None)
             if build_status_fn:
                 await current_broadcast(build_status_fn())
+            schedule_agy_quota_refresh_debounced()
         except Exception:
             pass
 

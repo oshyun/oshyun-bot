@@ -22,7 +22,7 @@ from typing import Any
 import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 import bot.core.child_error_report as child_error_report
-from bot.engine.agent_engine import AGY_DEFAULT_MODEL, check_and_reset_if_idle, clear_session, fmt_cost, get_coding_mode, get_effort, get_engine, get_model, get_session, get_session_workdir, is_quota_exhausted_error, is_session_stale_error, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import AGY_DEFAULT_MODEL, check_and_reset_if_idle, clear_session, fmt_cost, get_coding_mode, get_effort, get_engine, get_model, get_session, get_session_workdir, is_quota_exhausted_error, is_session_stale_error, schedule_agy_quota_refresh_debounced, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 from bot.core.bot_logger import logger, vault_log
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL
 import bot.master.master_memory as master_memory
@@ -1496,6 +1496,7 @@ async def execute_chat_turn(
     build_status_fn = _get_mod_attr("build_status_payload", None)
     if build_status_fn:
         await current_broadcast(build_status_fn())
+    schedule_agy_quota_refresh_debounced()
     _room_last_turn_times[room_key] = time.time()
     return {
         "ok": True,

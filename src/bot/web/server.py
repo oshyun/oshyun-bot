@@ -42,7 +42,7 @@ CHAT_ROOMS_BACKUP_FILE = os.path.join(STATE_DIR, "chat_rooms_backup.json")
 
 # ── agent_engine 심볼 Re-export (테스트 mock 호환용) ──────────────────────
 import bot.engine.agent_engine as agent_engine
-from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, run_agy_models_refresh_loop, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, register_quota_update_listener, run_agy_models_refresh_loop, run_agy_quota_refresh_loop, unregister_quota_update_listener, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 
 # ── 서브모듈 심볼 Re-export (100% 하위 호환성 보장) ───────────────────────
 from bot.web.auth import (
@@ -93,6 +93,7 @@ _burn_recover_task: Any = None
 _zombie_reaper_task: Any = None
 _container_reconcile_task: Any = None
 _agy_models_refresh_task: Any = None
+_agy_quota_refresh_task: Any = None
 _idle_compact_task: Any = None
 
 # ── 웹 서버 기본 설정 ─────────────────────────────────────────────────────
@@ -524,9 +525,16 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             and os.getenv("OSHYUN_TEST_ENABLE_BACKGROUND_LOOPS") != "1"
         )
 
+    async def _broadcast_quota_update(usage_payload: dict) -> None:
+        try:
+            await broadcast_ws_json({"type": "usage_updated", "usage": usage_payload})
+        except Exception:
+            pass
+
     async def _on_web_startup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _container_reconcile_task, _idle_compact_task
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task
         web_runtime_state.set_shutting_down(False)
+        register_quota_update_listener(_broadcast_quota_update)
         is_test_env = _is_test_runner_env()
         if not is_test_env:
             try:
@@ -548,6 +556,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
                 web_runtime_state._master_supervisor_task = _master_supervisor_task
 
             _agy_models_refresh_task = asyncio.create_task(run_agy_models_refresh_loop())
+            _agy_quota_refresh_task = asyncio.create_task(run_agy_quota_refresh_loop())
 
             from bot.web.container_classifier import run_container_reconcile_loop
             _container_reconcile_task = asyncio.create_task(
@@ -603,8 +612,9 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             logger.warning("[web_jobs] 종료 시 태스크 분리 경고: %s", exc)
 
     async def _on_web_cleanup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _container_reconcile_task, _idle_compact_task
-        for task in (_master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _container_reconcile_task, _idle_compact_task):
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task
+        unregister_quota_update_listener(_broadcast_quota_update)
+        for task in (_master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task):
             if task and not task.done():
                 task.cancel()
                 try:
@@ -616,6 +626,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
         _burn_recover_task = None
         _zombie_reaper_task = None
         _agy_models_refresh_task = None
+        _agy_quota_refresh_task = None
         _container_reconcile_task = None
         _idle_compact_task = None
         web_runtime_state._master_supervisor_task = None

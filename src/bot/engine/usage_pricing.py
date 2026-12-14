@@ -5,12 +5,16 @@ from __future__ import annotations
 import asyncio
 import datetime
 from datetime import timedelta as _timedelta, timezone as _timezone
+import inspect
 import json
+import logging
 import os
 import shutil
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
+
+logger = logging.getLogger(__name__)
 
 _HOME = os.path.expanduser("~")
 
@@ -258,9 +262,14 @@ DEFAULT_AGY_QUOTA_CACHE_FILE = os.getenv(
     "AGY_QUOTA_CACHE_FILE", os.path.expanduser("~/.cache/agy_quota_cache.json")
 )
 AGY_QUOTA_CACHE_TTL_SECONDS = 300  # 5분 캐시
+AGY_QUOTA_ERROR_COOLDOWN_SECONDS = 30.0  # 실패 시 연속 재시도 방지 쿨다운
 
 _quota_refresh_task: asyncio.Task | None = None
+_quota_debounce_task: asyncio.Task | None = None
 _quota_refresh_lock: asyncio.Lock | None = None
+_quota_update_listeners: list[Callable[[dict[str, Any]], Any]] = []
+_last_refresh_attempt_ts: float = 0.0
+_last_refresh_success_ts: float = 0.0
 
 
 def _get_refresh_lock() -> asyncio.Lock:
@@ -270,14 +279,42 @@ def _get_refresh_lock() -> asyncio.Lock:
     return _quota_refresh_lock
 
 
-def _save_cached_quota(data: dict[str, Any], cache_file: str | None = None) -> None:
+def register_quota_update_listener(callback: Callable[[dict[str, Any]], Any]) -> None:
+    """쿼터 캐시가 갱신되었을 때 호출할 리스너(동기/비동기)를 등록한다."""
+    if callback not in _quota_update_listeners:
+        _quota_update_listeners.append(callback)
+
+
+def unregister_quota_update_listener(callback: Callable[[dict[str, Any]], Any]) -> None:
+    """등록된 쿼터 갱신 리스너를 제거한다."""
+    if callback in _quota_update_listeners:
+        _quota_update_listeners.remove(callback)
+
+
+async def _notify_quota_update_listeners(usage_payload: dict[str, Any]) -> None:
+    """등록된 모든 쿼터 갱신 리스너에게 최신 usage 페이로드를 전달한다."""
+    for cb in list(_quota_update_listeners):
+        try:
+            res = cb(usage_payload)
+            if inspect.isawaitable(res):
+                await res
+        except Exception as exc:
+            logger.debug("[agy_quota] 갱신 리스너 호출 실패: %s", exc)
+
+
+def _save_cached_quota(
+    data: dict[str, Any],
+    cache_file: str | None = None,
+) -> tuple[float, str]:
     """AGY 쿼터 데이터를 ~/.cache/agy_quota_cache.json 에 원자적으로 저장한다."""
     target_file = cache_file or DEFAULT_AGY_QUOTA_CACHE_FILE
+    now_ts = time.time()
+    cached_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         os.makedirs(os.path.dirname(target_file), exist_ok=True)
         payload = {
-            "timestamp": time.time(),
-            "cached_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "timestamp": now_ts,
+            "cached_at": cached_at,
             "ttl": AGY_QUOTA_CACHE_TTL_SECONDS,
             "data": data,
         }
@@ -287,6 +324,7 @@ def _save_cached_quota(data: dict[str, Any], cache_file: str | None = None) -> N
         os.replace(tmp_file, target_file)
     except Exception:
         pass
+    return now_ts, cached_at
 
 
 def _load_cached_quota_file(cache_file: str | None = None) -> dict[str, Any] | None:
@@ -408,80 +446,94 @@ async def refresh_agy_quota_cache(
     timeout: int = 25,
     cache_file: str | None = None,
 ) -> dict[str, Any] | None:
-    """agy -p /usage --output-format json 명령을 비동기 실행하여 캐시 파일을 갱신한다."""
+    """agy -p /usage --output-format json 명령을 비동기 실행하여 캐시 파일을 갱신하고 리스너에 알린다."""
+    global _last_refresh_attempt_ts, _last_refresh_success_ts
     target_file = cache_file or DEFAULT_AGY_QUOTA_CACHE_FILE
     agy_bin = _resolve_agy_bin()
     if not os.path.exists(agy_bin):
         return None
 
-    cmd = [
-        agy_bin,
-        "-p",
-        "/usage",
-        "--output-format",
-        "json",
-        "--project",
-        "oshyun-bot",
-    ]
-    proc = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.CancelledError:
-        if proc:
-            try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
-        raise
-    except Exception:
-        if proc:
-            try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
+    async with _get_refresh_lock():
+        _last_refresh_attempt_ts = time.time()
+        cmd = [
+            agy_bin,
+            "-p",
+            "/usage",
+            "--output-format",
+            "json",
+            "--project",
+            "oshyun-bot",
+        ]
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.CancelledError:
+            if proc:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+            raise
+        except Exception as exc:
+            logger.debug("[agy_quota] /usage 실행 오류: %s", exc)
+            if proc:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+            return None
+
+        if proc.returncode != 0:
+            logger.debug("[agy_quota] /usage 비정상 종료: code=%s", proc.returncode)
+            return None
+
+        try:
+            raw_json = json.loads(stdout.decode("utf-8", "replace"))
+            groups = (
+                raw_json.get("command", {}).get("data", {}).get("groups", [])
+                or raw_json.get("groups", [])
+            )
+            result: dict[str, Any] = {}
+            for g in groups:
+                g_name = g.get("name", "Unknown")
+                buckets: dict[str, Any] = {}
+                for b in g.get("buckets", []):
+                    b_name = b.get("name", b.get("id", "bucket"))
+                    frac = b.get("remaining_fraction")
+                    if frac is not None:
+                        pct = round(frac * 100, 1)
+                    else:
+                        pct = b.get("pct")
+                    buckets[b_name] = {
+                        "pct": pct,
+                        "window": b.get("window", ""),
+                        "reset_time": b.get("reset_time", ""),
+                    }
+                result[g_name] = buckets
+
+            if result:
+                now_ts, cached_at = _save_cached_quota(result, cache_file=target_file)
+                _last_refresh_success_ts = time.time()
+                usage_payload = parse_quota_data_to_usage(
+                    result,
+                    timestamp=now_ts,
+                    cached_at=cached_at,
+                    source="agy CLI (/usage 캐시)",
+                )
+                if usage_payload:
+                    await _notify_quota_update_listeners(usage_payload)
+                return result
+        except Exception as exc:
+            logger.debug("[agy_quota] /usage JSON 파싱 오류: %s", exc)
+
         return None
-
-    if proc.returncode != 0:
-        return None
-
-    try:
-        raw_json = json.loads(stdout.decode("utf-8", "replace"))
-        groups = (
-            raw_json.get("command", {}).get("data", {}).get("groups", [])
-            or raw_json.get("groups", [])
-        )
-        result: dict[str, Any] = {}
-        for g in groups:
-            g_name = g.get("name", "Unknown")
-            buckets: dict[str, Any] = {}
-            for b in g.get("buckets", []):
-                b_name = b.get("name", b.get("id", "bucket"))
-                frac = b.get("remaining_fraction")
-                if frac is not None:
-                    pct = round(frac * 100, 1)
-                else:
-                    pct = b.get("pct")
-                buckets[b_name] = {
-                    "pct": pct,
-                    "window": b.get("window", ""),
-                    "reset_time": b.get("reset_time", ""),
-                }
-            result[g_name] = buckets
-
-        if result:
-            _save_cached_quota(result, cache_file=target_file)
-            return result
-    except Exception:
-        pass
-
-    return None
 
 
 def trigger_agy_quota_refresh_background(cache_file: str | None = None) -> None:
@@ -498,14 +550,77 @@ def trigger_agy_quota_refresh_background(cache_file: str | None = None) -> None:
     if _quota_refresh_task is not None and not _quota_refresh_task.done():
         return
 
+    if (time.time() - _last_refresh_attempt_ts) < AGY_QUOTA_ERROR_COOLDOWN_SECONDS:
+        return
+
     target_file = cache_file or DEFAULT_AGY_QUOTA_CACHE_FILE
 
     async def _runner():
-        lock = _get_refresh_lock()
-        async with lock:
-            await refresh_agy_quota_cache(cache_file=target_file)
+        await refresh_agy_quota_cache(cache_file=target_file)
 
     _quota_refresh_task = loop.create_task(_runner())
+
+
+def schedule_agy_quota_refresh_debounced(
+    delay_seconds: float = 4.0,
+    min_interval_seconds: float = 20.0,
+    cache_file: str | None = None,
+) -> None:
+    """에이전트 턴 완료 후 디바운스(기본 4초)를 거쳐 백그라운드로 쿼터를 갱신한다."""
+    global _quota_debounce_task
+    if "unittest" in sys.modules and os.getenv("ALLOW_AGY_TEST_REFRESH") != "1":
+        return
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    if _quota_debounce_task is not None and not _quota_debounce_task.done():
+        _quota_debounce_task.cancel()
+
+    target_file = cache_file or DEFAULT_AGY_QUOTA_CACHE_FILE
+
+    async def _debounced_runner():
+        try:
+            await asyncio.sleep(max(0.1, delay_seconds))
+            if (time.time() - _last_refresh_success_ts) < min_interval_seconds:
+                return
+            await refresh_agy_quota_cache(cache_file=target_file)
+        except asyncio.CancelledError:
+            return
+
+    _quota_debounce_task = loop.create_task(_debounced_runner())
+
+
+async def run_agy_quota_refresh_loop(
+    interval_seconds: float | None = None,
+    cache_file: str | None = None,
+) -> None:
+    """주기적으로 `agy -p /usage`를 호출하여 쿼터 캐시를 자동 동기화하는 백그라운드 루프."""
+    default_interval = float(
+        os.getenv("AGY_QUOTA_REFRESH_INTERVAL", str(AGY_QUOTA_CACHE_TTL_SECONDS))
+    )
+    interval = max(30.0, float(interval_seconds or default_interval))
+    target_file = cache_file or DEFAULT_AGY_QUOTA_CACHE_FILE
+    logger.info("[agy_quota] 주기적 쿼터 갱신 루프 시작 (주기=%.0f초)", interval)
+
+    disk = _load_cached_quota_file(target_file)
+    initial_delay = 0.0
+    if isinstance(disk, dict) and isinstance(disk.get("timestamp"), (int, float)):
+        elapsed = time.time() - float(disk["timestamp"])
+        if 0 <= elapsed < interval:
+            initial_delay = interval - elapsed
+
+    try:
+        if initial_delay > 0:
+            await asyncio.sleep(initial_delay)
+        while True:
+            await refresh_agy_quota_cache(cache_file=target_file)
+            await asyncio.sleep(interval)
+    except asyncio.CancelledError:
+        logger.info("[agy_quota] 주기적 쿼터 갱신 루프 종료")
+        return
 
 
 def get_cached_agy_usage(

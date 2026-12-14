@@ -16,6 +16,9 @@ function connectWs() {
     if (banner) banner.classList.remove('show');
     if (wsInitialConnected) {
       loadChatRoomsFromServer(false, true);
+      if (typeof fetchAgyUsage === 'function') {
+        fetchAgyUsage(false);
+      }
     }
     wsInitialConnected = true;
     const curRoom = getCurrentRoom();
@@ -1058,6 +1061,12 @@ function handleWsEvent(data) {
         } else if (!data.ok) {
           showToast('리밸런싱 실패: ' + (data.error || '알 수 없는 오류'));
         }
+      }
+      return true;
+    }
+    if (data.type === 'usage_updated') {
+      if (data.usage && typeof updateAvatarUsageBadge === 'function') {
+        updateAvatarUsageBadge(data.usage);
       }
       return true;
     }

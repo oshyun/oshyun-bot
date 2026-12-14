@@ -1,5 +1,6 @@
 """tests/test_usage_api.py — AGY 쿼터 캐시 서빙, GET /api/usage 엔드포인트 및 프론트엔드 연동 테스트."""
 
+import asyncio
 import json
 import os
 import sys
@@ -302,6 +303,87 @@ class TestUsageHtmlUi(unittest.TestCase):
 
         # rooms-ui.js의 applyTopbarVisibility가 사용량 배지 visible 토글 시 display 상태 동기화
         self.assertIn("if (item.id === 'usage')", rooms_ui_js)
+
+
+class TestQuotaBackgroundSync(unittest.IsolatedAsyncioTestCase):
+    """백그라운드 주기적 쿼터 동기화, 디바운스 갱신, WS 리스너 알림 검증."""
+
+    async def test_refresh_agy_quota_cache_notifies_listeners(self):
+        sample_stdout = (
+            '{"command": {"data": {"groups": [{"name": "Gemini Models", "buckets": ['
+            '{"name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.88, "reset_time": "2026-12-14T18:00:00Z"},'
+            '{"name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.92, "reset_time": "2026-12-19T23:00:00Z"}'
+            ']}]}}}'
+        ).encode("utf-8")
+
+        fake_proc = AsyncMock()
+        fake_proc.returncode = 0
+        fake_proc.communicate = AsyncMock(return_value=(sample_stdout, b""))
+
+        received: list[dict] = []
+
+        async def _listener(usage_payload: dict) -> None:
+            received.append(usage_payload)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = os.path.join(tmpdir, "agy_quota_cache.json")
+            fake_bin = os.path.join(tmpdir, "agy")
+            with open(fake_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+            usage_pricing.register_quota_update_listener(_listener)
+            try:
+                with patch("bot.engine.usage_pricing._resolve_agy_bin", return_value=fake_bin), \
+                     patch("asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=fake_proc):
+                    result = await usage_pricing.refresh_agy_quota_cache(cache_file=cache_file)
+                self.assertIsNotNone(result)
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0]["badge_text"], "5h 88% · W 92%")
+                self.assertEqual(received[0]["five_hour"]["pct"], 88.0)
+                self.assertEqual(received[0]["weekly"]["pct"], 92.0)
+            finally:
+                usage_pricing.unregister_quota_update_listener(_listener)
+
+    async def test_schedule_agy_quota_refresh_debounced_coalesces_calls(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = os.path.join(tmpdir, "agy_quota_cache.json")
+            with patch.dict(os.environ, {"ALLOW_AGY_TEST_REFRESH": "1"}), \
+                 patch.object(usage_pricing, "_last_refresh_success_ts", 0.0), \
+                 patch("bot.engine.usage_pricing.refresh_agy_quota_cache", new_callable=AsyncMock) as mock_refresh:
+                usage_pricing.schedule_agy_quota_refresh_debounced(
+                    delay_seconds=0.1, min_interval_seconds=0.0, cache_file=cache_file
+                )
+                usage_pricing.schedule_agy_quota_refresh_debounced(
+                    delay_seconds=0.1, min_interval_seconds=0.0, cache_file=cache_file
+                )
+                await asyncio.sleep(0.25)
+                mock_refresh.assert_awaited_once_with(cache_file=cache_file)
+
+    async def test_run_agy_quota_refresh_loop_cancels_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = os.path.join(tmpdir, "agy_quota_cache.json")
+            with patch("bot.engine.usage_pricing.refresh_agy_quota_cache", new_callable=AsyncMock) as mock_refresh:
+                task = asyncio.create_task(
+                    usage_pricing.run_agy_quota_refresh_loop(interval_seconds=30.0, cache_file=cache_file)
+                )
+                await asyncio.sleep(0.05)
+                task.cancel()
+                await task
+                mock_refresh.assert_awaited()
+
+    def test_ws_js_and_server_wired_for_realtime_usage_updates(self):
+        ws_js_path = os.path.join(_SRC_DIR, "bot", "web", "static", "js", "ws.js")
+        with open(ws_js_path, encoding="utf-8") as f:
+            ws_js = f.read()
+        self.assertIn("data.type === 'usage_updated'", ws_js)
+        self.assertIn("updateAvatarUsageBadge(data.usage)", ws_js)
+        self.assertIn("fetchAgyUsage(false)", ws_js)
+
+        server_py_path = os.path.join(_SRC_DIR, "bot", "web", "server.py")
+        with open(server_py_path, encoding="utf-8") as f:
+            server_py = f.read()
+        self.assertIn("run_agy_quota_refresh_loop", server_py)
+        self.assertIn("register_quota_update_listener", server_py)
+        self.assertIn('"type": "usage_updated"', server_py)
 
 
 if __name__ == "__main__":
