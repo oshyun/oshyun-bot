@@ -1520,8 +1520,38 @@ function buildNestedSubAgentSlotDom(m, idx) {
   return card;
 }
 
+function isShortDelegationNoticeText(text) {
+  const rawText = String(text || '').trim();
+  if (!rawText) return false;
+  const nonEmptyLines = rawText.split(/\r?\n/).filter(line => line.trim().length > 0).length;
+  return rawText.length <= 160 && nonEmptyLines <= 2;
+}
+
+function isDelegationAckCandidate(m, meta) {
+  if (!m || typeof m !== 'object' || !meta) return false;
+  if (meta.isBypassOrSlot || isSubAgentReportMessage(m) || meta.isErrorMsg) return false;
+  const role = meta.agentInfo && meta.agentInfo.role;
+  const curRoom = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
+  const isOrchSender = role === 'master' || Boolean(curRoom && typeof isOrchestratorAgentRoomId === 'function' && isOrchestratorAgentRoomId(curRoom.id));
+  if (!isOrchSender) return false;
+  return isShortDelegationNoticeText(meta.displayBody || m.text || '');
+}
+
+function isMasterDelegationAckMessage(m, meta, hasLinkedSlot = false) {
+  if (!isDelegationAckCandidate(m, meta)) return false;
+  if (hasLinkedSlot) return true;
+  if (m.turnType === 'delegation_ack') return true;
+  if (Array.isArray(m.delegatedRooms) && m.delegatedRooms.length > 0) return true;
+  if (Array.isArray(m.delegated_rooms) && m.delegated_rooms.length > 0) return true;
+  if (typeof extractDelegatedRoomsFromSteps === 'function' && extractDelegatedRoomsFromSteps(m.steps).length > 0) return true;
+  return false;
+}
+
 function attachNestedSlotToRow(targetRow, slotCardEl) {
   if (!targetRow || !slotCardEl) return;
+  if (typeof targetRow.getAttribute === 'function' && targetRow.getAttribute('data-can-delegation-ack') === '1') {
+    targetRow.classList.add('is-delegation-ack');
+  }
   let dock = targetRow.querySelector('#live-sub-agent-dock');
   if (!dock) {
     let bubbleEl = targetRow.querySelector(':scope > .md');
@@ -1567,6 +1597,12 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     }
     if (childRoomId) {
       row.setAttribute('data-child-room-id', childRoomId);
+    }
+    if (isDelegationAckCandidate(m, meta)) {
+      row.setAttribute('data-can-delegation-ack', '1');
+      if (isMasterDelegationAckMessage(m, meta, false)) {
+        row.classList.add('is-delegation-ack');
+      }
     }
     if (isQueued) {
       row.appendChild(buildQueueStatusTagDom(idx, qOrder || m.queuePos || 1));
@@ -1730,6 +1766,12 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
 
     if (childRoomId) {
       row.setAttribute('data-child-room-id', childRoomId);
+    }
+    if (isDelegationAckCandidate(m, meta)) {
+      row.setAttribute('data-can-delegation-ack', '1');
+      if (isMasterDelegationAckMessage(m, meta, false)) {
+        row.classList.add('is-delegation-ack');
+      }
     }
 
     const head = document.createElement('div');

@@ -780,34 +780,44 @@ async def _watch_and_finish_web_job(
                 pass
 
         reattach_channel = rec.get("channel", "web")
-        reattach_silent = reattach_channel in ("task_report", "master_patrol")
+        from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
+        reattach_turn_type, reattach_notify_level, reattach_silent, reattach_delegated = classify_turn_notification(
+            reattach_channel,
+            steps,
+            reply_text or "",
+            chat_db_module=current_chat_db,
+            extract_fn=extract_delegated_subagents,
+        )
+        reattach_payload: dict[str, Any] = {
+            "type": "result",
+            "jobId": job_id,
+            "msgId": msg_id,
+            "userMsgId": rec.get("user_msg_id"),
+            "clientMsgId": rec.get("client_msg_id"),
+            "roomId": room_id,
+            "text": reply_text,
+            "result": reply_text,
+            "speechText": clean_text_for_speech(reply_text),
+            "steps": steps,
+            "sessionId": resolved_session_id,
+            "groupId": rec.get("group_id"),
+            "model": job_model,
+            "effort": job_effort,
+            "engine": get_engine(),
+            "cost": agent_output.get("cost"),
+            "elapsedSeconds": int(time.time() - started_at),
+            "createdAt": completed_at,
+            "voiceMode": bool(rec.get("voice_mode", False)),
+            "channel": reattach_channel,
+            "interrupted": bool(agent_output.get("interrupted")),
+            "turnType": reattach_turn_type,
+            "notifyLevel": reattach_notify_level,
+            "silentNotification": reattach_silent,
+        }
+        if reattach_delegated:
+            reattach_payload["delegatedRooms"] = reattach_delegated
         try:
-            await current_broadcast({
-                "type": "result",
-                "jobId": job_id,
-                "msgId": msg_id,
-                "userMsgId": rec.get("user_msg_id"),
-                "clientMsgId": rec.get("client_msg_id"),
-                "roomId": room_id,
-                "text": reply_text,
-                "result": reply_text,
-                "speechText": clean_text_for_speech(reply_text),
-                "steps": steps,
-                "sessionId": resolved_session_id,
-                "groupId": rec.get("group_id"),
-                "model": job_model,
-                "effort": job_effort,
-                "engine": get_engine(),
-                "cost": agent_output.get("cost"),
-                "elapsedSeconds": int(time.time() - started_at),
-                "createdAt": completed_at,
-                "voiceMode": bool(rec.get("voice_mode", False)),
-                "channel": reattach_channel,
-                "interrupted": bool(agent_output.get("interrupted")),
-                "turnType": "internal_report" if reattach_silent else ("schedule_report" if reattach_channel == "schedule_trigger" else "direct_answer"),
-                "notifyLevel": "silent" if reattach_silent else "alert",
-                "silentNotification": reattach_silent,
-            })
+            await current_broadcast(reattach_payload)
             build_status_fn = _get_mod_attr("build_status_payload", None)
             if build_status_fn:
                 await current_broadcast(build_status_fn())

@@ -343,6 +343,26 @@ const case5LiveRowEl = msgContainer.querySelector('.live-generating');
 const case5LiveDock = case5LiveRowEl ? (case5LiveRowEl.querySelector('#live-sub-agent-dock') || case5LiveRowEl.querySelector('.sub-agent-dock')) : null;
 const case5LiveNestedCount = case5LiveDock ? case5LiveDock.querySelectorAll('.nested-sub-agent-card').length : 0;
 
+// Case 6: Master 1-line delegation ack vs long hybrid reply vs direct answer
+msgContainer.children = [];
+ctx.currentLiveState = { isRunning: false, asstMsgId: null, steps: [], streamText: '', feed: '' };
+ctx.currentRoom = {
+  id: '__core__',
+  title: '마스터 에이전트',
+  messages: [
+    { id: 500, role: 'user', sender: 'user', text: '일정 확인해줘', groupId: 'g6a', createdAt: 5000 },
+    { id: 501, role: 'assistant', sender: 'assistant', text: '세컨브레인 에이전트에서 확인 중입니다.', turnType: 'delegation_ack', groupId: 'g6a', createdAt: 5001 },
+    { id: 502, role: 'user', sender: 'user', text: '복합 질문', groupId: 'g6b', createdAt: 5010 },
+    { id: 503, role: 'assistant', sender: 'assistant', text: '첫 번째 줄 안내입니다.\n두 번째 줄 설명입니다.\n세 번째 줄 추가 본문이므로 일반 버블을 유지합니다.', turnType: 'delegation_ack', groupId: 'g6b', createdAt: 5011 },
+    { id: 504, role: 'user', sender: 'user', text: '직접 질문', groupId: 'g6c', createdAt: 5020 },
+    { id: 505, role: 'assistant', sender: 'assistant', text: '직접 답변입니다.', turnType: 'direct_answer', groupId: 'g6c', createdAt: 5021 }
+  ]
+};
+ctx.renderMessagesForCurrentRoom(false);
+const case6AckRow = msgContainer.querySelector('[data-msg-id="501"]');
+const case6LongRow = msgContainer.querySelector('[data-msg-id="503"]');
+const case6DirectRow = msgContainer.querySelector('[data-msg-id="505"]');
+
 console.log(JSON.stringify({
   case1TopLevelRows: topLevelRows.length,
   case1StandaloneSlotRows: standaloneSlotRows.length,
@@ -355,6 +375,9 @@ console.log(JSON.stringify({
   case4LiveNestedIds,
   case5StandaloneCount,
   case5LiveNestedCount,
+  case6AckHasClass: Boolean(case6AckRow && case6AckRow.classList.contains('is-delegation-ack')),
+  case6LongHasClass: Boolean(case6LongRow && case6LongRow.classList.contains('is-delegation-ack')),
+  case6DirectHasClass: Boolean(case6DirectRow && case6DirectRow.classList.contains('is-delegation-ack')),
 }));
 """
         res = subprocess.run(
@@ -380,6 +403,10 @@ console.log(JSON.stringify({
         # Case 5: Optimistic send (asstMsgId=null) does not pull earlier slot into liveRow
         self.assertEqual(data["case5StandaloneCount"], 1)
         self.assertEqual(data["case5LiveNestedCount"], 0)
+        # Case 6: Master 1-line delegation ack gets sub-style class, long/direct replies do not
+        self.assertTrue(data["case6AckHasClass"])
+        self.assertFalse(data["case6LongHasClass"])
+        self.assertFalse(data["case6DirectHasClass"])
 
     def test_collapsed_container_shows_nested_running_card(self):
         css_text = CHAT_CSS.read_text(encoding="utf-8")
@@ -398,6 +425,8 @@ console.log(JSON.stringify({
         js_text = MESSAGES_JS.read_text(encoding="utf-8")
         self.assertIn("parentCard.classList.toggle('is-running-chat', normStatus === 'running')", js_text)
         self.assertIn("turnContainerEl.classList.toggle('has-running-chat', stillRunning)", js_text)
+        self.assertIn(".msg.assistant.is-delegation-ack > .md", css_text)
+        self.assertIn(".msg.assistant.is-delegation-ack > .md > :not(.sub-agent-dock)", css_text)
 
 
 if __name__ == "__main__":

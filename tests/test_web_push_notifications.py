@@ -102,6 +102,45 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
                 "roomId": "__core__",
                 "message": "오류 발생",
             }))
+            # 마스터 위임 안내 턴(delegation_ack)은 notifyLevel이 alert로 잘못 전달되어도 푸시 제외
+            self.assertFalse(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "delegation_ack",
+                "notifyLevel": "alert",
+                "silentNotification": False,
+            }))
+            # 내부 보고 턴도 푸시 제외
+            self.assertFalse(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "internal_report",
+                "notifyLevel": "alert",
+            }))
+            # 바이패스가 아닌데 활성 delegatedRooms가 연결된 경우 이중 방어로 푸시 제외
+            self.assertFalse(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "direct_answer",
+                "notifyLevel": "alert",
+                "delegatedRooms": [{"roomId": "room-child", "title": "하위 방", "status": "running"}],
+            }))
+            # 위임이 실패(error)만 한 경우 마스터가 에러 안내를 하므로 푸시 발송
+            self.assertTrue(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "direct_answer",
+                "notifyLevel": "alert",
+                "delegatedRooms": [{"roomId": "room-child", "title": "하위 방", "status": "error"}],
+            }))
+            # 바이패스 완료 보고(delegation_result)는 delegatedRooms가 있어도 푸시 발송
+            self.assertTrue(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "delegation_result",
+                "notifyLevel": "alert",
+                "delegatedRooms": [{"roomId": "room-child", "title": "하위 방", "status": "done"}],
+            }))
 
     def test_build_push_notification_formats_title_and_tag(self) -> None:
         with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 에이전트"}):
@@ -189,6 +228,65 @@ class TestNotificationTriggerFixes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["turnType"], "delegation_result")
         self.assertEqual(payload["notifyLevel"], "alert")
         self.assertFalse(payload["silentNotification"])
+
+    def test_classify_turn_notification_for_delegation_and_direct_answer(self) -> None:
+        from bot.web.orchestrator import classify_turn_notification
+
+        turn_type, notify_level, is_silent, delegated = classify_turn_notification(
+            "web",
+            [{"kind": "tool"}],
+            "세컨브레인 에이전트에서 확인 중입니다.",
+            extract_fn=lambda *_args, **_kw: [{"roomId": "room-1", "title": "세컨브레인", "status": "running"}],
+        )
+        self.assertEqual(turn_type, "delegation_ack")
+        self.assertEqual(notify_level, "silent")
+        self.assertTrue(is_silent)
+        self.assertEqual(len(delegated), 1)
+
+        # 위임 실패(error)만 있는 경우 일반 알림(alert)으로 복원
+        turn_type, notify_level, is_silent, _ = classify_turn_notification(
+            "web",
+            [{"kind": "tool"}],
+            "하위 위임에 실패해 직접 안내합니다.",
+            extract_fn=lambda *_args, **_kw: [{"roomId": "room-1", "title": "세컨브레인", "status": "error"}],
+        )
+        self.assertEqual(turn_type, "direct_answer")
+        self.assertEqual(notify_level, "alert")
+        self.assertFalse(is_silent)
+
+        # 위임 없이 직접 응답
+        turn_type, notify_level, is_silent, delegated = classify_turn_notification(
+            "web",
+            [],
+            "오늘 일정은 없습니다.",
+            extract_fn=lambda *_args, **_kw: [],
+        )
+        self.assertEqual(turn_type, "direct_answer")
+        self.assertEqual(notify_level, "alert")
+        self.assertFalse(is_silent)
+        self.assertEqual(delegated, [])
+
+        # 정기 스케줄 직접 응답
+        turn_type, notify_level, is_silent, _ = classify_turn_notification(
+            "schedule_trigger",
+            [],
+            "아침 브리핑입니다.",
+            extract_fn=lambda *_args, **_kw: [],
+        )
+        self.assertEqual(turn_type, "schedule_report")
+        self.assertEqual(notify_level, "alert")
+        self.assertFalse(is_silent)
+
+        # 내부 보고 턴
+        turn_type, notify_level, is_silent, _ = classify_turn_notification(
+            "task_report",
+            [],
+            "내부 보고",
+            extract_fn=lambda *_args, **_kw: [{"roomId": "room-1", "status": "running"}],
+        )
+        self.assertEqual(turn_type, "internal_report")
+        self.assertEqual(notify_level, "silent")
+        self.assertTrue(is_silent)
 
 
 if __name__ == "__main__":

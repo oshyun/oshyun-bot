@@ -174,9 +174,23 @@ def should_push_for_payload(payload: dict[str, Any]) -> bool:
     if notify_level == "silent" or bool(payload.get("silentNotification")):
         return False
 
-    room_id = str(payload.get("roomId") or "").strip()
     turn_type = str(payload.get("turnType") or "").strip()
+    if turn_type in ("delegation_ack", "internal_report"):
+        return False
+
+    room_id = str(payload.get("roomId") or "").strip()
     is_bypass = bool(payload.get("bypassedFromRoomId") or turn_type == "delegation_result")
+
+    # 이중 방어: 바이패스 완료 보고가 아닌 턴에 활성 위임(delegatedRooms)이 연결되어 있으면
+    # 마스터의 위임 안내 턴으로 간주하여 푸시 알림을 발송하지 않는다.
+    if not is_bypass:
+        delegated_rooms = payload.get("delegatedRooms")
+        if isinstance(delegated_rooms, list) and any(
+            isinstance(d, dict) and d.get("status") != "error" and not d.get("failed")
+            for d in delegated_rooms
+        ):
+            return False
+
     if not is_bypass and room_id:
         _, is_child = _resolve_room_info(room_id)
         if is_child:

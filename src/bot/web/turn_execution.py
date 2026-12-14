@@ -1385,43 +1385,14 @@ async def execute_chat_turn(
         asst_msg_id=asst_msg_id,
     )
     # 턴 알림 레벨 및 유형 결정:
-    # 1. 내부 보고/정기 점검 턴(task_report, master_patrol) -> internal_report (silent)
-    # 2. 상위 에이전트가 하위 작업을 스폰/위임하고 남긴 중간 안내 -> delegation_ack (silent, 알림 억제)
-    # 3. 정기 스케줄 직접 응답(위임 없이 즉시 브리핑) -> schedule_report (alert)
-    # 4. 일반 직접 응답 -> direct_answer (alert, 정상 알림)
-    turn_type = "direct_answer"
-    notify_level = "alert"
-    is_silent_notification = False
-    delegated_subagents: list[dict] = []
-
-    if channel in ("task_report", "master_patrol"):
-        turn_type = "internal_report"
-        notify_level = "silent"
-        is_silent_notification = True
-    else:
-        try:
-            from bot.web.orchestrator import extract_delegated_subagents
-            delegated_subagents = extract_delegated_subagents(
-                collected_steps,
-                reply_text or "",
-                chat_db_module=current_chat_db,
-            )
-        except Exception as extract_err:
-            logger.debug("[web_turn_execution] 위임 하위 에이전트 추출 예외: %s", extract_err)
-            delegated_subagents = []
-
-        active_delegations = [
-            d for d in delegated_subagents
-            if isinstance(d, dict) and d.get("status") in ("running", "queued", "done") and not d.get("failed")
-        ]
-        if active_delegations:
-            turn_type = "delegation_ack"
-            notify_level = "silent"
-            is_silent_notification = True
-        elif channel == "schedule_trigger":
-            turn_type = "schedule_report"
-            notify_level = "alert"
-            is_silent_notification = False
+    from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
+    turn_type, notify_level, is_silent_notification, delegated_subagents = classify_turn_notification(
+        channel,
+        collected_steps,
+        reply_text or "",
+        chat_db_module=current_chat_db,
+        extract_fn=extract_delegated_subagents,
+    )
 
     if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
         try:

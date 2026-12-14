@@ -156,6 +156,7 @@ function upsertRoomMessage(room, msgObj, options = {}) {
     if (Array.isArray(msgObj.delegatedRooms) && msgObj.delegatedRooms.length > 0) {
       existing.delegatedRooms = msgObj.delegatedRooms;
     }
+    if (msgObj.turnType) existing.turnType = msgObj.turnType;
     if (msgObj.createdAt && (!existing.createdAt || options.updateTimestamp)) {
       existing.createdAt = msgObj.createdAt;
     }
@@ -1824,6 +1825,7 @@ function handleWsEvent(data) {
       bypassedFromRoomId: data.bypassedFromRoomId || undefined,
       agentName: data.agentName || undefined,
       subagentTitle: data.subagentTitle || undefined,
+      turnType: data.turnType || undefined,
       delegatedRooms: Array.isArray(data.delegatedRooms) ? data.delegatedRooms : undefined,
       model: data.model,
       effort: data.effort,

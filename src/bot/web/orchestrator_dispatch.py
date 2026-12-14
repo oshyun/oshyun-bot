@@ -1149,3 +1149,44 @@ def extract_delegated_subagents(
         })
 
     return delegated
+
+
+def classify_turn_notification(
+    channel: str,
+    steps: list[dict] | None,
+    reply_text: str,
+    *,
+    chat_db_module: Any = None,
+    extract_fn: Any = None,
+) -> tuple[str, str, bool, list[dict[str, Any]]]:
+    """턴 결과의 알림 유형(turnType), 알림 레벨(notifyLevel), 침묵 여부 및 위임 목록을 결정한다.
+
+    1. 내부 보고/정기 점검 턴(task_report, master_patrol) -> internal_report (silent)
+    2. 상위 에이전트가 하위 작업을 스폰/위임하고 남긴 중간 안내 -> delegation_ack (silent, 알림 억제)
+    3. 정기 스케줄 직접 응답(위임 없이 즉시 브리핑) -> schedule_report (alert)
+    4. 일반 직접 응답 -> direct_answer (alert)
+    """
+    if channel in ("task_report", "master_patrol"):
+        return "internal_report", "silent", True, []
+
+    delegated_subagents: list[dict[str, Any]] = []
+    extractor = extract_fn or extract_delegated_subagents
+    try:
+        delegated_subagents = extractor(
+            steps,
+            reply_text or "",
+            chat_db_module=chat_db_module,
+        ) or []
+    except Exception as extract_err:
+        logger.debug("[orchestrator_dispatch] 위임 하위 에이전트 추출 예외: %s", extract_err)
+        delegated_subagents = []
+
+    active_delegations = [
+        d for d in delegated_subagents
+        if isinstance(d, dict) and d.get("status") in ("running", "queued", "done") and not d.get("failed")
+    ]
+    if active_delegations:
+        return "delegation_ack", "silent", True, delegated_subagents
+    if channel == "schedule_trigger":
+        return "schedule_report", "alert", False, delegated_subagents
+    return "direct_answer", "alert", False, delegated_subagents
