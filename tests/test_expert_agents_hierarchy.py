@@ -102,7 +102,7 @@ class TestExpertAgentsHierarchy(unittest.TestCase):
 
         # 1. getAssistantDisplayInfo 함수 존재 및 전문가 이름 매핑 검증
         self.assertIn("function getAssistantDisplayInfo(", html)
-        self.assertIn("name: '마스터 에이전트'", html)
+        self.assertIn("name: '마스터'", html)
         self.assertIn("name: '세컨브레인 전문가'", html)
         self.assertIn("name: '봇개발 전문가'", html)
 

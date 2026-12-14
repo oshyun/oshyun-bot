@@ -302,20 +302,28 @@ function handleAgentResponseNotification(targetRoom, replyText, opts = {}) {
 
   if (!shouldNotify) return;
 
-  const roomTitle = (targetRoom && targetRoom.title) ? targetRoom.title : '대화방';
+  const rawRoomTitle = (targetRoom && targetRoom.title) ? String(targetRoom.title).trim() : '대화방';
+  const isMaster = (targetRoom && targetRoom.id === '__core__') ||
+    rawRoomTitle === '마스터' || rawRoomTitle === '마스터 에이전트' || rawRoomTitle === '마스터 오케스트레이터';
   const cleanBody = cleanNotificationText(replyText);
   const isError = Boolean(opts && opts.isError);
 
-  let title = isError ? `[${roomTitle}] 실행 오류` : `[${roomTitle}] 답변 완료`;
-  if (opts && opts.turnType === 'delegation_result') {
-    const subTitle = opts.subagentTitle || '하위 작업';
-    title = isError ? `[${roomTitle}] 하위 작업 오류 (${subTitle})` : `[${roomTitle}] 하위 작업 완료 (${subTitle})`;
+  const title = isMaster ? '마스터' : rawRoomTitle;
+  let body = isError ? `[오류] ${cleanBody}` : cleanBody;
+  if (isBypass || (opts && opts.turnType === 'delegation_result')) {
+    let agentLabel = String((opts && opts.agentName) || '').trim();
+    const parenIdx = agentLabel.indexOf(' (');
+    if (parenIdx > 0 && agentLabel.endsWith(')')) {
+      agentLabel = agentLabel.slice(0, parenIdx).trim();
+    }
+    if (!agentLabel) agentLabel = '하위 에이전트';
+    body = `${isError ? `[${agentLabel} · 오류]` : `[${agentLabel}]`} ${cleanBody}`;
   }
 
   // 브라우저/기기 알림 발송
   triggerSystemNotification({
     title,
-    body: cleanBody,
+    body,
     roomId: targetRoom ? targetRoom.id : '',
     msgId: opts && opts.msgId ? opts.msgId : ''
   });

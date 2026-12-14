@@ -637,14 +637,10 @@ async def _notify_master_agent(
         except Exception:
             pass
 
-    # 하위 에이전트 발화자 레이블 결정
+    # 하위 에이전트 발화자 레이블 결정 (긴 채팅명 제외, 간결한 에이전트명만 사용)
     parent_cfg = agent_configs.get_agent_config(raw_parent) if raw_parent else None
-    subagent_name = room_title
-    if parent_cfg and parent_cfg.get("name"):
-        subagent_name = f"{parent_cfg.get('name')} ({room_title})"
-
     parent_label = (
-        str(parent_cfg.get("name"))
+        str(parent_cfg.get("name")).strip()
         if parent_cfg and parent_cfg.get("name")
         else (
             "일반 대화" if target_parent_id == EXPERT_GENERAL_ROOM_ID
@@ -652,6 +648,10 @@ async def _notify_master_agent(
             else ("봇개발" if target_parent_id == EXPERT_CODING_ROOM_ID else "마스터"))
         )
     )
+    if target_parent_id == CORE_ORCHESTRATOR_ROOM_ID or parent_label in ("마스터", "마스터 에이전트", "마스터 오케스트레이터"):
+        subagent_name = "하위 에이전트"
+    else:
+        subagent_name = parent_label
 
     clean_res = result_text.strip() if result_text else ""
     if is_success:

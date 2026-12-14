@@ -941,13 +941,20 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
 
   // 1. 메시지 레벨에 명시적 에이전트 이름/역할이 있는 경우 최우선 존중
   let explicitName = String((m && (m.agentName || m.senderName || m.agentRole)) || '').trim();
-  if (!explicitName && m && Array.isArray(m.steps)) {
+  const hasBypassStep = Boolean(m && Array.isArray(m.steps) && m.steps.some(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass')));
+  if (!explicitName && hasBypassStep) {
     const bypassStep = m.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'));
     if (bypassStep && bypassStep.agentName) {
       explicitName = String(bypassStep.agentName).trim();
     }
   }
   if (explicitName) {
+    if (m && (m.channel === 'thread_bypass' || m.bypassedFromRoomId || hasBypassStep)) {
+      const parenIdx = explicitName.indexOf(' (');
+      if (parenIdx > 0 && explicitName.endsWith(')')) {
+        explicitName = explicitName.slice(0, parenIdx).trim();
+      }
+    }
     return {
       name: explicitName,
       fullName: explicitName,
@@ -961,8 +968,8 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
   // 2. 마스터 오케스트레이터 에이전트 (__core__)
   if (rId === CORE_ROOM_ID) {
     return {
-      name: '마스터 에이전트',
-      fullName: '마스터 에이전트 (Core Orchestrator)',
+      name: '마스터',
+      fullName: '마스터 (Core Orchestrator)',
       role: 'master',
       avatarCls: 'is-master',
       avatarIcon: (typeof ICONS !== 'undefined' && ICONS.spark) || '',

@@ -1893,6 +1893,7 @@ function handleWsEvent(data) {
     if (!isSilent && (!isChildRoom || isDelegationResult) && typeof handleAgentResponseNotification === 'function') {
       handleAgentResponseNotification(targetRoom, replyText, {
         turnType: data.turnType,
+        agentName: data.agentName,
         subagentTitle: data.subagentTitle,
         isBypass: Boolean(data.bypassedFromRoomId || isDelegationResult),
         msgId: data.msgId || data.slotMsgId || '',
@@ -1950,6 +1951,7 @@ function handleWsEvent(data) {
       handleAgentResponseNotification(targetRoom, errMsg, {
         isError: true,
         turnType: data.turnType,
+        agentName: data.agentName,
         subagentTitle: data.subagentTitle,
         isBypass: Boolean(data.bypassedFromRoomId || isDelegationResult),
         msgId: data.msgId || '',

@@ -198,6 +198,24 @@ def should_push_for_payload(payload: dict[str, Any]) -> bool:
     return True
 
 
+_MASTER_ROOM_TITLES = {"마스터", "마스터 에이전트", "마스터 오케스트레이터"}
+
+
+def _is_master_room(room_id: str, room_title: str) -> bool:
+    return room_id == "__core__" or room_title.strip() in _MASTER_ROOM_TITLES
+
+
+def _extract_clean_agent_name(raw_name: Any) -> str:
+    """'세컨브레인 (긴 채팅명)' 형태에서 순수 에이전트명만 추출한다."""
+    name = str(raw_name or "").strip()
+    if not name:
+        return ""
+    paren_idx = name.find(" (")
+    if paren_idx > 0 and name.endswith(")"):
+        name = name[:paren_idx].strip()
+    return name
+
+
 def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
     """WS result/error 페이로드로부터 Service Worker용 Web Push JSON을 생성한다."""
     room_id = str(payload.get("roomId") or "").strip()
@@ -206,16 +224,22 @@ def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
     is_error = (payload.get("type") == "error") or (payload.get("isSuccess") is False)
     room_title, _ = _resolve_room_info(room_id)
     if room_title == room_id and payload.get("agentName"):
-        room_title = str(payload.get("agentName"))
+        room_title = _extract_clean_agent_name(payload.get("agentName")) or str(payload.get("agentName"))
 
-    if turn_type == "delegation_result":
-        sub_title = str(payload.get("subagentTitle") or "하위 작업").strip()
-        title = f"[{room_title}] 하위 작업 오류 ({sub_title})" if is_error else f"[{room_title}] 하위 작업 완료 ({sub_title})"
-    else:
-        title = f"[{room_title}] 실행 오류" if is_error else f"[{room_title}] 답변 완료"
+    is_bypass = bool(payload.get("bypassedFromRoomId") or turn_type == "delegation_result")
+    title = "마스터" if _is_master_room(room_id, room_title) else (_extract_clean_agent_name(room_title) or room_title or "알림")
 
     raw_text = payload.get("message") or payload.get("error") or payload.get("text") or payload.get("result") or ""
-    body = clean_push_body(str(raw_text))
+    clean_body = clean_push_body(str(raw_text))
+    if is_bypass:
+        agent_label = _extract_clean_agent_name(payload.get("agentName")) or "하위 에이전트"
+        prefix = f"[{agent_label} · 오류]" if is_error else f"[{agent_label}]"
+        body = f"{prefix} {clean_body}"
+    elif is_error:
+        body = f"[오류] {clean_body}"
+    else:
+        body = clean_body
+
     tag = f"msg-{msg_id}" if msg_id else f"room-{room_id or 'general'}"
     url = f"/?room={quote(room_id)}" if room_id else "/"
 

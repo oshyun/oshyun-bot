@@ -149,15 +149,65 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
                 "roomId": "__core__",
                 "msgId": 999,
                 "turnType": "delegation_result",
-                "subagentTitle": "메일 요약",
+                "agentName": "세컨브레인",
+                "subagentTitle": "운동 기록 관리 시작 및 12/14 푸시업 50개 기록",
                 "text": "### 오늘 요약\n- **중요 메일** 2건 [확인](https://example.com)",
                 "isSuccess": True,
             })
-        self.assertEqual(notif["title"], "[마스터 에이전트] 하위 작업 완료 (메일 요약)")
+        self.assertEqual(notif["title"], "마스터")
         self.assertEqual(notif["tag"], "msg-999")
         self.assertEqual(notif["url"], "/?room=__core__")
+        self.assertTrue(notif["body"].startswith("[세컨브레인] "))
         self.assertIn("중요 메일 2건 확인", notif["body"])
+        self.assertNotIn("운동 기록 관리", notif["body"])
         self.assertNotIn("**", notif["body"])
+
+    def test_build_push_notification_strips_legacy_parenthetical_chat_name(self) -> None:
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 오케스트레이터"}):
+            notif = push.build_push_notification({
+                "type": "result",
+                "roomId": "__core__",
+                "msgId": 1001,
+                "turnType": "delegation_result",
+                "agentName": "세컨브레인 (아주 긴 하위 채팅방 이름)",
+                "subagentTitle": "아주 긴 하위 채팅방 이름",
+                "text": "완료되었습니다.",
+                "isSuccess": True,
+            })
+        self.assertEqual(notif["title"], "마스터")
+        self.assertEqual(notif["body"], "[세컨브레인] 완료되었습니다.")
+
+        # 마스터 직접 응답 및 오류 표기 확인
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 오케스트레이터"}):
+            direct = push.build_push_notification({
+                "type": "result",
+                "roomId": "__core__",
+                "text": "오늘 일정 2건입니다.",
+                "isSuccess": True,
+            })
+            err_bypass = push.build_push_notification({
+                "type": "error",
+                "roomId": "__core__",
+                "turnType": "delegation_result",
+                "agentName": "봇개발",
+                "message": "타임아웃",
+                "isSuccess": False,
+            })
+        self.assertEqual(direct["title"], "마스터")
+        self.assertEqual(direct["body"], "오늘 일정 2건입니다.")
+        self.assertEqual(err_bypass["title"], "마스터")
+        self.assertEqual(err_bypass["body"], "[봇개발 · 오류] 타임아웃")
+
+        # 비마스터 전문가 방 직접 알림
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__expert_vault__", "title": "세컨브레인"}):
+            vault_notif = push.build_push_notification({
+                "type": "result",
+                "roomId": "__expert_vault__",
+                "text": "노트 정리 완료",
+                "isSuccess": True,
+            })
+        self.assertEqual(vault_notif["title"], "세컨브레인")
+        self.assertEqual(vault_notif["body"], "노트 정리 완료")
 
     async def test_send_push_notification_and_prune_gone_subscription(self) -> None:
         push.upsert_subscription({
@@ -226,6 +276,8 @@ class TestNotificationTriggerFixes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["type"], "result")
         self.assertEqual(payload["roomId"], "__core__")
         self.assertEqual(payload["turnType"], "delegation_result")
+        self.assertEqual(payload["agentName"], "하위 에이전트")
+        self.assertEqual(payload["subagentTitle"], "스킨케어 루틴")
         self.assertEqual(payload["notifyLevel"], "alert")
         self.assertFalse(payload["silentNotification"])
 
