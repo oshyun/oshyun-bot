@@ -156,6 +156,12 @@ function toggleRoomConfigPopover(e) {
   }
 }
 
+function closeFloatingPopoversAndMenus() {
+  if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover();
+  if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer();
+  if (typeof hideSlashCommandMenu === 'function') hideSlashCommandMenu();
+}
+
 function openRoomConfigPopover() {
   const popover = document.getElementById('room-config-popover');
   const btn = document.getElementById('btn-topbar-model-config');
@@ -846,6 +852,14 @@ function createNewChat(force = false, options = {}) {
 async function selectRoom(roomId, options = {}) {
   const { keepDrawerOpen = false, historyMode = 'push' } = (options || {});
   const prevRoomId = currentRoomId;
+  closeFloatingPopoversAndMenus();
+  if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
+  const closedLightboxDuringNav = (typeof dismissImageLightboxForNavigation === 'function')
+    ? dismissImageLightboxForNavigation()
+    : false;
+  if (typeof window !== 'undefined' && window._replyContext && window._replyContext.roomId && window._replyContext.roomId !== roomId) {
+    if (typeof clearReplyContext === 'function') clearReplyContext();
+  }
   if (currentView !== 'chat') switchView('chat');
   // 방금 띄운 빈 새 대화방에서 아무런 말도 하지 않고 다른 대화방으로 이동할 때 목록에서 제거
   cleanUnusedEmptyRooms(roomId);
@@ -884,7 +898,8 @@ async function selectRoom(roomId, options = {}) {
     }).catch(err => console.warn('대화방 읽음 처리 서버 동기화 실패:', err));
   }
   if (typeof syncRoomHistory === 'function') {
-    const effectiveMode = (historyMode === 'push' && prevRoomId === roomId) ? 'replace' : historyMode;
+    const hasStaleLightboxHistory = closedLightboxDuringNav || Boolean(window.history && window.history.state && window.history.state.imageLightbox);
+    const effectiveMode = (historyMode === 'push' && (prevRoomId === roomId || hasStaleLightboxHistory)) ? 'replace' : historyMode;
     syncRoomHistory(roomId, effectiveMode);
   }
   if (typeof updatePwaManifestForRoom === 'function') {
@@ -1606,7 +1621,8 @@ async function openThreadPanel(taskId, roomId, title = '') {
   const backdrop = document.getElementById('thread-drawer-backdrop');
   if (!panel) return;
 
-  // 0. 모바일 등에서 열려있던 좌측 사이드바 드로어나 마스터 인스펙터를 닫아서 화면 겹침 및 배경 간섭 방지
+  // 0. 모바일 등에서 열려있던 좌측 사이드바 드로어나 마스터 인스펙터, 팝오버를 닫아서 화면 겹침 및 배경 간섭 방지
+  closeFloatingPopoversAndMenus();
   if (typeof closeRoomDrawer === 'function') {
     closeRoomDrawer();
   }

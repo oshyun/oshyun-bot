@@ -49,29 +49,49 @@ window.addEventListener('keydown', (e) => {
       setChatInputText(''); onChatInput();
       return;
     }
-    closeConfirmModal(false);
-    closeRenameRoomModal();
-    closeModal('modal-spawn-session');
-    closeModal('modal-task-note');
-    closeModal('modal-agent-config');
-    closeImageLightbox();
-    if (typeof closeRoomConfigPopover === 'function') {
-      closeRoomConfigPopover();
+    if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+      closeImageLightbox();
+      return;
     }
-    if (typeof closeTopbarCustomizer === 'function') {
-      closeTopbarCustomizer();
+    const isVisibleEl = (id) => {
+      const el = document.getElementById(id);
+      return Boolean(el && (el.classList.contains('open') || el.style.display === 'flex'));
+    };
+    const escapeLayers = [
+      ['modal-confirm', () => closeConfirmModal(false)],
+      ['modal-rename-room', () => closeRenameRoomModal()],
+      ['modal-room-shortcut', () => typeof closeRoomShortcutModal === 'function' && closeRoomShortcutModal()],
+      ['modal-spawn-session', () => closeModal('modal-spawn-session')],
+      ['modal-task-note', () => closeModal('modal-task-note')],
+      ['modal-all-usage', () => closeModal('modal-all-usage')],
+      ['modal-agent-config', () => (typeof closeAgentConfigModal === 'function' ? closeAgentConfigModal() : closeModal('modal-agent-config'))],
+      ['modal-prompts-center', () => typeof closePromptsCenterModal === 'function' && closePromptsCenterModal()],
+    ];
+    for (const [elId, closeFn] of escapeLayers) {
+      if (isVisibleEl(elId)) { closeFn(); return; }
     }
-    if (typeof closeThreadPanel === 'function') {
-      closeThreadPanel();
+    if (document.querySelector('.auto-modal-backdrop')) return;
+    const panelLayers = [
+      ['room-config-popover', () => typeof closeRoomConfigPopover === 'function' && closeRoomConfigPopover()],
+      ['topbar-customizer-popover', () => typeof closeTopbarCustomizer === 'function' && closeTopbarCustomizer()],
+      ['note-viewer-panel', () => typeof closeNoteViewer === 'function' && closeNoteViewer()],
+      ['thread-slide-panel', () => typeof closeThreadPanel === 'function' && closeThreadPanel()],
+    ];
+    for (const [elId, closeFn] of panelLayers) {
+      if (isVisibleEl(elId)) { closeFn(); return; }
     }
-    if (typeof closeNoteViewer === 'function') {
-      closeNoteViewer();
+    if (window.innerWidth <= 1024 && isVisibleEl('master-sidebar') && typeof toggleMasterSidebar === 'function') {
+      toggleMasterSidebar(false);
+      return;
     }
     if (isRoomSelectionMode) {
       exitRoomSelectionMode();
       return;
     }
-    closeRoomDrawer();
+    if (isVisibleEl('room-sidebar')) {
+      closeRoomDrawer();
+      return;
+    }
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && currentView === 'vault' && currentEditingPath) {
     e.preventDefault();
@@ -436,7 +456,7 @@ window.addEventListener('DOMContentLoaded', () => {
         const target = e.target;
         if (
           target &&
-          !target.closest('.composer') &&
+          !target.closest('.composer-wrap') &&
           !target.closest('input, textarea, select, [contenteditable="true"]')
         ) {
           try { chatInput.blur(); } catch (_) {}

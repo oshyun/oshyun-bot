@@ -862,13 +862,13 @@ function renderTopbarSettingsManager() {
 
   const TOPBAR_ITEM_DESCS = {
     title: '대화방 제목 및 음성 상태 표시등',
+    usage: '모바일 상단바 실시간 사용량 게이지',
     workdir: '현재 에이전트 작업 경로 표시 및 전환',
     model: '현재 방의 모델·추론 강도 설정',
-    'agent-cfg': '에이전트 프롬프트·모델 상세 설정',
+    'agent-config': '에이전트 프롬프트·모델 상세 설정',
     shortcut: '홈 화면 바로가기 링크 생성',
-    'master-inspector': '실행 중인 세션·하위 작업 관제',
+    cli: '현재 방 세션 CLI 실행 명령 복사',
     memory: '에이전트 장기 기억 계층 열기',
-    usage: '모바일 상단바 실시간 사용량 게이지',
   };
 
   config.forEach((item, index) => {

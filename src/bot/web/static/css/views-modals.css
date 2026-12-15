@@ -330,10 +330,10 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .editor-empty svg.i { width: 32px; height: 32px; stroke-width: 1.4; }
 
 /* ═══ 모달 & 모바일 바텀시트 ═══ */
-.modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 1000; align-items: center; justify-content: center; padding: 16px; animation: fadeIn .15s; }
-.modal-card { width: 100%; max-width: 520px; max-height: 86vh; display: flex; flex-direction: column; background: var(--bg-elevated); border-radius: 16px; box-shadow: var(--shadow-lg); border: 1px solid var(--border); animation: popIn .18s ease-out; }
+.modal-overlay { display: none; position: fixed; inset: 0; max-height: var(--app-height, 100dvh); background: rgba(0, 0, 0, .45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 1000; align-items: center; justify-content: center; padding: 16px; animation: fadeIn .15s; }
+.modal-card { width: 100%; max-width: 520px; max-height: min(86vh, calc(var(--app-height, 100dvh) - 32px)); display: flex; flex-direction: column; background: var(--bg-elevated); border-radius: 16px; box-shadow: var(--shadow-lg); border: 1px solid var(--border); animation: popIn .18s ease-out; }
 .modal-card.sm { max-width: 400px; }
-.modal-card.lg { max-width: 780px; max-height: 90vh; }
+.modal-card.lg { max-width: 780px; max-height: min(90vh, calc(var(--app-height, 100dvh) - 32px)); }
 
 /* ═══ 에이전트 레벨 설정 & 프롬프트 투명 관리 모달 (전역 테마 연동) ═══ */
 .agent-config-modal-card {

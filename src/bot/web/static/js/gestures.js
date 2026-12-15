@@ -1,6 +1,20 @@
 // ─── 모바일 드로어 & 제스처 (화면 전체 스와이프 지원) ───
+function isAnyBlockingOverlayOpen() {
+  if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) return true;
+  if (document.querySelector('.image-lightbox.active, .modal-backdrop.open, .auto-modal-backdrop, #modal-prompts-center.open, .room-config-popover.open, .topbar-customizer-popover.open')) {
+    return true;
+  }
+  const overlays = document.querySelectorAll('.modal-overlay');
+  for (const el of overlays) {
+    if (el.style.display === 'flex' || el.classList.contains('open')) return true;
+  }
+  return false;
+}
+
 function openRoomDrawer() {
   cleanCurrentIfUnusedEmpty();
+  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
+  if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
   document.getElementById('room-sidebar')?.classList.add('open');
   document.getElementById('drawer-backdrop')?.classList.add('open');
 }
@@ -17,7 +31,7 @@ function initMobileSwipeGestures() {
   let isEligible = false;
 
   window.addEventListener('touchstart', (e) => {
-    if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+    if (isAnyBlockingOverlayOpen()) {
       isEligible = false;
       return;
     }
@@ -29,8 +43,8 @@ function initMobileSwipeGestures() {
     }
 
     const target = e.target;
-    // 텍스트 입력창, 슬라이더, 코드 블록, 대화방 스와이프 삭제 영역 및 상단 헤더 영역(가로 슬라이드 간섭 방지)에서는 드로어 스와이프 배제
-    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox')) {
+    // 텍스트 입력창, 슬라이더, 코드 블록, 가로 테이블/칩, 모달, 대화방 스와이프 삭제 영역 및 상단 헤더 영역에서는 드로어 스와이프 배제
+    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
       isEligible = false;
       return;
     }
@@ -48,8 +62,22 @@ function initMobileSwipeGestures() {
     isEligible = true;
   }, { passive: true });
 
+  window.addEventListener('touchmove', (e) => {
+    if (!isEligible) return;
+    if (!e.touches || e.touches.length !== 1) {
+      isEligible = false;
+      return;
+    }
+    const dx = Math.abs(e.touches[0].clientX - touchStartX);
+    const dy = Math.abs(e.touches[0].clientY - touchStartY);
+    // 세로 스크롤로 이미 방향이 잡힌 제스처가 끝날 때 수평 드로어가 열리는 오작동 방지
+    if (dy > 14 && dy > dx * 1.15) {
+      isEligible = false;
+    }
+  }, { passive: true });
+
   window.addEventListener('touchend', (e) => {
-    if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+    if (isAnyBlockingOverlayOpen()) {
       isEligible = false;
       return;
     }
@@ -250,10 +278,8 @@ function initPullToRefresh() {
     const masterSidebar = document.getElementById('master-sidebar');
     const threadPanel = document.getElementById('thread-slide-panel');
     const noteViewer = document.getElementById('note-viewer-panel');
-    const openModal = document.querySelector('.modal-overlay[style*="flex"], .modal-backdrop.open, .image-lightbox.active, .auto-modal-backdrop');
     if (
-      openModal ||
-      (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) ||
+      isAnyBlockingOverlayOpen() ||
       (sidebar && (sidebar.classList.contains('open') || sidebar.classList.contains('select-mode'))) ||
       (window.innerWidth <= 1024 && masterSidebar && masterSidebar.classList.contains('open')) ||
       (threadPanel && threadPanel.classList.contains('open')) ||
@@ -642,10 +668,20 @@ function initVisualViewportHandler() {
     if (window.visualViewport) {
       const h = window.visualViewport.height;
       document.documentElement.style.setProperty('--app-height', `${h}px`);
-      const isKbOpen = (window.innerWidth <= 1024 || isTouchOrMobileDevice()) && h < window.innerHeight * 0.85;
+      const heightDrop = window.innerHeight - h;
+      const isKbOpen = (window.innerWidth <= 1024 || isTouchOrMobileDevice()) && h < window.innerHeight * 0.85 && heightDrop > 100;
+      const wasKbOpen = document.body.classList.contains('kb-open');
       document.body.classList.toggle('kb-open', isKbOpen);
       if (isKbOpen && currentView === 'chat') {
         scrollToBottomIfNear(true);
+      }
+      if (isKbOpen && !wasKbOpen) {
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl.closest && activeEl.closest('.modal-card, .auto-modal, .prompts-center-modal-card') && typeof activeEl.scrollIntoView === 'function') {
+          requestAnimationFrame(() => {
+            try { activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+          });
+        }
       }
       if (window.visualViewport.offsetTop > 0 || window.scrollY !== 0 || window.scrollX !== 0) {
         window.scrollTo(0, 0);

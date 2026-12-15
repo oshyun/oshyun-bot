@@ -402,6 +402,7 @@ function applyOrchestratorSessionResetLocal(targetRoomId, data = {}) {
   saveChatRoomsToStorage();
   renderRoomList();
   if (currentRoomId === rid) {
+    if (typeof clearReplyContext === 'function') clearReplyContext();
     renderMessagesForCurrentRoom(true);
     updateSessionBar();
   }
@@ -1631,6 +1632,7 @@ function clearRoomSearch() {
 
 function openModal(modalId) {
   if (!modalId) return;
+  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
   const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
   if (modal) modal.style.display = 'flex';
 }

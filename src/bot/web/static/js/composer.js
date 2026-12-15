@@ -115,9 +115,11 @@ const _lightboxState = {
   items: [],
   index: 0,
   historyPushed: false,
+  historyToken: null,
   closingFromUI: false,
   closingTimer: null,
   justDragged: false,
+  lastDragEndAt: 0,
   swipeBound: false,
 };
 
@@ -216,12 +218,18 @@ function _bindImageLightboxSwipe() {
   // 모달 내부 터치가 window 레벨 배경 제스처로 전파되지 않도록 격리
   const stopBgPropagation = (e) => { e.stopPropagation(); };
   modal.addEventListener('touchstart', stopBgPropagation, { passive: true });
+  modal.addEventListener('touchmove', stopBgPropagation, { passive: true });
   modal.addEventListener('touchend', stopBgPropagation, { passive: true });
   modal.addEventListener('touchcancel', stopBgPropagation, { passive: true });
 
   viewport.addEventListener('touchstart', (e) => {
     if (!e.touches || e.touches.length !== 1) {
-      isDragging = false;
+      if (isDragging) {
+        isDragging = false;
+        currentDx = 0;
+        track.classList.remove('is-dragging');
+        _updateImageLightboxView(true);
+      }
       axisLocked = null;
       return;
     }
@@ -284,7 +292,8 @@ function _bindImageLightboxSwipe() {
 
     _updateImageLightboxView(true);
     _lightboxState.justDragged = true;
-    setTimeout(() => { _lightboxState.justDragged = false; }, 80);
+    _lightboxState.lastDragEndAt = Date.now();
+    setTimeout(() => { _lightboxState.justDragged = false; }, 350);
   };
 
   viewport.addEventListener('touchend', finishSwipe, { passive: true });
@@ -324,10 +333,13 @@ function openImageLightbox(urlOrItems, triggerOrIndex) {
     if (window.history && typeof window.history.pushState === 'function') {
       try {
         const baseState = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
-        window.history.pushState({ ...baseState, imageLightbox: true }, '', window.location.href);
+        const token = 'lb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        window.history.pushState({ ...baseState, imageLightbox: true, imageLightboxToken: token }, '', window.location.href);
         _lightboxState.historyPushed = true;
+        _lightboxState.historyToken = token;
       } catch (_) {
         _lightboxState.historyPushed = false;
+        _lightboxState.historyToken = null;
       }
     }
 
@@ -348,9 +360,22 @@ function navigateImageLightbox(delta) {
 }
 
 function onImageLightboxBackdropClick(event) {
-  if (_lightboxState.justDragged) return;
-  if (event && event.target && event.target.tagName === 'IMG') return;
+  if (_lightboxState.justDragged || (Date.now() - (_lightboxState.lastDragEndAt || 0) < 350)) return;
+  const target = event && event.target;
+  if (target) {
+    if (target.tagName === 'IMG') return;
+    if (target.closest && target.closest('.image-lightbox-topbar, .image-lightbox-nav, .image-lightbox-btn, .image-lightbox-counter, img')) return;
+  }
   closeImageLightbox();
+}
+
+function dismissImageLightboxForNavigation() {
+  if (!isImageLightboxOpen()) return false;
+  const hadPushed = Boolean(_lightboxState.historyPushed);
+  _lightboxState.historyPushed = false;
+  _lightboxState.historyToken = null;
+  _closeImageLightboxDomOnly();
+  return hadPushed;
 }
 
 function _closeImageLightboxDomOnly() {
@@ -396,9 +421,10 @@ function closeImageLightbox() {
   }
 }
 
-function handleImageLightboxPopState() {
+function handleImageLightboxPopState(event) {
   if (_lightboxState.closingFromUI) {
     _lightboxState.closingFromUI = false;
+    _lightboxState.historyToken = null;
     if (_lightboxState.closingTimer) {
       clearTimeout(_lightboxState.closingTimer);
       _lightboxState.closingTimer = null;
@@ -407,8 +433,14 @@ function handleImageLightboxPopState() {
   }
   if (_lightboxState.isOpen) {
     _lightboxState.historyPushed = false;
+    _lightboxState.historyToken = null;
     _closeImageLightboxDomOnly();
     return true;
+  }
+  if (event && event.state && event.state.imageLightbox && window.history && typeof window.history.replaceState === 'function') {
+    try {
+      window.history.replaceState({ ...event.state, imageLightbox: false, imageLightboxToken: null }, '', window.location.href);
+    } catch (_) {}
   }
   return false;
 }
@@ -692,7 +724,12 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
 
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     if (!hasAttachments && text) {
-      pendingChatQueue.push({ text, isVoiceTurn });
+      const queuedRoom = (options && options.targetRoomId) ? getRoomById(options.targetRoomId) : getCurrentRoom();
+      pendingChatQueue.push({
+        text,
+        isVoiceTurn,
+        roomId: queuedRoom ? queuedRoom.id : currentRoomId,
+      });
       setChatInputText('');
       isImeComposing = false;
       onChatInput();
@@ -731,15 +768,16 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   clearComposerAttachments();
 
   const clientMsgId = 'c-' + now + '-' + Math.random().toString(36).slice(2, 7);
-  const room = getCurrentRoom();
-  const targetRoomId = room ? room.id : CORE_ROOM_ID;
+  const targetRoomOverride = (options && options.targetRoomId) ? String(options.targetRoomId).trim() : '';
+  const room = targetRoomOverride ? getRoomById(targetRoomOverride) : getCurrentRoom();
+  const targetRoomId = room ? room.id : (targetRoomOverride || CORE_ROOM_ID);
   const targetSessionId = room ? (room.sessionId || null) : null;
   const hasPriorMessages = Boolean(
     room && ((Array.isArray(room.messages) && room.messages.length > 0) || Number(room.messageCount || 0) > 0)
   );
   const isNew = Boolean(!room || (!hasPriorMessages && (room.isNewSession === true || !targetSessionId)));
   const replyCtx = (typeof window !== 'undefined' && window._replyContext) ? window._replyContext : null;
-  const isExplicitReply = Boolean(!isNew && replyCtx && (replyCtx.containerId || replyCtx.groupId));
+  const isExplicitReply = Boolean(!isNew && replyCtx && (!replyCtx.roomId || replyCtx.roomId === targetRoomId) && (replyCtx.containerId || replyCtx.groupId));
   // 지연 병합(Lazy Grouping): 명시적 답장(스와이프 등) 외에는 최초 인입 시 containerId/groupId 를 null 로 즉시 실행
   const targetGroupId = isExplicitReply ? (replyCtx.containerId || replyCtx.groupId) : null;
   if (targetGroupId && room && typeof setTurnCollapsed === 'function') {
@@ -847,7 +885,7 @@ function setReplyContext(groupId, previewText = '', turnId = '') {
   if (!gid) return;
   const cleanPreview = String(previewText || '').replace(/\s+/g, ' ').trim();
   const shortPreview = cleanPreview.length > 36 ? `${cleanPreview.slice(0, 36)}…` : (cleanPreview || '이전 대화');
-  window._replyContext = { groupId: gid, previewText: shortPreview, turnId: String(turnId || '') };
+  window._replyContext = { groupId: gid, roomId: currentRoomId, previewText: shortPreview, turnId: String(turnId || '') };
   const bar = document.getElementById('reply-context-bar');
   const txt = document.getElementById('reply-context-text');
   if (txt) txt.textContent = `"${shortPreview}" 에 이어서 답장`;

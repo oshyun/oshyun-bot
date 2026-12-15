@@ -102,6 +102,7 @@ const els = {
 };
 let backCount = 0;
 let pushCount = 0;
+let replaceCount = 0;
 const historyStack = [{ roomId: 'r1' }];
 global.window = {
   innerWidth: 400,
@@ -109,6 +110,7 @@ global.window = {
   history: {
     get state() { return historyStack[historyStack.length - 1]; },
     pushState(st) { pushCount++; historyStack.push(st); },
+    replaceState(st) { replaceCount++; historyStack[historyStack.length - 1] = st; },
     back() {
       backCount++;
       if (historyStack.length > 1) historyStack.pop();
@@ -173,10 +175,33 @@ viewport.dispatch('touchmove', { touches: [{ clientX: 240, clientY: 204 }], canc
 viewport.dispatch('touchend', {});
 assert.strictEqual(counter.textContent, '2 / 3');
 
-// 모달 터치 이벤트 전파 차단 확인
+// 모달 터치 이벤트 전파 차단 확인 (touchstart + touchmove)
 let stopped = false;
 modal.dispatch('touchstart', { stopPropagation() { stopped = true; } });
 assert.strictEqual(stopped, true);
+let moveStopped = false;
+modal.dispatch('touchmove', { stopPropagation() { moveStopped = true; } });
+assert.strictEqual(moveStopped, true);
+
+// 스와이프 직후 합성 click 백드롭 오작동 닫힘 방지 확인 + 카운터 클릭 시 유지
+onImageLightboxBackdropClick({ target: { tagName: 'DIV', closest: () => null } });
+assert.strictEqual(isImageLightboxOpen(), true);
+
+onImageLightboxBackdropClick({ target: { tagName: 'DIV', closest: (sel) => sel.includes('.image-lightbox-counter') ? counter : null } });
+assert.strictEqual(isImageLightboxOpen(), true);
+
+// 외부 방 전환 시 비동기 history.back() 없이 깔끔히 DOM 정리
+const backBeforeNav = backCount;
+const hadPushed = dismissImageLightboxForNavigation();
+assert.strictEqual(hadPushed, true);
+assert.strictEqual(isImageLightboxOpen(), false);
+assert.strictEqual(backCount, backBeforeNav);
+
+// 닫힌 상태에서 Dead imageLightbox 히스토리 엔트리가 popstate로 오면 imageLightbox 플래그만 정리하고 false 반환
+const prevReplace = replaceCount;
+assert.strictEqual(handleImageLightboxPopState({ state: { roomId: 'r1', imageLightbox: true } }), false);
+assert.strictEqual(replaceCount, prevReplace + 1);
+assert.strictEqual(window.history.state.imageLightbox, false);
 
 closeImageLightbox();
 console.log(JSON.stringify({ ok: true }));

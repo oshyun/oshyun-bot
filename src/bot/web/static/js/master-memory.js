@@ -161,6 +161,7 @@ function toggleMasterSidebar(forceState = null) {
   const willOpen = (forceState !== null) ? Boolean(forceState) : !sidebar.classList.contains('open');
 
   if (willOpen) {
+    if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
     if (typeof closeThreadPanel === 'function') closeThreadPanel();
     if (typeof closeNoteViewer === 'function') closeNoteViewer();
     const targetAgent = getAppropriateMemoryAgentForCurrentContext();
@@ -988,8 +989,8 @@ function switchView(viewName) {
   if (chatActions) chatActions.style.display = viewName === 'chat' ? 'flex' : 'none';
   if (editHint) editHint.style.display = viewName === 'chat' ? '' : 'none';
   if (topbarCustomizer) topbarCustomizer.style.display = viewName === 'chat' ? '' : 'none';
-  if (viewName !== 'chat' && typeof closeTopbarCustomizerPopover === 'function') {
-    closeTopbarCustomizerPopover();
+  if (viewName !== 'chat') {
+    if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
   }
   updateTopbarTitle();
   closeRoomDrawer();
@@ -1010,8 +1011,18 @@ function switchView(viewName) {
 
   if (viewName === 'vault') refreshVaultTree();
   else if (viewName === 'automation') { if (typeof loadAutomationData === 'function') loadAutomationData(); }
-  else if (viewName === 'settings') { if (typeof loadGoogleAuthStatus === 'function') loadGoogleAuthStatus(); }
-  else if (viewName === 'settings') { loadStatusAndSettings(); updatePwaUi(); updateNotificationUi(); updateMobileAutofocusUi(); updateUiFontSizeUi(); updateFontSizeUi(); if (typeof updatePtrThresholdUi === 'function') updatePtrThresholdUi(); if (typeof initSettingsTabs === 'function') initSettingsTabs(); if (typeof renderTopbarSettingsManager === 'function') renderTopbarSettingsManager(); }
+  else if (viewName === 'settings') {
+    loadStatusAndSettings();
+    if (typeof loadGoogleAuthStatus === 'function') loadGoogleAuthStatus();
+    updatePwaUi();
+    updateNotificationUi();
+    updateMobileAutofocusUi();
+    updateUiFontSizeUi();
+    updateFontSizeUi();
+    if (typeof updatePtrThresholdUi === 'function') updatePtrThresholdUi();
+    if (typeof initSettingsTabs === 'function') initSettingsTabs();
+    if (typeof renderTopbarSettingsManager === 'function') renderTopbarSettingsManager();
+  }
   else if (viewName === 'chat') {
     if (typeof ensureCoreRoom === 'function') ensureCoreRoom();
     if (!currentRoomId || (currentRoomId !== CORE_ROOM_ID && !chatRooms.some(r => r.id === currentRoomId))) {

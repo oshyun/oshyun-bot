@@ -54,7 +54,17 @@
   .page-head h1 { font-size: calc(22px * var(--ui-scale, 1)); }
   .setting-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .setting-row .ctrl { width: 100%; }
+  .setting-row .ctrl.font-size-ctrl { min-width: 0; width: 100%; }
   .setting-row .ctrl .select { flex: 1; max-width: none; min-width: 0; }
+  body.kb-open .composer-wrap {
+    padding-bottom: 8px !important;
+  }
+  body.kb-open .scroll-bottom-btn {
+    bottom: 68px;
+  }
+  body.kb-open #toast {
+    bottom: 72px;
+  }
   .vault-side { width: 100%; border-right: none; }
   .vault-editor { display: none; }
   .vault-layout.has-file .vault-side { display: none; }
@@ -341,6 +351,32 @@ body.is-pinching-font {
   }
   .assistant-head .assistant-name {
     max-width: 155px;
+  }
+  .editor-bar {
+    height: auto;
+    min-height: 48px;
+    padding: 6px 10px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .editor-path {
+    flex: 1 1 180px;
+  }
+  .agent-cfg-grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .agent-cfg-selector-bar {
+    padding: 8px 12px;
+  }
+  .agent-cfg-modal-header {
+    padding: 12px 14px;
+  }
+  .modal-overlay {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .modal-card,
+  .modal-card.lg {
+    max-height: calc(var(--app-height, 100dvh) - 24px);
   }
 }
 

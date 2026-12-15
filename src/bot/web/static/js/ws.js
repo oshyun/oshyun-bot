@@ -30,7 +30,10 @@ function connectWs() {
     }
     while (pendingChatQueue.length > 0 && socket && socket.readyState === WebSocket.OPEN) {
       const queued = pendingChatQueue.shift();
-      sendUserMessage(queued.text, queued.isVoiceTurn);
+      sendUserMessage(queued.text, queued.isVoiceTurn, {
+        targetRoomId: queued.roomId,
+        skipFocus: Boolean(queued.roomId && queued.roomId !== currentRoomId),
+      });
     }
   };
 
@@ -1139,6 +1142,8 @@ function handleWsEvent(data) {
         if (chatRooms.length !== beforeLen || wasCur) {
           saveChatRoomsToStorage(true);
           if (wasCur) {
+            if (typeof clearReplyContext === 'function') clearReplyContext();
+            if (typeof closeThreadPanel === 'function') closeThreadPanel();
             if (typeof ensureCoreRoom === 'function') ensureCoreRoom();
             selectRoom(CORE_ROOM_ID);
           } else {

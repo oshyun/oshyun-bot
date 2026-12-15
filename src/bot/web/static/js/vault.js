@@ -207,7 +207,8 @@ async function openNoteViewer(targetPathOrName, isHistoryNav = false) {
   const cleanTarget = String(targetPathOrName || '').trim().replace(/^\[\[|\]\]$/g, '').trim();
   if (!cleanTarget) return;
 
-  // 0. 타 패널 닫기 (우측 패널 상호 배타적 단일 활성화 보장)
+  // 0. 타 패널·팝오버 닫기 (우측 패널 상호 배타적 단일 활성화 보장)
+  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
   if (typeof closeRoomDrawer === 'function') closeRoomDrawer();
   if (typeof toggleMasterSidebar === 'function') toggleMasterSidebar(false);
   if (typeof closeThreadPanel === 'function') closeThreadPanel();

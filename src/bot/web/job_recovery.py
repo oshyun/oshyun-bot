@@ -81,6 +81,11 @@ def persist_pending_room_turns() -> int:
                     "task_id": item.get("task_id"),
                     "user_msg_id": item.get("user_msg_id"),
                     "client_msg_id": item.get("client_msg_id"),
+                    "raw_prompt": bool(item.get("raw_prompt", False)),
+                    "slash_commands": bool(item.get("slash_commands", False)),
+                    "orchestrator": item.get("orchestrator"),
+                    "group_id": item.get("group_id"),
+                    "reply_to_group_id": item.get("reply_to_group_id"),
                 })
             finally:
                 try:
@@ -129,6 +134,11 @@ async def _restore_pending_room_turns() -> None:
                 task_id=item.get("task_id"),
                 user_msg_id=item.get("user_msg_id"),
                 client_msg_id=item.get("client_msg_id"),
+                raw_prompt=bool(item.get("raw_prompt", False)),
+                slash_commands=bool(item.get("slash_commands", False)),
+                orchestrator=item.get("orchestrator"),
+                group_id=item.get("group_id"),
+                reply_to_group_id=item.get("reply_to_group_id"),
             )
         except Exception as exc:
             logger.warning("[web_jobs] 대기열 턴 복원 실패: %s", exc)
