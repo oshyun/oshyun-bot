@@ -1677,7 +1677,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
         const isImg = (att.type && att.type.startsWith('image/')) || (fileUrl && fileUrl.match(/\.(png|jpe?g|gif|webp|bmp|svg)$/i));
         if (isImg && fileUrl) {
           return `
-            <div class="msg-attachment-item" onclick="openImageLightbox('${escapeHtml(fileUrl)}')" title="${escapeHtml(att.name || '이미지')}">
+            <div class="msg-attachment-item" onclick="openImageLightbox('${escapeHtml(fileUrl)}', this)" title="${escapeHtml(att.name || '이미지')}">
               <img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(att.name || '이미지')}" loading="lazy">
             </div>
           `;

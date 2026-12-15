@@ -17,6 +17,10 @@ function initMobileSwipeGestures() {
   let isEligible = false;
 
   window.addEventListener('touchstart', (e) => {
+    if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+      isEligible = false;
+      return;
+    }
     // 드로어 모드 사이드바(1024px 이하)이거나 터치 디바이스일 때 스와이프 허용
     const isEligibleDevice = window.innerWidth <= 1024 || isTouchOrMobileDevice();
     if (!e.touches || e.touches.length !== 1 || !isEligibleDevice) {
@@ -26,7 +30,7 @@ function initMobileSwipeGestures() {
 
     const target = e.target;
     // 텍스트 입력창, 슬라이더, 코드 블록, 대화방 스와이프 삭제 영역 및 상단 헤더 영역(가로 슬라이드 간섭 방지)에서는 드로어 스와이프 배제
-    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll')) {
+    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox')) {
       isEligible = false;
       return;
     }
@@ -45,6 +49,10 @@ function initMobileSwipeGestures() {
   }, { passive: true });
 
   window.addEventListener('touchend', (e) => {
+    if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+      isEligible = false;
+      return;
+    }
     if (!isEligible || !e.changedTouches || !e.changedTouches[0]) return;
     isEligible = false;
 
@@ -242,9 +250,10 @@ function initPullToRefresh() {
     const masterSidebar = document.getElementById('master-sidebar');
     const threadPanel = document.getElementById('thread-slide-panel');
     const noteViewer = document.getElementById('note-viewer-panel');
-    const openModal = document.querySelector('.modal-overlay[style*="flex"], .modal-backdrop.open, .image-lightbox.open, .auto-modal-backdrop');
+    const openModal = document.querySelector('.modal-overlay[style*="flex"], .modal-backdrop.open, .image-lightbox.active, .auto-modal-backdrop');
     if (
       openModal ||
+      (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) ||
       (sidebar && (sidebar.classList.contains('open') || sidebar.classList.contains('select-mode'))) ||
       (window.innerWidth <= 1024 && masterSidebar && masterSidebar.classList.contains('open')) ||
       (threadPanel && threadPanel.classList.contains('open')) ||
@@ -260,7 +269,7 @@ function initPullToRefresh() {
       target &&
       target.closest &&
       target.closest(
-        'textarea, input, select, button, a, pre, code, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
+        'textarea, input, select, button, a, pre, code, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
       )
     ) {
       isEligible = false;
@@ -523,8 +532,9 @@ function initPinchZoomFontSize() {
     // 모달이나 사이드바가 열려 있으면 핀치 무시
     const sidebar = document.getElementById('room-sidebar');
     const masterSidebar = document.getElementById('master-sidebar');
-    const modalBackdrop = document.querySelector('.modal-backdrop.open');
+    const modalBackdrop = document.querySelector('.modal-backdrop.open, .image-lightbox.active');
     if (modalBackdrop ||
+        (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) ||
         (sidebar && sidebar.classList.contains('open')) ||
         (masterSidebar && masterSidebar.classList.contains('open'))) {
       return;

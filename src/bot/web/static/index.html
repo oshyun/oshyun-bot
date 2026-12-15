@@ -83,7 +83,7 @@
   <link rel="stylesheet" href="/css/automation.css?v=23">
   <link rel="stylesheet" href="/css/base.css?v=24">
   <link rel="stylesheet" href="/css/layout.css?v=28">
-  <link rel="stylesheet" href="/css/chat.css?v=36">
+  <link rel="stylesheet" href="/css/chat.css?v=37">
   <link rel="stylesheet" href="/css/views-modals.css?v=26">
   <link rel="stylesheet" href="/css/responsive.css?v=24">
   <link rel="stylesheet" href="/css/master-inspector.css?v=22">
@@ -1265,9 +1265,16 @@
   </div>
 
   <!-- ═══ 이미지 라이트박스 모달 ═══ -->
-  <div id="image-lightbox-modal" class="image-lightbox" onclick="closeImageLightbox()">
-    <button type="button" class="image-lightbox-close" onclick="closeImageLightbox()">✕</button>
-    <img id="image-lightbox-img" src="" alt="첨부 이미지 확대" onclick="event.stopPropagation()">
+  <div id="image-lightbox-modal" class="image-lightbox" role="dialog" aria-modal="true" aria-label="이미지 뷰어" data-no-swipe="true" onclick="onImageLightboxBackdropClick(event)">
+    <div class="image-lightbox-topbar">
+      <div id="image-lightbox-counter" class="image-lightbox-counter" style="display:none;"></div>
+      <button type="button" class="image-lightbox-close" onclick="event.stopPropagation(); closeImageLightbox()" aria-label="닫기">✕</button>
+    </div>
+    <button type="button" id="image-lightbox-prev" class="image-lightbox-nav prev" onclick="event.stopPropagation(); navigateImageLightbox(-1)" aria-label="이전 이미지" style="display:none;">‹</button>
+    <div id="image-lightbox-viewport" class="image-lightbox-viewport">
+      <div id="image-lightbox-track" class="image-lightbox-track"></div>
+    </div>
+    <button type="button" id="image-lightbox-next" class="image-lightbox-nav next" onclick="event.stopPropagation(); navigateImageLightbox(1)" aria-label="다음 이미지" style="display:none;">›</button>
   </div>
 
   <!-- ═══ 새 세션 스폰 모달 ═══ -->
@@ -1738,15 +1745,15 @@
   <script src="/js/master-memory.js?v=29"></script>
   <script src="/js/ws.js?v=32"></script>
   <script src="/js/markdown.js?v=25"></script>
-  <script src="/js/composer.js?v=31"></script>
+  <script src="/js/composer.js?v=32"></script>
   <script src="/js/rooms-ui.js?v=32"></script>
-  <script src="/js/messages.js?v=42"></script>
-  <script src="/js/gestures.js?v=26"></script>
+  <script src="/js/messages.js?v=43"></script>
+  <script src="/js/gestures.js?v=27"></script>
   <script src="/js/voice.js?v=25"></script>
   <script src="/js/vault.js?v=25"></script>
   <script src="/js/settings.js?v=28"></script>
   <script src="/js/prompts-center.js?v=27"></script>
-  <script src="/js/init.js?v=28"></script>
+  <script src="/js/init.js?v=29"></script>
   <script src="/js/automation.js?v=28"></script>
   <script src="/js/resizer.js?v=25"></script>
 </body>

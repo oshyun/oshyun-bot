@@ -23,6 +23,24 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeImageLightbox();
+      return;
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      navigateImageLightbox(-1);
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      navigateImageLightbox(1);
+      return;
+    }
+  }
+
   if (e.key === 'Escape') {
     if (isVoiceRecording) {
       currentSpeechTranscript = '';
@@ -503,6 +521,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
 window.addEventListener('popstate', (event) => {
   try {
+    if (typeof handleImageLightboxPopState === 'function' && handleImageLightboxPopState(event)) {
+      return;
+    }
     const stateRoomId = event && event.state && event.state.roomId;
     const urlRoomId = new URLSearchParams(window.location.search).get('room');
     const targetRoomId = stateRoomId || urlRoomId;
