@@ -287,5 +287,121 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn(".chat-turn-container.is-collapsed.has-running-chat .turn-body", chat_css)
         self.assertIn(".chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat)", chat_css)
 
+    def test_messages_js_assistant_first_container_does_not_merge_into_previous_turn(self):
+        """다른 containerId의 어시스턴트 단독(thread_bypass/스케줄) 시작 턴이 직전 턴에 오병합되지 않는지 Node로 검증."""
+        import json
+        import shutil
+        import subprocess
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary not available")
+
+        core_js = str(self.static_dir / "js" / "core.js")
+        messages_js = str(self.static_dir / "js" / "messages.js")
+        js_files = json.dumps([core_js, messages_js])
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {{
+  Date,
+  Math,
+  Set,
+  Map,
+  Array,
+  Object,
+  Number,
+  String,
+  Boolean,
+  JSON,
+  console,
+  window: {{ location: {{ search: '', pathname: '/', hash: '' }}, addEventListener: () => {{}} }},
+  document: {{
+    addEventListener: () => {{}},
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  }},
+  localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+  navigator: {{}},
+  URLSearchParams,
+  ICONS: {{}},
+  getCurrentRoom: () => null,
+}};
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+vm.createContext(sandbox);
+for (const f of {js_files}) {{
+  vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, {{ filename: f }});
+}}
+
+// 1) 재현 시나리오: lazy-load 된 턴(grp-2f6e5039b8bd) 직후, user 없이 assistant(thread_bypass)로 시작하는 턴(grp-18eaee71014f)
+const entries1 = [
+  {{ m: {{ id: 20098, role: 'user', sender: 'user', groupId: 'grp-2f6e5039b8bd', containerId: 'grp-2f6e5039b8bd', turnTitle: '클러스터링 오류 원인 및 스케줄 통합안 검토', text: '클러스터링이 잘못된원인조사', createdAt: 1797304185.6 }}, idx: 0 }},
+  {{ m: {{ id: 20101, role: 'assistant', sender: 'assistant', channel: 'thread_bypass', groupId: 'grp-2f6e5039b8bd', containerId: 'grp-2f6e5039b8bd', turnTitle: '클러스터링 오류 원인 및 스케줄 통합안 검토', text: '원인 요약', steps: [{{ kind: 'subagent_bypass', roomId: 'room-ceff' }}], createdAt: 1797304252.6 }}, idx: 1 }},
+  {{ m: {{ id: 20111, role: 'assistant', sender: 'assistant', channel: 'thread_bypass', groupId: 'grp-18eaee71014f', containerId: 'grp-18eaee71014f', turnTitle: '레티날 사용 후 저녁 스킨케어 루틴 확인', text: '스킨케어 루틴', steps: [{{ kind: 'subagent_bypass', roomId: 'room-3bb7' }}], createdAt: 1797332446.6 }}, idx: 2 }},
+  {{ m: {{ id: 20113, role: 'user', sender: 'user', groupId: 'grp-18eaee71014f', containerId: 'grp-18eaee71014f', turnTitle: '레티날 사용 후 저녁 스킨케어 루틴 확인', text: '7번 산아니야?', createdAt: 1797344813.4 }}, idx: 3 }},
+  {{ m: {{ id: 20115, role: 'assistant', sender: 'assistant', channel: 'thread_bypass', groupId: 'grp-18eaee71014f', containerId: 'grp-18eaee71014f', turnTitle: '레티날 사용 후 저녁 스킨케어 루틴 확인', text: '트라넥삼산 설명', steps: [{{ kind: 'subagent_bypass', roomId: 'room-3bb7' }}], createdAt: 1797344839.8 }}, idx: 4 }},
+];
+const turns1 = sandbox.groupEntriesIntoTurns(entries1);
+
+// 2) DB에 저장된 과거 미분류(null) 턴 직후 assistant-first 그룹 턴이 오는 경우
+const entries2 = [
+  {{ m: {{ id: 100, role: 'user', sender: 'user', groupId: null, containerId: null, text: '과거 질문', createdAt: 1797000000 }}, idx: 0 }},
+  {{ m: {{ id: 101, role: 'assistant', sender: 'assistant', groupId: null, containerId: null, text: '과거 답변', createdAt: 1797000010 }}, idx: 1 }},
+  {{ m: {{ id: 200, role: 'assistant', sender: 'assistant', channel: 'thread_bypass', groupId: 'grp-sched', containerId: 'grp-sched', turnTitle: '정기 브리핑', text: '브리핑', createdAt: 1797010000 }}, idx: 2 }},
+];
+const turns2 = sandbox.groupEntriesIntoTurns(entries2);
+
+// 3) 라이브 대기(optimistic, id 없음, groupId null) 유저 발화 직후 groupId 를 가진 응답이 도착한 경우
+const entries3 = [
+  {{ m: {{ role: 'user', sender: 'user', groupId: null, containerId: null, text: '방금 질문', createdAt: 1797347000 }}, idx: 0 }},
+  {{ m: {{ role: 'assistant', sender: 'assistant', groupId: 'grp-live', containerId: 'grp-live', text: '방금 답변', createdAt: 1797347005 }}, idx: 1 }},
+];
+const turns3 = sandbox.groupEntriesIntoTurns(entries3);
+
+// 4) 서로 다른 명시적 containerId 가 같은 하위 방 roomId 를 참조해도 병합되지 않음
+const entries4 = [
+  {{ m: {{ id: 300, role: 'user', sender: 'user', groupId: 'grp-A', containerId: 'grp-A', turnTitle: '주제 A', text: '질문 A', createdAt: 1797303889 }}, idx: 0 }},
+  {{ m: {{ id: 301, role: 'assistant', sender: 'assistant', channel: 'thread_bypass', groupId: 'grp-A', containerId: 'grp-A', text: '답변 A', steps: [{{ kind: 'subagent_bypass', roomId: 'room-shared-1' }}], createdAt: 1797303922 }}, idx: 1 }},
+  {{ m: {{ id: 302, role: 'user', sender: 'user', groupId: 'grp-B', containerId: 'grp-B', turnTitle: '주제 B', text: '질문 B', createdAt: 1797304095 }}, idx: 2 }},
+  {{ m: {{ id: 303, role: 'assistant', sender: 'assistant', channel: 'thread_bypass', groupId: 'grp-B', containerId: 'grp-B', text: '답변 B', steps: [{{ kind: 'subagent_bypass', roomId: 'room-shared-1' }}], createdAt: 1797304179 }}, idx: 3 }},
+];
+const turns4 = sandbox.groupEntriesIntoTurns(entries4);
+
+console.log(JSON.stringify({{
+  turns1: turns1.map(t => ({{ gid: t.groupId, cid: t.containerId, title: t.turnTitle, ids: t.entries.map(e => e.m.id), users: t.userEntries.length }})),
+  turns2: turns2.map(t => ({{ gid: t.groupId, cid: t.containerId, title: t.turnTitle, ids: t.entries.map(e => e.m.id) }})),
+  turns3: turns3.map(t => ({{ gid: t.groupId, cid: t.containerId, pending: t.isPendingContainer, count: t.entries.length }})),
+  turns4: turns4.map(t => ({{ gid: t.groupId, cid: t.containerId, title: t.turnTitle, ids: t.entries.map(e => e.m.id) }})),
+}}));
+"""
+        proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+
+        self.assertEqual(len(out["turns1"]), 2)
+        self.assertEqual(out["turns1"][0]["gid"], "grp-2f6e5039b8bd")
+        self.assertEqual(out["turns1"][0]["title"], "클러스터링 오류 원인 및 스케줄 통합안 검토")
+        self.assertEqual(out["turns1"][0]["ids"], [20098, 20101])
+        self.assertEqual(out["turns1"][1]["gid"], "grp-18eaee71014f")
+        self.assertEqual(out["turns1"][1]["title"], "레티날 사용 후 저녁 스킨케어 루틴 확인")
+        self.assertEqual(out["turns1"][1]["ids"], [20111, 20113, 20115])
+        self.assertEqual(out["turns1"][1]["users"], 1)
+
+        self.assertEqual(len(out["turns2"]), 2)
+        self.assertIsNone(out["turns2"][0]["gid"])
+        self.assertEqual(out["turns2"][0]["ids"], [100, 101])
+        self.assertEqual(out["turns2"][1]["gid"], "grp-sched")
+        self.assertEqual(out["turns2"][1]["ids"], [200])
+
+        self.assertEqual(len(out["turns3"]), 1)
+        self.assertEqual(out["turns3"][0]["gid"], "grp-live")
+        self.assertEqual(out["turns3"][0]["cid"], "grp-live")
+        self.assertFalse(out["turns3"][0]["pending"])
+        self.assertEqual(out["turns3"][0]["count"], 2)
+
+        self.assertEqual(len(out["turns4"]), 2)
+        self.assertEqual([t["gid"] for t in out["turns4"]], ["grp-A", "grp-B"])
+
 if __name__ == "__main__":
     unittest.main()

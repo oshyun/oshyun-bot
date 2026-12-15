@@ -1993,15 +1993,28 @@ function shouldStartNewTurnGroup(prevTurn, currentEntry, entryIdx) {
 
   const role = currM.sender || currM.role || 'assistant';
   const isUser = (role === 'user');
+  const currGroupId = currM.containerId || currM.groupId || currM.group_id || null;
+  const prevGroupId = prevTurn.containerId || prevTurn.groupId || null;
 
-  // Assistant / Sub-agent messages always attach to the active turn container
+  // Assistant / Sub-agent 메시지도 명시적 containerId/groupId 가 다르면 반드시 새 턴으로 분리한다.
   if (!isUser) {
+    if (currGroupId && prevGroupId && currGroupId !== prevGroupId) {
+      return true;
+    }
+    if (currGroupId && !prevGroupId) {
+      const prevHasAssistant = Array.isArray(prevTurn.entries) && prevTurn.entries.some(e => {
+        const r = e && e.m ? (e.m.sender || e.m.role || '') : '';
+        return Boolean(r && r !== 'user');
+      });
+      const prevIsPersisted = Array.isArray(prevTurn.entries) && prevTurn.entries.some(e => e && e.m && typeof e.m.id === 'number');
+      if (prevHasAssistant || prevIsPersisted) {
+        return true;
+      }
+    }
     return false;
   }
 
   // 1. 통합 containerId / groupId 비교 (지연 병합: null 인 유저 발화는 독립 대기 컨테이너로 분리)
-  const currGroupId = currM.containerId || currM.groupId || currM.group_id || null;
-  const prevGroupId = prevTurn.containerId || prevTurn.groupId || null;
   if (!currGroupId && !prevGroupId) {
     return true;
   }
@@ -2154,8 +2167,9 @@ function groupEntriesIntoTurns(activeEntries) {
       if (m.isError) {
         currentTurn.hasError = true;
       }
-      if (m.turnTitle) {
-        currentTurn.turnTitle = m.turnTitle;
+      if (!currentTurn.turnTitle && (m.containerTitle || m.turnTitle)) {
+        currentTurn.turnTitle = m.containerTitle || m.turnTitle;
+        currentTurn.containerTitle = currentTurn.turnTitle;
       }
       if (isAiReanchoredMessage(m)) {
         currentTurn.isAiReanchored = true;
@@ -2163,8 +2177,10 @@ function groupEntriesIntoTurns(activeEntries) {
       if (m.sessionId || m.session_id) {
         currentTurn.sessionId = m.sessionId || m.session_id;
       }
-      if (gid) {
+      if (gid && !currentTurn.groupId && !currentTurn.containerId) {
         currentTurn.groupId = gid;
+        currentTurn.containerId = gid;
+        currentTurn.isPendingContainer = false;
         turnByKey.set(gid, currentTurn);
       }
       const prevMs = typeof parseTimestampMs === 'function'
@@ -2200,11 +2216,14 @@ function mergeTurnsByChildRoom(turns) {
   const roomOwner = new Map(); // childRoomId -> 병합 대상 턴
   turns.forEach(turn => {
     const ids = getTurnChildRoomIds(turn);
+    const turnCid = turn.containerId || turn.groupId || null;
     let target = null;
     if (ids.size > 0 && turn.userEntry) {
       for (const rid of ids) {
         if (!roomOwner.has(rid)) { target = null; break; }
         const owner = roomOwner.get(rid);
+        const ownerCid = owner ? (owner.containerId || owner.groupId || null) : null;
+        if (turnCid && ownerCid && turnCid !== ownerCid) { target = null; break; }
         if (target && target !== owner) { target = null; break; }
         target = owner;
       }
