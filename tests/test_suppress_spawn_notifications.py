@@ -7,14 +7,34 @@
 """
 
 import asyncio
+import os
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import bot.master.master_memory as master_memory
+import bot.master.master_tasks as master_tasks
 from bot.web.agent_reporting import _notify_master_agent
 
 
 class TestSuppressSpawnNotifications(unittest.IsolatedAsyncioTestCase):
     """오케스트레이터 알림 시스템 구분 및 불필요 알림 억제 검증."""
+
+    def setUp(self):
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self._mem_patch = patch.object(
+            master_memory, "MASTER_MEMORY_FILE", os.path.join(self._tmp_dir.name, "master_memory.json")
+        )
+        self._tasks_patch = patch.object(
+            master_tasks, "MASTER_TASKS_FILE", os.path.join(self._tmp_dir.name, "master_tasks.json")
+        )
+        self._mem_patch.start()
+        self._tasks_patch.start()
+
+    def tearDown(self):
+        self._mem_patch.stop()
+        self._tasks_patch.stop()
+        self._tmp_dir.cleanup()
 
     async def test_delegation_ack_marked_silent_when_steps_contain_spawn(self):
         """하위 세션 스폰 도구 호출이 포함된 상위 에이전트 턴은 delegation_ack / silent 처리되어 알림이 억제된다."""

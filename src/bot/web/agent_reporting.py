@@ -165,6 +165,14 @@ def cancel_slot_message_for_task(
     if not is_superseded:
         task_fields["user_cancelled"] = True
     master_tasks.update_task(task_id, **task_fields)
+    for aid_cand in {_rec.get("parentAgentId"), _rec.get("originRoomId")}:
+        if isinstance(aid_cand, str) and aid_cand.strip():
+            try:
+                master_memory.reconcile_task_statuses(
+                    agent_id=master_memory.normalize_agent_id(aid_cand.strip())
+                )
+            except Exception:
+                pass
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
         try:

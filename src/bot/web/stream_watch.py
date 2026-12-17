@@ -754,16 +754,27 @@ async def _watch_and_finish_web_job(
                 effort=job_effort,
             )
 
+        reattach_channel = rec.get("channel", "web")
+        from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
+        reattach_turn_type, reattach_notify_level, reattach_silent, reattach_delegated = classify_turn_notification(
+            reattach_channel,
+            steps,
+            reply_text or "",
+            chat_db_module=current_chat_db,
+            extract_fn=extract_delegated_subagents,
+        )
+
         if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
             try:
                 orch_agent = master_memory.normalize_agent_id(room_id)
                 master_memory.record_orchestrator_turn_memory(
                     user_text=rec.get("user_text") or "",
                     reply_text=reply_text,
-                    channel=rec.get("channel", "web"),
+                    channel=reattach_channel,
                     task_id=task_id or "",
                     room_id=room_id,
                     agent_id=orch_agent,
+                    delegated_rooms=reattach_delegated,
                 )
                 if resolved_session_id:
                     master_memory.commit_memory_prompt_checkpoint(resolved_session_id, agent_id=orch_agent)
@@ -778,16 +789,6 @@ async def _watch_and_finish_web_job(
                 current_chat_db.update_room_status(room_id, final_watch_st, active_job_id=None, run_updated_at=time.time())
             except Exception:
                 pass
-
-        reattach_channel = rec.get("channel", "web")
-        from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
-        reattach_turn_type, reattach_notify_level, reattach_silent, reattach_delegated = classify_turn_notification(
-            reattach_channel,
-            steps,
-            reply_text or "",
-            chat_db_module=current_chat_db,
-            extract_fn=extract_delegated_subagents,
-        )
         reattach_payload: dict[str, Any] = {
             "type": "result",
             "jobId": job_id,

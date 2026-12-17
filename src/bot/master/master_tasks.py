@@ -33,7 +33,9 @@ import uuid
 from typing import Any
 
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import MASTER_TASKS_FILE
+from bot.core.paths import MASTER_TASKS_FILE, resolve_state_file
+
+_INITIAL_MASTER_TASKS_FILE = MASTER_TASKS_FILE
 
 ACTIVE_STATUSES = ("queued", "running", "stalled")
 TERMINAL_STATUSES = ("done", "failed", "lost", "cancelled", "superseded", "closed")
@@ -255,8 +257,18 @@ def _backfill_room_summaries_unlocked(data: dict[str, Any]) -> None:
         )
 
 
+def _get_tasks_file() -> str:
+    return resolve_state_file(
+        module_file=MASTER_TASKS_FILE,
+        initial_file=_INITIAL_MASTER_TASKS_FILE,
+        paths_attr="MASTER_TASKS_FILE",
+        env_key="MASTER_TASKS_FILE",
+        default_filename="master_tasks.json",
+    )
+
+
 def _load() -> dict[str, Any]:
-    data = read_json(MASTER_TASKS_FILE, {}, expect_type=dict)
+    data = read_json(_get_tasks_file(), {}, expect_type=dict)
     if not isinstance(data.get("tasks"), dict):
         data["tasks"] = {}
     if not isinstance(data.get("patrol"), dict):
@@ -271,7 +283,7 @@ def _load() -> dict[str, Any]:
 
 def _save(data: dict[str, Any]) -> None:
     _prune(data)
-    write_json_atomic(MASTER_TASKS_FILE, data)
+    write_json_atomic(_get_tasks_file(), data)
 
 
 def _prune(data: dict[str, Any]) -> None:

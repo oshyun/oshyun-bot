@@ -767,6 +767,192 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         self.assertEqual(target["status"], "실패")
         self.assertEqual(target["kind"], "notify")
 
+    def test_pure_delegation_status_replies_dropped_and_compound_preserved(self):
+        """'~에이전트에서 확인/검토/진행 중입니다' 1줄 위임 안내는 차단하고, 실질 분석·질문이 있으면 보존한다."""
+        for u, r in (
+            ("ui ux 모바일웹 전반적으로 검토해", "봇개발 에이전트에서 확인 및 검토 중입니다."),
+            ("레티날말고 다른거해줘 토너발랐어", "스킨케어 에이전트에서 확인 중입니다."),
+            ("30분전에 턱걸이 5개함", "세컨브레인 에이전트에서 운동 기록을 추가 중입니다."),
+        ):
+            res = master_memory.record_orchestrator_turn_memory(user_text=u, reply_text=r, channel="web")
+            self.assertIsNone(res, f"순수 위임 안내는 적재되지 않아야 함: {r}")
+
+        sched_res = master_memory.record_orchestrator_turn_memory(
+            user_text="[정기 스케줄 실행 요청]\n- 설명: 매일 오전 5:00 — 문서 고도화(드리밍)",
+            reply_text="매일 오전 5시 스케줄에 따라 세컨브레인 에이전트에서 문서 고도화(드리밍) 작업을 진행 중이다.",
+            channel="schedule_trigger",
+        )
+        self.assertIsNone(sched_res)
+
+        # 복합 응답(실질 원인 분석 포함) 또는 사용자 질문(?) 포함 응답은 보존
+        compound_res = master_memory.record_orchestrator_turn_memory(
+            user_text="클러스터링 원인 확인",
+            reply_text="원인은 cleanup_duplicate_rooms()의 세션 ID 비교 누락이며, 봇개발 에이전트에서 수정을 진행 중입니다.",
+            channel="web",
+        )
+        self.assertIsNotNone(compound_res)
+        self.assertIn("cleanup_duplicate_rooms()", compound_res["addedItem"]["text"])
+
+        question_res = master_memory.record_orchestrator_turn_memory(
+            user_text="저녁 스킨케어 조율",
+            reply_text="스킨케어 에이전트에서 확인 중입니다. 레티날 대신 바쿠치올로 변경하시겠어요?",
+            channel="web",
+        )
+        self.assertIsNotNone(question_res)
+        self.assertIn("바쿠치올", question_res["addedItem"]["text"])
+
+        # 기존 디스크에 이미 남아 있던 오염 turn 항목도 compact/rebalance 시 일괄 정화
+        master_memory.add_memory(
+            "Q: 메모리 개선 필요 → A: 봇개발 에이전트에서 확인 및 개선 중입니다.",
+            title="메모리 개선",
+            kind="turn",
+            summarize=False,
+            filter_noise=False,
+        )
+        master_memory.add_memory(
+            "[스케줄:문서 고도화] 세컨브레인 에이전트가 매일 오전 8시 수신 메일 사전 정리 작업을 진행 중이다.",
+            title="스케줄: 수신 메일",
+            kind="turn",
+            tier="warm",
+            summarize=False,
+            filter_noise=False,
+        )
+        master_memory.add_memory(
+            "Q: 아침 스킨케어 루틴 알려줘 → A: 완료",
+            title="아침 스킨케어",
+            kind="turn",
+            tier="warm",
+            summarize=False,
+            filter_noise=False,
+        )
+
+        reb = master_memory.rebalance_memory()
+        self.assertGreaterEqual(reb["lastOperation"]["purged"], 3)
+        all_texts = [it["text"] for t in master_memory.TIERS for it in reb["tiers"][t]["items"]]
+        self.assertFalse(any("확인 및 개선 중입니다" in txt for txt in all_texts))
+        self.assertFalse(any("작업을 진행 중이다" in txt for txt in all_texts))
+        self.assertFalse(any("→ A: 완료" in txt for txt in all_texts))
+
+    def test_duplicate_dispatch_upserts_and_reconciles_zombies_across_tiers(self):
+        """동일 작업 반복 dispatch는 1건으로 합쳐지고, lost/cancelled/orphan 좀비는 전 계층에서 정리된다."""
+        for idx, tid in enumerate(("mt-aaa11111", "mt-bbb22222", "mt-ccc33333")):
+            disp = master_memory.format_dispatch_memory(
+                action="spawn",
+                room_title="화장품 에이전트",
+                room_id="__custom_ebb5f245__",
+                task_id=tid,
+                message="오늘 저녁 스킨케어 루틴 조율해줘",
+            )
+            master_memory.add_memory(
+                disp,
+                title="화장품 에이전트",
+                kind="dispatch",
+                room_id="__custom_ebb5f245__",
+                task_id=tid,
+            )
+
+        snap = master_memory.get_memory_snapshot(tier="hot")
+        self.assertEqual(snap["tiers"]["hot"]["itemCount"], 1)
+        self.assertEqual(snap["tiers"]["hot"]["items"][0]["taskId"], "mt-ccc33333")
+
+        # WARM 티어에 cancelled, 오래된 lost, 고아(6시간 초과) dispatch가 있는 경우 자동 정리 검증
+        now_ts = master_memory._now()
+        with master_memory._lock:
+            data = master_memory._load_unlocked("master")
+            data["tiers"]["warm"].extend([
+                {
+                    "id": "mm-canc1",
+                    "tier": "warm",
+                    "kind": "dispatch",
+                    "status": "진행중",
+                    "title": "합주 PDF",
+                    "text": "[진행중|room-1|mt-canc1111] PDF 변환",
+                    "chars": 32,
+                    "roomId": "room-1",
+                    "taskId": "mt-canc1111",
+                    "createdAt": now_ts - 100,
+                    "updatedAt": now_ts - 100,
+                },
+                {
+                    "id": "mm-lost1",
+                    "tier": "warm",
+                    "kind": "dispatch",
+                    "status": "진행중",
+                    "title": "오래된 유실",
+                    "text": "[진행중|room-2|mt-lost1111] 오래된 작업",
+                    "chars": 34,
+                    "roomId": "room-2",
+                    "taskId": "mt-lost1111",
+                    "createdAt": now_ts - 7200,
+                    "updatedAt": now_ts - 7200,
+                },
+                {
+                    "id": "mm-orph1",
+                    "tier": "warm",
+                    "kind": "dispatch",
+                    "status": "진행중",
+                    "title": "고아 작업",
+                    "text": "[진행중|room-3|mt-orph1111] 원장 누락 고아",
+                    "chars": 36,
+                    "roomId": "room-3",
+                    "taskId": "mt-orph1111",
+                    "createdAt": now_ts - (7 * 3600),
+                    "updatedAt": now_ts - (7 * 3600),
+                },
+            ])
+            master_memory._save_unlocked(data, now=now_ts, agent_id="master")
+
+        fake_tasks = {
+            "mt-ccc33333": {"id": "mt-ccc33333", "status": "cancelled", "roomId": "__custom_ebb5f245__"},
+            "mt-canc1111": {"id": "mt-canc1111", "status": "cancelled", "roomId": "room-1"},
+            "mt-lost1111": {"id": "mt-lost1111", "status": "lost", "roomId": "room-2", "updatedAt": now_ts - 7200},
+        }
+        with patch("bot.master.master_tasks.get_task", side_effect=lambda tid: fake_tasks.get(tid)):
+            after = master_memory.get_memory_snapshot()
+
+        self.assertEqual(after["tiers"]["hot"]["itemCount"], 0)
+        self.assertEqual(after["tiers"]["warm"]["itemCount"], 0)
+
+    def test_recurring_schedule_dedup_and_agent_scope_normalization(self):
+        """정기 스케줄 notify는 동일 방 최신 1건으로 교체되고, expert_custom_* 스코프도 정상 정규화된다."""
+        for day, tid in (("12/15", "mt-sched111"), ("12/16", "mt-sched222")):
+            txt = master_memory.format_notify_memory(
+                status_label="완료",
+                room_id="room-1796587208759-5372",
+                task_id=tid,
+                result_text=f"{day} dreaming-log.md 기록 완료 및 인박스 0건 유지.",
+            )
+            master_memory.add_memory(
+                txt,
+                title="매일 오전 5:00 — 문서 고도화(드리밍)",
+                kind="notify",
+                room_id="room-1796587208759-5372",
+                task_id=tid,
+            )
+
+        snap = master_memory.get_memory_snapshot(tier="hot")
+        self.assertEqual(snap["tiers"]["hot"]["itemCount"], 1)
+        self.assertIn("12/16", snap["tiers"]["hot"]["items"][0]["text"])
+
+        self.assertEqual(master_memory.normalize_agent_id("expert_custom_skincare"), "custom_skincare")
+        self.assertEqual(master_memory.normalize_agent_id("__custom_skincare__"), "custom_skincare")
+
+    def test_unittest_guard_blocks_production_state_dir_write(self):
+        """패치가 없는 unittest 환경에서도 실운영 STATE_DIR 경로를 반환하지 않고 격리한다."""
+        import bot.core.paths as paths
+        import bot.master.master_tasks as master_tasks
+        import bot.master.memory_store as memory_store
+
+        with patch.object(memory_store, "MASTER_MEMORY_FILE", memory_store._INITIAL_MASTER_MEMORY_FILE), \
+             patch.object(paths, "MASTER_MEMORY_FILE", memory_store._INITIAL_MASTER_MEMORY_FILE):
+            resolved_mem = master_memory._get_memory_file("master")
+            self.assertFalse(resolved_mem.startswith(paths._INITIAL_STATE_DIR))
+
+        with patch.object(master_tasks, "MASTER_TASKS_FILE", master_tasks._INITIAL_MASTER_TASKS_FILE), \
+             patch.object(paths, "MASTER_TASKS_FILE", master_tasks._INITIAL_MASTER_TASKS_FILE):
+            resolved_tasks = master_tasks._get_tasks_file()
+            self.assertFalse(resolved_tasks.startswith(paths._INITIAL_STATE_DIR))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,8 @@ from unittest import mock
 import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 import bot.core.paths as paths
+import bot.master.master_memory as master_memory
+import bot.master.master_tasks as master_tasks
 import bot.web.orchestrator as web_orchestrator
 
 
@@ -36,6 +38,8 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.cfg_file = self.state_dir / "agent_configs.json"
         self.runtime_instr_dir = self.state_dir / "agent_instructions"
         self.db_file = self.state_dir / "chat.db"
+        self.tasks_file = self.state_dir / "master_tasks.json"
+        self.memory_file = self.state_dir / "master_memory.json"
 
         self.patchers = [
             mock.patch.object(paths, "WORKDIR", str(self.vault_dir)),
@@ -44,11 +48,15 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(paths, "AGENT_CONFIGS_FILE", str(self.cfg_file)),
             mock.patch.object(paths, "RUNTIME_INSTRUCTIONS_DIR", str(self.runtime_instr_dir)),
             mock.patch.object(paths, "CHAT_DB_FILE", str(self.db_file)),
+            mock.patch.object(paths, "MASTER_TASKS_FILE", str(self.tasks_file)),
+            mock.patch.object(paths, "MASTER_MEMORY_FILE", str(self.memory_file)),
             mock.patch.object(agent_configs, "WORKDIR", str(self.vault_dir)),
             mock.patch.object(agent_configs, "CODEDIR", str(self.code_dir)),
             mock.patch.object(agent_configs, "AGENT_CONFIGS_FILE", str(self.cfg_file)),
             mock.patch.object(agent_configs, "RUNTIME_INSTRUCTIONS_DIR", str(self.runtime_instr_dir)),
             mock.patch.object(chat_db, "CHAT_DB_FILE", str(self.db_file)),
+            mock.patch.object(master_tasks, "MASTER_TASKS_FILE", str(self.tasks_file)),
+            mock.patch.object(master_memory, "MASTER_MEMORY_FILE", str(self.memory_file)),
         ]
         for p in self.patchers:
             p.start()

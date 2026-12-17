@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from dotenv import load_dotenv
 
@@ -138,7 +139,7 @@ MASTER_TASKS_FILE = os.environ.get("MASTER_TASKS_FILE") or os.path.join(STATE_DI
 # 마스터 에이전트 서브 태스크 이벤트 및 콜백 상태(master_state.json).
 MASTER_STATE_FILE = os.path.join(STATE_DIR, "master_state.json")
 # 마스터 에이전트 4계층 메모리(Hot/Warm/Cold/Freeze) 영속화 파일.
-MASTER_MEMORY_FILE = os.path.join(STATE_DIR, "master_memory.json")
+MASTER_MEMORY_FILE = os.environ.get("MASTER_MEMORY_FILE") or os.path.join(STATE_DIR, "master_memory.json")
 # 에이전트(마스터·전문가·커스텀) 설정 및 하위 세션 전달 프롬프트 템플릿 영속화 파일.
 AGENT_CONFIGS_FILE = os.path.join(STATE_DIR, "agent_configs.json")
 # 동적으로 생성/편집된 에이전트 지침(AGENTS.md) 디렉토리.
@@ -205,3 +206,45 @@ def normalize_workdir_path(workdir: str | None) -> str | None:
         return os.path.realpath(os.path.abspath(os.path.expanduser(clean)))
     except OSError:
         return os.path.abspath(clean)
+
+
+_INITIAL_STATE_DIR = STATE_DIR
+_TEST_STATE_DIR: str | None = None
+
+
+def _get_test_state_dir() -> str:
+    """테스트 러너(unittest/pytest) 실행 중 미패치 상태 파일 접근을 격리할 프로세스 전용 임시 디렉토리를 반환한다."""
+    global _TEST_STATE_DIR
+    if _TEST_STATE_DIR is None:
+        import atexit
+        import shutil
+        import tempfile
+
+        _TEST_STATE_DIR = tempfile.mkdtemp(prefix="oshyun_test_state_")
+        atexit.register(lambda d=_TEST_STATE_DIR: shutil.rmtree(d, ignore_errors=True))
+    return _TEST_STATE_DIR
+
+
+def resolve_state_file(
+    *,
+    module_file: str,
+    initial_file: str,
+    paths_attr: str,
+    env_key: str,
+    default_filename: str,
+) -> str:
+    """모듈 변수/환경변수/paths 패치를 동적 반영하고, 테스트 중 실운영 STATE_DIR 오염을 원천 차단한다."""
+    if module_file and module_file != initial_file:
+        return module_file
+    env_val = (os.environ.get(env_key) or "").strip()
+    if env_val:
+        return env_val
+    paths_val = globals().get(paths_attr)
+    if isinstance(paths_val, str) and paths_val and paths_val != initial_file:
+        return paths_val
+    cur_state_dir = globals().get("STATE_DIR")
+    if isinstance(cur_state_dir, str) and cur_state_dir and cur_state_dir != _INITIAL_STATE_DIR:
+        return os.path.join(cur_state_dir, default_filename)
+    if "unittest" in sys.modules or "pytest" in sys.modules:
+        return os.path.join(_get_test_state_dir(), default_filename)
+    return module_file

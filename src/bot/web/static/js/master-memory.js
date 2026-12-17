@@ -69,6 +69,7 @@ function applyMasterModeElements() {
 function getMemoryScopeForAgentRoomId(roomId) {
   if (!roomId) return null;
   if (roomId === CORE_ROOM_ID) return 'master';
+  if (typeof EXPERT_GENERAL_ROOM_ID !== 'undefined' && roomId === EXPERT_GENERAL_ROOM_ID) return 'general';
   if (roomId === EXPERT_VAULT_ROOM_ID) return 'second_brain';
   if (roomId === EXPERT_CODING_ROOM_ID) return 'bot_dev';
   const clean = String(roomId).trim();
@@ -317,9 +318,17 @@ const MEMORY_AGENT_LABEL_MAP = {
 };
 
 async function rebalanceMasterMemory() {
-  const agentId = MEMORY_AGENT_PARENT_MAP[currentMsbAgent] ? currentMsbAgent : 'master';
-  const parentRoomId = MEMORY_AGENT_PARENT_MAP[agentId] || CORE_ROOM_ID;
-  const agentLabel = MEMORY_AGENT_LABEL_MAP[agentId] || '마스터';
+  let agentId = MEMORY_AGENT_PARENT_MAP[currentMsbAgent] ? currentMsbAgent : 'master';
+  let parentRoomId = MEMORY_AGENT_PARENT_MAP[agentId] || CORE_ROOM_ID;
+  let agentLabel = MEMORY_AGENT_LABEL_MAP[agentId] || '마스터';
+  if (!MEMORY_AGENT_PARENT_MAP[currentMsbAgent] && currentMsbAgent && Array.isArray(agentConfigs)) {
+    const matchedCfg = agentConfigs.find(c => c && !c.builtin && getMemoryScopeForAgentRoomId(c.id) === currentMsbAgent);
+    if (matchedCfg) {
+      agentId = currentMsbAgent;
+      parentRoomId = matchedCfg.id;
+      agentLabel = matchedCfg.name || currentMsbAgent;
+    }
+  }
   const roomTitle = `${agentLabel} 메모리 리밸런싱`;
   const prompt = agentId === 'master'
     ? '/memory-rebalance --agent-id master'

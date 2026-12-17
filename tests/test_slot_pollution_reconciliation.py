@@ -21,19 +21,25 @@ class TestSlotPollutionReconciliation(unittest.IsolatedAsyncioTestCase):
         self.state_dir = os.path.join(self.test_dir, "state")
         os.makedirs(self.state_dir, exist_ok=True)
         self.tasks_path = os.path.join(self.state_dir, "master_tasks.json")
+        self.memory_path = os.path.join(self.state_dir, "master_memory.json")
 
         os.environ["CHAT_DB_FILE"] = self.db_path
         os.environ["MASTER_TASKS_FILE"] = self.tasks_path
+        os.environ["MASTER_MEMORY_FILE"] = self.memory_path
 
         self.patch_chat_db_file = patch("bot.core.paths.CHAT_DB_FILE", self.db_path)
         self.patch_chat_db_mod = patch("bot.core.chat_db.CHAT_DB_FILE", self.db_path)
         self.patch_tasks_file = patch("bot.core.paths.MASTER_TASKS_FILE", self.tasks_path)
         self.patch_tasks_mod = patch("bot.master.master_tasks.MASTER_TASKS_FILE", self.tasks_path)
+        self.patch_memory_file = patch("bot.core.paths.MASTER_MEMORY_FILE", self.memory_path)
+        self.patch_memory_mod = patch("bot.master.master_memory.MASTER_MEMORY_FILE", self.memory_path)
 
         self.patch_chat_db_file.start()
         self.patch_chat_db_mod.start()
         self.patch_tasks_file.start()
         self.patch_tasks_mod.start()
+        self.patch_memory_file.start()
+        self.patch_memory_mod.start()
 
         chat_db.init_db(self.db_path)
 
@@ -42,8 +48,11 @@ class TestSlotPollutionReconciliation(unittest.IsolatedAsyncioTestCase):
         self.patch_chat_db_mod.stop()
         self.patch_tasks_file.stop()
         self.patch_tasks_mod.stop()
+        self.patch_memory_file.stop()
+        self.patch_memory_mod.stop()
         os.environ.pop("CHAT_DB_FILE", None)
         os.environ.pop("MASTER_TASKS_FILE", None)
+        os.environ.pop("MASTER_MEMORY_FILE", None)
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     async def test_dispatch_from_expert_targets_expert_room_not_core(self):

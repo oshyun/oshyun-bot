@@ -10,7 +10,7 @@ import uuid
 from typing import Any
 
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import MASTER_MEMORY_FILE
+from bot.core.paths import MASTER_MEMORY_FILE, resolve_state_file
 from bot.master.memory_text import (
     AGENT_LABELS,
     AUTO_SUMMARY_KINDS,
@@ -29,14 +29,23 @@ from bot.master.memory_text import (
     _is_generic_report_title,
     _merge_texts,
     _norm_dedup_key,
+    _norm_plain,
     _now,
     _smart_clip,
     _task_ids_match,
     clean_memory_markdown,
+    format_notify_memory,
     is_internal_system_noise,
     normalize_agent_id,
     summarize_memory_entry,
     summarize_memory_title,
+)
+
+_INITIAL_MASTER_MEMORY_FILE = MASTER_MEMORY_FILE
+ORPHAN_IN_PROGRESS_TTL_SECONDS = 6 * 3600
+_RE_RECURRING_SCHEDULE_TITLE = re.compile(
+    r"^(?:매일\s+|매주\s+|매월\s+|스케줄:)"
+    r"|(?:정기\s*스케줄|모닝\s*종합\s*브리핑|문서\s*고도화\(드리밍\)|수신\s*메일\s*사전\s*정리|맞춤\s*로테이션\s*스킨케어|맞춤\s*스킨케어)"
 )
 
 DEFAULT_TIER_LIMITS: dict[str, dict[str, int]] = {
@@ -60,10 +69,17 @@ _prompt_checkpoints: dict[str, dict[str, tuple[float, str]]] = {}
 
 def _get_memory_file(agent_id: str = "master") -> str:
     """에이전트 스코프별 4계층 메모리 JSON 파일 경로를 반환한다."""
+    base_file = resolve_state_file(
+        module_file=MASTER_MEMORY_FILE,
+        initial_file=_INITIAL_MASTER_MEMORY_FILE,
+        paths_attr="MASTER_MEMORY_FILE",
+        env_key="MASTER_MEMORY_FILE",
+        default_filename="master_memory.json",
+    )
     norm = normalize_agent_id(agent_id)
     if norm == "master":
-        return MASTER_MEMORY_FILE
-    base, ext = os.path.splitext(MASTER_MEMORY_FILE)
+        return base_file
+    base, ext = os.path.splitext(base_file)
     return f"{base}_{norm}{ext or '.json'}"
 
 
@@ -135,6 +151,7 @@ def _compact_and_dedup_unlocked(
     cleaned = 0
     purged = 0
     seen_texts: set[str] = set()
+    seen_recurring_rooms: set[str] = set()
     report_entries: list[tuple[str, str, str, dict[str, Any]]] = []
     seen_dispatch_by_task: list[tuple[str, str, str, dict[str, Any]]] = []
 
@@ -248,6 +265,16 @@ def _compact_and_dedup_unlocked(
             if norm_key in seen_texts:
                 merged += 1
                 continue
+            if (
+                t in ("hot", "warm")
+                and kind == "notify"
+                and room_id.startswith("room-")
+                and _is_recurring_schedule_item(new_title, new_text)
+            ):
+                if room_id in seen_recurring_rooms:
+                    merged += 1
+                    continue
+                seen_recurring_rooms.add(room_id)
             seen_texts.add(norm_key)
 
             if is_report_like:
@@ -417,6 +444,242 @@ def _snapshot_unlocked(
         "totalChars": total_chars,
         "updatedAt": data.get("updatedAt"),
     }
+
+
+def _is_recurring_schedule_item(title: str, text: str) -> bool:
+    """매일/정기 스케줄 반복 알림 항목인지 판별한다."""
+    t = str(title or "").strip()
+    s = str(text or "").strip()
+    return bool(_RE_RECURRING_SCHEDULE_TITLE.search(t) or s.startswith("[스케줄:"))
+
+
+def _try_merge_dispatch_unlocked(
+    data: dict[str, Any],
+    *,
+    clean_kind: str,
+    clean_text: str,
+    clean_title: str,
+    clean_room: str,
+    clean_task: str,
+    target_tier: str,
+    now: float,
+) -> dict[str, Any] | None:
+    """동일 작업(taskId/roomId/주제)의 기존 `[진행중]` dispatch가 있으면 제자리 갱신해 중복 적재를 막는다."""
+    if clean_kind != "dispatch":
+        return None
+    norm_new = _norm_dedup_key("dispatch", clean_text)
+    norm_new_title = _norm_plain(clean_title)
+    for search_tier in ("hot", "warm"):
+        items = data["tiers"][search_tier]
+        for idx in range(len(items) - 1, -1, -1):
+            cand = items[idx]
+            if cand.get("kind") != "dispatch":
+                continue
+            if _infer_item_status("dispatch", str(cand.get("text") or ""), str(cand.get("status") or "")) != "진행중":
+                continue
+            cand_tid = str(cand.get("taskId") or "").strip()
+            cand_rid = str(cand.get("roomId") or "").strip()
+            cand_title = str(cand.get("title") or "").strip()
+            same_task = bool(clean_task and cand_tid and _task_ids_match(cand_tid, clean_task, cand_rid, clean_room))
+            same_room_topic = bool(
+                clean_room
+                and cand_rid == clean_room
+                and (
+                    (norm_new_title and _norm_plain(cand_title) == norm_new_title)
+                    or _norm_dedup_key("dispatch", str(cand.get("text") or "")) == norm_new
+                )
+            )
+            same_text = len(norm_new) >= 16 and _norm_dedup_key("dispatch", str(cand.get("text") or "")) == norm_new
+            if not (same_task or same_room_topic or same_text):
+                continue
+
+            cand["text"] = clean_text
+            cand["chars"] = len(clean_text)
+            cand["status"] = "진행중"
+            cand["updatedAt"] = now
+            if clean_task:
+                cand["taskId"] = clean_task
+            if clean_room:
+                cand["roomId"] = clean_room
+            if clean_title and (_is_generic_report_title(cand_title) or not _is_generic_report_title(clean_title)):
+                cand["title"] = clean_title
+            if search_tier != target_tier:
+                items.pop(idx)
+                cand["tier"] = target_tier
+                cand["fromTier"] = search_tier
+                cand["movedAt"] = now
+                data["tiers"][target_tier].append(cand)
+            return cand
+    return None
+
+
+def _dedup_recurring_and_burst_notify_unlocked(
+    data: dict[str, Any],
+    *,
+    clean_kind: str,
+    clean_text: str,
+    clean_title: str,
+    clean_room: str,
+    target_tier: str,
+    now: float,
+) -> None:
+    """정기 스케줄 notify 중복 교체 및 단일 방의 HOT 도배 방지를 수행한다."""
+    if clean_kind != "notify" or not clean_room.startswith("room-"):
+        return
+    if _is_recurring_schedule_item(clean_title, clean_text):
+        for search_tier in ("hot", "warm"):
+            items = data["tiers"][search_tier]
+            for idx in range(len(items) - 1, -1, -1):
+                cand = items[idx]
+                if cand.get("kind") != "notify" or str(cand.get("roomId") or "").strip() != clean_room:
+                    continue
+                if _is_recurring_schedule_item(str(cand.get("title") or ""), str(cand.get("text") or "")):
+                    items.pop(idx)
+        return
+
+    if target_tier != "hot":
+        return
+    norm_title = _norm_plain(clean_title)
+    if not norm_title:
+        return
+    hot_items = data["tiers"]["hot"]
+    same_topic_indices = [
+        idx
+        for idx, cand in enumerate(hot_items)
+        if cand.get("kind") == "notify"
+        and str(cand.get("roomId") or "").strip() == clean_room
+        and _norm_plain(str(cand.get("title") or "")) == norm_title
+    ]
+    if len(same_topic_indices) >= 2:
+        warm_lim = int(data["limits"]["warm"]["itemMaxChars"])
+        for idx in reversed(same_topic_indices[:-1]):
+            oldest = hot_items.pop(idx)
+            demoted = _demote_item_payload(
+                oldest,
+                from_tier="hot",
+                to_tier="warm",
+                item_max_chars=warm_lim,
+                now=now,
+            )
+            if demoted["text"]:
+                data["tiers"]["warm"].append(demoted)
+
+
+def _reconcile_task_statuses_unlocked(
+    data: dict[str, Any],
+    *,
+    now: float,
+    agent_id: str = "master",
+) -> bool:
+    """전체 계층의 `[진행중]` 항목을 `master_tasks` 원장 및 고아 만료 기준과 대조해 갱신·정리한다."""
+    try:
+        from bot.master import master_tasks
+    except Exception:
+        return False
+
+    report_items_by_tid: dict[str, dict[str, Any]] = {}
+    for tier_name in TIERS:
+        for cand in data["tiers"][tier_name]:
+            c_kind = str(cand.get("kind") or "")
+            c_tid = str(cand.get("taskId") or "").strip()
+            if c_tid and (
+                c_kind in ("notify", "task_event")
+                or (c_kind == "turn" and str(cand.get("text") or "").startswith(("[완료응답", "[보고:")))
+            ):
+                report_items_by_tid[c_tid] = cand
+
+    changed = False
+    for tier_name in TIERS:
+        tier_items = data["tiers"][tier_name]
+        item_limit = min(int(data["limits"][tier_name]["itemMaxChars"]), AUTO_SUMMARY_MAX_CHARS)
+
+        for idx in range(len(tier_items) - 1, -1, -1):
+            it = tier_items[idx]
+            st = _infer_item_status(it.get("kind", ""), it.get("text", ""), it.get("status", ""))
+            if st != "진행중":
+                continue
+
+            tid = str(it.get("taskId") or "").strip()
+            if not tid:
+                m_tid = _RE_TASK_ID.search(str(it.get("text") or ""))
+                if m_tid:
+                    tid = m_tid.group(1)
+                    it["taskId"] = tid
+
+            task: dict[str, Any] | None = None
+            if tid:
+                try:
+                    task = master_tasks.get_task(tid)
+                except Exception:
+                    task = None
+
+            is_dispatch_like = bool(it.get("kind") == "dispatch" or str(it.get("text") or "").startswith("[진행중"))
+
+            if not isinstance(task, dict):
+                item_age = now - float(it.get("updatedAt") or it.get("createdAt") or now)
+                if item_age >= ORPHAN_IN_PROGRESS_TTL_SECONDS:
+                    if is_dispatch_like:
+                        tier_items.pop(idx)
+                    else:
+                        it["status"] = ""
+                    changed = True
+                continue
+
+            t_status = str(task.get("status") or "").strip().lower()
+            rid = str(it.get("roomId") or task.get("roomId") or "").strip()
+            goal = str(
+                it.get("taskGoal") or it.get("title") or _RE_DISPATCH_TAG_PREFIX.sub("", str(it.get("text") or ""))
+            ).strip()
+
+            def _apply_notify(status_label: str, result_text: str) -> None:
+                new_text = format_notify_memory(
+                    status_label=status_label,
+                    room_id=rid,
+                    task_id=tid,
+                    result_text=result_text,
+                    max_chars=item_limit,
+                )
+                it["kind"] = "notify"
+                it["status"] = status_label
+                it["text"] = new_text
+                it["chars"] = len(new_text)
+                it["updatedAt"] = now
+                report_items_by_tid[tid] = it
+                if tier_name == "hot":
+                    tier_items.append(tier_items.pop(idx))
+
+            if t_status == "done":
+                existing_rep = report_items_by_tid.get(tid)
+                if existing_rep is not None:
+                    if _is_generic_report_title(existing_rep.get("title") or "") and not _is_generic_report_title(str(it.get("title") or "")):
+                        existing_rep["title"] = it["title"]
+                    tier_items.pop(idx)
+                else:
+                    _apply_notify("완료", str(task.get("resultPreview") or "").strip() or goal or "작업 완료")
+                changed = True
+            elif t_status in ("failed", "aborted"):
+                if tid in report_items_by_tid:
+                    tier_items.pop(idx)
+                else:
+                    err_msg = str(task.get("error") or task.get("resultPreview") or "작업 중단됨").strip()
+                    summary = f"{goal} — {err_msg}" if goal and goal not in err_msg else err_msg
+                    _apply_notify("실패", summary)
+                changed = True
+            elif t_status in ("cancelled", "superseded", "closed"):
+                if is_dispatch_like:
+                    tier_items.pop(idx)
+                    changed = True
+            elif t_status == "lost":
+                task_age = now - float(task.get("finishedAt") or task.get("updatedAt") or task.get("createdAt") or now)
+                if is_dispatch_like and (task_age > 3600 or tid in report_items_by_tid):
+                    tier_items.pop(idx)
+                else:
+                    err_msg = str(task.get("error") or "실행 추적 유실").strip()
+                    summary = f"{goal} — {err_msg}" if goal and goal not in err_msg else err_msg
+                    _apply_notify("실패", summary)
+                changed = True
+
+    return changed
 
 
 def _pop_matching_dispatch_unlocked(
@@ -698,6 +961,17 @@ def add_memory(
             now=now,
         )
         if merged_item is None:
+            merged_item = _try_merge_dispatch_unlocked(
+                data,
+                clean_kind=clean_kind,
+                clean_text=clean_text,
+                clean_title=clean_title,
+                clean_room=clean_room,
+                clean_task=clean_task,
+                target_tier=target_tier,
+                now=now,
+            )
+        if merged_item is None:
             merged_item = _try_merge_child_followup_unlocked(
                 data,
                 clean_kind=clean_kind,
@@ -720,21 +994,36 @@ def add_memory(
         else:
             tier_list = data["tiers"][target_tier]
             norm_new = _norm_dedup_key(clean_kind, clean_text)
-            duplicate_item = next(
+            dup_idx = next(
                 (
-                    it
-                    for it in reversed(tier_list[-3:])
-                    if _norm_dedup_key(str(it.get("kind") or "note"), str(it.get("text") or "")) == norm_new
+                    idx
+                    for idx in range(len(tier_list) - 1, -1, -1)
+                    if _norm_dedup_key(
+                        str(tier_list[idx].get("kind") or "note"),
+                        str(tier_list[idx].get("text") or ""),
+                    )
+                    == norm_new
                 ),
                 None,
             )
-            if duplicate_item is not None:
+            if dup_idx is not None:
+                duplicate_item = tier_list.pop(dup_idx)
                 duplicate_item["updatedAt"] = now
                 if clean_title:
                     duplicate_item["title"] = clean_title
+                tier_list.append(duplicate_item)
                 item = dict(duplicate_item)
                 cascade_info = {"cascaded": 0, "dropped": 0}
             else:
+                _dedup_recurring_and_burst_notify_unlocked(
+                    data,
+                    clean_kind=clean_kind,
+                    clean_text=clean_text,
+                    clean_title=clean_title,
+                    clean_room=clean_room,
+                    target_tier=target_tier,
+                    now=now,
+                )
                 item = {
                     "id": f"mm-{uuid.uuid4().hex[:8]}",
                     "tier": target_tier,
@@ -960,6 +1249,7 @@ def compact_memory(*, agent_id: str = "master") -> dict[str, Any]:
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
+        _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent)
         compact_info = _compact_and_dedup_unlocked(data, now=now, agent_id=norm_agent)
         cascade_info = _cascade_overflow_unlocked(data, now=now)
         _save_unlocked(data, now=now, agent_id=norm_agent)
@@ -979,6 +1269,7 @@ def rebalance_memory(*, agent_id: str = "master") -> dict[str, Any]:
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
+        _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent)
         compact_info = _compact_and_dedup_unlocked(data, now=now, agent_id=norm_agent)
         cascade_info = _cascade_overflow_unlocked(data, now=now)
         _save_unlocked(data, now=now, agent_id=norm_agent)
@@ -1131,4 +1422,13 @@ def get_memory_snapshot(*, tier: str | None = None, limit_per_tier: int = 50, ag
     norm_agent = normalize_agent_id(agent_id)
     with _lock:
         data = _load_unlocked(norm_agent)
+        has_in_progress = any(
+            _infer_item_status(it.get("kind", ""), it.get("text", ""), it.get("status", "")) == "진행중"
+            for t_name in TIERS
+            for it in data["tiers"][t_name]
+        )
+        if has_in_progress:
+            now = _now()
+            if _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent):
+                _save_unlocked(data, now=now, agent_id=norm_agent)
         return _snapshot_unlocked(data, tier=target_tier, limit_per_tier=limit_per_tier, agent_id=norm_agent)

@@ -11,6 +11,7 @@ from bot.master.memory_store import (
     _load_unlocked,
     _lock,
     _prompt_checkpoints,
+    _reconcile_task_statuses_unlocked,
     _save_unlocked,
     _snapshot_unlocked,
     add_memory,
@@ -21,19 +22,18 @@ from bot.master.memory_text import (
     AUTO_SUMMARY_MAX_CHARS,
     AUTO_SUMMARY_TITLE_CHARS,
     TIERS,
-    _RE_DISPATCH_TAG_PREFIX,
     _condense_segments,
     _extract_delegation_info,
     _format_id_tag,
     _format_prompt_memory_line,
     _infer_item_status,
+    _is_pure_delegation_status_reply,
     _is_trivial_chat_turn,
     _merge_texts,
     _norm_plain,
     _now,
     _strip_boilerplate,
     _strip_report_template,
-    format_notify_memory,
     normalize_agent_id,
     summarize_user_query,
 )
@@ -105,6 +105,8 @@ def record_orchestrator_turn_memory(
         ))
 
     if ch == "schedule_trigger" or user_str.startswith("[정기 스케줄 실행 요청]"):
+        if _is_pure_delegation_status_reply(reply_clean):
+            return None
         desc_match = re.search(r"^- 설명:\s*(.+)$", user_str, re.MULTILINE)
         sched_desc = (desc_match.group(1).strip() if desc_match else "") or "정기 스케줄"
         a_body = _strip_boilerplate(reply_clean, kind="turn")
@@ -147,15 +149,15 @@ def record_orchestrator_turn_memory(
     if delegated_rid and delegated_rid not in delegated_rids:
         delegated_rids.append(delegated_rid)
 
-    is_delegation_turn = bool(delegated_list or delegated_rid or delegated_desc)
+    is_pure_delegation = _is_pure_delegation_status_reply(reply_clean)
+    is_delegation_turn = bool(delegated_list or delegated_rid or delegated_desc or is_pure_delegation)
     if is_delegation_turn and not has_extra_answer:
         merged_snap = _try_merge_delegation_turn(
             resolved_agent, q_summary, delegated_rids, delegated_desc, delegated_list
         )
         if merged_snap is not None:
             return merged_snap
-        if delegated_list:
-            return None
+        return None
 
     a_clean = _strip_boilerplate(reply_clean, kind="turn")
     if (delegated_rid or delegated_desc) and not has_extra_answer:
@@ -284,74 +286,12 @@ def commit_memory_prompt_checkpoint(session_key: str | None, *, max_hot: int = 6
 
 
 def reconcile_task_statuses(*, agent_id: str = "master") -> bool:
-    """HOT 메모리에 남아있는 `[진행중]` 작업 항목을 `master_tasks` 원장 상태와 대조해 `[완료]`/`[실패]`로 갱신한다."""
+    """전체 4계층 메모리에 남아있는 `[진행중]` 작업 항목을 `master_tasks` 원장 상태와 대조해 갱신·정리한다."""
     norm_agent = normalize_agent_id(agent_id)
     now = _now()
-    try:
-        from bot.master import master_tasks
-    except Exception:
-        return False
-
     with _lock:
         data = _load_unlocked(norm_agent)
-        hot_items = data["tiers"]["hot"]
-        changed = False
-        item_limit = min(int(data["limits"]["hot"]["itemMaxChars"]), AUTO_SUMMARY_MAX_CHARS)
-
-        for idx in range(len(hot_items) - 1, -1, -1):
-            it = hot_items[idx]
-            st = _infer_item_status(it.get("kind", ""), it.get("text", ""), it.get("status", ""))
-            if st != "진행중":
-                continue
-            tid = str(it.get("taskId") or "").strip()
-            if not tid:
-                continue
-            try:
-                task = master_tasks.get_task(tid)
-            except Exception:
-                task = None
-            if not isinstance(task, dict):
-                continue
-
-            t_status = str(task.get("status") or "").strip().lower()
-            rid = str(it.get("roomId") or task.get("roomId") or "").strip()
-            goal = str(it.get("taskGoal") or it.get("title") or _RE_DISPATCH_TAG_PREFIX.sub("", str(it.get("text") or ""))).strip()
-            item_changed = False
-            if t_status == "done":
-                res_preview = str(task.get("resultPreview") or "").strip()
-                new_text = format_notify_memory(
-                    status_label="완료",
-                    room_id=rid,
-                    task_id=tid,
-                    result_text=res_preview or goal or "작업 완료",
-                    max_chars=item_limit,
-                )
-                it["kind"] = "notify"
-                it["status"] = "완료"
-                it["text"] = new_text
-                it["chars"] = len(new_text)
-                it["updatedAt"] = now
-                item_changed = True
-            elif t_status in ("failed", "aborted"):
-                err_msg = str(task.get("error") or task.get("resultPreview") or "작업 중단됨").strip()
-                summary = f"{goal} — {err_msg}" if goal and goal not in err_msg else err_msg
-                new_text = format_notify_memory(
-                    status_label="실패",
-                    room_id=rid,
-                    task_id=tid,
-                    result_text=summary,
-                    max_chars=item_limit,
-                )
-                it["kind"] = "notify"
-                it["status"] = "실패"
-                it["text"] = new_text
-                it["chars"] = len(new_text)
-                it["updatedAt"] = now
-                item_changed = True
-            if item_changed:
-                hot_items.append(hot_items.pop(idx))
-                changed = True
-
+        changed = _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent)
         if changed:
             _save_unlocked(data, now=now, agent_id=norm_agent)
         return changed

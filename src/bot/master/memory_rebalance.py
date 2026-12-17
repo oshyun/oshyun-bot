@@ -15,6 +15,7 @@ from bot.master.memory_store import (
     _compact_and_dedup_unlocked,
     _load_unlocked,
     _lock,
+    _reconcile_task_statuses_unlocked,
     _save_unlocked,
     _snapshot_unlocked,
     update_memory_item_text,
@@ -215,6 +216,8 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
     if LLM_SUMMARY_ENABLED:
         with _lock:
             data = _load_unlocked(norm_agent)
+            if _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent):
+                _save_unlocked(data, now=now, agent_id=norm_agent)
             pool: list[dict[str, Any]] = []
             for t in ("hot", "warm", "cold"):
                 pool.extend(data["tiers"][t])
@@ -286,6 +289,7 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
                         else:
                             demoted_cnt += 1
 
+        _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent)
         compact_info = _compact_and_dedup_unlocked(data, now=now, agent_id=norm_agent)
         cascade_info = _cascade_overflow_unlocked(data, now=now)
         _save_unlocked(data, now=now, agent_id=norm_agent)

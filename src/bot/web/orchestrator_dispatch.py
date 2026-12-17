@@ -651,25 +651,26 @@ def _create_dispatch_slot_and_task(
     if tgt["matched_similarity"] is not None:
         dispatch_event["matchedSimilarity"] = tgt["matched_similarity"]
 
-    try:
-        dispatch_summary = master_memory.format_dispatch_memory(
-            action=opts["action"],
-            room_title=room_title,
-            room_id=room_id,
-            task_id=task_id,
-            message=message,
-        )
-        master_memory.add_memory(
-            dispatch_summary,
-            title=room_title,
-            kind="dispatch",
-            room_id=room_id,
-            task_id=task_id,
-            summarize=True,
-            agent_id=master_memory.normalize_agent_id(parent_agent_id),
-        )
-    except Exception:
-        pass
+    if not wait_for_result:
+        try:
+            dispatch_summary = master_memory.format_dispatch_memory(
+                action=opts["action"],
+                room_title=room_title,
+                room_id=room_id,
+                task_id=task_id,
+                message=message,
+            )
+            master_memory.add_memory(
+                dispatch_summary,
+                title=room_title,
+                kind="dispatch",
+                room_id=room_id,
+                task_id=task_id,
+                summarize=True,
+                agent_id=master_memory.normalize_agent_id(parent_agent_id),
+            )
+        except Exception:
+            pass
 
     return {
         "task_id": task_id,

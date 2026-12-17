@@ -62,24 +62,30 @@ _AGENT_ALIASES: dict[str, str] = {
 }
 
 
+def _to_custom_scope(raw_slug: str) -> str | None:
+    slug = re.sub(r"[^a-z0-9_\-]", "", str(raw_slug or "")).strip("_-")
+    return f"custom_{slug}" if slug else None
+
+
 def normalize_agent_id(agent_id: str | None = None) -> str:
     """에이전트 식별자(또는 룸 ID)를 정규 메모리 스코프('master', 'second_brain', 'bot_dev', 또는 'custom_<slug>')로 변환한다."""
     raw = str(agent_id or "").strip().lower()
     if raw in _AGENT_ALIASES:
         return _AGENT_ALIASES[raw]
-    if raw.startswith("__custom_") and raw.endswith("__") and len(raw) > 11:
-        slug = re.sub(r"[^a-z0-9_\-]", "", raw[9:-2]).strip("_-")
-        if slug:
-            return f"custom_{slug}"
-    if raw.startswith("custom_"):
-        slug = re.sub(r"[^a-z0-9_\-]", "", raw[7:]).strip("_-")
-        if slug:
-            return f"custom_{slug}"
+    for prefix, suffix in (("__custom_", "__"), ("expert_custom_", ""), ("custom_", "")):
+        if raw.startswith(prefix) and (not suffix or raw.endswith(suffix)):
+            inner = raw[len(prefix) : len(raw) - len(suffix) if suffix else None]
+            scope = _to_custom_scope(inner)
+            if scope:
+                return scope
     try:
         import bot.core.agent_configs as agent_configs
         cfg = agent_configs.get_agent_config(raw)
         if cfg and cfg.get("memoryScope"):
-            return str(cfg["memoryScope"])
+            scope = str(cfg["memoryScope"]).strip().lower()
+            if scope.startswith("expert_custom_"):
+                return _to_custom_scope(scope[14:]) or scope
+            return scope
     except Exception:
         pass
     raise ValueError(f"지원하지 않는 에이전트 메모리 식별자입니다: {agent_id}")
@@ -150,6 +156,25 @@ _RE_TRIVIAL_CHAT_USER = re.compile(
     r"^(?:안녕|안녕하세요|하이|ㅎㅇ|ㅇㅇ|응|네|넵|예|고마워|고맙습니다|감사합니다|감사|확인|좋아|좋아요|알겠어|알겠습니다|오키|ok|수고|수고했어|수고하세요)[.!?\s~]*$",
     re.IGNORECASE,
 )
+_TRIVIAL_ACK_REPLIES: frozenset[str] = frozenset({
+    "완료", "확인", "네", "넵", "예", "알겠습니다", "오키", "ok", "완료했습니다", "확인했습니다",
+})
+_RE_AGENT_PROGRESS_MENTION = re.compile(
+    r"(?:[가-힣A-Za-z0-9_]+\s+)?(?:에이전트|전문가|하위\s*(?:작업|세션|워커|방))(?:에서|에게|가|은|는|를|로)?"
+)
+_RE_AGENT_PROGRESS_SEGMENT = re.compile(
+    r"(?:에이전트|전문가|하위\s*(?:작업|세션|워커|방))(?:에서|에게|가|은|는|를|로)?\s*"
+    r"[^.\n]{0,70}?"
+    r"(?:확인|검토|조사|점검|분석|수정|개선|처리|작성|추가|기록|반영|정리|진행|실행|대기|준비|조율|수행|파악|검증)"
+    r"(?:\s*(?:및|후|·)\s*[가-힣]+)*\s*"
+    r"(?:중입니다|중이다|중|시작했습니다|시작했다|시작함|위임했습니다|위임했다|위임함|요청했습니다|요청했다|요청함|전달했습니다|전달했다)\.?$"
+)
+_RE_DELEGATION_PROMISE_SEGMENT = re.compile(
+    r"^(?:완료되는\s*대로|결과가\s*(?:도착|완료)하는\s*대로|확인되는\s*대로)\s*[^.\n]{0,50}(?:보고|브리핑|안내|전달|알려)드리겠습니다\.?$"
+)
+_RE_SCHEDULE_LEAD_FILLER = re.compile(
+    r"^(?:매일|매주|매월|정기\s*스케줄|오전|오후|아침|저녁)\s*[^.\n]{0,35}(?:에\s*따라|스케줄로|기준으로)?\s*$"
+)
 
 _RE_TABLE_SEP_LINE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+(?:\s*:?-{2,}:?\s*)?\|?\s*$")
 _RE_INLINE_TABLE_SEP = re.compile(r"\|\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?")
@@ -169,6 +194,9 @@ _RE_LOW_SIGNAL_SEGMENT = re.compile(
     r"|.*(?:해\s*드릴까요|드릴까요|진행할까요|알려드릴까요|반영할까요)\??"
     r"|(?:왜\s+이렇게|무엇이\s+바뀌었는가|어떻게\s+동작하는가)[^?]{0,40}\?"
     r"|.*AGENTS\.md\s*워크트리\s*규칙에\s*따라\s*작업을\s*완료하고.*반영했습니다\.?"
+    r"|.*gemini-consult(?:로|를)?\s*[^\n]{0,60}(?:검증\s*중입니다|자문을\s*실행했으며.*)"
+    r"|.*완료되는\s*대로\s*[^\n]{0,40}(?:하겠습니다|드리겠습니다|제작하겠습니다)\.?"
+    r"|.*참고로\s*검증\s*중입니다\.?"
     r")$"
 )
 
@@ -529,7 +557,14 @@ def _norm_plain(text: str) -> str:
 
 
 def _norm_dedup_key(kind: str, text: str) -> str:
-    return f"{kind}::{_norm_plain(text)}"
+    s = str(text or "").strip()
+    short_tag, body = _compact_prompt_tag(s)
+    if short_tag:
+        body_clean = _RE_PROMPT_NOISE_ID.sub("", body)
+        key_src = f"{short_tag} {body_clean}".strip()
+    else:
+        key_src = _RE_PROMPT_NOISE_ID.sub("", s)
+    return f"{kind}::{_norm_plain(key_src)}"
 
 
 def _split_meaningful_segments(text: str) -> list[str]:
@@ -565,7 +600,11 @@ def _condense_segments(text: str, max_chars: int) -> str:
         flat = " ".join(line.strip() for line in md_cleaned.splitlines() if line.strip())
         return _smart_clip(flat, max_chars)
 
-    high_signal = [seg for seg in segs if not _RE_LOW_SIGNAL_SEGMENT.match(seg)]
+    high_signal = [
+        seg
+        for seg in segs
+        if not _RE_LOW_SIGNAL_SEGMENT.match(seg) and not _is_delegation_status_segment(seg)
+    ]
     candidates = high_signal if high_signal else segs
 
     if len(candidates) == 1:
@@ -574,7 +613,7 @@ def _condense_segments(text: str, max_chars: int) -> str:
     def _score_seg(idx_seg: tuple[int, str]) -> tuple[int, int]:
         idx, seg = idx_seg
         score = 0
-        if _RE_LOW_SIGNAL_SEGMENT.match(seg):
+        if _RE_LOW_SIGNAL_SEGMENT.match(seg) or _is_delegation_status_segment(seg):
             score -= 10
         if re.search(r"\d", seg):
             score += 3
@@ -676,6 +715,42 @@ def _format_id_tag(prefix: str, *parts: str) -> str:
     return f"[{prefix}]"
 
 
+def _is_delegation_status_segment(seg: str) -> bool:
+    """단일 문장/단편이 실질 결과 없는 단순 위임·진행중 안내인지 판별한다."""
+    s = clean_memory_markdown(seg).strip()
+    if not s:
+        return True
+    if _RE_DELEGATION_REPLY.search(s) or _RE_NATURAL_DELEGATION_REPLY.search(s) or _RE_DELEGATION_PROMISE_SEGMENT.match(s):
+        return True
+    if _RE_AGENT_PROGRESS_SEGMENT.search(s):
+        m_mention = _RE_AGENT_PROGRESS_MENTION.search(s)
+        prefix = s[: m_mention.start()].strip(" ,·:-") if m_mention else ""
+        if not prefix or (len(prefix) < 20 and not re.search(r"[=()]", prefix)) or _RE_SCHEDULE_LEAD_FILLER.match(prefix):
+            return True
+    return False
+
+
+def _is_pure_delegation_status_reply(reply_text: str) -> bool:
+    """응답 전체가 실질 결론/질문 없이 '~에이전트에서 확인/검토/진행 중입니다' 수준의 안내만 담았는지 판별한다."""
+    raw = str(reply_text or "").strip()
+    if not raw:
+        return False
+    cleaned = clean_memory_markdown(raw).strip()
+    if not cleaned or "?" in cleaned:
+        return False
+    segs = _split_meaningful_segments(cleaned)
+    if not segs:
+        segs = [cleaned]
+    remaining = [
+        seg
+        for seg in segs
+        if not _is_delegation_status_segment(seg) and not _RE_LOW_SIGNAL_SEGMENT.match(seg)
+    ]
+    if not remaining:
+        return True
+    return sum(len(seg) for seg in remaining) < 16 and not any(re.search(r"\d", seg) for seg in remaining)
+
+
 def _extract_delegation_info(reply_text: str) -> tuple[str, str, bool]:
     """마스터 응답이 하위 에이전트 위임 안내인지 판별해 (room_id, 위임요약, 추가답변여부)를 반환한다."""
     s = str(reply_text or "").strip()
@@ -692,6 +767,9 @@ def _extract_delegation_info(reply_text: str) -> tuple[str, str, bool]:
     else:
         m = _RE_NATURAL_DELEGATION_REPLY.search(s)
         if not m:
+            if _is_pure_delegation_status_reply(s):
+                rid_m = _RE_ROOM_ID.search(s)
+                return (rid_m.group(1) if rid_m else ""), clean_memory_markdown(s), False
             return "", "", True
         agent_meta = ""
         if m.group(1) is not None:
@@ -720,6 +798,9 @@ def _is_trivial_chat_turn(user_text: str, reply_text: str) -> bool:
     r = str(reply_text or "").strip()
     if not u or not r:
         return False
+    r_plain = clean_memory_markdown(r).strip(" .!~").lower()
+    if r_plain in _TRIVIAL_ACK_REPLIES:
+        return True
     if len(u) <= 20 and _RE_TRIVIAL_CHAT_USER.match(u):
         if len(r) <= 60 and not _RE_TASK_ID.search(r) and not re.search(r"\d", r):
             return True
@@ -1036,6 +1117,17 @@ def is_internal_system_noise(
 
     if _RE_META_SCHEDULER_NOISE.search(combined):
         return True, "meta_scheduler_noise"
+
+    if kind == "turn":
+        raw_t = str(text or "").strip()
+        ans_body = raw_t
+        qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", raw_t, re.DOTALL)
+        if qa_m:
+            ans_body = qa_m.group(2).strip()
+        elif raw_t.startswith("[스케줄:"):
+            ans_body = re.sub(r"^\[스케줄:[^\]]+\]\s*", "", raw_t).strip()
+        if ans_body.strip(" .!~").lower() in _TRIVIAL_ACK_REPLIES or _is_pure_delegation_status_reply(ans_body):
+            return True, "delegation_status_filler"
 
     norm_agent = normalize_agent_id(agent_id)
     if norm_agent == "bot_dev" or combined.startswith(("[봇개발]", "[세컨브레인]")):

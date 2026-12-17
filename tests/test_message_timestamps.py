@@ -27,10 +27,12 @@ class TestMessageTimestamps(unittest.IsolatedAsyncioTestCase):
         self._tmp_dir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self._tmp_dir.name, "chat.db")
         self.tasks_path = os.path.join(self._tmp_dir.name, "master_tasks.json")
+        self.memory_path = os.path.join(self._tmp_dir.name, "master_memory.json")
         self.jobs_path = os.path.join(self._tmp_dir.name, "web_jobs.json")
         self._patchers = [
             patch("bot.core.chat_db.CHAT_DB_FILE", self.db_path),
             patch("bot.master.master_tasks.MASTER_TASKS_FILE", self.tasks_path),
+            patch("bot.master.master_memory.MASTER_MEMORY_FILE", self.memory_path),
         ]
         for p in self._patchers:
             p.start()

@@ -430,12 +430,15 @@ class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestC
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "chat.db")
             tasks_path = os.path.join(tmp, "tasks.json")
+            memory_path = os.path.join(tmp, "master_memory.json")
             chat_db.init_db(db_path, migrate_legacy=False)
 
             with mock.patch("bot.core.paths.CHAT_DB_FILE", db_path), \
                  mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path), \
                  mock.patch("bot.core.paths.MASTER_TASKS_FILE", tasks_path), \
                  mock.patch("bot.master.master_tasks.MASTER_TASKS_FILE", tasks_path), \
+                 mock.patch("bot.core.paths.MASTER_MEMORY_FILE", memory_path), \
+                 mock.patch("bot.master.master_memory.MASTER_MEMORY_FILE", memory_path), \
                  mock.patch("bot.web.orchestrator.chat_db", chat_db), \
                  mock.patch("bot.web.rooms.chat_db", chat_db), \
                  mock.patch("bot.web.rooms._append_room_message", return_value=1), \
