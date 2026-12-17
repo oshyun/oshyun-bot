@@ -255,27 +255,279 @@ function buildRoomHistoryUrl(roomId) {
   }
 }
 
+/**
+ * 통합 오버레이 & 브라우저 히스토리(popstate) 스택 매니저
+ * - 모든 오버레이(스레드 패널, 노트 뷰어, 사이드바 드로어, 이미지 뷰어, 각종 모달, 팝오버, 설정/볼트/자동화 뷰)의
+ *   열기/닫기/전환을 단일 스택으로 관리한다.
+ * - 브라우저 뒤로가기(popstate) 시 최상위 레이어만 자연스럽게 닫힌다.
+ * - X/바깥 클릭/Escape로 닫을 때 history.back() 비동기 완료 전에 후속 pushState/replaceState가
+ *   충돌하지 않도록 대기 큐(afterBackCallbacks) 및 슬롯 재사용(reusableSlots)을 제공한다.
+ */
+const OverlayHistoryManager = (() => {
+  const _stack = [];
+  let _pendingBackCount = 0;
+  let _pendingBackTimer = null;
+  let _reusableSlots = 0;
+  const _afterBackCallbacks = [];
+
+  function _genToken(id) {
+    return 'ov-' + String(id) + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function _flushAfterBack() {
+    if (_pendingBackTimer) {
+      clearTimeout(_pendingBackTimer);
+      _pendingBackTimer = null;
+    }
+    _pendingBackCount = 0;
+    while (_afterBackCallbacks.length > 0) {
+      const fn = _afterBackCallbacks.shift();
+      try { fn(); } catch (_) {}
+    }
+  }
+
+  function _scheduleAfterBack(fn) {
+    if (_pendingBackCount <= 0) {
+      fn();
+      return;
+    }
+    _afterBackCallbacks.push(fn);
+  }
+
+  function _triggerHistoryBack(count = 1) {
+    if (count <= 0) return;
+    if (typeof window === 'undefined' || !window.history || typeof window.history.back !== 'function') {
+      return;
+    }
+    _pendingBackCount += count;
+    if (_pendingBackTimer) clearTimeout(_pendingBackTimer);
+    _pendingBackTimer = setTimeout(() => {
+      _flushAfterBack();
+    }, 350);
+    try {
+      if (count === 1) {
+        window.history.back();
+      } else if (typeof window.history.go === 'function') {
+        window.history.go(-count);
+      } else {
+        for (let i = 0; i < count; i++) window.history.back();
+      }
+    } catch (_) {
+      _flushAfterBack();
+    }
+  }
+
+  function _commitHistoryState(fn) {
+    _scheduleAfterBack(() => {
+      try { fn(); } catch (_) {}
+    });
+  }
+
+  function _buildStateSnapshot(baseState) {
+    const base = (baseState && typeof baseState === 'object') ? { ...baseState } : {};
+    if (_stack.length === 0) {
+      delete base.overlayId;
+      delete base.overlayToken;
+      delete base.overlayStack;
+      base.imageLightbox = false;
+      base.imageLightboxToken = null;
+      return base;
+    }
+    const top = _stack[_stack.length - 1];
+    base.overlayId = top.id;
+    base.overlayToken = top.token;
+    base.overlayStack = _stack.map(item => ({ id: item.id, token: item.token }));
+    const lb = _stack.find(item => item.id === 'image-lightbox');
+    base.imageLightbox = Boolean(lb);
+    base.imageLightboxToken = lb ? lb.token : null;
+    return base;
+  }
+
+  function open(id, options = {}) {
+    if (!id) return null;
+    const closeFn = typeof options.close === 'function' ? options.close : null;
+    const existingIdx = _stack.findIndex(item => item.id === id);
+    if (existingIdx !== -1) {
+      if (closeFn) _stack[existingIdx].close = closeFn;
+      return _stack[existingIdx].token;
+    }
+
+    const token = _genToken(id);
+    const entry = {
+      id,
+      token,
+      historyPushed: false,
+      close: closeFn,
+    };
+    _stack.push(entry);
+
+    if (typeof window !== 'undefined' && window.history && typeof window.history.pushState === 'function') {
+      if (_reusableSlots > 0) {
+        _reusableSlots--;
+        entry.historyPushed = true;
+        const extra = _reusableSlots;
+        _reusableSlots = 0;
+        _commitHistoryState(() => {
+          const nextState = _buildStateSnapshot(window.history.state);
+          window.history.replaceState(nextState, '', window.location.href);
+        });
+        if (extra > 0) _triggerHistoryBack(extra);
+      } else {
+        entry.historyPushed = true;
+        _commitHistoryState(() => {
+          const nextState = _buildStateSnapshot(window.history.state);
+          window.history.pushState(nextState, '', window.location.href);
+        });
+      }
+    }
+    return token;
+  }
+
+  function close(id, options = {}) {
+    if (!id) return false;
+    const idx = _stack.findIndex(item => item.id === id);
+    if (idx === -1) return false;
+
+    const [removed] = _stack.splice(idx, 1);
+    const skipHistoryBack = Boolean(options && options.skipHistoryBack);
+    const fromHistory = Boolean(options && options.fromHistory);
+
+    if (!fromHistory && removed.historyPushed) {
+      if (skipHistoryBack) {
+        _reusableSlots++;
+      } else {
+        _triggerHistoryBack(1);
+      }
+    }
+    return true;
+  }
+
+  function closeTop() {
+    if (_stack.length === 0) return false;
+    const top = _stack[_stack.length - 1];
+    if (typeof top.close === 'function') {
+      top.close({ fromHistory: false });
+    } else {
+      close(top.id, { fromHistory: false });
+    }
+    return true;
+  }
+
+  function dismissAllForNavigation() {
+    if (_stack.length === 0 && _reusableSlots === 0) return 0;
+    let pushedCount = _reusableSlots;
+    _reusableSlots = 0;
+
+    while (_stack.length > 0) {
+      const entry = _stack.pop();
+      if (entry.historyPushed) pushedCount++;
+      if (typeof entry.close === 'function') {
+        try { entry.close({ fromHistory: true, forNavigation: true }); } catch (_) {}
+      }
+    }
+    if (pushedCount > 1) {
+      _triggerHistoryBack(pushedCount - 1);
+      return 1;
+    }
+    return pushedCount;
+  }
+
+  function handlePopState(event) {
+    if (_pendingBackCount > 0) {
+      _pendingBackCount--;
+      if (_pendingBackCount === 0) {
+        _flushAfterBack();
+      }
+      return true;
+    }
+
+    if (_stack.length > 0) {
+      const state = event && event.state;
+      const targetStack = (state && Array.isArray(state.overlayStack)) ? state.overlayStack : [];
+      const targetTokens = new Set(targetStack.map(s => s && s.token).filter(Boolean));
+
+      let closedAny = false;
+      while (_stack.length > 0) {
+        const top = _stack[_stack.length - 1];
+        if (targetTokens.has(top.token)) break;
+        _stack.pop();
+        closedAny = true;
+        if (typeof top.close === 'function') {
+          try { top.close({ fromHistory: true }); } catch (_) {}
+        }
+      }
+      if (closedAny) return true;
+    }
+
+    const st = event && event.state;
+    if (st && (st.overlayId || st.imageLightbox) && typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function') {
+      try {
+        const cleaned = { ...st, imageLightbox: false, imageLightboxToken: null };
+        delete cleaned.overlayId;
+        delete cleaned.overlayToken;
+        delete cleaned.overlayStack;
+        window.history.replaceState(cleaned, '', window.location.href);
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function hasOpen(id) {
+    if (id) return _stack.some(item => item.id === id);
+    return _stack.length > 0;
+  }
+
+  function getStack() {
+    return _stack.map(item => item.id);
+  }
+
+  function scheduleAfterBack(fn) {
+    _commitHistoryState(fn);
+  }
+
+  return {
+    open,
+    close,
+    closeTop,
+    dismissAllForNavigation,
+    handlePopState,
+    hasOpen,
+    getStack,
+    scheduleAfterBack,
+    getPendingBackCount: () => _pendingBackCount,
+  };
+})();
+
 function syncRoomHistory(roomId, mode = 'push') {
   if (!roomId || mode === 'none' || !window.history) return;
-  try {
-    const targetUrl = buildRoomHistoryUrl(roomId);
-    const currentStateRoomId = window.history.state && window.history.state.roomId;
-    const currentUrlRoomId = new URLSearchParams(window.location.search).get('room');
+  const runSync = () => {
+    try {
+      const targetUrl = buildRoomHistoryUrl(roomId);
+      const curState = window.history.state;
+      const currentStateRoomId = curState && curState.roomId;
+      const currentUrlRoomId = new URLSearchParams(window.location.search).get('room');
+      const hasStaleOverlay = Boolean(curState && (curState.overlayId || curState.imageLightbox));
 
-    if (mode === 'replace') {
-      if (currentStateRoomId === roomId && currentUrlRoomId === roomId) return;
-      window.history.replaceState({ roomId }, '', targetUrl);
-      return;
-    }
+      if (mode === 'replace') {
+        if (currentStateRoomId === roomId && currentUrlRoomId === roomId && !hasStaleOverlay) return;
+        window.history.replaceState({ roomId }, '', targetUrl);
+        return;
+      }
 
-    // 동일 방 중복 클릭 시 히스토리 스택이 쌓이지 않도록 방지
-    if (currentStateRoomId === roomId && currentUrlRoomId === roomId) return;
-    if (!currentStateRoomId && currentUrlRoomId === roomId) {
-      window.history.replaceState({ roomId }, '', targetUrl);
-      return;
-    }
-    window.history.pushState({ roomId }, '', targetUrl);
-  } catch (_) {}
+      // 동일 방 중복 클릭 시 히스토리 스택이 쌓이지 않도록 방지
+      if (currentStateRoomId === roomId && currentUrlRoomId === roomId && !hasStaleOverlay) return;
+      if (!currentStateRoomId && currentUrlRoomId === roomId && !hasStaleOverlay) {
+        window.history.replaceState({ roomId }, '', targetUrl);
+        return;
+      }
+      window.history.pushState({ roomId }, '', targetUrl);
+    } catch (_) {}
+  };
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.scheduleAfterBack(runSync);
+  } else {
+    runSync();
+  }
 }
 
 function updatePwaManifestForRoom(roomId) {

@@ -152,7 +152,7 @@ function openMasterMemoryInspector(targetAgent = null) {
   }, 60);
 }
 
-function toggleMasterSidebar(forceState = null) {
+function toggleMasterSidebar(forceState = null, options = {}) {
   applyMasterModeElements();
   const sidebar = document.getElementById('master-sidebar');
   const backdrop = document.getElementById('master-drawer-backdrop');
@@ -162,9 +162,9 @@ function toggleMasterSidebar(forceState = null) {
   const willOpen = (forceState !== null) ? Boolean(forceState) : !sidebar.classList.contains('open');
 
   if (willOpen) {
-    if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
-    if (typeof closeThreadPanel === 'function') closeThreadPanel();
-    if (typeof closeNoteViewer === 'function') closeNoteViewer();
+    if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
+    if (typeof closeThreadPanel === 'function') closeThreadPanel({ skipHistoryBack: true });
+    if (typeof closeNoteViewer === 'function') closeNoteViewer({ skipHistoryBack: true });
     const targetAgent = getAppropriateMemoryAgentForCurrentContext();
     if (targetAgent && targetAgent !== currentMsbAgent) {
       switchMsbMemoryAgent(targetAgent);
@@ -184,6 +184,11 @@ function toggleMasterSidebar(forceState = null) {
   }
 
   if (willOpen) {
+    if (window.innerWidth <= 1024 && typeof OverlayHistoryManager !== 'undefined') {
+      OverlayHistoryManager.open('master-sidebar', {
+        close: (opts) => toggleMasterSidebar(false, { ...(opts || {}), fromManager: true }),
+      });
+    }
     if (latestMasterGraph) {
       renderMasterSidebarContent(latestMasterGraph);
     } else {
@@ -191,6 +196,8 @@ function toggleMasterSidebar(forceState = null) {
     }
     loadMasterTasksFromServer();
     loadMasterMemoryFromServer();
+  } else if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('master-sidebar', options);
   }
 }
 
@@ -817,8 +824,12 @@ async function triggerManualPatrol() {
 }
 
 function openSpawnSessionModal() {
-  const modal = document.getElementById('modal-spawn-session');
-  if (modal) modal.style.display = 'flex';
+  if (typeof openModal === 'function') {
+    openModal('modal-spawn-session');
+  } else {
+    const modal = document.getElementById('modal-spawn-session');
+    if (modal) modal.style.display = 'flex';
+  }
   const titleInput = document.getElementById('input-spawn-session-title');
   if (titleInput) { titleInput.value = ''; titleInput.focus(); }
   const promptInput = document.getElementById('input-spawn-session-prompt');
@@ -870,8 +881,12 @@ async function submitSpawnSession() {
 }
 
 function openTaskNoteModal(taskId) {
-  const modal = document.getElementById('modal-task-note');
-  if (modal) modal.style.display = 'flex';
+  if (typeof openModal === 'function') {
+    openModal('modal-task-note');
+  } else {
+    const modal = document.getElementById('modal-task-note');
+    if (modal) modal.style.display = 'flex';
+  }
   const idInput = document.getElementById('input-task-note-task-id');
   if (idInput) idInput.value = taskId;
   const noteInput = document.getElementById('input-task-note-text');
@@ -976,10 +991,12 @@ function cleanCurrentIfUnusedEmpty() {
 
 // ─── 뷰 전환 ───
 function switchView(viewName) {
+  const options = (arguments.length > 1 && arguments[1]) ? arguments[1] : {};
+  const prevView = currentView;
   if (viewName !== 'chat') {
     cleanCurrentIfUnusedEmpty();
     if (window.innerWidth <= 1024) {
-      toggleMasterSidebar(false);
+      toggleMasterSidebar(false, { skipHistoryBack: true });
     }
   }
   currentView = viewName;
@@ -999,10 +1016,26 @@ function switchView(viewName) {
   if (editHint) editHint.style.display = viewName === 'chat' ? '' : 'none';
   if (topbarCustomizer) topbarCustomizer.style.display = viewName === 'chat' ? '' : 'none';
   if (viewName !== 'chat') {
-    if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
+    if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   }
   updateTopbarTitle();
-  closeRoomDrawer();
+  closeRoomDrawer(viewName !== 'chat' ? { skipHistoryBack: true } : {});
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    if (prevView && prevView !== 'chat' && prevView !== viewName) {
+      if (viewName === 'chat') {
+        if (!(options && options.fromManager)) {
+          OverlayHistoryManager.close('view:' + prevView, options);
+        }
+      } else {
+        OverlayHistoryManager.close('view:' + prevView, { skipHistoryBack: true });
+      }
+    }
+    if (viewName !== 'chat') {
+      OverlayHistoryManager.open('view:' + viewName, {
+        close: (opts) => switchView('chat', { ...(opts || {}), fromManager: true }),
+      });
+    }
+  }
   if (typeof resetPullToRefreshIndicator === 'function') {
     resetPullToRefreshIndicator(true);
   } else {

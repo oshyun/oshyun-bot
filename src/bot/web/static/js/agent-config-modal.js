@@ -339,6 +339,11 @@ async function openAgentConfigModal(agentId = null, event = null) {
   }
   const modal = document.getElementById('modal-agent-config');
   if (modal) modal.style.display = 'flex';
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('modal-agent-config', {
+      close: (opts) => closeAgentConfigModal({ ...(opts || {}), fromManager: true }),
+    });
+  }
   switchAgentConfigTab('edit');
   populateAgentConfigForm(agentId);
 }
@@ -356,9 +361,12 @@ function openCurrentRoomAgentConfigModal() {
   openAgentConfigModal(targetId);
 }
 
-function closeAgentConfigModal() {
+function closeAgentConfigModal(options = {}) {
   const modal = document.getElementById('modal-agent-config');
   if (modal) modal.style.display = 'none';
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('modal-agent-config', options);
+  }
 }
 
 function switchAgentConfigTab(tabName) {

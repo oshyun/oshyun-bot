@@ -1174,12 +1174,18 @@ function openConfirmModal(title, desc, okLabel, onConfirm, extraHtml = '') {
     }
   };
   modal.style.display = 'flex';
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('modal-confirm', {
+      close: (opts) => closeConfirmModal({ ...(opts || {}), fromManager: true }),
+    });
+  }
   setTimeout(() => {
     if (okBtn) okBtn.focus();
   }, 40);
 }
 
-function closeConfirmModal() {
+function closeConfirmModal(options = {}) {
+  const opts = (options && typeof options === 'object') ? options : {};
   const modal = document.getElementById('modal-confirm');
   const extraEl = document.getElementById('modal-confirm-extra');
   if (extraEl) {
@@ -1188,6 +1194,9 @@ function closeConfirmModal() {
   }
   if (modal) modal.style.display = 'none';
   confirmModalCallback = null;
+  if (!opts.fromManager && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('modal-confirm', opts);
+  }
 }
 
 async function deleteRoom(e, roomId) {
@@ -1513,6 +1522,11 @@ function openRenameRoomModal(roomId) {
   const input = document.getElementById('input-rename-room');
   if (input) input.value = room.title || '';
   if (modal) modal.style.display = 'flex';
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('modal-rename-room', {
+      close: (opts) => closeRenameRoomModal({ ...(opts || {}), fromManager: true }),
+    });
+  }
   setTimeout(() => {
     if (input) {
       try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); }
@@ -1521,10 +1535,13 @@ function openRenameRoomModal(roomId) {
   }, 40);
 }
 
-function closeRenameRoomModal() {
+function closeRenameRoomModal(options = {}) {
   const modal = document.getElementById('modal-rename-room');
   if (modal) modal.style.display = 'none';
   renamingRoomId = null;
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('modal-rename-room', options);
+  }
 }
 
 async function submitRenameRoom() {
@@ -1632,19 +1649,34 @@ function clearRoomSearch() {
 
 function openModal(modalId) {
   if (!modalId) return;
-  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
+  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
+  const resolvedId = typeof modalId === 'string' ? modalId : (modal && modal.id);
   if (modal) modal.style.display = 'flex';
+  if (resolvedId && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open(resolvedId, {
+      close: (opts) => closeModal(resolvedId, { ...(opts || {}), fromManager: true }),
+    });
+  }
 }
 
-function closeModal(modalId) {
+function closeModal(modalId, options = {}) {
   if (!modalId) return;
   const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
+  const resolvedId = typeof modalId === 'string' ? modalId : (modal && modal.id);
   if (modal) modal.style.display = 'none';
+  if (resolvedId && !(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close(resolvedId, options);
+  }
 }
 
 function onModalBackdropClick(event, modalId) {
   if (event.target && event.target.id === modalId) {
+    if (modalId === 'modal-confirm') { closeConfirmModal(); return; }
+    if (modalId === 'modal-rename-room') { closeRenameRoomModal(); return; }
+    if (modalId === 'modal-room-shortcut' && typeof closeRoomShortcutModal === 'function') { closeRoomShortcutModal(); return; }
+    if (modalId === 'modal-agent-config' && typeof closeAgentConfigModal === 'function') { closeAgentConfigModal(); return; }
+    if (modalId === 'modal-prompts-center' && typeof closePromptsCenterModal === 'function') { closePromptsCenterModal(); return; }
     closeModal(modalId);
   }
 }
@@ -1865,7 +1897,7 @@ function openAllUsageModal() {
 }
 
 function openUsageInSettings() {
-  closeModal('modal-all-usage');
+  closeModal('modal-all-usage', { skipHistoryBack: true });
   switchView('settings');
   setTimeout(() => {
     const el = document.getElementById('settings-group-usage');

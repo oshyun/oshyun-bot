@@ -13,15 +13,23 @@ function isAnyBlockingOverlayOpen() {
 
 function openRoomDrawer() {
   cleanCurrentIfUnusedEmpty();
-  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
+  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
   document.getElementById('room-sidebar')?.classList.add('open');
   document.getElementById('drawer-backdrop')?.classList.add('open');
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('room-drawer', {
+      close: (opts) => closeRoomDrawer({ ...(opts || {}), fromManager: true }),
+    });
+  }
 }
 
-function closeRoomDrawer() {
+function closeRoomDrawer(options = {}) {
   document.getElementById('room-sidebar')?.classList.remove('open');
   document.getElementById('drawer-backdrop')?.classList.remove('open');
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('room-drawer', options);
+  }
 }
 
 function initMobileSwipeGestures() {

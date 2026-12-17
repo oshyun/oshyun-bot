@@ -208,16 +208,21 @@ async function openNoteViewer(targetPathOrName, isHistoryNav = false) {
   if (!cleanTarget) return;
 
   // 0. 타 패널·팝오버 닫기 (우측 패널 상호 배타적 단일 활성화 보장)
-  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus();
-  if (typeof closeRoomDrawer === 'function') closeRoomDrawer();
-  if (typeof toggleMasterSidebar === 'function') toggleMasterSidebar(false);
-  if (typeof closeThreadPanel === 'function') closeThreadPanel();
+  if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
+  if (typeof closeRoomDrawer === 'function') closeRoomDrawer({ skipHistoryBack: true });
+  if (typeof toggleMasterSidebar === 'function') toggleMasterSidebar(false, { skipHistoryBack: true });
+  if (typeof closeThreadPanel === 'function') closeThreadPanel({ skipHistoryBack: true });
 
   // 1. 패널 및 백드롭 즉시 표시 (UX 지연 최소화)
   const panel = document.getElementById('note-viewer-panel');
   const backdrop = document.getElementById('note-drawer-backdrop');
   if (panel) panel.classList.add('open');
   if (backdrop && window.innerWidth <= 1024) backdrop.classList.add('open');
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('note-viewer', {
+      close: (opts) => closeNoteViewer({ ...(opts || {}), fromManager: true }),
+    });
+  }
 
   // 2. 볼트 파일 트리 캐시 확인 및 경로 정밀 매칭
   if (!vaultTreeCache || vaultTreeCache.length === 0) {
@@ -293,13 +298,16 @@ async function openNoteViewer(targetPathOrName, isHistoryNav = false) {
   }
 }
 
-function closeNoteViewer() {
+function closeNoteViewer(options = {}) {
   const panel = document.getElementById('note-viewer-panel');
   const backdrop = document.getElementById('note-drawer-backdrop');
   if (panel) panel.classList.remove('open');
   if (backdrop) backdrop.classList.remove('open');
   currentNoteViewerPath = null;
   noteViewerHistory = [];
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('note-viewer', options);
+  }
 }
 
 function navigateNoteViewerHistory(delta) {
@@ -314,7 +322,7 @@ function navigateNoteViewerHistory(delta) {
 function openNoteInVaultFullEditor() {
   if (!currentNoteViewerPath) return;
   const target = currentNoteViewerPath;
-  closeNoteViewer();
+  closeNoteViewer({ skipHistoryBack: true });
   if (typeof switchView === 'function') switchView('vault');
   if (typeof openVaultFile === 'function') openVaultFile(target);
 }
@@ -323,8 +331,12 @@ function askNoteViewerToAI() {
   if (!currentNoteViewerPath) return;
   const target = currentNoteViewerPath;
   const fileName = target.split('/').pop().replace(/\.md$/, '');
-  closeNoteViewer();
-  if (typeof switchView === 'function' && currentView !== 'chat') switchView('chat');
+  if (typeof switchView === 'function' && currentView !== 'chat') {
+    closeNoteViewer({ skipHistoryBack: true });
+    switchView('chat');
+  } else {
+    closeNoteViewer();
+  }
   const input = document.getElementById('chat-input');
   if (input) {
     setChatInputText(`[[${fileName}]] 노트를 바탕으로 `);

@@ -330,7 +330,17 @@ function openImageLightbox(urlOrItems, triggerOrIndex) {
     }
     _lightboxState.closingFromUI = false;
 
-    if (window.history && typeof window.history.pushState === 'function') {
+    if (typeof OverlayHistoryManager !== 'undefined') {
+      const token = OverlayHistoryManager.open('image-lightbox', {
+        close: () => {
+          _lightboxState.historyPushed = false;
+          _lightboxState.historyToken = null;
+          _closeImageLightboxDomOnly();
+        },
+      });
+      _lightboxState.historyPushed = Boolean(token);
+      _lightboxState.historyToken = token;
+    } else if (window.history && typeof window.history.pushState === 'function') {
       try {
         const baseState = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
         const token = 'lb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
@@ -375,6 +385,9 @@ function dismissImageLightboxForNavigation() {
   _lightboxState.historyPushed = false;
   _lightboxState.historyToken = null;
   _closeImageLightboxDomOnly();
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('image-lightbox', { skipHistoryBack: true });
+  }
   return hadPushed;
 }
 
@@ -404,6 +417,13 @@ function closeImageLightbox() {
   }
 
   _closeImageLightboxDomOnly();
+
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    _lightboxState.historyPushed = false;
+    _lightboxState.historyToken = null;
+    OverlayHistoryManager.close('image-lightbox', { fromHistory: false });
+    return;
+  }
 
   if (_lightboxState.historyPushed && window.history && typeof window.history.back === 'function') {
     _lightboxState.historyPushed = false;

@@ -156,16 +156,16 @@ function toggleRoomConfigPopover(e) {
   }
 }
 
-function closeFloatingPopoversAndMenus() {
-  if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover();
-  if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer();
+function closeFloatingPopoversAndMenus(options = {}) {
+  if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover(options);
+  if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer(options);
   if (typeof hideSlashCommandMenu === 'function') hideSlashCommandMenu();
 }
 
 function openRoomConfigPopover() {
   const popover = document.getElementById('room-config-popover');
   const btn = document.getElementById('btn-topbar-model-config');
-  if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer();
+  if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer({ skipHistoryBack: true });
   if (popover && btn) {
     positionRoomConfigPopover();
     popover.classList.add('open');
@@ -175,15 +175,23 @@ function openRoomConfigPopover() {
     btn.setAttribute('aria-expanded', 'true');
   }
   updateRoomConfigBar();
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('popover-room-config', {
+      close: (opts) => closeRoomConfigPopover({ ...(opts || {}), fromManager: true }),
+    });
+  }
 }
 
-function closeRoomConfigPopover() {
+function closeRoomConfigPopover(options = {}) {
   const popover = document.getElementById('room-config-popover');
   const btn = document.getElementById('btn-topbar-model-config');
   if (popover) popover.classList.remove('open');
   if (btn) {
     btn.classList.remove('menu-open');
     btn.setAttribute('aria-expanded', 'false');
+  }
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('popover-room-config', options);
   }
 }
 
@@ -416,7 +424,7 @@ function toggleTopbarCustomizer(e) {
 function openTopbarCustomizer() {
   const popover = document.getElementById('topbar-customizer-popover');
   const btn = document.getElementById('btn-topbar-customizer');
-  if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover();
+  if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover({ skipHistoryBack: true });
   if (popover) {
     renderTopbarCustomizerList();
     popover.classList.add('open');
@@ -425,15 +433,23 @@ function openTopbarCustomizer() {
     btn.classList.add('menu-open', 'active');
     btn.setAttribute('aria-expanded', 'true');
   }
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('popover-topbar-customizer', {
+      close: (opts) => closeTopbarCustomizer({ ...(opts || {}), fromManager: true }),
+    });
+  }
 }
 
-function closeTopbarCustomizer() {
+function closeTopbarCustomizer(options = {}) {
   const popover = document.getElementById('topbar-customizer-popover');
   const btn = document.getElementById('btn-topbar-customizer');
   if (popover) popover.classList.remove('open');
   if (btn) {
     btn.classList.remove('menu-open', 'active');
     btn.setAttribute('aria-expanded', 'false');
+  }
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('popover-topbar-customizer', options);
   }
 }
 
@@ -812,7 +828,7 @@ async function onRoomEffortChange(newEffort) {
 }
 
 function createNewChat(force = false, options = {}) {
-  if (currentView !== 'chat') switchView('chat');
+  if (currentView !== 'chat') switchView('chat', { skipHistoryBack: true });
   const cur = getCurrentRoom();
   if (!force && cur && (!cur.messages || cur.messages.length === 0) && !cur.sessionId) {
     focusChatInput();
@@ -852,7 +868,7 @@ function createNewChat(force = false, options = {}) {
 async function selectRoom(roomId, options = {}) {
   const { keepDrawerOpen = false, historyMode = 'push' } = (options || {});
   const prevRoomId = currentRoomId;
-  closeFloatingPopoversAndMenus();
+  closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
   const closedLightboxDuringNav = (typeof dismissImageLightboxForNavigation === 'function')
     ? dismissImageLightboxForNavigation()
@@ -860,7 +876,10 @@ async function selectRoom(roomId, options = {}) {
   if (typeof window !== 'undefined' && window._replyContext && window._replyContext.roomId && window._replyContext.roomId !== roomId) {
     if (typeof clearReplyContext === 'function') clearReplyContext();
   }
-  if (currentView !== 'chat') switchView('chat');
+  if (currentView !== 'chat') switchView('chat', { skipHistoryBack: true });
+  const dismissedOverlayCount = (typeof OverlayHistoryManager !== 'undefined')
+    ? OverlayHistoryManager.dismissAllForNavigation()
+    : 0;
   // 방금 띄운 빈 새 대화방에서 아무런 말도 하지 않고 다른 대화방으로 이동할 때 목록에서 제거
   cleanUnusedEmptyRooms(roomId);
   currentRoomId = roomId;
@@ -898,8 +917,8 @@ async function selectRoom(roomId, options = {}) {
     }).catch(err => console.warn('대화방 읽음 처리 서버 동기화 실패:', err));
   }
   if (typeof syncRoomHistory === 'function') {
-    const hasStaleLightboxHistory = closedLightboxDuringNav || Boolean(window.history && window.history.state && window.history.state.imageLightbox);
-    const effectiveMode = (historyMode === 'push' && (prevRoomId === roomId || hasStaleLightboxHistory)) ? 'replace' : historyMode;
+    const hasStaleOverlayHistory = Boolean(closedLightboxDuringNav) || dismissedOverlayCount > 0 || Boolean(window.history && window.history.state && (window.history.state.imageLightbox || window.history.state.overlayId));
+    const effectiveMode = (historyMode === 'push' && (prevRoomId === roomId || hasStaleOverlayHistory)) ? 'replace' : historyMode;
     syncRoomHistory(roomId, effectiveMode);
   }
   if (typeof updatePwaManifestForRoom === 'function') {
@@ -1622,20 +1641,25 @@ async function openThreadPanel(taskId, roomId, title = '') {
   if (!panel) return;
 
   // 0. 모바일 등에서 열려있던 좌측 사이드바 드로어나 마스터 인스펙터, 팝오버를 닫아서 화면 겹침 및 배경 간섭 방지
-  closeFloatingPopoversAndMenus();
+  closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeRoomDrawer === 'function') {
-    closeRoomDrawer();
+    closeRoomDrawer({ skipHistoryBack: true });
   }
   if (typeof toggleMasterSidebar === 'function') {
-    toggleMasterSidebar(false);
+    toggleMasterSidebar(false, { skipHistoryBack: true });
   }
   if (typeof closeNoteViewer === 'function') {
-    closeNoteViewer();
+    closeNoteViewer({ skipHistoryBack: true });
   }
 
   // 1. 패널과 백드롭을 최우선으로 즉시 열어서 시각적 반응 보장!
   panel.classList.add('open');
   if (backdrop) backdrop.classList.add('open');
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('thread-panel', {
+      close: (opts) => closeThreadPanel({ ...(opts || {}), fromManager: true }),
+    });
+  }
 
   const reqSeq = ++_threadReqCounter;
 
@@ -1712,19 +1736,22 @@ async function openThreadPanel(taskId, roomId, title = '') {
   }
 }
 
-function closeThreadPanel() {
+function closeThreadPanel(options = {}) {
   const panel = document.getElementById('thread-slide-panel');
   const backdrop = document.getElementById('thread-drawer-backdrop');
   if (panel) panel.classList.remove('open');
   if (backdrop) backdrop.classList.remove('open');
   currentThreadRoomId = null;
   currentThreadTaskId = null;
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('thread-panel', options);
+  }
 }
 
 function expandThreadToFullRoom() {
   if (!currentThreadRoomId) return;
   const targetId = currentThreadRoomId;
-  closeThreadPanel();
+  closeThreadPanel({ skipHistoryBack: true });
   if (typeof selectRoom === 'function') {
     selectRoom(targetId);
   }
@@ -2030,6 +2057,11 @@ function openRoomShortcutModal(roomId) {
 
   const modal = document.getElementById('modal-room-shortcut');
   if (modal) modal.style.display = 'flex';
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('modal-room-shortcut', {
+      close: (opts) => closeRoomShortcutModal({ ...(opts || {}), fromManager: true }),
+    });
+  }
 }
 
 function openInChromeBrowser() {
@@ -2044,10 +2076,13 @@ function openInChromeBrowser() {
   }
 }
 
-function closeRoomShortcutModal() {
+function closeRoomShortcutModal(options = {}) {
   const modal = document.getElementById('modal-room-shortcut');
   if (modal) modal.style.display = 'none';
   currentShortcutRoomId = null;
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('modal-room-shortcut', options);
+  }
 }
 
 function copyRoomShortcutUrl() {

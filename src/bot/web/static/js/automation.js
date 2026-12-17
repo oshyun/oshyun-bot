@@ -279,14 +279,22 @@
     await ensureModelsLoaded();
     editingScheduleId = id;
     renderSchedules(cachedSchedules);
+    if (typeof OverlayHistoryManager !== 'undefined') {
+      OverlayHistoryManager.open('auto-edit-modal', {
+        close: (opts) => window.closeEditScheduleModal({ ...(opts || {}), fromManager: true }),
+      });
+    }
     setTimeout(() => {
       document.getElementById('edit-sched-desc')?.focus();
     }, 0);
   };
 
-  window.closeEditScheduleModal = function () {
+  window.closeEditScheduleModal = function (options = {}) {
     editingScheduleId = null;
     renderSchedules(cachedSchedules);
+    if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+      OverlayHistoryManager.close('auto-edit-modal', options);
+    }
   };
 
   window.applyEditCronPreset = function (cronExpr) {

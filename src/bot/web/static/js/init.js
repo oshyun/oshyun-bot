@@ -53,6 +53,13 @@ window.addEventListener('keydown', (e) => {
       closeImageLightbox();
       return;
     }
+    if (isRoomSelectionMode && !(typeof OverlayHistoryManager !== 'undefined' && OverlayHistoryManager.getStack().some(id => id !== 'room-drawer'))) {
+      exitRoomSelectionMode();
+      return;
+    }
+    if (typeof OverlayHistoryManager !== 'undefined' && OverlayHistoryManager.closeTop()) {
+      return;
+    }
     const isVisibleEl = (id) => {
       const el = document.getElementById(id);
       return Boolean(el && (el.classList.contains('open') || el.style.display === 'flex'));
@@ -541,6 +548,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
 window.addEventListener('popstate', (event) => {
   try {
+    if (typeof OverlayHistoryManager !== 'undefined' && OverlayHistoryManager.handlePopState(event)) {
+      return;
+    }
     if (typeof handleImageLightboxPopState === 'function' && handleImageLightboxPopState(event)) {
       return;
     }

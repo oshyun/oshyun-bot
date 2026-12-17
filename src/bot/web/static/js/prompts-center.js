@@ -14,6 +14,11 @@
     if (!modal) return;
     modal.style.display = 'flex';
     modal.classList.add('open');
+    if (typeof OverlayHistoryManager !== 'undefined') {
+      OverlayHistoryManager.open('modal-prompts-center', {
+        close: (opts) => closePromptsCenterModal({ ...(opts || {}), fromManager: true }),
+      });
+    }
 
     if (targetId) {
       activePromptId = String(targetId).trim();
@@ -25,11 +30,14 @@
     await loadPromptsList();
   }
 
-  function closePromptsCenterModal() {
+  function closePromptsCenterModal(options = {}) {
     const modal = document.getElementById('modal-prompts-center');
     if (modal) {
       modal.classList.remove('open');
       modal.style.display = 'none';
+    }
+    if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+      OverlayHistoryManager.close('modal-prompts-center', options);
     }
   }
 
