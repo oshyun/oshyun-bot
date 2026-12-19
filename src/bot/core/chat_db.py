@@ -62,10 +62,13 @@ from bot.core.chat_db_rooms import (  # noqa: F401
 from bot.core.chat_db_messages import (  # noqa: F401
     _clean_response_summary,
     _load_turn_titles_map,
+    _recompute_room_after_message_delete,
     _row_to_message_dict,
     add_message,
     assign_container,
     clear_room_messages,
+    delete_message,
+    delete_messages,
     get_container_messages,
     get_message,
     get_messages,

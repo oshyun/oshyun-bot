@@ -875,6 +875,196 @@ def list_expert_containers(
         ]
 
 
+def _recompute_room_after_message_delete(
+    cur: sqlite3.Cursor,
+    actual_room_id: str,
+) -> tuple[int, str, float | None]:
+    """메시지 삭제 후 잔여 메시지 수, preview, lastMessageAt 및 rooms 메타데이터를 재계산한다."""
+    cur.execute(
+        "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_ts FROM messages WHERE room_id = ?;",
+        (actual_room_id,),
+    )
+    cnt_row = cur.fetchone()
+    remaining_count = int(cnt_row["cnt"] or 0) if cnt_row else 0
+    last_msg_at = cnt_row["last_ts"] if cnt_row and remaining_count > 0 else None
+
+    if remaining_count == 0:
+        cur.execute("SELECT created_at FROM rooms WHERE id = ?;", (actual_room_id,))
+        r_row = cur.fetchone()
+        fallback_ts = float(r_row["created_at"]) if r_row and r_row["created_at"] else time.time()
+        cur.execute(
+            "UPDATE rooms SET preview = '', updated_at = ? WHERE id = ?;",
+            (fallback_ts, actual_room_id),
+        )
+        return 0, "", None
+
+    cur.execute(
+        """
+        SELECT text, created_at, channel
+        FROM messages
+        WHERE room_id = ? AND role IN ('assistant', 'model') AND TRIM(COALESCE(text, '')) != ''
+        ORDER BY id DESC LIMIT 1;
+        """,
+        (actual_room_id,),
+    )
+    last_asst = cur.fetchone()
+    cur.execute(
+        "SELECT text, created_at, channel FROM messages WHERE room_id = ? ORDER BY id DESC LIMIT 1;",
+        (actual_room_id,),
+    )
+    last_any = cur.fetchone()
+
+    preview_src = last_asst if last_asst else last_any
+    new_preview = str(preview_src["text"] or "").strip()[:60] if preview_src else ""
+    new_updated_at = float(last_any["created_at"]) if last_any and last_any["created_at"] else time.time()
+    new_channel = str(last_any["channel"] or "web") if last_any else "web"
+    cur.execute(
+        "UPDATE rooms SET preview = ?, updated_at = ?, last_channel = ? WHERE id = ?;",
+        (new_preview, new_updated_at, new_channel, actual_room_id),
+    )
+    return remaining_count, new_preview, last_msg_at
+
+
+def delete_messages(
+    room_id: str,
+    *,
+    message_ids: list[int] | None = None,
+    group_id: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """대화방에서 지정된 메시지 ID 목록 또는 턴 컨테이너(group_id)의 메시지를 삭제하고 메타데이터를 복구한다."""
+    target_rid = str(room_id or "").strip()
+    if not target_rid:
+        return {"ok": False, "deletedCount": 0, "deletedIds": [], "deletedMessages": [], "emptiedGroupIds": []}
+
+    room = get_room(target_rid, db_path=db_path)
+    if not room:
+        return {"ok": False, "deletedCount": 0, "deletedIds": [], "deletedMessages": [], "emptiedGroupIds": []}
+    actual_room_id = room["id"]
+
+    clean_ids: list[int] = []
+    for raw_id in (message_ids or []):
+        try:
+            num_id = int(raw_id)
+            if num_id > 0 and num_id not in clean_ids:
+                clean_ids.append(num_id)
+        except (TypeError, ValueError):
+            continue
+    clean_gid = str(group_id or "").strip() or None
+    if not clean_ids and not clean_gid:
+        return {"ok": False, "deletedCount": 0, "deletedIds": [], "deletedMessages": [], "emptiedGroupIds": []}
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        turn_titles_map = _load_turn_titles_map(cur, actual_room_id)
+        if clean_ids:
+            placeholders = ",".join("?" for _ in clean_ids)
+            cur.execute(
+                f"SELECT {_MESSAGE_SELECT_COLS} FROM messages WHERE room_id = ? AND id IN ({placeholders}) ORDER BY id ASC;",
+                [actual_room_id, *clean_ids],
+            )
+        elif clean_gid == "__ungrouped__":
+            cur.execute(
+                f"""
+                SELECT {_MESSAGE_SELECT_COLS} FROM messages
+                WHERE room_id = ?
+                  AND (container_id IS NULL OR TRIM(container_id) = '')
+                  AND (group_id IS NULL OR TRIM(group_id) = '')
+                ORDER BY id ASC;
+                """,
+                (actual_room_id,),
+            )
+        else:
+            cur.execute(
+                f"""
+                SELECT {_MESSAGE_SELECT_COLS} FROM messages
+                WHERE room_id = ?
+                  AND (container_id = ? OR group_id = ?)
+                ORDER BY id ASC;
+                """,
+                (actual_room_id, clean_gid, clean_gid),
+            )
+        rows = cur.fetchall()
+        if not rows:
+            return {
+                "ok": True,
+                "roomId": actual_room_id,
+                "deletedCount": 0,
+                "deletedIds": [],
+                "deletedMessages": [],
+                "emptiedGroupIds": [],
+                "remainingCount": len(get_messages(actual_room_id, db_path=db_path)),
+                "preview": room.get("preview") or "",
+                "lastMessageAt": room.get("lastMessageAt"),
+                "room": room,
+            }
+
+        deleted_msgs = [_row_to_message_dict(row, turn_titles_map) for row in rows]
+        deleted_ids = [int(m["id"]) for m in deleted_msgs if isinstance(m.get("id"), int)]
+        affected_gids = {
+            str(m.get("containerId") or m.get("groupId") or "").strip()
+            for m in deleted_msgs
+            if str(m.get("containerId") or m.get("groupId") or "").strip()
+        }
+
+        del_placeholders = ",".join("?" for _ in deleted_ids)
+        cur.execute(
+            f"DELETE FROM messages WHERE room_id = ? AND id IN ({del_placeholders});",
+            [actual_room_id, *deleted_ids],
+        )
+
+        emptied_gids: list[str] = []
+        for gid in sorted(affected_gids):
+            cur.execute(
+                "SELECT 1 FROM messages WHERE room_id = ? AND (container_id = ? OR group_id = ?) LIMIT 1;",
+                (actual_room_id, gid, gid),
+            )
+            if cur.fetchone() is None:
+                emptied_gids.append(gid)
+                cur.execute(
+                    "DELETE FROM turn_titles WHERE room_id = ? AND group_id = ?;",
+                    (actual_room_id, gid),
+                )
+                cur.execute(
+                    "DELETE FROM containers WHERE scope = 'turn' AND owner_id = ? AND id = ?;",
+                    (actual_room_id, gid),
+                )
+
+        remaining_count, new_preview, last_msg_at = _recompute_room_after_message_delete(cur, actual_room_id)
+        conn.commit()
+
+    updated_room = get_room(actual_room_id, db_path=db_path)
+    return {
+        "ok": True,
+        "roomId": actual_room_id,
+        "deletedCount": len(deleted_ids),
+        "deletedIds": deleted_ids,
+        "deletedMessages": deleted_msgs,
+        "emptiedGroupIds": emptied_gids,
+        "remainingCount": remaining_count,
+        "preview": new_preview,
+        "lastMessageAt": last_msg_at,
+        "room": updated_room,
+    }
+
+
+def delete_message(
+    message_id: int,
+    room_id: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """단일 메시지 ID로 메시지를 삭제하고 방 메타데이터를 재계산한다."""
+    if not message_id or int(message_id) <= 0:
+        return {"ok": False, "deletedCount": 0, "deletedIds": [], "deletedMessages": [], "emptiedGroupIds": []}
+    target_rid = str(room_id or "").strip()
+    if not target_rid:
+        msg = get_message(int(message_id), db_path=db_path)
+        if not msg or not msg.get("roomId"):
+            return {"ok": False, "deletedCount": 0, "deletedIds": [], "deletedMessages": [], "emptiedGroupIds": []}
+        target_rid = str(msg["roomId"])
+    return delete_messages(target_rid, message_ids=[int(message_id)], db_path=db_path)
+
+
 def clear_room_messages(
     room_id_or_session_id: str,
     db_path: str | None = None,
@@ -891,8 +1081,9 @@ def clear_room_messages(
         cursor = conn.execute("DELETE FROM messages WHERE room_id = ?;", (actual_room_id,))
         deleted_count = cursor.rowcount
         conn.execute("DELETE FROM turn_titles WHERE room_id = ?;", (actual_room_id,))
+        conn.execute("DELETE FROM containers WHERE scope = 'turn' AND owner_id = ?;", (actual_room_id,))
         conn.execute(
-            "UPDATE rooms SET session_id = NULL, updated_at = ? WHERE id = ?;",
+            "UPDATE rooms SET session_id = NULL, preview = '', updated_at = ? WHERE id = ?;",
             (time.time(), actual_room_id),
         )
         conn.commit()

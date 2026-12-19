@@ -1674,6 +1674,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     actions.innerHTML = `
       <button class="icon-btn" onclick="copyMessageByIndex(${idx})" title="보고 복사">${ICONS.copy}</button>
       <button class="icon-btn" onclick="speakMessageByIndex(${idx})" title="음성으로 듣기">${ICONS.volume}</button>
+      ${!isQueued ? `<button class="icon-btn danger" onclick="deleteMessageByIndex(${idx})" title="보고 삭제" aria-label="보고 삭제">${ICONS.trash}</button>` : ''}
     `;
     row.appendChild(actions);
   } else if (sender === 'user') {
@@ -1792,7 +1793,8 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
       <button class="icon-btn" onclick="editMessageToInputByIndex(${idx})" title="입력창으로 가져와 수정">${ICONS.edit}</button>
       ${isQueued
         ? `<button class="icon-btn" onclick="cancelQueuedMessageByIndex(${idx})" title="대기 취소">${ICONS.close}</button>`
-        : `<button class="icon-btn" onclick="retryMessageByIndex(${idx})" title="다시 질문하기">${ICONS.refresh}</button>`}
+        : `<button class="icon-btn" onclick="retryMessageByIndex(${idx})" title="다시 질문하기">${ICONS.refresh}</button>
+           <button class="icon-btn danger" onclick="deleteMessageByIndex(${idx})" title="질문 삭제" aria-label="질문 삭제">${ICONS.trash}</button>`}
     `;
     uFooter.appendChild(uActions);
     const uTimeHtml = buildMsgTimeHtml(m.createdAt);
@@ -1872,6 +1874,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
       <button class="icon-btn" onclick="speakMessageByIndex(${idx})" title="음성으로 듣기">${ICONS.volume}</button>
       <button class="icon-btn" onclick="retryMessageByIndex(${idx})" title="다시 생성">${ICONS.refresh}</button>
       <button class="icon-btn" onclick="replyToMessageByIndex(${idx})" title="이 대화에 이어서 답장" aria-label="이어서 답장"><svg class="i" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg></button>
+      <button class="icon-btn danger" onclick="deleteMessageByIndex(${idx})" title="답변 삭제" aria-label="답변 삭제">${ICONS.trash}</button>
       ${metaParts.length ? `<span class="msg-meta">${escapeHtml(metaParts.join(' · '))}</span>` : ''}
     `;
     row.appendChild(actions);
@@ -2332,6 +2335,7 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       ${modelBadgeHtml}
       ${queueBadgeHtml}
       ${buildMsgTimeHtml(liveState.startedAt)}
+      <button type="button" class="btn sm ghost btn-live-abort" onclick="handleAbortButtonClick(event, '${escapeHtml(room.id)}')" title="응답 생성 중단" aria-label="응답 생성 중단">${ICONS.stop}<span>중단</span></button>
     </div>
     <details class="steps" id="live-steps-details" ${wasStepsOpen && isDevTask ? 'open' : ''} ${isDevTask && stepsArr.length > 0 ? '' : 'style="display:none"'}>
       <summary><span class="steps-icon">${ICONS.tool}</span>${ICONS.chevRight}<span id="live-steps-count">${formatLiveStepsSummaryLabel(stepsArr)}</span></summary>
@@ -2347,9 +2351,9 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       <div class="sub-agent-dock" id="live-sub-agent-dock"></div>
     </div>
     ${elapsedSec >= 1800 ? `
-      <div class="timeout-warning-banner" style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#f87171;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <div class="timeout-warning-banner" style="margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--danger-soft);border:1px solid rgba(229,72,77,0.28);color:var(--danger);font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <span>⚠️ 30분 이상 경과되었습니다. 프로세스가 중단되었거나 비정상 종료되었을 수 있습니다.</span>
-        <button type="button" class="btn-abort-inline" style="padding:4px 8px;border-radius:6px;background:#ef4444;color:#fff;border:none;cursor:pointer;font-size:12px;" onclick="handleAbortButtonClick(event)">중단하기</button>
+        <button type="button" class="btn-abort-inline" style="padding:4px 8px;border-radius:6px;background:var(--danger);color:#fff;border:none;cursor:pointer;font-size:12px;" onclick="handleAbortButtonClick(event, '${escapeHtml(room.id)}')">중단하기</button>
       </div>
     ` : ''}
   `;
@@ -2741,6 +2745,10 @@ function _buildTurnContainerDom(turn, turnIdx, totalTurns, room, liveState, queu
   const lastActivityTimeHtml = (typeof buildTurnActivityTimeHtml === 'function' && lastActivityTs)
     ? buildTurnActivityTimeHtml(lastActivityTs)
     : '';
+  const canDeleteTurn = !(isLastTurn && liveState.isRunning);
+  const turnDeleteBtnHtml = canDeleteTurn
+    ? `<button type="button" class="icon-btn btn-turn-delete" aria-label="대화 세트 삭제" title="이 대화 세트 삭제" onclick="event.stopPropagation(); deleteTurnContainer('${escapeHtml(room.id)}', '${escapeHtml(turnId)}', '${escapeHtml(turn.groupId || '')}')">${ICONS.trash}</button>`
+    : '';
   headerBar.innerHTML = `
     <div class="turn-header-left">
       <span class="turn-query-preview">${escapeHtml(userPreview)}</span>
@@ -2751,6 +2759,7 @@ function _buildTurnContainerDom(turn, turnIdx, totalTurns, room, liveState, queu
     <div class="turn-header-right">
       ${turnStatusBadgeHtml}
       ${lastActivityTimeHtml}
+      ${turnDeleteBtnHtml}
       <button type="button" class="btn sm ghost btn-turn-accordion-toggle" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '대화 펼치기' : '대화 접기'}" onclick="event.stopPropagation(); toggleTurnAccordion('${escapeHtml(room.id)}', '${escapeHtml(turnId)}')">
         ${chevIcon}
       </button>
@@ -3130,6 +3139,234 @@ function retryMessageByIndex(idx) {
     }
   }
   if (targetPrompt) sendUserMessage(targetPrompt, false, { skipFocus: true });
+}
+
+// ─── 메시지/턴 삭제 UI 및 컨텍스트 동기화 ───
+function applyMessageDeletedLocal(data) {
+  if (!data || !data.roomId) return;
+  const room = getRoomById(data.roomId);
+  if (!room) return;
+
+  const delIdSet = new Set(
+    (Array.isArray(data.deletedIds) ? data.deletedIds : [])
+      .map(id => Number(id))
+      .filter(n => Number.isFinite(n) && n > 0)
+  );
+  const emptiedGids = new Set(
+    (Array.isArray(data.emptiedGroupIds) ? data.emptiedGroupIds : [])
+      .map(g => String(g || '').trim())
+      .filter(Boolean)
+  );
+  if (data.groupId) emptiedGids.add(String(data.groupId).trim());
+
+  if (Array.isArray(room.messages)) {
+    room.messages = room.messages.filter(m => {
+      if (!m) return false;
+      const mId = Number(m.id);
+      if (Number.isFinite(mId) && delIdSet.has(mId)) return false;
+      if (data.groupId) {
+        const mCid = String(m.containerId || m.groupId || m.group_id || '').trim();
+        if (mCid && mCid === String(data.groupId).trim()) return false;
+      }
+      return true;
+    });
+  }
+
+  if (Array.isArray(room.lazyContainers) && emptiedGids.size > 0) {
+    room.lazyContainers = room.lazyContainers.filter(
+      c => c && !emptiedGids.has(String(c.containerId || c.groupId || '').trim())
+    );
+  }
+  if (room.turnTitles && emptiedGids.size > 0) {
+    emptiedGids.forEach(g => { delete room.turnTitles[g]; });
+  }
+  if (room.loadedContainerIds instanceof Set && emptiedGids.size > 0) {
+    emptiedGids.forEach(g => room.loadedContainerIds.delete(g));
+  }
+
+  if (typeof data.remainingCount === 'number') {
+    room.messageCount = data.remainingCount;
+  } else if (Array.isArray(room.messages)) {
+    room.messageCount = room.messages.length;
+  }
+  if (data.preview !== undefined) room.preview = data.preview || '';
+  if (data.lastMessageAt !== undefined) room.lastMessageAt = data.lastMessageAt;
+  if (data.sessionReset) {
+    room.sessionId = null;
+    room.isNewSession = (Array.isArray(room.messages) ? room.messages.length === 0 : true);
+    if (room.activeGroupId && emptiedGids.has(String(room.activeGroupId))) {
+      room.activeGroupId = null;
+    }
+  }
+
+  room._mutatedSeq = (room._mutatedSeq || 0) + 1;
+  saveChatRoomsToStorage(true);
+  renderRoomList();
+  if (room.id === currentRoomId) {
+    renderMessagesForCurrentRoom(false);
+    if (typeof updateSessionBar === 'function') updateSessionBar();
+    if (typeof updateRoomConfigBar === 'function') updateRoomConfigBar();
+  }
+  if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId === room.id && typeof renderThreadPanelBody === 'function') {
+    renderThreadPanelBody();
+  }
+}
+
+function _buildSessionResetExtraHtml(room) {
+  const hasActiveSession = Boolean(
+    room && (room.sessionId || (typeof isOrchestratorAgentRoomId === 'function' && isOrchestratorAgentRoomId(room.id)))
+  );
+  if (!hasActiveSession) return '';
+  return `
+    <div class="delete-session-warn-box">
+      <div class="delete-session-warn-title">⚠️ AI 세션 컨텍스트 오염 방지 안내</div>
+      <div class="delete-session-warn-desc">
+        메시지를 삭제해도 기존 AI 세션이 유지되면 모델이 이전 답변 맥락을 계속 기억할 수 있습니다.
+      </div>
+      <label class="delete-session-reset-label">
+        <input type="checkbox" id="confirm-reset-session-chk" checked>
+        <span>연관된 AI 세션도 함께 초기화 (다음 질문부터 새 세션으로 전환)</span>
+      </label>
+    </div>
+  `;
+}
+
+function _confirmAndDeleteRoomMessages({ room, title, desc, messageId = null, messageIds = null, groupId = null, fallbackLocalRemove = null }) {
+  if (!room) return;
+  const live = roomLiveStates[room.id];
+  if (live && live.isRunning) {
+    showToast('실행 중인 응답은 먼저 중단한 뒤 삭제해 주세요.', 'warning');
+    return;
+  }
+
+  const extraHtml = _buildSessionResetExtraHtml(room);
+  openConfirmModal(
+    title,
+    desc,
+    '삭제',
+    async () => {
+      const resetChk = document.getElementById('confirm-reset-session-chk');
+      const resetSession = resetChk ? Boolean(resetChk.checked) : true;
+
+      const hasServerTarget = Boolean(
+        (typeof messageId === 'number' && messageId > 0)
+        || (Array.isArray(messageIds) && messageIds.length > 0)
+        || (groupId && String(groupId).trim())
+      );
+      if (!hasServerTarget) {
+        if (typeof fallbackLocalRemove === 'function') fallbackLocalRemove();
+        showToast('메시지를 삭제했습니다.');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/chat/message/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomId: room.id,
+            messageId: messageId || undefined,
+            messageIds: (Array.isArray(messageIds) && messageIds.length > 0) ? messageIds : undefined,
+            groupId: groupId || undefined,
+            resetSession: resetSession,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          showToast(data.error || '메시지 삭제에 실패했습니다.', 'error');
+          return;
+        }
+        applyMessageDeletedLocal(data);
+        if (data.sessionReset) {
+          showToast('삭제 완료 · AI 세션 컨텍스트도 함께 초기화되었습니다.');
+        } else if (data.sessionPollutionWarning) {
+          showToast(data.sessionPollutionWarning, 'warning');
+        } else {
+          showToast(data.deletedCount > 1 ? `메시지 ${data.deletedCount}건을 삭제했습니다.` : '메시지를 삭제했습니다.');
+        }
+      } catch (err) {
+        showToast('메시지 삭제 중 오류가 발생했습니다.', 'error');
+      }
+    },
+    extraHtml
+  );
+}
+
+function deleteMessageByIndex(idx) {
+  const room = getCurrentRoom();
+  if (!room || !Array.isArray(room.messages)) return;
+  const m = room.messages[idx];
+  if (!m) return;
+  if (m.queued) {
+    cancelQueuedMessageByIndex(idx);
+    return;
+  }
+  const numId = Number(m.id);
+  const validId = Number.isFinite(numId) && numId > 0 ? numId : null;
+  const preview = String(m.text || '').trim().replace(/\s+/g, ' ').slice(0, 48);
+  const desc = preview
+    ? `'${preview}${String(m.text || '').trim().length > 48 ? '…' : ''}' 메시지와 연관 메모리·작업 원장 기록을 삭제하시겠습니까?`
+    : '이 메시지와 연관 메모리·작업 원장 기록을 삭제하시겠습니까?';
+
+  _confirmAndDeleteRoomMessages({
+    room,
+    title: '메시지 삭제',
+    desc,
+    messageId: validId,
+    fallbackLocalRemove: () => {
+      room.messages.splice(idx, 1);
+      room.messageCount = room.messages.length;
+      saveChatRoomsToStorage(true);
+      renderMessagesForCurrentRoom(false);
+      renderRoomList();
+    },
+  });
+}
+
+function deleteTurnContainer(roomId, turnId, groupId = '') {
+  const room = getRoomById(roomId) || getCurrentRoom();
+  if (!room) return;
+  const cleanGid = String(groupId || '').trim();
+  const realGroupId = (cleanGid && !cleanGid.startsWith('turn_u_') && !cleanGid.startsWith('turn_a_') && !cleanGid.startsWith('turn_init_'))
+    ? cleanGid
+    : '';
+
+  const turnEl = document.getElementById(`turn-${turnId}`);
+  const turnPreview = (turnEl && turnEl.getAttribute('data-turn-preview')) || '이 대화 세트';
+  let turnMsgIds = [];
+  let turnIndices = [];
+  if (!realGroupId && Array.isArray(room.messages)) {
+    const activeEntries = [];
+    room.messages.forEach((m, idx) => {
+      if (m && !m.queued) activeEntries.push({ m, idx });
+    });
+    const turns = groupEntriesIntoTurns(activeEntries);
+    const targetTurn = turns.find(t => t && t.turnId === turnId);
+    if (targetTurn && Array.isArray(targetTurn.entries)) {
+      turnMsgIds = targetTurn.entries
+        .map(e => Number(e && e.m && e.m.id))
+        .filter(n => Number.isFinite(n) && n > 0);
+      turnIndices = targetTurn.entries
+        .map(e => e.idx)
+        .filter(i => typeof i === 'number' && i >= 0)
+        .sort((a, b) => b - a);
+    }
+  }
+
+  _confirmAndDeleteRoomMessages({
+    room,
+    title: '대화 세트 삭제',
+    desc: `'${turnPreview}' 대화 세트의 모든 메시지와 연관 메모리·작업 원장 기록을 삭제하시겠습니까?`,
+    messageIds: turnMsgIds.length > 0 ? turnMsgIds : null,
+    groupId: realGroupId || null,
+    fallbackLocalRemove: turnIndices.length > 0 ? () => {
+      turnIndices.forEach(i => room.messages.splice(i, 1));
+      room.messageCount = room.messages.length;
+      saveChatRoomsToStorage(true);
+      renderMessagesForCurrentRoom(false);
+      renderRoomList();
+    } : null,
+  });
 }
 
 // ─── 메시지 말풍선 롱프레스 (브라우저 기본 텍스트 선택 및 개별 복사 버튼 사용) ───

@@ -1753,7 +1753,6 @@ async function openThreadPanel(taskId, roomId, title = '') {
   currentThreadTaskId = taskId || null;
 
   const titleEl = document.getElementById('thread-panel-title');
-  const statusEl = document.getElementById('thread-panel-status');
   const bodyEl = document.getElementById('thread-panel-body');
 
   const targetRoom = roomId ? getRoomById(roomId) : null;
@@ -1762,10 +1761,7 @@ async function openThreadPanel(taskId, roomId, title = '') {
 
   const live = roomId ? roomLiveStates[roomId] : null;
   const isRunning = Boolean(live && live.isRunning);
-  if (statusEl) {
-    statusEl.textContent = isRunning ? '실행 중' : '완료';
-    statusEl.className = `thread-status-badge ${isRunning ? 'running' : 'done'}`;
-  }
+  _syncThreadPanelHeaderStatus(isRunning);
 
   if (bodyEl) {
     const hasMessages = Boolean(targetRoom && Array.isArray(targetRoom.messages) && targetRoom.messages.length > 0);
@@ -1789,6 +1785,18 @@ async function openThreadPanel(taskId, roomId, title = '') {
     if (_threadReqCounter === reqSeq) {
       renderThreadPanelBody();
     }
+  }
+}
+
+function _syncThreadPanelHeaderStatus(isRunning) {
+  const statusEl = document.getElementById('thread-panel-status');
+  if (statusEl) {
+    statusEl.textContent = isRunning ? '실행 중' : '완료';
+    statusEl.className = `thread-status-badge ${isRunning ? 'running' : 'done'}`;
+  }
+  const abortBtn = document.getElementById('btn-thread-abort');
+  if (abortBtn) {
+    abortBtn.style.display = isRunning ? 'inline-flex' : 'none';
   }
 }
 
@@ -1824,16 +1832,12 @@ function renderThreadPanelBody() {
   }
 
   try {
-    const statusEl = document.getElementById('thread-panel-status');
     const room = currentThreadRoomId ? getRoomById(currentThreadRoomId) : null;
     const msgs = (room && Array.isArray(room.messages)) ? room.messages : [];
     const live = currentThreadRoomId ? roomLiveStates[currentThreadRoomId] : null;
     const isRunning = Boolean(live && live.isRunning);
 
-    if (statusEl) {
-      statusEl.textContent = isRunning ? '실행 중' : '완료';
-      statusEl.className = `thread-status-badge ${isRunning ? 'running' : 'done'}`;
-    }
+    _syncThreadPanelHeaderStatus(isRunning);
 
     let html = [];
 
