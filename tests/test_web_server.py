@@ -3843,6 +3843,67 @@ class TestWebCrashRecovery(unittest.TestCase):
         self.assertNotIn('data-effort="max"', seg_bar_markup)
         self.assertNotIn('data-effort="low"', seg_bar_markup)
 
+    def test_frontend_model_display_normalization(self):
+        """프론트엔드 모델 표시명 정규화(기본값 라벨 및 상단바 축약명)가 일관되게 동작하는지 검증."""
+        import json
+        import shutil
+        import subprocess
+
+        rooms_ui_path = os.path.join(web_server.INTERNAL_STATIC_DIR, "js", "rooms-ui.js")
+        with open(rooms_ui_path, "r", encoding="utf-8") as f:
+            js_src = f.read()
+
+        self.assertIn("function normalizeModelId(", js_src)
+        self.assertIn("function resolveModelDisplayLabel(", js_src)
+        self.assertIn("`기본값 (${resolveModelDisplayLabel(roomDefaultModel, modelsList)})`", js_src)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node 바이너리가 없어 JS 런타임 검증을 건너뜁니다.")
+
+        start_idx = js_src.index("const _LEGACY_MODEL_ALIASES_UI =")
+        end_idx = js_src.index("function getSupportedEffortsForModel(")
+        snippet = js_src[start_idx:end_idx]
+
+        available_models = [
+            {"id": "gemini-4-neon", "label": "Gemini Neon"},
+            {"id": "gemini-4-carbon", "label": "Gemini Carbon"},
+            {"id": "gemini-helium", "label": "Gemini Helium"},
+            {"id": "gemini-4-hydrogen", "label": "Gemini Hydrogen"},
+            {"id": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)"},
+        ]
+        script = (
+            "let serverStatus = { availableModels: "
+            + json.dumps(available_models)
+            + " };\n"
+            + snippet
+            + """
+const out = {
+  shortHelium: formatShortModelName('gemini-helium'),
+  shortNeon: formatShortModelName('gemini-4-neon'),
+  shortCarbon: formatShortModelName('gemini-4-carbon'),
+  shortHydrogen: formatShortModelName('gemini-4-hydrogen'),
+  shortOrchNeon: formatShortModelName('gemini-pro-orchestrator-neon'),
+  labelHelium: resolveModelDisplayLabel('gemini-helium', serverStatus.availableModels),
+  labelLegacyArgon: resolveModelDisplayLabel('gemini-4-argon', serverStatus.availableModels),
+  labelSuffixHydrogen: resolveModelDisplayLabel('gemini-4-hydrogen-high', serverStatus.availableModels),
+  labelFallbackHelium: resolveModelDisplayLabel('gemini-helium', []),
+};
+console.log(JSON.stringify(out));
+"""
+        )
+        proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=True)
+        res = json.loads(proc.stdout.strip())
+        self.assertEqual(res["shortHelium"], "Helium")
+        self.assertEqual(res["shortNeon"], "Neon 4")
+        self.assertEqual(res["shortCarbon"], "Carbon 4")
+        self.assertEqual(res["shortHydrogen"], "Hydrogen 4")
+        self.assertEqual(res["shortOrchNeon"], "Orchestrator")
+        self.assertEqual(res["labelHelium"], "Gemini Helium")
+        self.assertEqual(res["labelLegacyArgon"], "Gemini Hydrogen")
+        self.assertEqual(res["labelSuffixHydrogen"], "Gemini Hydrogen")
+        self.assertEqual(res["labelFallbackHelium"], "Gemini Helium")
+
     def test_master_agent_graph_and_sidebar_features(self):
         """마스터 에이전트 온디맨드 관제 인스펙터, 미니멀 네비/슬롯, 불필요 요소 제거, 아카이브 및 sub-agent 정리 검증."""
         content = _read_static_bundle(web_server.INTERNAL_STATIC_DIR)

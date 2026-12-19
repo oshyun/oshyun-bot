@@ -554,18 +554,70 @@ function initTopbarSwipeAndScroll() {
   setTimeout(updateTopbarScrollIndicators, 100);
 }
 
+const _LEGACY_MODEL_ALIASES_UI = {
+  'claude-sonnet-4-6': 'claude-sonnet-5-5',
+  'claude-opus-4-6-thinking': 'claude-opus-5-5',
+  'gemini-3.8-flash': 'gemini-4-hydrogen',
+  'gemini-3.7-flash': 'gemini-4-hydrogen',
+  'gemini-3.6-flash': 'gemini-4-hydrogen',
+  'gemini-4-argon': 'gemini-4-hydrogen',
+  'gemini-pro-orchestrator-g1-pro': 'gemini-pro-orchestrator-argon',
+  'gpt-oss-120b': 'gemini-4-carbon',
+};
+
+const _FALLBACK_MODEL_LABELS_UI = {
+  'gemini-4-hydrogen': 'Gemini Hydrogen',
+  'gemini-4-carbon': 'Gemini Carbon',
+  'gemini-4-neon': 'Gemini Neon',
+  'gemini-helium': 'Gemini Helium',
+  'gemini-pro-orchestrator-neon': 'Orchestrator (Neon)',
+  'gemini-pro-orchestrator': 'Orchestrator (Carbon)',
+  'gemini-pro-orchestrator-argon': 'Orchestrator (Argon)',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+};
+
+function normalizeModelId(modelId) {
+  if (!modelId) return '';
+  let id = String(modelId).trim();
+  if (_LEGACY_MODEL_ALIASES_UI[id]) {
+    id = _LEGACY_MODEL_ALIASES_UI[id];
+  }
+  const stripped = id.replace(/-(xhigh|high|medium|low)$/i, '');
+  if (stripped !== id) {
+    id = _LEGACY_MODEL_ALIASES_UI[stripped] || stripped;
+  }
+  return id;
+}
+
+function resolveModelDisplayLabel(modelId, modelsList) {
+  if (!modelId) return '';
+  const normId = normalizeModelId(modelId);
+  const list = Array.isArray(modelsList) && modelsList.length > 0
+    ? modelsList
+    : (typeof serverStatus !== 'undefined' && serverStatus && Array.isArray(serverStatus.availableModels) ? serverStatus.availableModels : []);
+  const found = list.find(m => m && (m.id === modelId || m.id === normId));
+  if (found && found.label) return found.label;
+  if (_FALLBACK_MODEL_LABELS_UI[normId]) return _FALLBACK_MODEL_LABELS_UI[normId];
+  return formatShortModelName(normId) || normId;
+}
+
 function formatShortModelName(modelId) {
   if (!modelId) return '';
-  const m = String(modelId).toLowerCase();
+  const normId = normalizeModelId(modelId);
+  const m = String(normId).toLowerCase();
   if (m.includes('flash')) return 'Flash';
   if (m.includes('hydrogen')) return 'Hydrogen 4';
+  if (m.includes('helium')) return 'Helium';
   if (m.includes('orchestrator')) return 'Orchestrator';
+  if (m.includes('neon')) return 'Neon 4';
+  if (m.includes('carbon')) return 'Carbon 4';
   if (m.includes('argon')) return 'Argon 4';
   if (m.includes('sonnet')) return 'Sonnet';
   if (m.includes('opus')) return 'Opus';
   if (m.includes('gpt-oss')) return 'GPT-OSS';
   if (m.includes('haiku')) return 'Haiku';
-  return modelId.length > 10 ? modelId.slice(0, 8) + '..' : modelId;
+  return normId.length > 10 ? normId.slice(0, 8) + '..' : normId;
 }
 
 function getSupportedEffortsForModel(modelId) {
@@ -673,7 +725,7 @@ function updateRoomConfigBar() {
   if (pillBtn) {
     pillBtn.classList.toggle('customized', isCustomized);
     const effortFull = curEffortVal ? `${curEffortVal.toUpperCase()} (방 전용)` : `${roomDefaultEffort.toUpperCase()} (기본)`;
-    pillBtn.title = `대화방 AI 설정: ${displayModel} [${effortFull}] — 클릭하여 변경`;
+    pillBtn.title = `대화방 AI 설정: ${resolveModelDisplayLabel(displayModel)} [${effortFull}] — 클릭하여 변경`;
   }
 
   // 2. 모델 드롭다운 옵션 갱신
@@ -688,7 +740,7 @@ function updateRoomConfigBar() {
       }
     }
 
-    const defaultModelLabel = roomDefaultModel ? `기본값 (${formatShortModelName(roomDefaultModel) || roomDefaultModel})` : '기본값: 서버 설정 따름';
+    const defaultModelLabel = roomDefaultModel ? `기본값 (${resolveModelDisplayLabel(roomDefaultModel, modelsList)})` : '기본값: 서버 설정 따름';
     let modelOptionsHtml = `<option value="">${escapeHtml(defaultModelLabel)}</option>`;
     let hasSelectedModel = !curModelVal;
     for (const m of modelsList) {
@@ -763,7 +815,7 @@ async function resetRoomConfigToDefault() {
   saveChatRoomsToStorage();
   updateRoomConfigBar();
   const defCfg = getRoomEffectiveDefaultConfig(room);
-  const defModelLabel = formatShortModelName(defCfg.model) || defCfg.model;
+  const defModelLabel = resolveModelDisplayLabel(defCfg.model) || defCfg.model;
   try {
     await fetch('/api/chat/room/settings', {
       method: 'POST',
@@ -798,7 +850,7 @@ async function onRoomModelChange(newModel) {
     });
     const data = await res.json();
     if (data.ok) {
-      showToast(cleanVal ? `대화방 모델: ${cleanVal}` : '대화방 모델: 기본값으로 복원');
+      showToast(cleanVal ? `대화방 모델: ${resolveModelDisplayLabel(cleanVal)}` : '대화방 모델: 기본값으로 복원');
     }
   } catch (err) {
     console.error('방 모델 설정 저장 실패:', err);
