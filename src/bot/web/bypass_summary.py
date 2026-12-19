@@ -15,18 +15,26 @@ from bot.web.turn_title import _build_ssl_context, resolve_gemini_api_key
 logger = logging.getLogger("osh-bot.bypass_summary")
 
 _DEFAULT_MODEL = "gemini-3.8-flash"
-_MIN_LINES_TO_SUMMARIZE = 4
-_MIN_CHARS_TO_SUMMARIZE = 260
-_MAX_INPUT_CHARS = 12000
+_MIN_LINES_TO_SUMMARIZE = 8
+_MIN_CHARS_TO_SUMMARIZE = 450
+_MAX_INPUT_CHARS = 18000
+_MAX_OUTPUT_TOKENS = 1280
 
 _SYSTEM_PROMPT = (
-    "당신은 소프트웨어/개인비서 하위 에이전트 작업 결과 요약기입니다. "
-    "하위 에이전트의 원문 응답에서 인사말, 진행 과정 중계('~요청했습니다', '~확인하겠습니다', '~기다리는 중입니다'), "
-    "불필요한 서론/마무리를 모두 제거하고 **최종 결과, 핵심 결론, 변경된 파일/항목, 검증(테스트) 결과**만 "
-    "간결한 한국어 마크다운으로 정리하세요.\n"
-    "- 핵심 결론 1문장 + 필요 시 핵심 불릿(1~5개) 형식으로 작성하세요.\n"
-    "- 수치, 파일명, 상태(성공/실패/건수) 등 구체적 사실은 누락하지 마세요.\n"
-    "- 원문이 이미 짧거나 단순하면 불필요하게 늘리지 마세요."
+    "당신은 하위 에이전트의 작업 결과를 마스터/사용자에게 보고하는 시니어 테크니컬 리드입니다. "
+    "사용자가 **원문을 다시 열어보지 않아도** 작업의 전말과 핵심 사실을 한눈에 완벽히 파악할 수 있도록 정리하세요.\n\n"
+    "[작성 원칙]\n"
+    "1. 인사말, 진행 중계('~요청했습니다', '~확인하겠습니다'), 추상적 표현('일부 수정', '관련 파일 점검')은 금지합니다.\n"
+    "2. 원문에 포함된 **핵심 결론, 구체적 변경점과 이유/원인, 수치·건수·커밋/해시·포트/ID, 파일/모듈 경로(`백틱`), "
+    "실행한 검증(테스트·명령어·결과), 남은 주의/후속 사항**을 빠짐없이 보존하세요.\n"
+    "3. 아래 섹션 구조를 기준으로 간결한 한국어 마크다운으로 작성하되, 원문에 해당 내용이 전혀 없는 섹션은 억지로 지어내지 말고 생략하세요.\n\n"
+    "[출력 구조]\n"
+    "**결론**: 무엇을 왜 처리했는지 핵심 결과 1~2문장 (상태·커밋 해시/ID 등 포함)\n"
+    "- **변경점 및 이유**:\n"
+    "  - 구체적 변경/조사 내역과 그렇게 한 이유·원인 (수치·옵션·값 포함)\n"
+    "- **대상/경로**: `파일명 또는 경로`, `모듈/심볼` 등 (원문에 나온 주요 경로 유지)\n"
+    "- **검증 결과**: 실행한 테스트/명령어, 통과·실패 건수, 동작/시각 확인 결과\n"
+    "- **주의/후속**: 남은 과제, 제약, 사이드이펙트, 다음 액션 (있을 때만)"
 )
 
 
@@ -46,8 +54,8 @@ def _truncate_input(text: str) -> str:
     clean = (text or "").strip()
     if len(clean) <= _MAX_INPUT_CHARS:
         return clean
-    head = clean[:8000].rstrip()
-    tail = clean[-3500:].lstrip()
+    head = clean[:11000].rstrip()
+    tail = clean[-6500:].lstrip()
     return f"{head}\n\n...(중간 생략)...\n\n{tail}"
 
 
@@ -55,6 +63,7 @@ def summarize_bypass_result_sync(
     result_text: str,
     *,
     room_title: str = "",
+    agent_name: str = "",
     model: str = _DEFAULT_MODEL,
     api_key: str | None = None,
 ) -> str | None:
@@ -66,9 +75,14 @@ def summarize_bypass_result_sync(
     if not clean:
         return None
 
-    user_prompt = _truncate_input(clean)
+    context_headers: list[str] = []
+    if agent_name:
+        context_headers.append(f"[담당 에이전트: {agent_name}]")
     if room_title:
-        user_prompt = f"[하위 작업: {room_title}]\n\n{user_prompt}"
+        context_headers.append(f"[하위 작업: {room_title}]")
+    user_prompt = _truncate_input(clean)
+    if context_headers:
+        user_prompt = f"{' '.join(context_headers)}\n\n{user_prompt}"
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
@@ -76,7 +90,7 @@ def summarize_bypass_result_sync(
         "contents": [{"parts": [{"text": user_prompt}]}],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 512,
+            "maxOutputTokens": _MAX_OUTPUT_TOKENS,
             "thinkingConfig": {"thinkingBudget": 0},
         },
     }
@@ -130,6 +144,7 @@ def schedule_bypass_summary_update(
     is_success: bool,
     chat_db_mod: Any,
     broadcast_fn: Callable[[dict[str, Any]], Awaitable[Any]] | None,
+    agent_name: str = "",
 ) -> None:
     """바이패스 응답 발송 후 백그라운드에서 핵심 요약 생성·DB 반영·WS 푸시를 수행한다."""
     if not room_id or not chat_db_mod or not hasattr(chat_db_mod, "update_message"):
@@ -145,6 +160,7 @@ def schedule_bypass_summary_update(
                 summarize_bypass_result_sync,
                 result_text,
                 room_title=room_title,
+                agent_name=agent_name,
             )
             if not summary:
                 return

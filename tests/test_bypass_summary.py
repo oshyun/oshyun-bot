@@ -14,13 +14,14 @@ from bot.web import agent_reporting, bypass_summary
 class TestShouldSummarizeBypassText(unittest.TestCase):
     def test_skips_short_and_error_responses(self):
         self.assertFalse(bypass_summary.should_summarize_bypass_text("짧은 완료 응답", is_success=True))
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("줄1\n줄2\n줄3\n줄4", is_success=True))
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("\n".join(f"줄{i}" for i in range(1, 9)), is_success=True))
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 450, is_success=True))
         self.assertFalse(bypass_summary.should_summarize_bypass_text("", is_success=True))
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 300, is_success=False))
+        self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 500, is_success=False))
 
     def test_accepts_long_or_multiline_success_responses(self):
-        self.assertTrue(bypass_summary.should_summarize_bypass_text("a" * 261, is_success=True))
-        self.assertTrue(bypass_summary.should_summarize_bypass_text("1\n2\n3\n4\n5", is_success=True))
+        self.assertTrue(bypass_summary.should_summarize_bypass_text("a" * 451, is_success=True))
+        self.assertTrue(bypass_summary.should_summarize_bypass_text("\n".join(str(i) for i in range(1, 10)), is_success=True))
 
 
 class TestSummarizeBypassResultSync(unittest.TestCase):
@@ -49,11 +50,16 @@ class TestSummarizeBypassResultSync(unittest.TestCase):
             res = bypass_summary.summarize_bypass_result_sync(
                 "요청을 받았습니다.\n" + ("세부 내용\n" * 10),
                 room_title="네이버페이 파싱",
+                agent_name="봇개발",
             )
 
         self.assertEqual(res, "핵심 결과: `/npay` 선파싱 구현 및 테스트 통과.")
         req = mock_open.call_args.args[0]
         self.assertIn("X-goog-api-key", req.headers)
+        sent_payload = json.loads(req.data.decode("utf-8"))
+        self.assertEqual(sent_payload["generationConfig"]["maxOutputTokens"], bypass_summary._MAX_OUTPUT_TOKENS)
+        self.assertIn("[담당 에이전트: 봇개발]", sent_payload["contents"][0]["parts"][0]["text"])
+        self.assertIn("원문을 다시 열어보지 않아도", sent_payload["systemInstruction"]["parts"][0]["text"])
 
     def test_returns_none_on_network_error(self):
         with patch.object(bypass_summary, "resolve_gemini_api_key", return_value="AIzaFakeKey1234567890"), \
@@ -98,7 +104,7 @@ class TestScheduleBypassSummaryUpdate(unittest.IsolatedAsyncioTestCase):
                 task_id="mt-1",
                 child_room_id="sub-1",
                 room_title="테스트 작업",
-                result_text="줄1\n줄2\n줄3\n줄4\n줄5",
+                result_text="\n".join(f"줄{i}" for i in range(1, 11)),
                 steps=[{"kind": "subagent_bypass", "tool": "bypass", "roomId": "sub-1"}],
                 is_success=True,
                 chat_db_mod=mock_db,
@@ -134,6 +140,7 @@ class TestNotifyMasterAgentSchedulesSummary(unittest.IsolatedAsyncioTestCase):
     async def test_notify_schedules_background_summary_after_immediate_bypass(self):
         mock_db = MagicMock()
         mock_db.get_room.return_value = {"id": "sub-99", "title": "작업방", "parentAgentId": "__expert_coding__"}
+        mock_db.find_unhydrated_slot_msg.return_value = None
         mock_db.add_message.return_value = 501
         mock_broadcast = AsyncMock()
 
@@ -158,6 +165,7 @@ class TestNotifyMasterAgentSchedulesSummary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["room_id"], "__expert_coding__")
         self.assertEqual(kwargs["msg_id"], 501)
         self.assertEqual(kwargs["task_id"], "mt-99")
+        self.assertEqual(kwargs["agent_name"], "봇개발")
         self.assertTrue(kwargs["is_success"])
 
 
@@ -171,9 +179,11 @@ class TestFrontendBypassSummaryContract(unittest.TestCase):
         self.assertIn("getSubAgentBypassSummaryText", messages_js)
         self.assertIn("sub-agent-summary", messages_js)
         self.assertIn("sub-agent-original-details", messages_js)
-        self.assertIn("원문 보기 ▾", messages_js)
+        self.assertIn("원문 보기 (${origMetaLabel}) ▾", messages_js)
+        self.assertIn("전체 보고 보기 (${origMetaLabel}) ▾", messages_js)
         self.assertIn("subagent_bypass_summary", ws_js)
         self.assertIn(".sub-agent-summary", chat_css)
+        self.assertIn(".sub-agent-summary code", chat_css)
 
 
 if __name__ == "__main__":

@@ -836,6 +836,7 @@ async def _notify_master_agent(
             is_success=is_success,
             chat_db_mod=current_chat_db,
             broadcast_fn=_get_mod_attr("broadcast_ws_json", broadcast_ws_json),
+            agent_name=subagent_name,
         )
     except Exception as exc:
         logger.debug("[web_jobs] 바이패스 백그라운드 요약 스케줄 실패: %s", exc)

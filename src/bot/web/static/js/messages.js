@@ -1129,9 +1129,36 @@ function getSubAgentBypassSummaryText(m) {
   return '';
 }
 
+function buildSubAgentDetailsToggle(m, rawText, { className, closedLabel, openLabel, onToggle }) {
+  const details = document.createElement('details');
+  details.className = className;
+  const summaryEl = document.createElement('summary');
+  const detailsBody = document.createElement('div');
+  detailsBody.className = 'sub-agent-details-body';
+  detailsBody.innerHTML = formatMarkdown(rawText);
+
+  const isExpanded = Boolean(m && m._expanded);
+  details.open = isExpanded;
+  summaryEl.textContent = isExpanded ? openLabel : closedLabel;
+  if (onToggle) onToggle(isExpanded);
+
+  details.addEventListener('toggle', () => {
+    const isOpen = details.open;
+    if (m) m._expanded = isOpen;
+    summaryEl.textContent = isOpen ? openLabel : closedLabel;
+    if (onToggle) onToggle(isOpen);
+  });
+
+  details.appendChild(summaryEl);
+  details.appendChild(detailsBody);
+  return details;
+}
+
 function populateCollapsibleSubAgentMarkdownDom(mdEl, m, rawMarkdown) {
   const text = String(rawMarkdown || '').trim();
   const summaryText = getSubAgentBypassSummaryText(m);
+  const bodyLines = text ? text.split(/\r?\n/).filter(l => l.trim().length > 0) : [];
+  const origMetaLabel = `${bodyLines.length.toLocaleString()}줄 · ${text.length.toLocaleString()}자`;
   mdEl.innerHTML = '';
   mdEl.classList.remove('is-expanded');
 
@@ -1142,63 +1169,32 @@ function populateCollapsibleSubAgentMarkdownDom(mdEl, m, rawMarkdown) {
     mdEl.appendChild(summaryDiv);
 
     if (text && text !== summaryText) {
-      const details = document.createElement('details');
-      details.className = 'sub-agent-details sub-agent-original-details';
-      const summaryEl = document.createElement('summary');
-      const detailsBody = document.createElement('div');
-      detailsBody.className = 'sub-agent-details-body';
-      detailsBody.innerHTML = formatMarkdown(text);
-
-      const isExpanded = Boolean(m && m._expanded);
-      details.open = isExpanded;
-      summaryEl.textContent = isExpanded ? '원문 접기 ▴' : '원문 보기 ▾';
-
-      details.addEventListener('toggle', () => {
-        const isOpen = details.open;
-        if (m) m._expanded = isOpen;
-        summaryEl.textContent = isOpen ? '원문 접기 ▴' : '원문 보기 ▾';
-      });
-
-      details.appendChild(summaryEl);
-      details.appendChild(detailsBody);
-      mdEl.appendChild(details);
+      mdEl.appendChild(buildSubAgentDetailsToggle(m, text, {
+        className: 'sub-agent-details sub-agent-original-details',
+        closedLabel: `원문 보기 (${origMetaLabel}) ▾`,
+        openLabel: '원문 접기 ▴',
+      }));
     }
     return;
   }
 
-  const bodyLines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
   if (bodyLines.length > 4 || text.length > 260) {
-    const previewText = bodyLines.slice(0, 2).join('\n');
-    const shortPreview = previewText.length > 200 ? `${previewText.slice(0, 200)}…` : previewText;
+    const previewText = bodyLines.slice(0, 4).join('\n');
+    const shortPreview = previewText.length > 420 ? `${previewText.slice(0, 420)}…` : previewText;
     const previewDiv = document.createElement('div');
     previewDiv.className = 'sub-agent-preview';
     previewDiv.innerHTML = formatMarkdown(shortPreview);
     mdEl.appendChild(previewDiv);
 
-    const details = document.createElement('details');
-    details.className = 'sub-agent-details';
-    const summaryEl = document.createElement('summary');
-    const detailsBody = document.createElement('div');
-    detailsBody.className = 'sub-agent-details-body';
-    detailsBody.innerHTML = formatMarkdown(text);
-
-    const isExpanded = Boolean(m && m._expanded);
-    details.open = isExpanded;
-    mdEl.classList.toggle('is-expanded', isExpanded);
-    previewDiv.style.display = isExpanded ? 'none' : '';
-    summaryEl.textContent = isExpanded ? '전체 보고 접기 ▴' : '전체 보고 보기 ▾';
-
-    details.addEventListener('toggle', () => {
-      const isOpen = details.open;
-      if (m) m._expanded = isOpen;
-      mdEl.classList.toggle('is-expanded', isOpen);
-      previewDiv.style.display = isOpen ? 'none' : '';
-      summaryEl.textContent = isOpen ? '전체 보고 접기 ▴' : '전체 보고 보기 ▾';
-    });
-
-    details.appendChild(summaryEl);
-    details.appendChild(detailsBody);
-    mdEl.appendChild(details);
+    mdEl.appendChild(buildSubAgentDetailsToggle(m, text, {
+      className: 'sub-agent-details',
+      closedLabel: `전체 보고 보기 (${origMetaLabel}) ▾`,
+      openLabel: '전체 보고 접기 ▴',
+      onToggle: (isOpen) => {
+        mdEl.classList.toggle('is-expanded', isOpen);
+        previewDiv.style.display = isOpen ? 'none' : '';
+      },
+    }));
   } else {
     mdEl.innerHTML = formatMarkdown(text);
   }
