@@ -160,37 +160,47 @@ function isAgentNodeCollapsed(agentId) {
   return true;
 }
 
-function applyAgentNodeCollapseUi(agentId, hasChildren, effectiveCollapsed) {
+function applyAgentNodeCollapseUi(agentId, hasChildren, isCollapsed, hasRunningDescendant = false, hiddenByParent = false) {
   if (!agentId) return;
+  const userCollapsed = Boolean(hasChildren && isCollapsed);
+  const showRunningOnly = Boolean(userCollapsed && hasRunningDescendant);
+  const branchCollapsed = Boolean(userCollapsed && !hasRunningDescendant);
   window._agentNodeCollapseSnapshot[agentId] = {
     hasChildren: Boolean(hasChildren),
-    effectiveCollapsed: Boolean(effectiveCollapsed),
+    isCollapsed: userCollapsed,
+    branchCollapsed,
+    showRunningOnly,
+    hiddenByParent: Boolean(hiddenByParent),
   };
   const toggleBtn = document.getElementById(`btn-toggle-${agentId}`);
   if (toggleBtn) {
     toggleBtn.classList.toggle('is-leaf', !hasChildren);
-    toggleBtn.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
-    toggleBtn.setAttribute('aria-expanded', String(!effectiveCollapsed));
+    toggleBtn.classList.toggle('is-collapsed', userCollapsed);
+    toggleBtn.setAttribute('aria-expanded', String(!userCollapsed));
     const chev = toggleBtn.querySelector('.sb-node-chev');
-    if (chev) chev.textContent = effectiveCollapsed ? '▸' : '▾';
+    if (chev) chev.textContent = userCollapsed ? '▸' : '▾';
   }
   const branchId = (agentId === CORE_ROOM_ID) ? 'sb-master-branch' : `branch-${agentId}`;
   const branchEl = document.getElementById(branchId);
   if (branchEl) {
-    branchEl.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
+    branchEl.classList.toggle('is-collapsed', branchCollapsed);
+    branchEl.classList.toggle('is-running-only', showRunningOnly);
   }
   if (agentId === CORE_ROOM_ID) {
     const expandBar = document.getElementById('sb-sub-expand-bar');
     if (expandBar) {
-      expandBar.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
-      expandBar.setAttribute('aria-expanded', String(!effectiveCollapsed));
+      expandBar.classList.toggle('is-collapsed', userCollapsed);
+      expandBar.classList.toggle('is-running-only', showRunningOnly);
+      expandBar.setAttribute('aria-expanded', String(!userCollapsed));
       const chevEl = document.getElementById('sb-sub-expand-chev');
-      if (chevEl) chevEl.textContent = effectiveCollapsed ? '▸' : '▾';
+      if (chevEl) chevEl.textContent = userCollapsed ? '▸' : '▾';
     }
   } else {
     const nodeEl = document.getElementById(`expert-node-${agentId}`);
     if (nodeEl) {
-      nodeEl.classList.toggle('is-collapsed', Boolean(effectiveCollapsed));
+      nodeEl.classList.toggle('is-collapsed', userCollapsed);
+      nodeEl.classList.toggle('is-running-only', showRunningOnly);
+      nodeEl.classList.toggle('is-hidden-by-parent-collapse', Boolean(hiddenByParent));
     }
   }
 }
@@ -309,13 +319,16 @@ function updateCoreAgentSlotUi() {
       const subMeta = _formatAgentSlotSubMeta(agent.id, isRunning);
       const snap = window._agentNodeCollapseSnapshot && window._agentNodeCollapseSnapshot[agent.id];
       const initHasChildren = snap ? Boolean(snap.hasChildren) : Boolean(subAgentsHtml);
-      const initEffectiveCollapsed = snap ? Boolean(snap.effectiveCollapsed) : true;
+      const initCollapsed = snap ? Boolean(snap.isCollapsed) : true;
+      const initBranchCollapsed = snap ? Boolean(snap.branchCollapsed) : true;
+      const initShowRunningOnly = snap ? Boolean(snap.showRunningOnly) : false;
+      const initHiddenByParent = snap ? Boolean(snap.hiddenByParent) : false;
 
       return `
-        <div class="expert-agent-node ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="expert-node-${safeId}">
+        <div class="expert-agent-node ${initCollapsed ? 'is-collapsed' : ''} ${initShowRunningOnly ? 'is-running-only' : ''} ${initHiddenByParent ? 'is-hidden-by-parent-collapse' : ''}" id="expert-node-${safeId}">
           <div class="sb-expert-row">
-            <button type="button" class="sb-node-toggle-btn ${initHasChildren ? '' : 'is-leaf'} ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="btn-toggle-${safeId}" onclick="toggleAgentNodeCollapsed(event, '${safeId}')" title="${name} 하위 트리 접기/펼치기" aria-label="${name} 하위 트리 접기/펼치기" aria-expanded="${!initEffectiveCollapsed}">
-              <span class="sb-node-chev">${initEffectiveCollapsed ? '▸' : '▾'}</span>
+            <button type="button" class="sb-node-toggle-btn ${initHasChildren ? '' : 'is-leaf'} ${initCollapsed ? 'is-collapsed' : ''}" id="btn-toggle-${safeId}" onclick="toggleAgentNodeCollapsed(event, '${safeId}')" title="${name} 하위 트리 접기/펼치기" aria-label="${name} 하위 트리 접기/펼치기" aria-expanded="${!initCollapsed}">
+              <span class="sb-node-chev">${initCollapsed ? '▸' : '▾'}</span>
             </button>
             <div class="core-agent-slot expert-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="${slotId}" onclick="selectRoom('${safeId}')" title="${desc}">
               <div class="core-agent-icon" style="${colorStyle}">
@@ -333,7 +346,7 @@ function updateCoreAgentSlotUi() {
             </button>
           </div>
           <!-- 📂 하위 브랜치 (직속 채팅 + 산하 에이전트 통합) -->
-          <div class="sb-agent-branch ${initEffectiveCollapsed ? 'is-collapsed' : ''}" id="branch-${safeId}">
+          <div class="sb-agent-branch ${initBranchCollapsed ? 'is-collapsed' : ''} ${initShowRunningOnly ? 'is-running-only' : ''}" id="branch-${safeId}">
             <!-- 직속 하위 채팅 트리 -->
             <div class="sb-core-tree sb-subtask-tree" id="${treeId}"></div>
             <!-- 산하 하위 에이전트 브랜치 (중첩 트리) -->

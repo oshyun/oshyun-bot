@@ -1144,7 +1144,9 @@ function renderMasterSubtaskTree(masterChildRooms) {
     `;
   };
 
-  const renderTree = (containerId, rooms, fallbackLabel = '직속 채팅') => {
+  const isRoomRunning = (r) => Boolean(r && roomLiveStates[r.id] && roomLiveStates[r.id].isRunning);
+
+  const renderTree = (containerId, rooms, fallbackLabel = '직속 채팅', isParentCollapsed = false) => {
     const treeEl = document.getElementById(containerId);
     if (!treeEl) return;
     if (!rooms || rooms.length === 0) {
@@ -1154,7 +1156,8 @@ function renderMasterSubtaskTree(masterChildRooms) {
     const visibleRooms = rooms.slice(0, 50);
     const hasContainers = visibleRooms.some(r => r && r.containerId && r.containerTitle);
     if (!hasContainers) {
-      treeEl.innerHTML = visibleRooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('');
+      const targetRooms = isParentCollapsed ? visibleRooms.filter(isRoomRunning) : visibleRooms;
+      treeEl.innerHTML = targetRooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('');
       return;
     }
 
@@ -1178,30 +1181,36 @@ function renderMasterSubtaskTree(masterChildRooms) {
 
     treeEl.innerHTML = orderedBlocks.map(blk => {
       if (blk.type === 'room') {
+        if (isParentCollapsed && !isRoomRunning(blk.room)) return '';
         return renderRoomItemHtml(blk.room, fallbackLabel);
       }
       if (blk.rooms.length === 1) {
+        if (isParentCollapsed && !isRoomRunning(blk.rooms[0])) return '';
         return renderRoomItemHtml(blk.rooms[0], fallbackLabel);
       }
       const cKey = `${containerId}__${blk.containerId}`;
       const isCollapsed = window._topicContainerCollapsedMap[cKey] !== false;
       const safeKey = escapeHtml(cKey);
       const safeCid = escapeHtml(blk.containerId);
-      const hasActiveOrRunning = blk.rooms.some(r => r.id === currentRoomId || (roomLiveStates[r.id] && roomLiveStates[r.id].isRunning));
-      const effectiveCollapsed = isCollapsed && !hasActiveOrRunning;
+      const runningRooms = blk.rooms.filter(isRoomRunning);
+      if (isParentCollapsed && runningRooms.length === 0) {
+        return '';
+      }
+      const showRunningOnly = isCollapsed && runningRooms.length > 0;
+      const roomsToRender = (isParentCollapsed || isCollapsed) ? runningRooms : blk.rooms;
       const justMergedSb = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
         ? window._justMergedSidebarRoom
         : null;
       const isMergingCtr = Boolean(justMergedSb && justMergedSb.containerId === blk.containerId);
       return `
-        <div class="sb-topic-container ${effectiveCollapsed ? 'is-collapsed' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
+        <div class="sb-topic-container ${isCollapsed ? 'is-collapsed' : ''} ${showRunningOnly ? 'is-running-only' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
           <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}')" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건)">
-            <span class="sb-topic-chev">${effectiveCollapsed ? '▸' : '▾'}</span>
+            <span class="sb-topic-chev">${isCollapsed ? '▸' : '▾'}</span>
             <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
             <span class="sb-topic-count">${blk.rooms.length}</span>
           </div>
-          <div class="sb-topic-items" style="${effectiveCollapsed ? 'display:none;' : ''}">
-            ${blk.rooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('')}
+          <div class="sb-topic-items" style="${roomsToRender.length === 0 ? 'display:none;' : ''}">
+            ${roomsToRender.map(r => renderRoomItemHtml(r, fallbackLabel)).join('')}
           </div>
         </div>
       `;
@@ -1209,8 +1218,9 @@ function renderMasterSubtaskTree(masterChildRooms) {
   };
 
   // 마스터 직속: parentAgentId 가 명시적으로 '__core__'이거나, 오케스트레이터 방이면서 다른 부모가 지정되지 않은 방
+  const masterCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(CORE_ROOM_ID) : true;
   const masterRooms = masterChildRooms.filter(r => r.parentAgentId === CORE_ROOM_ID || (r.isOrchestratorChild && (!r.parentAgentId || r.parentAgentId === CORE_ROOM_ID)));
-  renderTree('master-subtask-tree', masterRooms, '마스터 직속 채팅');
+  renderTree('master-subtask-tree', masterRooms, '마스터 직속 채팅', masterCollapsed);
 
   // 전체 하위 에이전트 목록 (기본 3대 전문가 보장)
   let allAgents = Array.isArray(agentConfigs) && agentConfigs.length > 0
@@ -1232,11 +1242,14 @@ function renderMasterSubtaskTree(masterChildRooms) {
   const directRoomsByAgentId = new Map([[CORE_ROOM_ID, masterRooms]]);
   const childAgentsByParentId = new Map();
 
+  const parentIdByAgentId = new Map();
+
   for (const agent of allAgents) {
     let parentId = String(agent.parentAgentId || '').trim();
     if (!parentId || parentId === CORE_ROOM_ID || !allAgentIdSet.has(parentId) || parentId === agent.id) {
       parentId = CORE_ROOM_ID;
     }
+    parentIdByAgentId.set(agent.id, parentId);
     if (!childAgentsByParentId.has(parentId)) childAgentsByParentId.set(parentId, []);
     childAgentsByParentId.get(parentId).push(agent);
 
@@ -1262,43 +1275,47 @@ function renderMasterSubtaskTree(masterChildRooms) {
       : masterChildRooms.filter(r => r.parentAgentId === agent.id);
 
     directRoomsByAgentId.set(agent.id, agentRooms);
-    renderTree(containerId, agentRooms, `${agent.name || agent.id} 직속 채팅`);
+    const agentCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(agent.id) : true;
+    renderTree(containerId, agentRooms, `${agent.name || agent.id} 직속 채팅`, agentCollapsed);
   }
 
-  // 마스터 및 모든 전문가 노드 접기/펼치기 상태 동기화 (접힘 상태여도 실행 중/활성 하위 채팅·에이전트가 있으면 자동 노출)
-  const isRoomActiveOrRunning = (r) => Boolean(r && (r.id === currentRoomId || (roomLiveStates[r.id] && roomLiveStates[r.id].isRunning)));
-  const isAgentActiveOrRunning = (aid) => Boolean(aid === currentRoomId || (roomLiveStates[aid] && roomLiveStates[aid].isRunning));
+  // 마스터 및 모든 전문가 노드 접기/펼치기 상태 동기화 (사용자 접힘 상태 존중 + 접힌 상태에서는 실행 중 항목만 노출)
+  const isAgentRunning = (aid) => Boolean(aid && roomLiveStates[aid] && roomLiveStates[aid].isRunning);
   const nodeStateCache = new Map();
   const computeNodeCollapseState = (nodeId, visiting = new Set()) => {
     if (nodeStateCache.has(nodeId)) return nodeStateCache.get(nodeId);
-    if (visiting.has(nodeId)) return { hasChildren: false, hasActiveOrRunningDescendant: false };
+    if (visiting.has(nodeId)) return { hasChildren: false, hasRunningDescendant: false };
     visiting.add(nodeId);
     const dRooms = directRoomsByAgentId.get(nodeId) || [];
     const cAgents = childAgentsByParentId.get(nodeId) || [];
     const hasChildren = dRooms.length > 0 || cAgents.length > 0;
-    let hasActiveOrRunningDescendant = dRooms.some(isRoomActiveOrRunning);
-    if (!hasActiveOrRunningDescendant) {
+    let hasRunningDescendant = dRooms.some(isRoomRunning);
+    if (!hasRunningDescendant) {
       for (const child of cAgents) {
         const childState = computeNodeCollapseState(child.id, visiting);
-        if (isAgentActiveOrRunning(child.id) || childState.hasActiveOrRunningDescendant) {
-          hasActiveOrRunningDescendant = true;
+        if (isAgentRunning(child.id) || childState.hasRunningDescendant) {
+          hasRunningDescendant = true;
           break;
         }
       }
     }
     visiting.delete(nodeId);
-    const res = { hasChildren, hasActiveOrRunningDescendant };
+    const res = { hasChildren, hasRunningDescendant };
     nodeStateCache.set(nodeId, res);
     return res;
   };
 
   const nodeIdsToSync = [CORE_ROOM_ID, ...allAgents.map(a => a.id)];
   for (const nodeId of nodeIdsToSync) {
-    const { hasChildren, hasActiveOrRunningDescendant } = computeNodeCollapseState(nodeId);
+    const { hasChildren, hasRunningDescendant } = computeNodeCollapseState(nodeId);
     const isCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(nodeId) : true;
-    const effectiveCollapsed = hasChildren && isCollapsed && !hasActiveOrRunningDescendant;
+    const parentId = parentIdByAgentId.get(nodeId);
+    const isParentCollapsed = parentId
+      ? (typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(parentId) : true)
+      : false;
+    const hiddenByParent = Boolean(parentId && isParentCollapsed && !isAgentRunning(nodeId) && !hasRunningDescendant);
     if (typeof applyAgentNodeCollapseUi === 'function') {
-      applyAgentNodeCollapseUi(nodeId, hasChildren, effectiveCollapsed);
+      applyAgentNodeCollapseUi(nodeId, hasChildren, isCollapsed, hasRunningDescendant, hiddenByParent);
     }
   }
 

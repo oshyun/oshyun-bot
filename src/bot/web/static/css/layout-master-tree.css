@@ -74,7 +74,8 @@
 .sb-agent-branch:empty,
 .sb-agent-branch:not(:has(.sb-tree-item)):not(:has(.expert-agent-node)),
 .sb-master-branch.is-collapsed,
-.sb-agent-branch.is-collapsed {
+.sb-agent-branch.is-collapsed,
+.expert-agent-node.is-hidden-by-parent-collapse {
   display: none !important;
 }
 .sb-node-toggle-btn {

@@ -34,6 +34,7 @@ class TestSidebarExpertCollapse(unittest.TestCase):
         # 2. CSS 접힘/리프 스타일
         self.assertIn(".sb-master-branch.is-collapsed", css)
         self.assertIn(".sb-agent-branch.is-collapsed", css)
+        self.assertIn(".expert-agent-node.is-hidden-by-parent-collapse", css)
         self.assertIn(".sb-node-toggle-btn.is-leaf", css)
 
         # 3. JS 토글/영속화/실행 중 노출 로직
@@ -41,7 +42,8 @@ class TestSidebarExpertCollapse(unittest.TestCase):
         self.assertIn("function applyAgentNodeCollapseUi(", rooms_sync)
         self.assertIn("oshyun_sidebar_collapsed_agents", rooms_sync)
         self.assertIn("computeNodeCollapseState", rooms_ui)
-        self.assertIn("effectiveCollapsed = hasChildren && isCollapsed && !hasActiveOrRunningDescendant", rooms_ui)
+        self.assertIn("hasRunningDescendant", rooms_ui)
+        self.assertIn("showRunningOnly", rooms_ui)
 
     def test_js_syntax_and_runtime_collapse_behavior(self):
         node_bin = shutil.which("node") or "/Users/user/.nvm/versions/node/v24.18.0/bin/node"
@@ -154,7 +156,9 @@ const sandbox = {
   chatRooms: [
     { id: '__core__', title: '마스터' },
     { id: 'room_vault_1', title: '볼트 노트', parentAgentId: '__expert_vault__', isOrchestratorChild: true, updatedAt: '2026-12-06T10:00:00Z' },
-    { id: 'room_coding_1', title: '코드 작업', parentAgentId: '__expert_coding__', isOrchestratorChild: true, updatedAt: '2026-12-06T10:00:00Z' },
+    { id: 'room_vault_2', title: '완료된 볼트 노트', parentAgentId: '__expert_vault__', isOrchestratorChild: true, updatedAt: '2026-12-06T09:00:00Z' },
+    { id: 'room_coding_1', title: '코드 작업 1', parentAgentId: '__expert_coding__', containerId: 'ctr_1', containerTitle: '작업 그룹', isOrchestratorChild: true, updatedAt: '2026-12-06T10:00:00Z' },
+    { id: 'room_coding_2', title: '코드 작업 2', parentAgentId: '__expert_coding__', containerId: 'ctr_1', containerTitle: '작업 그룹', isOrchestratorChild: true, updatedAt: '2026-12-06T09:00:00Z' },
     { id: 'room_skin_1', title: '루틴 점검', parentAgentId: '__custom_skincare__', isOrchestratorChild: true, updatedAt: '2026-12-06T10:00:00Z' },
   ],
   roomLiveStates: {},
@@ -214,14 +218,36 @@ const saved = JSON.parse(storage['oshyun_sidebar_collapsed_agents']);
 assert.strictEqual(saved['__core__'], true);
 assert.strictEqual(saved['__expert_vault__'], true);
 
-// 2. 접힌 노드 하위 채팅이 실행 중이면 마스터+전문가 계층 자동 노출 (effectiveCollapsed === false)
+// 2. 접힌 노드 하위 채팅이 실행 중이면 접힘 상태(▸)는 존중하되 실행 중인 항목만 노출
 sandbox.roomLiveStates['room_vault_1'] = { isRunning: true };
 sandbox.renderRoomList();
 assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), false);
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-running-only'), true);
+assert.strictEqual(ensureEl('sb-sub-expand-chev').textContent, '▸');
 assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), false);
-assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▾');
-// 다른 접힌 노드는 여전히 접힘 유지
+assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-running-only'), true);
+assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▸');
+// 실행 중인 room_vault_1만 렌더링되고 완료된 room_vault_2는 숨겨짐
+assert.strictEqual(ensureEl('expert-vault-subtask-tree').innerHTML.includes('room_vault_1'), true);
+assert.strictEqual(ensureEl('expert-vault-subtask-tree').innerHTML.includes('room_vault_2'), false);
+// 실행 중이 없는 형제 에이전트는 숨겨지고, 브랜치도 접힘 유지
+assert.strictEqual(ensureEl('expert-node-__custom_skincare__').classList.contains('is-hidden-by-parent-collapse'), true);
 assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is-collapsed'), true);
+
+// 2-1. 접혀 있지만 running-only 노출 상태에서 토글 클릭 시 '완전 펼침(▾)' 전환 (모든 방 노출)
+sandbox.toggleAgentNodeCollapsed(null, '__core__');
+sandbox.toggleAgentNodeCollapsed(null, '__expert_vault__');
+assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▾');
+assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-running-only'), false);
+assert.strictEqual(ensureEl('expert-vault-subtask-tree').innerHTML.includes('room_vault_1'), true);
+assert.strictEqual(ensureEl('expert-vault-subtask-tree').innerHTML.includes('room_vault_2'), true);
+
+// 다시 접기 클릭 시 '▸' 접힘으로 돌아가며 실행 중인 room_vault_1만 남음
+sandbox.toggleAgentNodeCollapsed(null, '__expert_vault__');
+assert.strictEqual(ensureEl('btn-toggle-__expert_vault__')._chev.textContent, '▸');
+assert.strictEqual(ensureEl('expert-vault-subtask-tree').innerHTML.includes('room_vault_1'), true);
+assert.strictEqual(ensureEl('expert-vault-subtask-tree').innerHTML.includes('room_vault_2'), false);
+sandbox.toggleAgentNodeCollapsed(null, '__core__');
 
 // 3. 실행 종료 시 기존 접힘 상태로 자동 복원
 sandbox.roomLiveStates['room_vault_1'] = { isRunning: false };
@@ -229,11 +255,34 @@ sandbox.renderRoomList();
 assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), true);
 assert.strictEqual(ensureEl('branch-__expert_vault__').classList.contains('is-collapsed'), true);
 
-// 4. 딥링크/선택 등으로 하위 방(room_skin_1)이 현재 방이면 상위 브랜치 자동 노출
+// 4. 현재 선택된 방만 있는 경우(isRunning === false) 접힌 상태를 강제로 펼치지 않음
 sandbox.currentRoomId = 'room_skin_1';
 sandbox.renderRoomList();
-assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), false);
-assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is-collapsed'), false);
+assert.strictEqual(ensureEl('sb-master-branch').classList.contains('is-collapsed'), true);
+assert.strictEqual(ensureEl('branch-__custom_skincare__').classList.contains('is-collapsed'), true);
+
+// 5. 주제 컨테이너: 접힌 상태에서 실행 중 방이 있으면 헤더(▸) 유지 + 실행 중 방만 노출, 펼치면 전체 노출
+sandbox.toggleAgentNodeCollapsed(null, '__core__');
+sandbox.toggleAgentNodeCollapsed(null, '__expert_coding__');
+sandbox.roomLiveStates['room_coding_1'] = { isRunning: true };
+sandbox.renderRoomList();
+let codingHtml = ensureEl('expert-coding-subtask-tree').innerHTML;
+assert.strictEqual(codingHtml.includes('sb-topic-container is-collapsed is-running-only'), true);
+assert.strictEqual(codingHtml.includes('▸'), true);
+assert.strictEqual(codingHtml.includes('room_coding_1'), true);
+assert.strictEqual(codingHtml.includes('room_coding_2'), false);
+
+sandbox.toggleTopicContainerCollapsed('expert-coding-subtask-tree__ctr_1');
+codingHtml = ensureEl('expert-coding-subtask-tree').innerHTML;
+assert.strictEqual(codingHtml.includes('▾'), true);
+assert.strictEqual(codingHtml.includes('room_coding_1'), true);
+assert.strictEqual(codingHtml.includes('room_coding_2'), true);
+
+sandbox.toggleTopicContainerCollapsed('expert-coding-subtask-tree__ctr_1');
+codingHtml = ensureEl('expert-coding-subtask-tree').innerHTML;
+assert.strictEqual(codingHtml.includes('▸'), true);
+assert.strictEqual(codingHtml.includes('room_coding_1'), true);
+assert.strictEqual(codingHtml.includes('room_coding_2'), false);
 """
         res = subprocess.run(
             [node_bin, "-e", script, STATIC_DIR],
