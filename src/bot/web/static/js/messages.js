@@ -1021,9 +1021,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       fullName: `${customCfg.name || rId}${customCfg.roleDescription ? ` (${customCfg.roleDescription})` : ''}`,
       role: 'expert_agent',
       avatarCls: 'is-subtask',
-      avatarIcon: (!customCfg.emoji || customCfg.emoji === '🤖')
-        ? (typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(customCfg.id) : `<span>🤖</span>`)
-        : `<span>${escapeHtml(customCfg.emoji)}</span>`,
+      avatarIcon: typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(customCfg.id) : ICONS.spark,
       roleBadgeHtml: ''
     };
   }
@@ -1060,7 +1058,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       avatarCls = 'is-subtask';
     } else if (parentCustomCfg) {
       workerName = `${parentCustomCfg.name || pId} 일꾼`;
-      avatarIcon = `<span>${escapeHtml(parentCustomCfg.emoji || '🤖')}</span>`;
+      avatarIcon = typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(parentCustomCfg.id) : ICONS.spark;
       avatarCls = 'is-subtask';
     }
 
@@ -2532,13 +2530,13 @@ function _renderEmptyRoomView(container, room) {
     emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '봇개발 에이전트';
     emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'oshyun-bot 소스코드 개발·단위 테스트·토큰버닝·리팩토링을 전담합니다';
   } else if (roomAgentCfg) {
-    emptyTitle = `${roomAgentCfg.emoji || '🤖'} ${roomAgentCfg.name || room.id}`;
+    emptyTitle = roomAgentCfg.name || room.id;
     emptyDesc = roomAgentCfg.roleDescription || '사용자 정의 전문 에이전트입니다';
   }
   container.innerHTML = `
     <div class="empty-state ${isCore ? 'is-master-empty' : ''}">
       <div class="empty-logo">${ICONS.spark}</div>
-      ${isCore ? '<div class="empty-master-pill">👑 통합 오케스트레이터 허브</div>' : ''}
+      ${isCore ? '<div class="empty-master-pill">통합 오케스트레이터 허브</div>' : ''}
       <h2>${escapeHtml(emptyTitle)}</h2>
       <p>${escapeHtml(emptyDesc)}</p>
       <div class="suggestions">${cards}</div>
