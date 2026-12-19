@@ -172,9 +172,15 @@ class TestNotifyMasterAgentSchedulesSummary(unittest.IsolatedAsyncioTestCase):
 class TestFrontendBypassSummaryContract(unittest.TestCase):
     def test_frontend_files_contain_summary_rendering_and_ws_handler(self):
         static_dir = Path(__file__).resolve().parents[1] / "src" / "bot" / "web" / "static"
-        messages_js = (static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        messages_js = "\n".join(
+            (static_dir / "js" / fname).read_text(encoding="utf-8")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        )
         ws_js = (static_dir / "js" / "ws.js").read_text(encoding="utf-8")
-        chat_css = (static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+        chat_css = "\n".join(
+            (static_dir / "css" / fname).read_text(encoding="utf-8")
+            for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+        )
 
         self.assertIn("getSubAgentBypassSummaryText", messages_js)
         self.assertIn("sub-agent-summary", messages_js)

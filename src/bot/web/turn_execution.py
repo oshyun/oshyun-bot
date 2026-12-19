@@ -77,7 +77,7 @@ from bot.web.runtime_state import (
 from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
 from bot.web.stream_watch import _run_stream_tail_loop
 from bot.web.turn_context import (
-    _build_reply_group_context,
+    _build_reply_group_context,  # noqa: F401
     _has_missing_workdir_error,
     assemble_effective_prompt,
     is_simple_greeting_fast_path,
@@ -232,7 +232,6 @@ async def execute_chat_turn(
     room_key = room_id or "__default__"
     is_orchestrator = _is_orchestrator_room_id(room_key)
     agent_cfg = agent_configs.get_agent_config(room_key) if is_orchestrator else None
-    is_coding = False
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_spawn_agent = _get_mod_attr("spawn_agent", spawn_agent)
@@ -265,7 +264,6 @@ async def execute_chat_turn(
     exec_cfg = resolve_room_execution_config(
         room_key=room_key,
         is_orchestrator=is_orchestrator,
-        is_coding=is_coding,
         agent_cfg=agent_cfg,
         user_text=user_text,
         attached_files=attached_files,
@@ -308,7 +306,6 @@ async def execute_chat_turn(
         channel=channel,
         task_id=task_id,
         is_orchestrator=is_orchestrator,
-        is_coding=is_coding,
         agent_cfg=agent_cfg,
         current_session_id=current_session_id,
         attached_files=attached_files,

@@ -51,23 +51,35 @@ def _read_static_bundle(static_dir: str | None = None) -> str:
     css_files = [
         "css/base.css",
         "css/layout.css",
+        "css/layout-master-tree.css",
+        "css/layout-topbar.css",
         "css/chat.css",
+        "css/chat-composer.css",
+        "css/chat-turns.css",
         "css/views-modals.css",
         "css/responsive.css",
         "css/master-inspector.css",
     ]
     js_files = [
+        "js/core-icons.js",
         "js/core.js",
+        "js/core-preferences.js",
         "js/rooms-sync.js",
+        "js/agent-config-modal.js",
         "js/master-memory.js",
         "js/ws.js",
         "js/markdown.js",
         "js/composer.js",
         "js/rooms-ui.js",
+        "js/messages-subagents.js",
+        "js/messages-actions.js",
         "js/messages.js",
+        "js/messages-turns.js",
         "js/gestures.js",
         "js/voice.js",
         "js/vault.js",
+        "js/settings-notifications.js",
+        "js/settings-google.js",
         "js/settings.js",
         "js/init.js",
     ]
@@ -1467,14 +1479,22 @@ class TestVoiceRouteServing(AioHTTPTestCase):
 
     async def test_static_css_and_js_modular_routes(self):
         """분리된 css/*.css 및 js/*.js 모듈 정적 파일이 200 및 올바른 Content-Type으로 서빙되는지 검증."""
-        for css_rel in ("css/base.css", "css/layout.css", "css/chat.css"):
+        for css_rel in (
+            "css/base.css", "css/layout.css", "css/layout-master-tree.css", "css/layout-topbar.css",
+            "css/chat.css", "css/chat-composer.css", "css/chat-turns.css",
+        ):
             res = await self.client.request("GET", f"/{css_rel}?v=1")
             self.assertEqual(res.status, 200, f"Failed to serve /{css_rel}")
             self.assertIn("text/css", res.headers.get("Content-Type", ""))
             body = await res.text()
             self.assertTrue(len(body) > 0)
 
-        for js_rel in ("js/core.js", "js/ws.js", "js/composer.js"):
+        for js_rel in (
+            "js/core-icons.js", "js/core.js", "js/core-preferences.js",
+            "js/ws.js", "js/composer.js",
+            "js/messages-subagents.js", "js/messages-actions.js", "js/messages.js", "js/messages-turns.js",
+            "js/settings-notifications.js", "js/settings-google.js", "js/settings.js",
+        ):
             res = await self.client.request("GET", f"/{js_rel}?v=1")
             self.assertEqual(res.status, 200, f"Failed to serve /{js_rel}")
             self.assertIn("javascript", res.headers.get("Content-Type", "").lower())

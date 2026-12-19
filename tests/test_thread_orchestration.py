@@ -260,9 +260,10 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         # openThreadPanel 등에서 제거된 스레드 입력창 참조가 없는지 확인
         self.assertNotIn("thread-user-input", rooms_ui_content)
 
-        messages_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "messages.js")
-        with open(messages_js, "r", encoding="utf-8") as f:
-            messages_content = f.read()
+        messages_content = ""
+        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js"):
+            with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
+                messages_content += f.read() + "\n"
 
         # extractDelegatedRoomsFromSteps 에서 subagent_bypass 지원 확인
         self.assertIn("s.kind === 'subagent_bypass'", messages_content)
@@ -318,9 +319,10 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         # 마스터 방에서 좌측 트리 클릭 시 openThreadPanel 연동 확인
         self.assertIn("openThreadPanel(null, roomId", rooms_ui_content)
 
-        messages_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "messages.js")
-        with open(messages_js, "r", encoding="utf-8") as f:
-            messages_content = f.read()
+        messages_content = ""
+        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js"):
+            with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
+                messages_content += f.read() + "\n"
 
         # 바이패스 메시지 헤더 인라인 스레드 열기 버튼 확인
         self.assertIn("btn-open-thread-inline", messages_content)

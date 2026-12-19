@@ -13,8 +13,10 @@ class TestSidebarExpertCollapse(unittest.TestCase):
     def test_static_assets_include_collapse_controls_and_styles(self):
         with open(os.path.join(STATIC_DIR, "index.html"), "r", encoding="utf-8") as f:
             html = f.read()
-        with open(os.path.join(STATIC_DIR, "css", "layout.css"), "r", encoding="utf-8") as f:
-            css = f.read()
+        css = ""
+        for css_name in ("layout.css", "layout-master-tree.css", "layout-topbar.css"):
+            with open(os.path.join(STATIC_DIR, "css", css_name), "r", encoding="utf-8") as f:
+                css += f.read() + "\n"
         with open(os.path.join(STATIC_DIR, "js", "rooms-sync.js"), "r", encoding="utf-8") as f:
             rooms_sync = f.read()
         with open(os.path.join(STATIC_DIR, "js", "rooms-ui.js"), "r", encoding="utf-8") as f:
