@@ -1975,7 +1975,6 @@ function handleWsEvent(data) {
     targetRoom.lastMessageAt = data.createdAt || Date.now();
     const notifyLevel = data.notifyLevel || (data.silentNotification ? 'silent' : 'alert');
     const isSilent = notifyLevel === 'silent' || Boolean(data.silentNotification);
-    const isDelegationResult = data.turnType === 'delegation_result';
     const isChildRoom = Boolean(targetRoom && (targetRoom.isOrchestratorChild || targetRoom.parentAgentId));
 
     if (targetRoom.id === currentRoomId) {
