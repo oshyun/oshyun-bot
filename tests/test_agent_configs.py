@@ -866,6 +866,22 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(engine_settings.get_session(ns=ns), "fresh-sid-new-dir")
             self.assertEqual(engine_settings.get_session_workdir(ns=ns), os.path.realpath(new_dir))
 
+    def test_no_agent_emojis_in_ui_and_defaults(self):
+        """웹 UI JS 및 기본 에이전트 설정에 이모지 렌더링/기본값이 남아있지 않은지 검증."""
+        for ag in agent_configs.list_agent_configs():
+            if ag.get("builtin"):
+                self.assertEqual(ag.get("emoji"), "")
+
+        base_dir = os.path.dirname(os.path.dirname(__file__))
+        js_dir = os.path.join(base_dir, "src", "bot", "web", "static", "js")
+        forbidden_emojis = ("👑", "🧠", "💻", "🤖", "💬", "🎼")
+        for fname in ("agent-config-modal.js", "rooms-sync.js", "messages.js", "automation.js"):
+            fpath = os.path.join(js_dir, fname)
+            with open(fpath, "r", encoding="utf-8") as f:
+                content = f.read()
+            for em in forbidden_emojis:
+                self.assertNotIn(em, content, f"{fname} 에 금지된 이모지({em})가 남아있음")
+
 
 if __name__ == "__main__":
     unittest.main()

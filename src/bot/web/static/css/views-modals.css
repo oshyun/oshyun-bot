@@ -473,7 +473,8 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   align-items: center;
   justify-content: center;
 }
-.agent-cfg-chip svg.i {
+.agent-cfg-chip svg.i,
+#agent-cfg-sub-experts-list svg.i {
   width: 14px;
   height: 14px;
   stroke-width: 1.75;
