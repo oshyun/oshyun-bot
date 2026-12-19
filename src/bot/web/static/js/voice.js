@@ -32,14 +32,10 @@ async function abortCurrentSession(roomId = currentRoomId) {
     saveChatRoomsToStorage();
   }
 
-  const liveState = roomLiveStates[targetRoomId];
-  if (liveState) {
-    liveState.isRunning = false;
-    liveState.feed = '';
-    liveState.steps = [];
-    liveState.streamText = '';
-    liveState.startedAt = 0;
-    liveState.queueCount = 0;
+  if (typeof clearRoomLiveState === 'function') {
+    clearRoomLiveState(targetRoomId, { markTerminal: true });
+  } else if (roomLiveStates[targetRoomId]) {
+    Object.assign(roomLiveStates[targetRoomId], { isRunning: false, jobId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0 });
   }
   syncLiveElapsedTimer();
 

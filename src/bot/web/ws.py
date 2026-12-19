@@ -420,20 +420,29 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         extra_turn_kwargs["group_id"] = str(incoming["groupId"]).strip() or None
                     if incoming.get("replyToGroupId"):
                         extra_turn_kwargs["reply_to_group_id"] = str(incoming["replyToGroupId"]).strip() or None
-                    await enqueue_turn_fn(
-                        room_id=room_id,
-                        user_text=user_text,
-                        is_voice_mode=is_voice_mode,
-                        client_session_id=client_session_id,
-                        is_new_session=is_new_session,
-                        channel="web",
-                        attached_files=attached_files,
-                        attachments=attachments,
-                        model=requested_model,
-                        effort=requested_effort,
-                        client_msg_id=client_msg_id,
-                        **extra_turn_kwargs,
-                    )
+                    try:
+                        await enqueue_turn_fn(
+                            room_id=room_id,
+                            user_text=user_text,
+                            is_voice_mode=is_voice_mode,
+                            client_session_id=client_session_id,
+                            is_new_session=is_new_session,
+                            channel="web",
+                            attached_files=attached_files,
+                            attachments=attachments,
+                            model=requested_model,
+                            effort=requested_effort,
+                            client_msg_id=client_msg_id,
+                            **extra_turn_kwargs,
+                        )
+                    except Exception as enqueue_err:
+                        logger.exception("[voice-web] 턴 큐 적재 실패: %s", enqueue_err)
+                        await send_json_safe({
+                            "type": "error",
+                            "roomId": room_id,
+                            "clientMsgId": client_msg_id,
+                            "message": f"요청 처리 시작에 실패했습니다: {enqueue_err}",
+                        })
             elif ws_msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
     finally:

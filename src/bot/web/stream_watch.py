@@ -29,7 +29,7 @@ from bot.web.speech import clean_text_for_speech
 
 import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent, finalize_cancelled_watch_turn
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
+from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 
 
 
@@ -712,6 +712,20 @@ async def _watch_and_finish_web_job(
         )
         reattach_channel = rec.get("channel", "web")
         final_status = "cancelled" if is_user_cancelled_reply else ("done" if is_success else "failed")
+
+        # 완료 보고·status 브로드캐스트 전에 런타임 스냅샷/PID/감시 태스크를 먼저 정리해
+        # build_active_runs_payload()가 완료된 방을 실행 중으로 잘못 포함하지 않도록 보장한다.
+        clear_room_live_runtime(room_id, pid=pid)
+        if current_chat_db and hasattr(current_chat_db, "update_room_status"):
+            try:
+                final_watch_st = "completed" if is_success else "failed"
+                current_chat_db.update_room_status(room_id, final_watch_st, active_job_id=None, run_updated_at=completed_at)
+            except Exception:
+                pass
+        _remove_web_job(job_id)
+        _remove_job_files(out_file, err_file)
+        should_cleanup_job = False
+
         await _finalize_orchestrator_completion(
             room_id=room_id,
             task_id=task_id,

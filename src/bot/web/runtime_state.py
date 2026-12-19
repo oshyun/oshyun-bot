@@ -428,6 +428,34 @@ def get_live_run_for_room(room_id: str | None) -> dict[str, Any] | None:
             return _serialize_live_run_entry(r_key)
     return None
 
+def clear_room_live_runtime(
+    room_key: str,
+    *,
+    pid: int | None = None,
+    task: asyncio.Task | None = None,
+    clear_any_task: bool = False,
+) -> None:
+    """특정 방의 실시간 실행 상태(스냅샷·피드·PID·감시 태스크)를 원자적으로 제거한다.
+
+    반드시 완료 보고·status 브로드캐스트보다 먼저 호출해 build_active_runs_payload()가
+    종료된 방을 실행 중으로 잘못 포함하지 않도록 한다.
+    """
+    _room_live_snapshots.pop(room_key, None)
+    _room_live_feeds.pop(room_key, None)
+    if pid is None or _active_agent_pids.get(room_key) == pid:
+        _active_agent_pids.pop(room_key, None)
+    target_task = task
+    if target_task is None and not clear_any_task:
+        try:
+            target_task = asyncio.current_task()
+        except RuntimeError:
+            target_task = None
+    if clear_any_task:
+        _active_watch_tasks.pop(room_key, None)
+    elif target_task is not None and _active_watch_tasks.get(room_key) == target_task:
+        _active_watch_tasks.pop(room_key, None)
+
+
 def build_active_runs_payload() -> list[dict[str, Any]]:
     """현재 실행 중이거나 대기열이 존재하는 모든 대화방의 실시간 스냅샷 목록을 반환한다."""
     candidate_keys = list(

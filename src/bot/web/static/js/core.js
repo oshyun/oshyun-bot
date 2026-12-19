@@ -756,6 +756,99 @@ let chatRooms = [];
 let currentRoomId = CORE_ROOM_ID;
 let lastRequestedRoomId = null;
 const roomLiveStates = {};
+const _terminalJobIds = new Set();
+
+function markJobTerminal(jobId) {
+  const jid = String(jobId || '').trim();
+  if (!jid) return;
+  _terminalJobIds.add(jid);
+  if (_terminalJobIds.size > 300) {
+    const oldest = _terminalJobIds.values().next().value;
+    if (oldest) _terminalJobIds.delete(oldest);
+  }
+}
+
+function isJobTerminal(jobId) {
+  const jid = String(jobId || '').trim();
+  return Boolean(jid && _terminalJobIds.has(jid));
+}
+
+function upsertServerActiveRun(entry) {
+  if (!entry || typeof entry !== 'object') return;
+  const rid = String(entry.roomId || entry.id || '').trim();
+  if (!rid) return;
+  if (!serverStatus || typeof serverStatus !== 'object') return;
+  if (!Array.isArray(serverStatus.activeRuns)) serverStatus.activeRuns = [];
+  const idx = serverStatus.activeRuns.findIndex(r => r && (r.roomId === rid || r.id === rid));
+  const normalized = { ...entry, roomId: rid, isRunning: true };
+  if (idx !== -1) {
+    serverStatus.activeRuns[idx] = { ...serverStatus.activeRuns[idx], ...normalized };
+  } else {
+    serverStatus.activeRuns.push(normalized);
+  }
+}
+
+function removeServerActiveRun(roomId) {
+  const rid = String(roomId || '').trim();
+  if (!rid || !serverStatus || !Array.isArray(serverStatus.activeRuns)) return;
+  serverStatus.activeRuns = serverStatus.activeRuns.filter(r => r && r.roomId !== rid && r.id !== rid);
+}
+
+function isOptimisticRunPending(liveState, nowMs = Date.now(), maxWaitMs = 4000) {
+  if (!liveState || !liveState.isRunning || liveState.jobId) return false;
+  const pendingAt = Number(liveState.optimisticPendingAt || 0);
+  if (!pendingAt || (nowMs - pendingAt) >= maxWaitMs) return false;
+  if (typeof socket !== 'undefined' && socket) {
+    return socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING;
+  }
+  return true;
+}
+
+function clearRoomLiveState(roomId, options = {}) {
+  const rid = String(roomId || '').trim();
+  if (!rid) return null;
+  const opts = options || {};
+  const st = roomLiveStates[rid];
+  if (st) {
+    if (opts.markTerminal && st.jobId) {
+      markJobTerminal(st.jobId);
+    }
+    st.isRunning = false;
+    st.jobId = '';
+    st.asstMsgId = null;
+    st.replyGroupId = null;
+    st.feed = '';
+    st.steps = [];
+    st.streamText = '';
+    st.startedAt = 0;
+    st.queueCount = 0;
+    st.optimisticPendingAt = 0;
+  }
+  if (!opts.keepServerActive) {
+    removeServerActiveRun(rid);
+  }
+  return st || null;
+}
+
+function finishOrAdvanceRoomLiveState(roomId, remainingQueued) {
+  const rid = String(roomId || '').trim();
+  if (!rid) return null;
+  if (remainingQueued > 0) {
+    const st = roomLiveStates[rid] || (roomLiveStates[rid] = {});
+    st.isRunning = true;
+    st.jobId = '';
+    st.asstMsgId = null;
+    st.replyGroupId = null;
+    st.feed = '다음 대기열 질문 실행 준비 중…';
+    st.steps = [];
+    st.streamText = '';
+    st.startedAt = Date.now();
+    st.queueCount = remainingQueued;
+    st.optimisticPendingAt = Date.now();
+    return st;
+  }
+  return clearRoomLiveState(rid, { markTerminal: true });
+}
 let isVoiceRecording = false;
 let recognition = null;
 let currentEditingPath = '';

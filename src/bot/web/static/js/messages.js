@@ -1286,13 +1286,24 @@ function extractSlotMetadata(m) {
   let isSlotPending = false;
   let isErr = false;
   if (isBypassOrSlot) {
-    const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
-    const isChildLiveRunning = Boolean(childLive && childLive.isRunning);
+    let childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
     const hasServerActive = Boolean(typeof serverStatus !== 'undefined' && serverStatus && Array.isArray(serverStatus.activeRuns));
     const isChildServerRunning = hasServerActive && Boolean(childRoomId) && serverStatus.activeRuns.some(r => r && (r.roomId === childRoomId || r.id === childRoomId));
-    const matchedTask = (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks))
-      ? latestMasterTasks.find(t => t && ((targetThreadTaskId && t.id === targetThreadTaskId) || (childRoomId && t.roomId === childRoomId)))
-      : null;
+    let matchedTask = null;
+    if (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks)) {
+      if (targetThreadTaskId) {
+        matchedTask = latestMasterTasks.find(t => t && t.id === targetThreadTaskId) || null;
+      }
+      if (!matchedTask && childRoomId) {
+        for (let ti = latestMasterTasks.length - 1; ti >= 0; ti--) {
+          const t = latestMasterTasks[ti];
+          if (t && t.roomId === childRoomId) {
+            matchedTask = t;
+            break;
+          }
+        }
+      }
+    }
     const taskSt = matchedTask ? String(matchedTask.status || '').toLowerCase() : '';
     const subRoomSt = subRoom ? String(subRoom.status || '').toLowerCase() : '';
     const isTaskTerminal = ['done', 'completed', 'failed', 'error', 'cancelled', 'stalled', 'superseded'].includes(taskSt);
@@ -1300,6 +1311,14 @@ function extractSlotMetadata(m) {
     const rawCreated = Number(m.createdAt || 0);
     const createdMs = rawCreated > 0 ? (rawCreated < 1e12 ? rawCreated * 1000 : rawCreated) : 0;
     const isSlotAgedOut = hasServerActive && Boolean(childRoomId) && (!bypassStepObj || bypassStepObj.status !== 'queued') && createdMs > 0 && (Date.now() - createdMs > 10000);
+    if (childLive && childLive.isRunning && !isChildServerRunning && (isTaskTerminal || isRoomTerminal)) {
+      const keepOpt = typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(childLive);
+      if (!keepOpt) {
+        if (typeof clearRoomLiveState === 'function') clearRoomLiveState(childRoomId, { markTerminal: true });
+        else childLive.isRunning = false;
+      }
+    }
+    const isChildLiveRunning = Boolean(childLive && childLive.isRunning);
     const isAuthoritativelyFinished = !isChildLiveRunning && !isChildServerRunning && (isTaskTerminal || isRoomTerminal || isSlotAgedOut);
 
     isSlotPending = !String(m.text || '').trim() && !isAuthoritativelyFinished && (
@@ -2560,13 +2579,16 @@ function _collectActiveAndQueuedEntries(msgs, liveState) {
     }
   });
 
-  // 실행 중일 때 중복 플레이스홀더 제거 (사전 예약 하위 슬롯은 유지)
+  // 실행 중일 때 중복 빈 플레이스홀더만 제거 (이미 답변 본문이 커밋된 어시스턴트 메시지 및 사전 예약 하위 슬롯은 절대 제거하지 않음)
   if (liveState.isRunning && activeEntries.length > 0) {
     const liveAsstIdx = liveState.asstMsgId
       ? activeEntries.findIndex(({ m }) => m && (m.sender === 'assistant' || m.role === 'assistant') && m.id === liveState.asstMsgId)
       : -1;
     if (liveAsstIdx !== -1) {
-      activeEntries.splice(liveAsstIdx, 1);
+      const candidateM = activeEntries[liveAsstIdx].m;
+      if (!String(candidateM.text || '').trim() && !isSubAgentSlotMessage(candidateM)) {
+        activeEntries.splice(liveAsstIdx, 1);
+      }
     } else {
       const lastEntry = activeEntries[activeEntries.length - 1];
       const lastM = lastEntry.m;
