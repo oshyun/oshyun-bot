@@ -83,13 +83,15 @@ from bot.web.orchestrator_api import (  # noqa: F401
     handle_orchestrator_tasks,
     handle_task_events_callback,
 )
+from bot.web.orchestrator_delegation import (  # noqa: F401
+    classify_turn_notification,
+    extract_delegated_subagents,
+)
 from bot.web.orchestrator_dispatch import (  # noqa: F401
     _bind_existing_room_for_dispatch,
     _collect_parent_spawn_candidates,
     _merge_room_titles,
     _resolve_spawn_room_and_container,
-    classify_turn_notification,
-    extract_delegated_subagents,
     handle_orchestrator_dispatch,
 )
 from bot.web.orchestrator_agents import (  # noqa: F401
@@ -107,6 +109,7 @@ _ORCHESTRATOR_SUBMODULES = (
     "bot.web.orchestrator_state",
     "bot.web.orchestrator_similarity",
     "bot.web.orchestrator_api",
+    "bot.web.orchestrator_delegation",
     "bot.web.orchestrator_dispatch",
     "bot.web.orchestrator_agents",
 )

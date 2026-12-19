@@ -184,7 +184,10 @@ class TestStaleRunningSlotFrontend(unittest.TestCase):
     def test_js_syntax_and_slot_reconciliation(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         js_dir = repo_root / "src" / "bot" / "web" / "static" / "js"
-        for fname in ("messages.js", "ws.js", "settings.js"):
+        for fname in (
+            "messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js",
+            "ws.js", "settings-notifications.js", "settings-google.js", "settings.js",
+        ):
             res = subprocess.run(["node", "-c", str(js_dir / fname)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"{fname} syntax error: {res.stderr}")
 
@@ -245,7 +248,9 @@ class TestStaleRunningSlotFrontend(unittest.TestCase):
           renderMessageFooter: () => makeEl('div'),
         };
         vm.createContext(ctx);
-        vm.runInContext(fs.readFileSync('src/bot/web/static/js/messages.js', 'utf8'), ctx);
+        for (const mf of ['src/bot/web/static/js/messages-subagents.js', 'src/bot/web/static/js/messages-actions.js', 'src/bot/web/static/js/messages.js', 'src/bot/web/static/js/messages-turns.js']) {
+          vm.runInContext(fs.readFileSync(mf, 'utf8'), ctx);
+        }
         const slotMsg = {
           id: 100,
           role: 'assistant',

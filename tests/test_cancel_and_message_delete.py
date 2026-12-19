@@ -426,9 +426,15 @@ class TestWebDeleteAndCancelEndpoints(unittest.IsolatedAsyncioTestCase):
 class TestFrontendCancelAndDeleteHooks(unittest.TestCase):
     def test_frontend_defines_abort_and_delete_functions(self):
         voice_js = (STATIC_DIR / "js" / "voice.js").read_text(encoding="utf-8")
-        messages_js = (STATIC_DIR / "js" / "messages.js").read_text(encoding="utf-8")
+        messages_js = "\n".join(
+            (STATIC_DIR / "js" / fname).read_text(encoding="utf-8")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        )
         ws_js = (STATIC_DIR / "js" / "ws.js").read_text(encoding="utf-8")
-        chat_css = (STATIC_DIR / "css" / "chat.css").read_text(encoding="utf-8")
+        chat_css = "\n".join(
+            (STATIC_DIR / "css" / fname).read_text(encoding="utf-8")
+            for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+        )
 
         self.assertIn("function handleAbortButtonClick(", voice_js)
         self.assertIn("/api/chat/room/cancel", voice_js)
@@ -446,7 +452,7 @@ class TestFrontendCancelAndDeleteHooks(unittest.TestCase):
         if not node_bin:
             self.skipTest("node not installed")
 
-        messages_js = (STATIC_DIR / "js" / "messages.js").read_text(encoding="utf-8")
+        messages_js = (STATIC_DIR / "js" / "messages-actions.js").read_text(encoding="utf-8")
         start = messages_js.index("function applyMessageDeletedLocal(data)")
         end = messages_js.index("function _buildSessionResetExtraHtml(room)")
         fn_src = messages_js[start:end]

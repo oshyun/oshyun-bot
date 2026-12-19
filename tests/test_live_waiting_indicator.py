@@ -15,7 +15,12 @@ class TestLiveWaitingIndicatorTransition(unittest.TestCase):
     def _read(self, *parts):
         path = os.path.join(self.static_dir, *parts)
         with open(path, "r", encoding="utf-8") as f:
-            return f.read()
+            content = f.read()
+        if parts == ("js", "messages.js"):
+            for extra in ("messages-subagents.js", "messages-actions.js", "messages-turns.js"):
+                with open(os.path.join(self.static_dir, "js", extra), "r", encoding="utf-8") as ef:
+                    content += "\n" + ef.read()
+        return content
 
     def test_messages_js_hides_thinking_line_when_streaming(self):
         js = self._read("js", "messages.js")

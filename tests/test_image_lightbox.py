@@ -22,7 +22,11 @@ class TestImageLightboxStatic(unittest.TestCase):
         self.assertIn('data-no-swipe="true"', html)
 
     def test_css_isolation_and_carousel_styles(self):
-        css = (STATIC_DIR / "css" / "chat.css").read_text(encoding="utf-8")
+        css = (
+            (STATIC_DIR / "css" / "chat.css").read_text(encoding="utf-8")
+            + "\n"
+            + (STATIC_DIR / "css" / "chat-composer.css").read_text(encoding="utf-8")
+        )
         self.assertIn("body.image-lightbox-open", css)
         self.assertIn("overscroll-behavior: contain;", css)
         self.assertIn("touch-action: none;", css)

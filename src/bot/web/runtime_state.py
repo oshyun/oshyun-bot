@@ -248,14 +248,20 @@ _OWNER_STATE_MODULES = (
     "bot.web.stream_watch",
     "bot.web.room_queue",
     "bot.web.agent_reporting",
+    "bot.web.turn_context",
     "bot.web.turn_execution",
     "bot.web.automation",
     "bot.web.orchestrator_state",
     "bot.web.orchestrator_similarity",
     "bot.web.orchestrator_api",
+    "bot.web.orchestrator_delegation",
     "bot.web.orchestrator_dispatch",
     "bot.web.orchestrator_agents",
     "bot.web.idle_compact",
+    "bot.web.rooms_storage",
+    "bot.web.rooms_attachments",
+    "bot.web.rooms_lifecycle",
+    "bot.web.rooms_queries",
 )
 
 def _is_test_double(value: Any) -> bool:

@@ -4,21 +4,28 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MESSAGES_JS = ROOT / "src" / "bot" / "web" / "static" / "js" / "messages.js"
-CHAT_CSS = ROOT / "src" / "bot" / "web" / "static" / "css" / "chat.css"
+MESSAGES_JS_FILES = [
+    ROOT / "src" / "bot" / "web" / "static" / "js" / fname
+    for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+]
+CHAT_CSS_FILES = [
+    ROOT / "src" / "bot" / "web" / "static" / "css" / fname
+    for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+]
 
 
 class TestNestedSubAgentSlotUI(unittest.TestCase):
     """상위봇 말풍선 내부에 하위봇 진행 상태 카드가 중첩 렌더링되는지 검증."""
 
     def test_js_syntax_and_css_rules(self):
-        res = subprocess.run(
-            ["node", "--check", str(MESSAGES_JS)],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(res.returncode, 0, res.stderr)
-        css_text = CHAT_CSS.read_text(encoding="utf-8")
+        for js_path in MESSAGES_JS_FILES:
+            res = subprocess.run(
+                ["node", "--check", str(js_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+        css_text = "\n".join(p.read_text(encoding="utf-8") for p in CHAT_CSS_FILES)
         self.assertIn(".sub-agent-dock", css_text)
         self.assertIn(".nested-sub-agent-card", css_text)
         self.assertIn(".live-bubble-shell:has(.sub-agent-dock:not(:empty))", css_text)
@@ -211,7 +218,9 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+for (const fp of process.argv.slice(1)) {
+  vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx);
+}
 
 // Case 1: Parent finished + 2 child slots in same turn -> both nested inside parent .md > .sub-agent-dock
 ctx.currentRoom = {
@@ -381,7 +390,7 @@ console.log(JSON.stringify({
 }));
 """
         res = subprocess.run(
-            ["node", "-e", script, str(MESSAGES_JS)],
+            ["node", "-e", script, *(str(p) for p in MESSAGES_JS_FILES)],
             capture_output=True,
             text=True,
         )
@@ -409,7 +418,7 @@ console.log(JSON.stringify({
         self.assertFalse(data["case6DirectHasClass"])
 
     def test_collapsed_container_shows_nested_running_card(self):
-        css_text = CHAT_CSS.read_text(encoding="utf-8")
+        css_text = "\n".join(p.read_text(encoding="utf-8") for p in CHAT_CSS_FILES)
         self.assertIn(
             ".chat-turn-container.is-collapsed.has-running-chat .turn-body > .msg:not(.is-running-chat):not(:has(.is-running-chat))",
             css_text,
@@ -422,7 +431,7 @@ console.log(JSON.stringify({
             ".chat-turn-container.is-collapsed.has-running-chat .sub-agent-dock > .nested-sub-agent-card:not(.is-running-chat)",
             css_text,
         )
-        js_text = MESSAGES_JS.read_text(encoding="utf-8")
+        js_text = "\n".join(p.read_text(encoding="utf-8") for p in MESSAGES_JS_FILES)
         self.assertIn("parentCard.classList.toggle('is-running-chat', normStatus === 'running')", js_text)
         self.assertIn("turnContainerEl.classList.toggle('has-running-chat', stillRunning)", js_text)
         self.assertIn(".msg.assistant.is-delegation-ack > .md", css_text)

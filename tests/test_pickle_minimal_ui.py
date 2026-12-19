@@ -12,11 +12,27 @@ _STATIC_DIR = os.path.join(_REPO_ROOT, "src", "bot", "web", "static")
 class TestPickleMinimalWhiteUI(unittest.TestCase):
     def _read(self, *parts):
         with open(os.path.join(_STATIC_DIR, *parts), "r", encoding="utf-8") as f:
-            return f.read()
+            content = f.read()
+        if parts == ("css", "chat.css"):
+            for extra in ("chat-composer.css", "chat-turns.css"):
+                with open(os.path.join(_STATIC_DIR, "css", extra), "r", encoding="utf-8") as ef:
+                    content += "\n" + ef.read()
+        elif parts == ("css", "layout.css"):
+            for extra in ("layout-master-tree.css", "layout-topbar.css"):
+                with open(os.path.join(_STATIC_DIR, "css", extra), "r", encoding="utf-8") as ef:
+                    content += "\n" + ef.read()
+        elif parts == ("js", "messages.js"):
+            for extra in ("messages-subagents.js", "messages-actions.js", "messages-turns.js"):
+                with open(os.path.join(_STATIC_DIR, "js", extra), "r", encoding="utf-8") as ef:
+                    content += "\n" + ef.read()
+        return content
 
     def test_pure_light_ssot_no_dark_mode_or_dark_hardcoding(self):
         """전역 CSS에 다크모드 미디어쿼리 및 임의 다크 배경색 하드코딩이 없는지 검증."""
-        for css_name in ("base.css", "layout.css", "chat.css", "views-modals.css", "master-inspector.css"):
+        for css_name in (
+            "base.css", "layout.css", "layout-master-tree.css", "layout-topbar.css",
+            "chat.css", "chat-composer.css", "chat-turns.css", "views-modals.css", "master-inspector.css"
+        ):
             css = self._read("css", css_name)
             self.assertNotIn("@media (prefers-color-scheme: dark)", css, f"Dark media query found in {css_name}")
             for forbidden in ("#161B26", "#0F1F1C", "#231416", "#1e293b", "#121215"):
@@ -53,7 +69,7 @@ class TestPickleMinimalWhiteUI(unittest.TestCase):
         script = r"""
 const fs = require('fs');
 const vm = require('vm');
-const coreSrc = fs.readFileSync(process.argv[1], 'utf8');
+const coreSrc = fs.readFileSync(process.argv[1], 'utf8') + '\n' + fs.readFileSync(process.argv[2], 'utf8');
 const rooms = [
   { id: '__core__', title: '마스터' },
   { id: '__expert_coding__', title: '봇개발', parentAgentId: '__core__' },
@@ -90,7 +106,7 @@ assert(ctx.getSimpleLoadingFeed('anything', true) === '답변 작성 중…', 's
 console.log('OK');
 """
         res = subprocess.run(
-            [node_bin, "-e", script, os.path.join(_STATIC_DIR, "js", "core.js")],
+            [node_bin, "-e", script, os.path.join(_STATIC_DIR, "js", "core-icons.js"), os.path.join(_STATIC_DIR, "js", "core.js")],
             capture_output=True,
             text=True,
             check=False,

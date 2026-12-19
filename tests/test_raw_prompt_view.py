@@ -78,18 +78,20 @@ class TestRawPromptView(unittest.TestCase):
         self.assertIn("select-show-raw-prompt", index_content)
         self.assertIn("주입된 전체 프롬프트 (Raw Prompt) 표시", index_content)
 
-        # 2. core.js에 STORAGE_KEY_SHOW_RAW_PROMPT 및 isShowRawPromptEnabled 확인
-        core_js_path = os.path.join(static_dir, "js", "core.js")
-        with open(core_js_path, "r", encoding="utf-8") as f:
-            core_content = f.read()
+        # 2. core.js / core-preferences.js에 STORAGE_KEY_SHOW_RAW_PROMPT 및 isShowRawPromptEnabled 확인
+        core_content = ""
+        for fname in ("core-icons.js", "core.js", "core-preferences.js"):
+            with open(os.path.join(static_dir, "js", fname), "r", encoding="utf-8") as f:
+                core_content += f.read() + "\n"
         self.assertIn("STORAGE_KEY_SHOW_RAW_PROMPT", core_content)
         self.assertIn("isShowRawPromptEnabled", core_content)
         self.assertIn("onShowRawPromptChange", core_content)
 
-        # 3. messages.js에 buildRawPromptDetailsDom 및 복사 기능 확인
-        messages_js_path = os.path.join(static_dir, "js", "messages.js")
-        with open(messages_js_path, "r", encoding="utf-8") as f:
-            messages_content = f.read()
+        # 3. messages*.js에 buildRawPromptDetailsDom 및 복사 기능 확인
+        messages_content = ""
+        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js"):
+            with open(os.path.join(static_dir, "js", fname), "r", encoding="utf-8") as f:
+                messages_content += f.read() + "\n"
         self.assertIn("buildRawPromptDetailsDom", messages_content)
         self.assertIn("copyRawPromptByIndex", messages_content)
         self.assertIn("raw-prompt-details", messages_content)

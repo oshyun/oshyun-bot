@@ -499,9 +499,18 @@ class TestFrontendContainerRendering(unittest.TestCase):
         ws_js = (static_dir / "js" / "ws.js").read_text(encoding="utf-8")
         rooms_ui_js = (static_dir / "js" / "rooms-ui.js").read_text(encoding="utf-8")
         rooms_sync_js = (static_dir / "js" / "rooms-sync.js").read_text(encoding="utf-8")
-        messages_js = (static_dir / "js" / "messages.js").read_text(encoding="utf-8")
-        layout_css = (static_dir / "css" / "layout.css").read_text(encoding="utf-8")
-        chat_css = (static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+        messages_js = "\n".join(
+            (static_dir / "js" / fname).read_text(encoding="utf-8")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        )
+        layout_css = "\n".join(
+            (static_dir / "css" / fname).read_text(encoding="utf-8")
+            for fname in ("layout.css", "layout-master-tree.css", "layout-topbar.css")
+        )
+        chat_css = "\n".join(
+            (static_dir / "css" / fname).read_text(encoding="utf-8")
+            for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+        )
 
         self.assertIn("data.type === 'container_assigned'", ws_js)
         self.assertIn("handleRoomTopicContainerAssigned", ws_js)

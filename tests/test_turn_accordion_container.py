@@ -8,8 +8,20 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.static_dir = self.root / "src" / "bot" / "web" / "static"
 
+    def _read_messages_js(self):
+        return "\n".join(
+            (self.static_dir / "js" / fname).read_text(encoding="utf-8")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        )
+
+    def _read_chat_css(self):
+        return "\n".join(
+            (self.static_dir / "css" / fname).read_text(encoding="utf-8")
+            for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+        )
+
     def test_messages_js_has_turn_accordion_logic(self):
-        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        messages_js = self._read_messages_js()
         self.assertIn("function groupEntriesIntoTurns", messages_js)
         self.assertIn("function shouldStartNewTurnGroup", messages_js)
         self.assertIn("function toggleTurnAccordion", messages_js)
@@ -27,14 +39,14 @@ class TestTurnAccordionContainer(unittest.TestCase):
 
     def test_core_js_and_chat_css_have_turn_last_activity_time(self):
         core_js = (self.static_dir / "js" / "core.js").read_text(encoding="utf-8")
-        chat_css = (self.static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+        chat_css = self._read_chat_css()
         self.assertIn("function formatTurnActivityTime", core_js)
         self.assertIn("function buildTurnActivityTimeHtml", core_js)
         self.assertIn("turn-last-activity-time", core_js)
         self.assertIn(".turn-last-activity-time", chat_css)
 
     def test_chat_css_has_clean_light_accordion_styles(self):
-        chat_css = (self.static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+        chat_css = self._read_chat_css()
         self.assertIn(".chat-turn-container", chat_css)
         self.assertIn(".turn-header-bar", chat_css)
         self.assertIn(".turn-collapsed-summary", chat_css)
@@ -114,7 +126,7 @@ class TestTurnAccordionContainer(unittest.TestCase):
             self.assertEqual(updated_msgs[2]["groupId"], "grp-test-updated")
 
     def test_messages_js_should_start_new_turn_group_logic(self):
-        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        messages_js = self._read_messages_js()
         # shouldStartNewTurnGroup 에 20분 유휴 시간 및 신규 세션 검증이 존재해야 함
         self.assertIn("INACTIVITY_WINDOW_MS = 20 * 60 * 1000", messages_js)
         self.assertIn("currM.newSession || currM.isNewSession", messages_js)
@@ -250,7 +262,7 @@ class TestTurnAccordionContainer(unittest.TestCase):
 
     def test_messages_js_pulls_merged_turn_to_bottom_and_uncollapses(self):
         """기존 컨테이너에 최신 메시지가 병합될 때 lastCreatedAt 갱신 및 타임라인 최하단 노출 로직 검증."""
-        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
+        messages_js = self._read_messages_js()
         composer_js = (self.static_dir / "js" / "composer.js").read_text(encoding="utf-8")
 
         # 1. messages.js 의 lastCreatedAt 최신화 및 재정렬
@@ -269,8 +281,8 @@ class TestTurnAccordionContainer(unittest.TestCase):
 
     def test_collapsed_container_shows_running_chats(self):
         """접힘(is-collapsed) 상태에서도 내부에 실행 중인 채팅이 있으면 노출되는지 검증."""
-        messages_js = (self.static_dir / "js" / "messages.js").read_text(encoding="utf-8")
-        chat_css = (self.static_dir / "css" / "chat.css").read_text(encoding="utf-8")
+        messages_js = self._read_messages_js()
+        chat_css = self._read_chat_css()
 
         # 1. JS에서 실행 중인 슬롯 및 라이브 행에 .is-running-chat 부여
         self.assertIn("row.classList.add('is-running-chat');", messages_js)
@@ -297,9 +309,13 @@ class TestTurnAccordionContainer(unittest.TestCase):
         if not node_bin:
             self.skipTest("node binary not available")
 
+        core_icons_js = str(self.static_dir / "js" / "core-icons.js")
         core_js = str(self.static_dir / "js" / "core.js")
-        messages_js = str(self.static_dir / "js" / "messages.js")
-        js_files = json.dumps([core_js, messages_js])
+        msg_files = [
+            str(self.static_dir / "js" / fname)
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        ]
+        js_files = json.dumps([core_icons_js, core_js, *msg_files])
         script = f"""
 const fs = require('fs');
 const vm = require('vm');

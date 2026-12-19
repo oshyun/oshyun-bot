@@ -167,7 +167,16 @@ class TestStreamTailDevGating(unittest.IsolatedAsyncioTestCase):
 class TestDevOnlyThinkingFrontend(unittest.TestCase):
     def _read(self, *parts: str) -> str:
         with open(os.path.join(_STATIC_DIR, *parts), "r", encoding="utf-8") as f:
-            return f.read()
+            content = f.read()
+        if parts == ("css", "chat.css"):
+            for extra in ("chat-composer.css", "chat-turns.css"):
+                with open(os.path.join(_STATIC_DIR, "css", extra), "r", encoding="utf-8") as ef:
+                    content += "\n" + ef.read()
+        elif parts == ("js", "messages.js"):
+            for extra in ("messages-subagents.js", "messages-actions.js", "messages-turns.js"):
+                with open(os.path.join(_STATIC_DIR, "js", extra), "r", encoding="utf-8") as ef:
+                    content += "\n" + ef.read()
+        return content
 
     def test_non_dev_dashed_bubble_css_and_gating_hooks(self):
         chat_css = self._read("css", "chat.css")

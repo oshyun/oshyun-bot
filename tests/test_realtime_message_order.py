@@ -15,7 +15,7 @@ class TestRealtimeMessageOrder(unittest.TestCase):
     """실시간 upsertRoomMessage ID 오름차순 삽입 및 liveRow 배치 검증."""
 
     def test_js_syntax_valid(self) -> None:
-        for fname in ("ws.js", "messages.js", "rooms-sync.js"):
+        for fname in ("ws.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js", "rooms-sync.js"):
             res = subprocess.run(
                 ["node", "--check", str(STATIC_JS / fname)],
                 capture_output=True,
@@ -74,7 +74,7 @@ console.log(JSON.stringify({
         self.assertEqual(data["ids2"], [100, 101, 102])
 
     def test_live_row_mounts_before_higher_id_entries(self) -> None:
-        messages_src = (STATIC_JS / "messages.js").read_text(encoding="utf-8")
+        messages_src = (STATIC_JS / "messages-turns.js").read_text(encoding="utf-8")
         rooms_sync_src = (STATIC_JS / "rooms-sync.js").read_text(encoding="utf-8")
 
         self.assertIn("liveInsertBeforeNode", messages_src)

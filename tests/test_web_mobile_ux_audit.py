@@ -29,7 +29,10 @@ class TestStaticHtmlAndThemeSsot(unittest.TestCase):
         self.assertNotIn('content="#141416"', html)
 
     def test_room_link_chips_and_automation_use_light_theme_contrast(self):
-        chat_css = (STATIC_DIR / "css" / "chat.css").read_text(encoding="utf-8")
+        chat_css = "\n".join(
+            (STATIC_DIR / "css" / fname).read_text(encoding="utf-8")
+            for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+        )
         for dark_only_pastel in ("#c7d2fe", "#fde68a", "#a7f3d0", "#bfdbfe"):
             self.assertNotIn(dark_only_pastel, chat_css)
         self.assertIn("env(safe-area-inset-top)", chat_css)

@@ -21,16 +21,18 @@ class TestChildAgentBubbleNavigation(unittest.TestCase):
 
     def setUp(self):
         self.repo_root = Path(__file__).resolve().parent.parent
-        self.messages_js_path = (
-            self.repo_root / "src" / "bot" / "web" / "static" / "js" / "messages.js"
-        )
-        self.chat_css_path = (
-            self.repo_root / "src" / "bot" / "web" / "static" / "css" / "chat.css"
-        )
+        self.messages_js_files = [
+            self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        ]
+        self.chat_css_files = [
+            self.repo_root / "src" / "bot" / "web" / "static" / "css" / fname
+            for fname in ("chat.css", "chat-composer.css", "chat-turns.css")
+        ]
 
     def test_css_contains_child_navigable_styles(self):
         """chat.css에 하위 에이전트 네비게이션용 클래스 및 스타일이 정의되어 있는지 검증."""
-        css_text = self.chat_css_path.read_text(encoding="utf-8")
+        css_text = "\n".join(p.read_text(encoding="utf-8") for p in self.chat_css_files)
         self.assertIn(".msg.is-child-navigable", css_text)
         self.assertIn(".is-child-clickable", css_text)
         self.assertIn(".child-nav-hint", css_text)
@@ -115,9 +117,10 @@ const sandbox = {{
   roomLiveStates: {{}}
 }};
 
-const code = fs.readFileSync('{self.messages_js_path}', 'utf8');
 vm.createContext(sandbox);
-vm.runInContext(code, sandbox);
+for (const fp of {json.dumps([str(p) for p in self.messages_js_files])}) {{
+  vm.runInContext(fs.readFileSync(fp, 'utf8'), sandbox);
+}}
 
 let navigatedTo = null;
 sandbox.selectRoom = (id) => {{ navigatedTo = id; }};

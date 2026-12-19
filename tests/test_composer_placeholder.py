@@ -14,7 +14,11 @@ class TestComposerPlaceholder(unittest.TestCase):
         self.assertIn("setChatInputPlaceholder('무엇이든 물어보세요')", rooms_ui)
 
     def test_composer_placeholder_single_line_css(self):
-        chat_css = (STATIC_DIR / "css" / "chat.css").read_text(encoding="utf-8")
+        chat_css = (
+            (STATIC_DIR / "css" / "chat.css").read_text(encoding="utf-8")
+            + "\n"
+            + (STATIC_DIR / "css" / "chat-composer.css").read_text(encoding="utf-8")
+        )
         marker = ".composer .chat-input:empty::before {"
         self.assertIn(marker, chat_css)
         block = chat_css.split(marker, 1)[1].split("}", 1)[0]

@@ -148,7 +148,11 @@ class TestMasterCentricWebUi(unittest.TestCase):
             os.path.join(_STATIC_DIR, "css", "master-inspector.css"),
             os.path.join(_STATIC_DIR, "css", "automation.css"),
             os.path.join(_STATIC_DIR, "css", "layout.css"),
+            os.path.join(_STATIC_DIR, "css", "layout-master-tree.css"),
+            os.path.join(_STATIC_DIR, "css", "layout-topbar.css"),
             os.path.join(_STATIC_DIR, "css", "chat.css"),
+            os.path.join(_STATIC_DIR, "css", "chat-composer.css"),
+            os.path.join(_STATIC_DIR, "css", "chat-turns.css"),
         )
         forbidden = ("#18181b", "#09090b", "#121215", "#1c1c1e", "rgba(0, 0, 0, 0.25)")
         for path in targets:
@@ -169,6 +173,7 @@ const vm = require('vm');
 const assert = require('assert');
 
 const staticDir = process.argv[1];
+const coreIconsCode = fs.readFileSync(path.join(staticDir, 'js/core-icons.js'), 'utf8');
 const coreCode = fs.readFileSync(path.join(staticDir, 'js/core.js'), 'utf8');
 const syncCode = fs.readFileSync(path.join(staticDir, 'js/rooms-sync.js'), 'utf8');
 const memCode = fs.readFileSync(path.join(staticDir, 'js/master-memory.js'), 'utf8');
@@ -242,6 +247,7 @@ const sandbox = {
 };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
+vm.runInContext(coreIconsCode, sandbox);
 vm.runInContext(coreCode, sandbox);
 vm.runInContext(syncCode, sandbox);
 vm.runInContext(memCode, sandbox);

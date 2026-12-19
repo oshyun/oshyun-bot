@@ -167,7 +167,7 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
         self.assertNotIn("selectRoom(initialRoom, { historyMode: 'replace' })", init_src)
 
     def test_toggle_turn_accordion_defines_body_and_triggers_lazy_load(self):
-        msg_src = self._read_js("messages.js")
+        msg_src = self._read_js("messages-turns.js")
         fn_start = msg_src.index("function toggleTurnAccordion(")
         fn_end = msg_src.index("function toggleAllTurnsInCurrentRoom(")
         fn_body = msg_src[fn_start:fn_end]
@@ -179,7 +179,7 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
         self.assertIn("loadContainerMessagesFromServer(roomId, containerId);", fn_body)
 
     def test_expanded_lazy_unloaded_turn_triggers_fetch_and_handles_failure(self):
-        msg_src = self._read_js("messages.js")
+        msg_src = self._read_js("messages-turns.js")
         build_start = msg_src.index("function _buildTurnContainerDom(")
         build_end = msg_src.index("function _buildInitialLiveTurnDom(")
         build_body = msg_src[build_start:build_end]

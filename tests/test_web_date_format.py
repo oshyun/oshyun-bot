@@ -15,6 +15,7 @@ class TestWebDateFormat(unittest.TestCase):
         self.static_dir = os.path.abspath(
             os.path.join(os.path.dirname(__file__), "..", "src", "bot", "web", "static")
         )
+        self.core_icons_js = os.path.join(self.static_dir, "js", "core-icons.js")
         self.core_js = os.path.join(self.static_dir, "js", "core.js")
         self.rooms_sync_js = os.path.join(self.static_dir, "js", "rooms-sync.js")
 
@@ -84,7 +85,7 @@ for (const filePath of {files_json}) {{
         """1주일(7일) 이내는 N일 전, 7일 이후는 0패딩 MM.DD(점 구분)로 표기한다."""
         res = self._run_node(
             "new Date(2026, 11, 15, 12, 0, 0).getTime()",
-            [self.core_js],
+            [self.core_icons_js, self.core_js],
             """
 const dayMs = 86400 * 1000;
 const results = {
@@ -119,7 +120,7 @@ process.stdout.write(JSON.stringify(results));
         """formatDate 및 formatAgyResetTooltip도 MM.DD 점 구분(0패딩)을 사용한다."""
         res = self._run_node(
             "new Date(2026, 0, 2, 9, 0, 0).getTime()",
-            [self.core_js, self.rooms_sync_js],
+            [self.core_icons_js, self.core_js, self.rooms_sync_js],
             """
 const sampleMs = new Date(2026, 0, 5, 8, 7, 0).getTime();
 const futureIso = new Date(2026, 0, 5, 14, 30, 0).toISOString();

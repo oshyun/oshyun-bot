@@ -76,7 +76,21 @@ class TestModuleFacadeAndSplit(unittest.TestCase):
 
         node_bin = shutil.which("node")
         if node_bin:
-            for rel in ("rooms-sync.js", "agent-config-modal.js", "ws.js", "messages.js"):
+            for rel in (
+                "core-icons.js",
+                "core.js",
+                "core-preferences.js",
+                "rooms-sync.js",
+                "agent-config-modal.js",
+                "ws.js",
+                "messages-subagents.js",
+                "messages-actions.js",
+                "messages.js",
+                "messages-turns.js",
+                "settings-notifications.js",
+                "settings-google.js",
+                "settings.js",
+            ):
                 proc = subprocess.run(
                     [node_bin, "-c", os.path.join(static_dir, "js", rel)],
                     capture_output=True,

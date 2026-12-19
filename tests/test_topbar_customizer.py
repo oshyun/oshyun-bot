@@ -17,8 +17,10 @@ class TestTopbarCustomizer(unittest.TestCase):
 
         with open(self.index_html_path, "r", encoding="utf-8") as f:
             self.html = f.read()
-        with open(self.layout_css_path, "r", encoding="utf-8") as f:
-            self.css = f.read()
+        self.css = ""
+        for css_name in ("layout.css", "layout-master-tree.css", "layout-topbar.css"):
+            with open(os.path.join(self.base_dir, "css", css_name), "r", encoding="utf-8") as f:
+                self.css += f.read() + "\n"
         with open(self.rooms_ui_js_path, "r", encoding="utf-8") as f:
             self.rooms_js = f.read()
         with open(self.master_memory_js_path, "r", encoding="utf-8") as f:

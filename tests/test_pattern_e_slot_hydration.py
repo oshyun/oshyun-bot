@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import tempfile
 import unittest
@@ -198,7 +199,10 @@ class TestPatternESlotHydrationFrontend(unittest.TestCase):
 
     def setUp(self):
         self.repo_root = Path(__file__).resolve().parent.parent
-        self.messages_js_path = self.repo_root / "src" / "bot" / "web" / "static" / "js" / "messages.js"
+        self.messages_js_files = [
+            self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+        ]
         self.ws_js_path = self.repo_root / "src" / "bot" / "web" / "static" / "js" / "ws.js"
 
     def test_frontend_pattern_e_slot_lifecycle_and_accordion(self):
@@ -327,7 +331,9 @@ const sandbox = {{
 
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync('{self.ws_js_path}', 'utf8'), sandbox);
-vm.runInContext(fs.readFileSync('{self.messages_js_path}', 'utf8'), sandbox);
+for (const mf of {json.dumps([str(p) for p in self.messages_js_files])}) {{
+  vm.runInContext(fs.readFileSync(mf, 'utf8'), sandbox);
+}}
 
 // 1. 1~3번 작업 순차 디스패치 이벤트 수신 -> 슬롯 201, 202, 203번 생성
 [1, 2, 3].forEach(num => {{
