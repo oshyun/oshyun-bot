@@ -22,7 +22,7 @@ from typing import Any
 import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 import bot.core.child_error_report as child_error_report
-from bot.engine.agent_engine import AGY_DEFAULT_MODEL, check_and_reset_if_idle, clear_session, fmt_cost, get_coding_mode, get_effort, get_engine, get_model, get_session, get_session_workdir, is_quota_exhausted_error, is_session_stale_error, schedule_agy_quota_refresh_debounced, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import AGY_DEFAULT_MODEL, check_and_reset_if_idle, clear_session, fmt_cost, get_effort, get_engine, get_model, get_session, get_session_workdir, is_quota_exhausted_error, is_session_stale_error, schedule_agy_quota_refresh_debounced, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 from bot.core.bot_logger import logger, vault_log
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL
 import bot.master.master_memory as master_memory
@@ -151,7 +151,6 @@ async def execute_chat_turn(
     room_key = room_id or "__default__"
     is_orchestrator = _is_orchestrator_room_id(room_key)
     agent_cfg = agent_configs.get_agent_config(room_key) if is_orchestrator else None
-    is_coding = get_coding_mode() or (room_key == EXPERT_CODING_ROOM_ID)
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
 
@@ -277,7 +276,7 @@ async def execute_chat_turn(
     elif agent_cfg and agent_cfg.get("sessionNamespace"):
         session_namespace = str(agent_cfg["sessionNamespace"])
     else:
-        session_namespace = "coding_" if is_coding else ""
+        session_namespace = ""
     mod = sys.modules.get("bot.web.server")
     curr_workdir = getattr(mod, "WORKDIR", WORKDIR) if mod else WORKDIR
     curr_codedir = getattr(mod, "CODEDIR", CODEDIR) if mod else CODEDIR
@@ -297,7 +296,7 @@ async def execute_chat_turn(
     elif room_key in (EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID):
         target_workdir = curr_workdir
     else:
-        target_workdir = (curr_codedir or curr_workdir) if is_coding else curr_workdir
+        target_workdir = curr_workdir
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_spawn_agent = _get_mod_attr("spawn_agent", spawn_agent)
@@ -507,8 +506,7 @@ async def execute_chat_turn(
         orchestrator=use_orchestrator,
         expert_vault=is_expert_vault,
         expert_coding=is_expert_coding,
-        coding=is_coding,
-        web=not use_orchestrator and not is_expert_vault and not is_coding and not is_custom_agent,
+        web=not use_orchestrator and not is_expert_vault and not is_expert_coding and not is_custom_agent,
         agent_id=room_key if is_orchestrator else None,
     )
 
@@ -846,8 +844,7 @@ async def execute_chat_turn(
         "workdir": target_workdir,
         "out_file": out_file_path,
         "err_file": err_file_path,
-        "coding": is_coding,
-        "web": not use_orchestrator and not is_expert_vault and not is_coding and not is_custom_agent,
+        "web": not use_orchestrator and not is_expert_vault and not is_expert_coding and not is_custom_agent,
         "model": active_model,
         "effort": active_effort,
     }

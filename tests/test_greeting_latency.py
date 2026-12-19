@@ -72,7 +72,6 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
             orchestrator=True,
         )
         cmd_master = cmd_info_master["cmd"]
@@ -98,7 +97,6 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
             orchestrator=False,
             expert_vault=True,
         )

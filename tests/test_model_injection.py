@@ -91,7 +91,6 @@ class TestModelInjection(unittest.TestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
         )
         cmd = invocation["cmd"]
         self.assertIn("--model", cmd)
@@ -111,7 +110,6 @@ class TestModelInjection(unittest.TestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
         )
         cmd = invocation["cmd"]
         self.assertIn("--model", cmd)
@@ -131,7 +129,6 @@ class TestModelInjection(unittest.TestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
         )
         cmd = invocation["cmd"]
         self.assertIn("--model", cmd)

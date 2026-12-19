@@ -475,7 +475,6 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
             agent_id=cosm_id,
         )
         self.assertEqual(agy_cmd["workdir"], cosm_dir)
@@ -493,7 +492,6 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
             orchestrator=True,
             agent_id=agent_configs.CORE_ORCHESTRATOR_ROOM_ID,
         )

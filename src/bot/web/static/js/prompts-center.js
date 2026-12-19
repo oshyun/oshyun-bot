@@ -112,7 +112,7 @@
     if (channels.length > 0) {
       html += `
         <div class="prompts-sidebar-section">
-          <div class="prompts-sidebar-sec-title">채널 및 모드 기본 지침</div>
+          <div class="prompts-sidebar-sec-title">채널 기본 지침</div>
           <div class="prompts-list-group">${channels.map(renderItem).join('')}</div>
         </div>
       `;

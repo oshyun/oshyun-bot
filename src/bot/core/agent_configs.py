@@ -1218,17 +1218,8 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, dict[str, str]] = {
         "category": "channel",
         "emoji": "",
         "color": "#64748b",
-        "description": "웹/모바일 브라우저 사용자 대화 전용 마크다운 서식, obsid.net 위키링크 및 간결한 결론 중심 보고 원칙",
-        "injectScope": "일반 대화 및 웹 채널 기본 실행 시(--add-dir web) 주입",
-    },
-    "coding": {
-        "id": "coding",
-        "name": "코딩 모드 기본 지침 (Coding Mode Rules)",
-        "category": "channel",
-        "emoji": "",
-        "color": "#3b82f6",
-        "description": "코드 저장소 직접 편집 및 일반 코딩 모드 실행 시 적용되는 개발 원칙",
-        "injectScope": "코딩 모드 세션 실행 시(--add-dir coding) 주입",
+        "description": "일반 웹 대화방 및 에이전트 하위 워커 세션 실행 시 적용되는 마크다운 서식, obsid.net 위키링크 및 간결한 결론 중심 보고 원칙",
+        "injectScope": "일반 대화방 및 하위 워커 세션 기본 실행 시(--add-dir web) 주입",
     },
 }
 

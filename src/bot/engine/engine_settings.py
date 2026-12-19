@@ -29,7 +29,6 @@ _DEFAULTS: dict = {
     "agy_session_id": None,
     "agy_coding_session_id": None,
     "agy_core_session_id": None,
-    "coding_mode": False,
     "verbose": True,
     "last_activity": None,
     "coding_last_activity": None,
@@ -292,17 +291,6 @@ def set_effort(level: str | None) -> None:
 def get_effort() -> str | None:
     _sync_from_disk()
     return _settings.get("effort")
-
-
-def get_coding_mode() -> bool:
-    _sync_from_disk()
-    return bool(_settings.get("coding_mode", False))
-
-
-def set_coding_mode(enabled: bool) -> None:
-    _sync_from_disk()
-    _settings["coding_mode"] = enabled
-    _save_settings(_settings)
 
 
 def get_verbose() -> bool:

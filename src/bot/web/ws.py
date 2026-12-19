@@ -8,7 +8,7 @@ import time
 
 from aiohttp import WSMsgType, web
 
-from bot.engine.agent_engine import clear_session, delete_session_files, get_coding_mode, get_session
+from bot.engine.agent_engine import clear_session, delete_session_files, get_session
 from bot.core.bot_logger import logger, vault_log
 from bot.web.speech import deduplicate_speech_text
 
@@ -324,7 +324,7 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                             await reset_fn(memory_mode="cascade", clear_done_tasks=clear_done)
                     else:
                         cancel_run_fn(target_room)
-                        session_namespace = "coding_" if get_coding_mode() else ""
+                        session_namespace = ""
                         if target_room:
                             _room_session_ids.pop(target_room, None)
                         global_sid = get_session_fn(ns=session_namespace)

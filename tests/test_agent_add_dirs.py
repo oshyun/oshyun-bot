@@ -115,7 +115,6 @@ class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
                 extra_args=None,
                 slash_commands=False,
                 sandbox=False,
-                coding=False,
                 orchestrator=True,
                 add_dirs=[dir1, dir2],
             )
