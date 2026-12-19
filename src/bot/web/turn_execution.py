@@ -67,6 +67,7 @@ from bot.web.runtime_state import (
     _steered_rooms,
     _user_cancelled_rooms,
     broadcast_ws_json,
+    clear_room_live_runtime,
     filter_dev_steps,
     format_simple_loading_feed,
     is_dev_task_room,
@@ -481,8 +482,7 @@ async def execute_chat_turn(
                 except Exception as db_err:
                     logger.warning("[turn_execution] /npay DB 메시지 갱신 실패: %s", db_err)
             _remove_web_job(job_id)
-            _room_live_feeds.pop(room_key, None)
-            _room_live_snapshots.pop(room_key, None)
+            clear_room_live_runtime(room_key)
             if current_chat_db and hasattr(current_chat_db, "update_room_status"):
                 try:
                     current_chat_db.update_room_status(room_key, "completed", active_job_id=None, run_updated_at=completed_at)
@@ -601,8 +601,7 @@ async def execute_chat_turn(
                 update_preview=True,
             )
         _remove_web_job(job_id)
-        _room_live_feeds.pop(room_key, None)
-        _room_live_snapshots.pop(room_key, None)
+        clear_room_live_runtime(room_key)
         await _finalize_orchestrator_completion(
             room_id=room_key,
             task_id=task_id,
@@ -623,6 +622,9 @@ async def execute_chat_turn(
             "message": f"에이전트 기동 실패: {exc}",
             "createdAt": err_ts,
         })
+        build_status_fn = _get_mod_attr("build_status_payload", None)
+        if build_status_fn:
+            await current_broadcast(build_status_fn())
         return {"ok": False, "error": str(exc), "roomId": room_id}
 
     _active_agent_pids[room_key] = agent_proc.pid
@@ -948,6 +950,16 @@ async def execute_chat_turn(
     is_interrupted = bool(agent_output.get("interrupted"))
     is_turn_error = is_interrupted or child_error_report.looks_like_error_reply(reply_text)
     is_turn_success = bool(reply_text) and not is_turn_error
+
+    # 완료 보고·status 브로드캐스트 전에 반드시 실시간 런타임 상태와 DB 룸 상태를 선제 정리한다.
+    clear_room_live_runtime(room_key, pid=agent_proc.pid)
+    if current_chat_db and hasattr(current_chat_db, "update_room_status"):
+        try:
+            final_turn_st = "failed" if is_turn_error else "completed"
+            current_chat_db.update_room_status(room_key, final_turn_st, active_job_id=None, run_updated_at=completed_at)
+        except Exception:
+            pass
+
     await _finalize_orchestrator_completion(
         room_id=room_key,
         task_id=task_id,
@@ -1032,13 +1044,6 @@ async def execute_chat_turn(
     if delegated_subagents:
         result_payload["delegatedRooms"] = delegated_subagents
 
-    _room_live_snapshots.pop(room_key, None)
-    if current_chat_db and hasattr(current_chat_db, "update_room_status"):
-        try:
-            final_turn_st = "failed" if is_turn_error else "completed"
-            current_chat_db.update_room_status(room_key, final_turn_st, active_job_id=None, run_updated_at=completed_at)
-        except Exception:
-            pass
     if final_group_id and not is_turn_error and reply_text.strip():
         try:
             from bot.web.turn_title import schedule_turn_title_update

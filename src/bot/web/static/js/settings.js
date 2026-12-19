@@ -3,28 +3,6 @@ function applyStatusPayload(data) {
   if (!data) return;
   serverStatus = data;
 
-  if (Array.isArray(data.activeRuns) && typeof roomLiveStates !== 'undefined' && roomLiveStates) {
-    const activeIds = new Set(data.activeRuns.map(r => r && (r.roomId || r.id)).filter(Boolean));
-    let clearedAnyRunning = false;
-    Object.keys(roomLiveStates).forEach(rid => {
-      const ls = roomLiveStates[rid];
-      if (ls && ls.isRunning && !activeIds.has(rid)) {
-        const startedMs = Number(ls.startedAt || 0);
-        if (!startedMs || (Date.now() - startedMs > 10000)) {
-          ls.isRunning = false;
-          ls.feed = '';
-          clearedAnyRunning = true;
-        }
-      }
-    });
-    if (clearedAnyRunning && typeof renderMessagesForCurrentRoom === 'function') {
-      const curRoom = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
-      if (curRoom && Array.isArray(curRoom.messages) && curRoom.messages.some(m => m && m.isSlotPlaceholder)) {
-        renderMessagesForCurrentRoom();
-      }
-    }
-  }
-
   if (Array.isArray(data.agents) && typeof syncAgentConfigsState === 'function') {
     syncAgentConfigsState(data.agents, data.orchestratorRoomIds);
   }

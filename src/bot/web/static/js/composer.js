@@ -839,6 +839,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       liveState.streamText = '';
       liveState.startedAt = now;
       liveState.queueCount = 0;
+      liveState.optimisticPendingAt = now;
       syncLiveElapsedTimer();
     }
     upsertRoomMessage(room, userMsg);
@@ -893,6 +894,25 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       orchestrator: (opts.orchestrator !== undefined) ? Boolean(opts.orchestrator) : undefined
     }));
   } catch (err) {
+    if (room) {
+      if (Array.isArray(room.messages)) {
+        room.messages = room.messages.filter(m => !(m && m.clientMsgId === clientMsgId && m.queued));
+      }
+      const ls = roomLiveStates[room.id];
+      if (ls && !ls.jobId && ls.optimisticPendingAt === now) {
+        if (typeof clearRoomLiveState === 'function') clearRoomLiveState(room.id);
+        else ls.isRunning = false;
+        if (typeof syncLiveElapsedTimer === 'function') syncLiveElapsedTimer();
+        if (typeof setOrbState === 'function') setOrbState('idle', '전송 실패');
+      } else if (ls) {
+        ls.queueCount = typeof renumberQueuedMessages === 'function' ? renumberQueuedMessages(room) : 0;
+      }
+      saveChatRoomsToStorage();
+      renderRoomList();
+      renderMessagesForCurrentRoom();
+      updateComposerStatusBar();
+      updateSendButtonState();
+    }
     showToast('메시지 전송 실패: ' + (err.message || String(err)));
   }
   if (!skipFocus) {

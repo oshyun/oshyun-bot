@@ -579,11 +579,16 @@ function loadChatRoomsFromStorage() {
   return false;
 }
 
+let _roomsFetchSeq = 0;
+
 async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync = false) {
+  const reqSeq = ++_roomsFetchSeq;
+  const reqStartedAt = Date.now();
   try {
     const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
     const res = await fetchFn('/api/chat/rooms', {}, 2500);
     const data = await res.json();
+    if (_roomsFetchSeq !== reqSeq) return;
     if (data.ok && Array.isArray(data.rooms)) {
       // 1. 사용자가 직접 '새 대화' 버튼을 눌러 생성한 임시 빈 방, 현재 활성 미전송 방 및 마스터가 생성한 신규 방 보존
       const freshUnsentRooms = chatRooms.filter(
@@ -668,7 +673,9 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
           isArchived: Boolean(sRoom.isArchived),
           model: sRoom.model || null,
           effort: sRoom.effort || null,
-          workdir: sRoom.workdir || null
+          workdir: sRoom.workdir || null,
+          status: sRoom.status || 'idle',
+          activeJobId: sRoom.activeJobId || null
         });
       }
 
@@ -719,25 +726,54 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
       }
 
       // DB SSOT 기반 룸 상태 수렴 (Reconciliation):
-      // 서버에서 status !== 'running' (completed, failed, idle)로 확정된 방은 클라이언트의 고착된 isRunning을 즉시 해제
+      // 서버에서 status !== 'running' (completed, failed, idle)로 확정되고 activeRuns에도 없는 방은 클라이언트의 고착된 isRunning을 즉시 해제
+      const serverActiveIds = new Set(
+        (Array.isArray(data.activeRuns) ? data.activeRuns : [])
+          .filter(r => r && !(r.jobId && typeof isJobTerminal === 'function' && isJobTerminal(r.jobId)))
+          .flatMap(r => [r.roomId, r.sessionId, r.id])
+          .filter(Boolean)
+          .map(x => String(x))
+      );
+      let reconciledAny = false;
+      let threadAffected = false;
       if (Array.isArray(data.rooms)) {
         data.rooms.forEach(rm => {
-          if (rm && rm.id) {
-            const rStatus = String(rm.status || '').toLowerCase();
-            const live = roomLiveStates[rm.id];
-            if (live && live.isRunning && rStatus && rStatus !== 'running') {
-              live.isRunning = false;
-              live.feed = '';
-              live.steps = [];
-              live.streamText = '';
-              live.startedAt = 0;
-              live.queueCount = 0;
-            } else if (rStatus === 'running' && live && !live.isRunning) {
-              live.isRunning = true;
-              if (rm.activeJobId) live.jobId = rm.activeJobId;
+          if (!rm || !rm.id) return;
+          const rStatus = String(rm.status || '').toLowerCase();
+          const live = roomLiveStates[rm.id];
+          if (live && live.isRunning && rStatus && rStatus !== 'running' && !serverActiveIds.has(String(rm.id))) {
+            const keepOptimistic = Boolean(
+              typeof isOptimisticRunPending === 'function' &&
+              isOptimisticRunPending(live) &&
+              live.startedAt > reqStartedAt
+            );
+            if (!keepOptimistic) {
+              if (typeof clearRoomLiveState === 'function') clearRoomLiveState(rm.id, { markTerminal: true });
+              else Object.assign(live, { isRunning: false, jobId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0 });
+              reconciledAny = true;
+              if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId === rm.id) {
+                threadAffected = true;
+              }
             }
           }
         });
+      }
+      if (reconciledAny) {
+        if (typeof syncLiveElapsedTimer === 'function') syncLiveElapsedTimer();
+        const curLiveAfter = currentRoomId ? roomLiveStates[currentRoomId] : null;
+        if (!curLiveAfter || !curLiveAfter.isRunning) {
+          if (typeof setAgentAvatarStatus === 'function' && !Object.values(roomLiveStates).some(s => s && s.isRunning)) {
+            setAgentAvatarStatus('idle', '대기 중');
+          }
+          if (typeof setOrbState === 'function' && !isVoiceRecording) {
+            setOrbState('idle', '준비 완료');
+          }
+        }
+        if (typeof updateComposerStatusBar === 'function') updateComposerStatusBar();
+        if (typeof updateSendButtonState === 'function') updateSendButtonState();
+        if (threadAffected && typeof renderThreadPanelBody === 'function') {
+          renderThreadPanelBody();
+        }
       }
 
       renderRoomList();
@@ -783,52 +819,8 @@ async function syncRoomsWithServer() {
   const syncBtn = document.getElementById('btn-sync-rooms');
   if (syncBtn) syncBtn.classList.add('spinning');
 
-  // 진행 중인 모든 대화방의 실시간 실행/스트리밍/도구호출(activeSteps) 상태 안전 백업
-  const liveBackup = {};
-  for (const [rid, st] of Object.entries(roomLiveStates)) {
-    if (st && (st.isRunning || (Array.isArray(st.steps) && st.steps.length > 0) || Boolean(st.streamText))) {
-      liveBackup[rid] = {
-        isRunning: Boolean(st.isRunning),
-        jobId: st.jobId || '',
-        asstMsgId: st.asstMsgId || null,
-        feed: st.feed || '',
-        steps: Array.isArray(st.steps) ? st.steps.map(s => (s && typeof s === 'object') ? { ...s } : s) : [],
-        streamText: st.streamText || '',
-        startedAt: st.startedAt || 0,
-        queueCount: typeof st.queueCount === 'number' ? st.queueCount : 0,
-        model: st.model || null,
-        effort: st.effort || null
-      };
-    }
-  }
-
   try {
     await loadChatRoomsFromServer(false, true);
-
-    // 서버 동기화 완료 후 백업된 실시간 실행 상태(activeSteps 등)가 유실/축소되지 않도록 복원·병합
-    for (const [rid, bSt] of Object.entries(liveBackup)) {
-      const curSt = ensureRoomLiveState(rid);
-      if (bSt.isRunning) curSt.isRunning = true;
-      if (bSt.jobId && !curSt.jobId) curSt.jobId = bSt.jobId;
-      if (bSt.asstMsgId && !curSt.asstMsgId) curSt.asstMsgId = bSt.asstMsgId;
-      if (bSt.startedAt && (!curSt.startedAt || bSt.startedAt < curSt.startedAt)) curSt.startedAt = bSt.startedAt;
-      if (bSt.model && !curSt.model) curSt.model = bSt.model;
-      if (bSt.effort && !curSt.effort) curSt.effort = bSt.effort;
-      if (bSt.feed && (!curSt.feed || curSt.feed === '생각하는 중…')) curSt.feed = bSt.feed;
-
-      if (Array.isArray(bSt.steps) && bSt.steps.length > 0) {
-        curSt.steps = mergeToolSteps(bSt.steps, curSt.steps || []);
-      }
-      if (bSt.streamText) {
-        const curLen = String(curSt.streamText || '').length;
-        if (bSt.streamText.length >= curLen) {
-          curSt.streamText = bSt.streamText;
-        }
-      }
-      if (typeof bSt.queueCount === 'number' && bSt.queueCount > (curSt.queueCount || 0)) {
-        curSt.queueCount = bSt.queueCount;
-      }
-    }
 
     syncLiveElapsedTimer();
     const curRoom = getCurrentRoom();
@@ -967,14 +959,52 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
             })
           : [];
 
-        // 현재 대화방이 실행 중인 경우, DB에 미리 생성된 미완료 어시스턴트 레코드가 liveRow와 중복되어 도구단계를 가리지 않도록 제거
+        // 서버의 liveRun(SSOT)을 기준으로 클라이언트 liveState 를 선제 수렴시킨다.
+        let reconciledHistoryLive = false;
+        if (data.liveRun && data.liveRun.isRunning && !(data.liveRun.jobId && typeof isJobTerminal === 'function' && isJobTerminal(data.liveRun.jobId))) {
+          applyActiveRunsSnapshot([data.liveRun], false);
+        } else if ('liveRun' in data && !data.liveRun) {
+          const staleLive = roomLiveStates[room.id] || (room.sessionId ? roomLiveStates[room.sessionId] : null);
+          if (staleLive && staleLive.isRunning) {
+            const asstCompletedInServer = Boolean(
+              staleLive.asstMsgId &&
+              serverMsgs.some(sm => sm && sm.id === staleLive.asstMsgId && String(sm.text || '').trim().length > 0)
+            );
+            const keepOptimistic = Boolean(
+              !asstCompletedInServer &&
+              typeof isOptimisticRunPending === 'function' &&
+              isOptimisticRunPending(staleLive) &&
+              staleLive.startedAt > reqStartedAt
+            );
+            if (!keepOptimistic) {
+              if (typeof clearRoomLiveState === 'function') {
+                clearRoomLiveState(room.id, { markTerminal: true });
+                if (room.sessionId && room.sessionId !== room.id) clearRoomLiveState(room.sessionId, { markTerminal: true });
+              } else {
+                Object.assign(staleLive, { isRunning: false, jobId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0 });
+              }
+              if (room.status === 'running') room.status = 'completed';
+              reconciledHistoryLive = true;
+            }
+          }
+        }
+
+        // 현재 대화방이 실제로 실행 중인 경우에만, DB에 미리 생성된 빈(미완료) 어시스턴트 레코드가 liveRow와 중복되지 않도록 제외
         const curLiveState = roomLiveStates[room.id] || (room.sessionId ? roomLiveStates[room.sessionId] : null);
         if (curLiveState && curLiveState.isRunning && serverMsgs.length > 0) {
           const liveAsstIdx = curLiveState.asstMsgId
             ? serverMsgs.findIndex(sm => sm && (sm.sender === 'assistant' || sm.role === 'assistant') && sm.id === curLiveState.asstMsgId)
             : -1;
           if (liveAsstIdx !== -1) {
-            serverMsgs.splice(liveAsstIdx, 1);
+            const targetSm = serverMsgs[liveAsstIdx];
+            const isSlot = Boolean(
+              targetSm.channel === 'thread_bypass' ||
+              targetSm.isSlotPlaceholder ||
+              (Array.isArray(targetSm.steps) && targetSm.steps.some(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass')))
+            );
+            if (!String(targetSm.text || '').trim() && !isSlot) {
+              serverMsgs.splice(liveAsstIdx, 1);
+            }
           } else {
             const lastSm = serverMsgs[serverMsgs.length - 1];
             if (lastSm && (lastSm.sender === 'assistant' || lastSm.role === 'assistant')) {
@@ -1044,8 +1074,16 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
         if (data.model !== undefined) room.model = data.model;
         if (data.effort !== undefined) room.effort = data.effort;
         if (data.workdir !== undefined) room.workdir = data.workdir;
-        if (data.liveRun) {
-          applyActiveRunsSnapshot([data.liveRun], false);
+        if (reconciledHistoryLive) {
+          if (typeof syncLiveElapsedTimer === 'function') syncLiveElapsedTimer();
+          if (typeof setAgentAvatarStatus === 'function' && !Object.values(roomLiveStates).some(s => s && s.isRunning)) {
+            setAgentAvatarStatus('idle', '대기 중');
+          }
+          if (typeof updateComposerStatusBar === 'function') updateComposerStatusBar();
+          if (typeof updateSendButtonState === 'function') updateSendButtonState();
+          if (room.id === currentRoomId && typeof setOrbState === 'function' && !isVoiceRecording) {
+            setOrbState('idle', '준비 완료');
+          }
         }
         saveChatRoomsToStorage(true);
         if (room.id === currentRoomId) {

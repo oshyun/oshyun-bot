@@ -34,6 +34,7 @@ from bot.web.runtime_state import (
     _is_orchestrator_room_id,
     broadcast_ws_json,
     build_active_runs_payload,
+    clear_room_live_runtime,
     poke_master_supervisor,
 )
 
@@ -209,6 +210,8 @@ async def finalize_cancelled_watch_turn(
 
     db = current_chat_db or _get_mod_attr("chat_db", chat_db)
     bcast = current_broadcast or _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+    # 취소 상태 브로드캐스트(status/activeRuns 포함) 전에 런타임 실행 상태를 먼저 비운다.
+    clear_room_live_runtime(room_key)
     cancel_status = "superseded" if is_steer_interrupt else "cancelled"
     cancel_reason = (
         "후속 지시(steer)로 방향 전환되었습니다."
@@ -900,7 +903,11 @@ async def _notify_master_agent(
         current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
         if current_broadcast:
             active_runs_fn = _get_mod_attr("build_active_runs_payload", build_active_runs_payload)
-            active_runs = active_runs_fn() if active_runs_fn else []
+            raw_active_runs = active_runs_fn() if active_runs_fn else []
+            active_runs = [
+                r for r in raw_active_runs
+                if not (isinstance(r, dict) and r.get("roomId") == room_id and not r.get("queueCount"))
+            ]
             bypass_payload: dict[str, Any] = {
                 "type": "result",
                 "roomId": target_ui_room_id,

@@ -660,13 +660,16 @@ function _collectActiveAndQueuedEntries(msgs, liveState) {
     }
   });
 
-  // 실행 중일 때 중복 플레이스홀더 제거 (사전 예약 하위 슬롯은 유지)
+  // 실행 중일 때 중복 빈 플레이스홀더만 제거 (이미 답변 본문이 커밋된 어시스턴트 메시지 및 사전 예약 하위 슬롯은 절대 제거하지 않음)
   if (liveState.isRunning && activeEntries.length > 0) {
     const liveAsstIdx = liveState.asstMsgId
       ? activeEntries.findIndex(({ m }) => m && (m.sender === 'assistant' || m.role === 'assistant') && m.id === liveState.asstMsgId)
       : -1;
     if (liveAsstIdx !== -1) {
-      activeEntries.splice(liveAsstIdx, 1);
+      const candidateM = activeEntries[liveAsstIdx].m;
+      if (!String(candidateM.text || '').trim() && !isSubAgentSlotMessage(candidateM)) {
+        activeEntries.splice(liveAsstIdx, 1);
+      }
     } else {
       const lastEntry = activeEntries[activeEntries.length - 1];
       const lastM = lastEntry.m;

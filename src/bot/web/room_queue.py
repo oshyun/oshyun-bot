@@ -22,7 +22,7 @@ import bot.master.master_tasks as master_tasks
 
 
 
-from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor
+from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, poke_master_supervisor
 
 _room_queue_locks: dict[str, asyncio.Lock] = {}
 
@@ -42,6 +42,17 @@ _STEER_BODY_RE = re.compile(
     r"(?:방향\s*전환|방향전환|취소하고|중단하고|멈추고|그만하고|그거\s*말고|방금\s*거\s*말고|대신\s+[^\s]+|긴급\s*변경|지금\s*바로\s*바꿔)",
     re.IGNORECASE,
 )
+
+
+def _mark_room_failed_in_db(room_key: str) -> None:
+    """오류/취소 종료 시 DB의 방 실행 상태를 failed 로 안전하게 정리한다."""
+    try:
+        import bot.core.chat_db as _chat_db_mod
+        _cdb = _get_mod_attr("chat_db", _chat_db_mod)
+        if _cdb and hasattr(_cdb, "update_room_status"):
+            _cdb.update_room_status(room_key, "failed", active_job_id=None, run_updated_at=time.time())
+    except Exception:
+        pass
 
 
 def _get_room_queue_lock(room_key: str) -> asyncio.Lock:
@@ -165,6 +176,7 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
 
         # watch_task 가 없으나 web_jobs.json 에 남아있는 고아/재부착 직전 프로세스도 함께 종료 정리
         if not has_live_task:
+            _mark_room_failed_in_db(r_key)
             try:
                 from bot.web.job_recovery import _load_web_jobs, _remove_web_job
                 load_jobs_fn = _get_mod_attr("_load_web_jobs", _load_web_jobs)
@@ -369,12 +381,25 @@ async def run_room_worker(r_key: str) -> None:
                         fut.set_exception(asyncio.CancelledError("작업이 취소되었습니다."))
                 except Exception as turn_err:
                     logger.exception("[voice-web] 턴 실행 오류: %s", turn_err)
+                    clear_room_live_runtime(r_key, task=turn_task)
+                    _mark_room_failed_in_db(r_key)
+                    try:
+                        _bcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+                        if _bcast:
+                            await _bcast({
+                                "type": "error",
+                                "roomId": item.get("room_id"),
+                                "message": f"실행 중 오류가 발생했습니다: {turn_err}",
+                            })
+                            _status_fn = _get_mod_attr("build_status_payload", None)
+                            if _status_fn:
+                                await _bcast(_status_fn())
+                    except Exception:
+                        pass
                     if fut is not None and not fut.done():
                         fut.set_exception(turn_err)
                 finally:
-                    if _active_watch_tasks.get(r_key) == turn_task:
-                        _active_watch_tasks.pop(r_key, None)
-                    _room_live_snapshots.pop(r_key, None)
+                    clear_room_live_runtime(r_key, task=turn_task)
             finally:
                 q.task_done()
     except asyncio.CancelledError:
