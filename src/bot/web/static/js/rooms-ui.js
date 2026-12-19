@@ -1871,10 +1871,11 @@ function renderThreadPanelBody() {
       `);
     }
 
-    // 2. [상식적 순서 2단계] 지시 수행을 위한 도구 실행 단계 (Live Steps)
-    let rawSteps = (live && (Array.isArray(live.steps) && live.steps.length > 0 ? live.steps : (Array.isArray(live.activeSteps) ? live.activeSteps : []))) || [];
+    const isDevThread = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(room || currentThreadRoomId) : false;
+    // 2. [상식적 순서 2단계] 지시 수행을 위한 도구 실행 단계 (Live Steps — 개발 작업 전용)
+    let rawSteps = (isDevThread && live && (Array.isArray(live.steps) && live.steps.length > 0 ? live.steps : (Array.isArray(live.activeSteps) ? live.activeSteps : []))) || [];
     // 완료된 상태라면 '기준 지시 이후' 가장 최근 어시스턴트 메시지의 steps 에서 복원 (과거 턴 steps 혼입 방지)
-    if (rawSteps.length === 0 && Array.isArray(msgs)) {
+    if (isDevThread && rawSteps.length === 0 && Array.isArray(msgs)) {
       for (let i = msgs.length - 1; i > firstUserIdx; i--) {
         const m = msgs[i];
         if (m && !m.isSlotPlaceholder && Array.isArray(m.steps) && m.steps.length > 0) {
@@ -1883,7 +1884,7 @@ function renderThreadPanelBody() {
         }
       }
     }
-    const steps = (typeof filterToolSteps === 'function') ? filterToolSteps(rawSteps) : rawSteps;
+    const steps = isDevThread ? ((typeof filterToolSteps === 'function') ? filterToolSteps(rawSteps) : rawSteps) : [];
 
     if (steps.length > 0) {
       html.push('<div class="thread-steps-section"><div class="thread-sec-title">실행 단계 (Live Steps)</div>');
@@ -1907,18 +1908,30 @@ function renderThreadPanelBody() {
     const remainingMsgs = firstUserMsg ? msgs.slice(firstUserIdx + 1) : msgs;
 
     if (remainingMsgs.length === 0 && (!live || !live.streamText)) {
-      if (!firstUserMsg && steps.length === 0) {
+      if (!firstUserMsg && steps.length === 0 && !isRunning) {
         html.push('<div class="thread-empty">아직 하위 세션 메시지가 없습니다. 아래 입력창으로 추가 지시를 보낼 수 있습니다.</div>');
       } else if (isRunning) {
-        html.push(`
-          <div class="thread-msg-item assistant streaming">
-            <div class="thread-msg-header">
-              <span class="thread-msg-role">하위 전문가 (작업 수행 중…)</span>
-              <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;vertical-align:middle;margin-left:4px;"></span>
+        if (isDevThread) {
+          html.push(`
+            <div class="thread-msg-item assistant streaming">
+              <div class="thread-msg-header">
+                <span class="thread-msg-role">하위 전문가 (작업 수행 중…)</span>
+                <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;vertical-align:middle;margin-left:4px;"></span>
+              </div>
+              <div class="thread-msg-bubble md md-compact" style="color:var(--text-2);">지시 프롬프트에 따른 작업을 진행하고 있습니다…</div>
             </div>
-            <div class="thread-msg-bubble md md-compact" style="color:var(--text-2);">지시 프롬프트에 따른 작업을 진행하고 있습니다…</div>
-          </div>
-        `);
+          `);
+        } else {
+          const simpleThreadFeed = typeof getSimpleLoadingFeed === 'function'
+            ? getSimpleLoadingFeed(live && live.feed, false)
+            : '답변을 준비하고 있어요…';
+          html.push(`
+            <div class="thread-non-dev-loading">
+              <span class="non-dev-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span>${escapeHtml(simpleThreadFeed)}</span>
+            </div>
+          `);
+        }
       }
     } else {
       html.push('<div class="thread-messages-list">');

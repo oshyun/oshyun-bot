@@ -32,7 +32,7 @@ from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extrac
 from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
 
 from bot.web.agent_reporting import _finalize_orchestrator_completion
-from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, CORE_ORCHESTRATOR_TITLE, EXPERT_CODING_ROOM_ID, EXPERT_CODING_TITLE, EXPERT_GENERAL_ROOM_ID, EXPERT_GENERAL_TITLE, EXPERT_VAULT_ROOM_ID, EXPERT_VAULT_TITLE, IDLE_RESET_SECONDS, ORCHESTRATOR_ROOM_IDS, WEB_PORT, WEB_TOKEN, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _is_orchestrator_room_id, _room_session_ids, _room_group_ids, _room_last_turn_times, _should_sync_global_session, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor, is_shutting_down
+from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, CORE_ORCHESTRATOR_TITLE, EXPERT_CODING_ROOM_ID, EXPERT_CODING_TITLE, EXPERT_GENERAL_ROOM_ID, EXPERT_GENERAL_TITLE, EXPERT_VAULT_ROOM_ID, EXPERT_VAULT_TITLE, IDLE_RESET_SECONDS, ORCHESTRATOR_ROOM_IDS, WEB_PORT, WEB_TOKEN, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _is_orchestrator_room_id, _room_session_ids, _room_group_ids, _room_last_turn_times, _should_sync_global_session, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 from bot.web.job_recovery import _remove_web_job, _save_web_job
 from bot.web.stream_watch import _run_stream_tail_loop
 
@@ -636,6 +636,8 @@ async def execute_chat_turn(
         "raw_prompt": full_raw_prompt,
     })
 
+    is_dev_task = is_dev_task_room(room_id or room_key)
+    initial_feed = "생각하는 중…" if is_dev_task else format_simple_loading_feed(None, is_streaming=False)
     collected_steps: list[dict] = []
     live_snapshot: dict[str, Any] = {
         "jobId": job_id,
@@ -657,12 +659,12 @@ async def execute_chat_turn(
         "startTimestamp": start_timestamp,
         "startedAt": int(start_timestamp * 1000),
         "userCreatedAt": resolved_user_created_at,
-        "feed": "생각하는 중…",
+        "feed": initial_feed,
         "steps": collected_steps,
         "streamText": "",
         "taskId": task_id,
     }
-    _room_live_feeds[room_key] = "생각하는 중…"
+    _room_live_feeds[room_key] = initial_feed
     _room_live_snapshots[room_key] = live_snapshot
 
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
@@ -961,33 +963,26 @@ async def execute_chat_turn(
             current_broadcast=current_broadcast,
             current_chat_db=current_chat_db,
             initial_offset=0,
+            is_dev_task=is_dev_task,
         )
     )
 
     async def on_progress_callback(progress_feed: str) -> None:
         elapsed_seconds = int(time.time() - start_timestamp)
-        last_line = ""
-        if progress_feed:
-            lines = [ln.strip() for ln in progress_feed.splitlines() if ln.strip()]
-            if lines:
-                last_line = lines[-1]
-        if last_line.startswith("💬"):
-            clean_feed = "답변 작성 중…"
-        elif collected_steps:
-            last_step = collected_steps[-1]
-            if last_step.get("status") in ("done", "error"):
-                clean_feed = "내용 분석 및 답변 정리 중…"
-            else:
-                clean_feed = last_step.get("title") or "도구 실행 중…"
-        else:
-            clean_feed = "생각하는 중…"
+        clean_feed = resolve_progress_feed(
+            progress_feed,
+            collected_steps,
+            is_dev_task=is_dev_task,
+            default_feed="생각하는 중…",
+        )
+        visible_step_count = len(collected_steps) if is_dev_task else 0
         _room_live_feeds[room_key] = clean_feed
         live_snapshot["feed"] = clean_feed
         if task_id:
             master_tasks.update_task(
                 task_id,
                 feed=clean_feed,
-                stepCount=len(collected_steps),
+                stepCount=visible_step_count,
                 lastActivityAt=time.time(),
             )
         poke_master_supervisor()
@@ -998,7 +993,7 @@ async def execute_chat_turn(
                 "roomId": room_id,
                 "feed": clean_feed,
                 "elapsedSeconds": elapsed_seconds,
-                "stepCount": len(collected_steps),
+                "stepCount": visible_step_count,
             }
         )
 
@@ -1099,9 +1094,9 @@ async def execute_chat_turn(
                 "type": "progress",
                 "jobId": job_id,
                 "roomId": room_id,
-                "feed": feed_msg,
+                "feed": feed_msg if is_dev_task else format_simple_loading_feed(feed_msg, is_streaming=False),
                 "elapsedSeconds": int(time.time() - start_timestamp),
-                "stepCount": len(collected_steps),
+                "stepCount": len(collected_steps) if is_dev_task else 0,
             }
         )
         retry_job_id = f"web-retry-{uuid.uuid4().hex[:8]}"
@@ -1296,12 +1291,13 @@ async def execute_chat_turn(
     asst_effort = active_effort if active_effort is not None else get_effort()
     completed_at = time.time()
     final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
+    filtered_steps = filter_dev_steps(collected_steps, is_dev_task=is_dev_task)
     if not is_room_deleted:
         if asst_msg_id:
             current_chat_db.update_message(
                 asst_msg_id,
                 text=reply_text,
-                steps=collected_steps,
+                steps=filtered_steps,
                 model=asst_model,
                 effort=asst_effort,
                 cost=agent_output.get("cost"),
@@ -1317,7 +1313,7 @@ async def execute_chat_turn(
                 "role": "assistant",
                 "text": reply_text,
                 "channel": channel,
-                "steps": collected_steps,
+                "steps": filtered_steps,
                 "model": asst_model,
                 "effort": asst_effort,
                 "cost": agent_output.get("cost"),
@@ -1431,7 +1427,7 @@ async def execute_chat_turn(
         "text": reply_text,
         "result": reply_text,
         "speechText": speech_text,
-        "steps": collected_steps,
+        "steps": filtered_steps,
         "sessionId": resolved_session_id,
         "groupId": final_group_id,
         "rawPrompt": full_raw_prompt,
@@ -1475,5 +1471,5 @@ async def execute_chat_turn(
         "sessionId": resolved_session_id,
         "reply": reply_text,
         "elapsedSeconds": elapsed_seconds,
-        "steps": collected_steps,
+        "steps": filtered_steps,
     }

@@ -3170,7 +3170,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
 
                 await ws1.send_json({
                     "type": "chat",
-                    "roomId": "room-live-1",
+                    "roomId": "__expert_coding__",
                     "text": "컨텍스트 브리핑해줘",
                     "newSession": True,
                 })
@@ -3186,14 +3186,14 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
                 active_runs = status_data.get("activeRuns", [])
                 self.assertEqual(len(active_runs), 1)
                 run_snap = active_runs[0]
-                self.assertEqual(run_snap.get("roomId"), "room-live-1")
+                self.assertEqual(run_snap.get("roomId"), "__expert_coding__")
                 self.assertEqual(run_snap.get("userText"), "컨텍스트 브리핑해줘")
                 self.assertTrue(run_snap.get("isRunning"))
                 self.assertEqual(len(run_snap.get("steps", [])), 1)
                 self.assertIn("read_file", run_snap["steps"][0].get("title", ""))
                 self.assertIn("### 실시간 중간 응답", run_snap.get("streamText", ""))
 
-                hist_res = await self.client.get("/api/chat/history?roomId=room-live-1", headers=headers)
+                hist_res = await self.client.get("/api/chat/history?roomId=__expert_coding__", headers=headers)
                 self.assertEqual(hist_res.status, 200)
                 hist_data = await hist_res.json()
                 self.assertIsNotNone(hist_data.get("liveRun"))

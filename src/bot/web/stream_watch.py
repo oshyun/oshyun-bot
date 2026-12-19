@@ -29,7 +29,7 @@ from bot.web.speech import clean_text_for_speech
 
 import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, poke_master_supervisor, is_shutting_down
+from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 
 
 
@@ -236,8 +236,10 @@ async def _run_stream_tail_loop(
     current_broadcast: Any,
     current_chat_db: Any,
     initial_offset: int = 0,
+    is_dev_task: bool | None = None,
 ) -> None:
     """out_file_path 및 AGY transcript.jsonl 을 tail 하며 실시간 이벤트 브로드캐스트 및 DB 증분 커밋을 수행한다."""
+    dev_task = is_dev_task if is_dev_task is not None else is_dev_task_room(room_id or room_key)
     agy_transcript_offset = 0
     seen_step_indices: set[int] = set()
 
@@ -283,7 +285,7 @@ async def _run_stream_tail_loop(
                             text_line = raw_part.decode("utf-8", "replace").strip()
                             if not text_line:
                                 continue
-                            extracted = extract_stream_events_from_line(text_line)
+                            extracted = extract_stream_events_from_line(text_line) if dev_task else []
                             for step_item in extracted:
                                 kind = step_item.get("kind")
                                 if kind == "tool_call":
@@ -482,7 +484,7 @@ async def _run_stream_tail_loop(
                                             "isCumulative": True,
                                         })
 
-                            if t_obj.get("source") == "MODEL":
+                            if dev_task and t_obj.get("source") == "MODEL":
                                 thinking_str = str(t_obj.get("thinking") or "")
                                 if thinking_str.strip():
                                     t_step = {
@@ -513,7 +515,7 @@ async def _run_stream_tail_loop(
             if not (live_snapshot.get("streamText") or "").strip():
                 elapsed = int(now_ts - start_timestamp)
                 if elapsed >= 1:
-                    feed_txt = f"생각하는 중… ({elapsed}s)"
+                    feed_txt = f"생각하는 중… ({elapsed}s)" if dev_task else format_simple_loading_feed(None, is_streaming=False)
                     _room_live_feeds[room_key] = feed_txt
                     live_snapshot["feed"] = feed_txt
                     try:
@@ -524,7 +526,7 @@ async def _run_stream_tail_loop(
                             "feed": feed_txt,
                             "text": feed_txt,
                             "elapsedSeconds": elapsed,
-                            "stepCount": len(collected_steps),
+                            "stepCount": len(collected_steps) if dev_task else 0,
                         })
                     except Exception:
                         pass
@@ -559,6 +561,7 @@ async def _watch_and_finish_web_job(
         _remove_job_files(out_file, err_file)
         return
     is_orchestrator = (room_id in ORCHESTRATOR_ROOM_IDS)
+    is_dev_task = is_dev_task_room(room_id)
 
     current_watch_agent = _get_mod_attr("watch_agent", watch_agent)
     current_chat_db = _get_mod_attr("chat_db", chat_db)
@@ -582,26 +585,19 @@ async def _watch_and_finish_web_job(
             current_broadcast=current_broadcast,
             current_chat_db=current_chat_db,
             initial_offset=initial_offset,
+            is_dev_task=is_dev_task,
         )
     )
 
     async def _on_progress_callback(feed_text: str) -> None:
         elapsed_seconds = int(time.time() - started_at)
-        last_line = ""
-        if feed_text:
-            lines = [ln.strip() for ln in feed_text.splitlines() if ln.strip()]
-            if lines:
-                last_line = lines[-1]
-        if last_line.startswith("💬"):
-            clean_feed = "답변 작성 중…"
-        elif steps:
-            last_step = steps[-1]
-            if last_step.get("status") in ("done", "error"):
-                clean_feed = "내용 분석 및 답변 정리 중…"
-            else:
-                clean_feed = last_step.get("title") or "도구 실행 중…"
-        else:
-            clean_feed = last_line or "실행 중 (재부착됨)…"
+        clean_feed = resolve_progress_feed(
+            feed_text,
+            steps,
+            is_dev_task=is_dev_task,
+            default_feed="실행 중 (재부착됨)…",
+        )
+        visible_step_count = len(steps) if is_dev_task else 0
         _room_live_feeds[room_id] = clean_feed
         if room_id in _room_live_snapshots:
             _room_live_snapshots[room_id]["feed"] = clean_feed
@@ -613,7 +609,7 @@ async def _watch_and_finish_web_job(
                 "feed": clean_feed,
                 "text": clean_feed,
                 "elapsedSeconds": elapsed_seconds,
-                "stepCount": len(steps),
+                "stepCount": visible_step_count,
             })
         except Exception:
             pass
@@ -622,7 +618,7 @@ async def _watch_and_finish_web_job(
                 master_tasks.update_task(
                     task_id,
                     feed=clean_feed[:200],
-                    stepCount=len(steps),
+                    stepCount=visible_step_count,
                     lastActivityAt=time.time(),
                 )
             except Exception:
@@ -681,12 +677,13 @@ async def _watch_and_finish_web_job(
         job_model = agent_output.get("model") or rec.get("model") or get_model()
         job_effort = rec.get("effort") or get_effort()
         completed_at = time.time()
+        filtered_steps = filter_dev_steps(steps, is_dev_task=is_dev_task)
         if msg_id and not is_room_deleted:
             try:
                 current_chat_db.update_message(
                     msg_id,
                     text=reply_text,
-                    steps=steps,
+                    steps=filtered_steps,
                     model=job_model,
                     effort=job_effort,
                     cost=agent_output.get("cost"),
@@ -775,7 +772,7 @@ async def _watch_and_finish_web_job(
             "text": reply_text,
             "result": reply_text,
             "speechText": clean_text_for_speech(reply_text),
-            "steps": steps,
+            "steps": filtered_steps,
             "sessionId": resolved_session_id,
             "groupId": rec.get("group_id"),
             "model": job_model,

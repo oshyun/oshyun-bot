@@ -1360,8 +1360,10 @@ function extractSlotMetadata(m) {
   };
 }
 
-function buildSlotStepsDetailsDom(toolSteps) {
+function buildSlotStepsDetailsDom(toolSteps, targetRoomOrId = null) {
   if (!Array.isArray(toolSteps) || toolSteps.length === 0) return null;
+  const devTarget = targetRoomOrId || (typeof getCurrentRoom === 'function' ? getCurrentRoom() : null);
+  if (typeof isDevTaskRoom === 'function' && !isDevTaskRoom(devTarget)) return null;
   const thinkingCount = toolSteps.filter(s => s && s.kind === 'thinking').length;
   const toolCount = toolSteps.length - thinkingCount;
   let labelText = `${toolSteps.length} tools`;
@@ -1549,7 +1551,8 @@ function buildNestedSubAgentSlotDom(m, idx) {
   head.innerHTML = `<span class="assistant-avatar ${agentInfo.avatarCls || ''}">${safeAvatarIcon(agentInfo.avatarIcon)}</span><span class="assistant-name" title="${escapeHtml(agentInfo.fullName)}">${escapeHtml(agentInfo.name)}</span>${slotStatusPillHtml}${buildMsgTimeHtml(m.createdAt)}${threadBtnHtml}`;
   card.appendChild(head);
 
-  const stepsDetails = buildSlotStepsDetailsDom(toolSteps);
+  const curRoomForSteps = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
+  const stepsDetails = buildSlotStepsDetailsDom(toolSteps, childRoomId || curRoomForSteps);
   if (stepsDetails) {
     card.appendChild(stepsDetails);
   }
@@ -1636,6 +1639,9 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     if (parsed.statusKind === 'error') {
       row.classList.add('is-error');
     }
+    const curRoomForSteps = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
+    const isDevMsg = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(childRoomId || curRoomForSteps) : false;
+    row.setAttribute('data-task-mode', isDevMsg ? 'dev' : 'non-dev');
     if (childRoomId) {
       row.setAttribute('data-child-room-id', childRoomId);
     }
@@ -1805,6 +1811,9 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
       slotOrderNum, threadBtnHtml, slotStatusPillHtml, slotStatusText, isSlotPending, toolSteps
     } = meta;
 
+    const curRoomForSteps = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
+    const isDevMsg = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(childRoomId || curRoomForSteps) : false;
+    row.setAttribute('data-task-mode', isDevMsg ? 'dev' : 'non-dev');
     if (childRoomId) {
       row.setAttribute('data-child-room-id', childRoomId);
     }
@@ -1842,7 +1851,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     head.innerHTML = `<span class="assistant-avatar ${agentInfo.avatarCls || ''}"${avatarTitleAttr}${avatarClickAttr}>${safeAvatarIcon(agentInfo.avatarIcon)}</span><span class="assistant-name" title="${escapeHtml(agentInfo.fullName)}">${escapeHtml(agentInfo.name)}</span>${agentInfo.roleBadgeHtml}${slotStatusPillHtml}${buildMsgTimeHtml(m.createdAt)}${threadBtnHtml}`;
     row.appendChild(head);
 
-    const stepsDetails = buildSlotStepsDetailsDom(toolSteps);
+    const stepsDetails = buildSlotStepsDetailsDom(toolSteps, childRoomId || curRoomForSteps);
     if (stepsDetails) {
       row.appendChild(stepsDetails);
     }
@@ -2335,9 +2344,9 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
     <div class="live-bubble-shell">
       <div class="md live-stream-md${hasStream ? ' is-streaming' : ''}" id="live-stream-md" ${hasStream ? '' : 'style="display:none"'}>${streamHtml}</div>
       <div class="thinking-line" id="live-thinking-line" ${hasStream ? 'style="display:none"' : ''}>
-        <span class="spinner"></span>
+        ${isDevTask ? '<span class="spinner"></span>' : '<span class="non-dev-dots" aria-hidden="true"><span></span><span></span><span></span></span>'}
         <span class="feed shimmer" id="live-feed-text">${escapeHtml(displayFeed)}</span>
-        <span class="live-elapsed" id="live-elapsed-timer">${elapsedSec >= 1800 ? `${elapsedText} ⚠️` : elapsedText}</span>
+        <span class="live-elapsed" id="live-elapsed-timer">${isDevTask ? (elapsedSec >= 1800 ? `${elapsedText} ⚠️` : elapsedText) : ''}</span>
       </div>
       <div class="sub-agent-dock" id="live-sub-agent-dock"></div>
     </div>

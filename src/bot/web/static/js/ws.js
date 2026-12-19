@@ -1555,7 +1555,7 @@ function handleWsEvent(data) {
       liveState.isRunning = true;
       if (!liveState.startedAt) liveState.startedAt = Date.now();
       syncLiveElapsedTimer();
-      liveState.steps.push(stepObj);
+      if (isDevTask) liveState.steps.push(stepObj);
       const isThinking = (stepObj.kind === 'thinking');
       const rawFeed = stepObj.title || (isThinking ? '생각하는 중…' : (stepObj.tool || '도구 실행 중…'));
       liveState.feed = toDisplayFeed(rawFeed, Boolean(liveState.streamText));
@@ -1574,7 +1574,7 @@ function handleWsEvent(data) {
     if (data.type === 'agent_step_update') {
       const stepObj = data.step || {};
       const sIdx = typeof data.stepIndex === 'number' ? data.stepIndex : (liveState.steps.length - 1);
-      if (sIdx >= 0 && sIdx < liveState.steps.length) liveState.steps[sIdx] = stepObj;
+      if (isDevTask && sIdx >= 0 && sIdx < liveState.steps.length) liveState.steps[sIdx] = stepObj;
       if (!liveState.streamText) {
         liveState.feed = isDevTask ? '내용 분석 및 답변 정리 중…' : '답변을 정리하고 있어요…';
       }

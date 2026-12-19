@@ -58,6 +58,124 @@ def _is_orchestrator_room_id(room_id: str | None) -> bool:
         return agent_configs.is_orchestrator_room(clean)
     except Exception:
         return False
+
+
+def is_dev_task_room(room_id: str | None, *, parent_agent_id: str | None = None) -> bool:
+    """해당 룸이 개발 에이전트(__expert_coding__) 또는 그 하위 코딩 세션인지 판별한다."""
+    clean_room = str(room_id or "").strip()
+    clean_parent = str(parent_agent_id or "").strip()
+    if clean_room == EXPERT_CODING_ROOM_ID or clean_parent == EXPERT_CODING_ROOM_ID:
+        return True
+    if not clean_room and not clean_parent:
+        return False
+
+    try:
+        import bot.core.chat_db as chat_db
+    except Exception:
+        chat_db = None  # type: ignore[assignment]
+    try:
+        import bot.master.master_tasks as master_tasks
+    except Exception:
+        master_tasks = None  # type: ignore[assignment]
+
+    visited: set[str] = set()
+    if clean_room:
+        visited.add(clean_room)
+
+    cur_parent = clean_parent
+    if not cur_parent and clean_room:
+        if chat_db is not None:
+            try:
+                room_rec = chat_db.get_room(clean_room)
+                if isinstance(room_rec, dict):
+                    cur_parent = str(room_rec.get("parentAgentId") or room_rec.get("parent_agent_id") or "").strip()
+            except Exception:
+                pass
+        if not cur_parent and master_tasks is not None:
+            try:
+                task_rec = master_tasks.get_task_by_room(clean_room) if hasattr(master_tasks, "get_task_by_room") else None
+                if isinstance(task_rec, dict):
+                    cur_parent = str(task_rec.get("parentAgentId") or "").strip()
+            except Exception:
+                pass
+        if not cur_parent:
+            try:
+                cfg = agent_configs.get_agent_config(clean_room)
+                if isinstance(cfg, dict):
+                    cur_parent = str(cfg.get("parentAgentId") or "").strip()
+            except Exception:
+                pass
+
+    while cur_parent and cur_parent not in visited:
+        if cur_parent == EXPERT_CODING_ROOM_ID:
+            return True
+        visited.add(cur_parent)
+        next_parent = ""
+        try:
+            cfg = agent_configs.get_agent_config(cur_parent)
+            if isinstance(cfg, dict):
+                next_parent = str(cfg.get("parentAgentId") or "").strip()
+        except Exception:
+            pass
+        if not next_parent and chat_db is not None:
+            try:
+                p_room = chat_db.get_room(cur_parent)
+                if isinstance(p_room, dict):
+                    next_parent = str(p_room.get("parentAgentId") or p_room.get("parent_agent_id") or "").strip()
+            except Exception:
+                pass
+        cur_parent = next_parent
+
+    return False
+
+
+def filter_dev_steps(steps: list[dict[str, Any]] | None, *, is_dev_task: bool) -> list[dict[str, Any]]:
+    """개발 작업은 전체 steps를 유지하고, 비개발 작업은 subagent_bypass만 보존해 Thinking/도구 상세를 제거한다."""
+    if not steps:
+        return []
+    if is_dev_task:
+        return [dict(s) for s in steps if isinstance(s, dict)]
+    return [
+        dict(s) for s in steps
+        if isinstance(s, dict) and (s.get("kind") == "subagent_bypass" or s.get("tool") == "bypass")
+    ]
+
+
+def format_simple_loading_feed(raw_feed: str | None = None, *, is_streaming: bool = False) -> str:
+    """비개발 작업용 단순 로딩 피드 문구를 반환한다."""
+    if is_streaming:
+        return "답변 작성 중…"
+    text = str(raw_feed or "").strip()
+    if text in ("내용 분석 및 답변 정리 중…", "답변을 정리하고 있어요…"):
+        return "답변을 정리하고 있어요…"
+    return "답변을 준비하고 있어요…"
+
+
+def resolve_progress_feed(
+    feed_text: str | None,
+    steps: list[dict[str, Any]] | None,
+    *,
+    is_dev_task: bool,
+    default_feed: str = "생각하는 중…",
+) -> str:
+    """watch_agent on_progress 출력을 개발/비개발 작업 정책에 맞는 단일 피드 문자열로 정규화한다."""
+    last_line = ""
+    if feed_text:
+        lines = [ln.strip() for ln in str(feed_text).splitlines() if ln.strip()]
+        if lines:
+            last_line = lines[-1]
+    is_streaming = last_line.startswith("💬")
+    if not is_dev_task:
+        return format_simple_loading_feed("답변 작성 중…" if is_streaming else None, is_streaming=is_streaming)
+    if is_streaming:
+        return "답변 작성 중…"
+    if steps:
+        last_step = steps[-1]
+        if isinstance(last_step, dict) and last_step.get("status") in ("done", "error"):
+            return "내용 분석 및 답변 정리 중…"
+        if isinstance(last_step, dict):
+            return last_step.get("title") or "도구 실행 중…"
+    return last_line or default_feed
 # WEB_TOKEN 은 web_auth(임시 토큰 폴백 포함)의 정의를 따른다.
 # WEB_PORT 는 web_auth 에 정의가 없어(토큰 전용 모듈) 여기서 env 로 해석한다.
 WEB_PORT = int(os.getenv("WEB_PORT", os.getenv("VOICE_WEB_PORT", "8765")).strip() or "8765")
@@ -245,8 +363,12 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
     now_ts = time.time()
     if snap is not None:
         start_ts = float(snap.get("startTimestamp") or now_ts)
+        target_room_id = snap.get("roomId") or r_key
+        is_dev = is_dev_task_room(target_room_id)
+        raw_feed = snap.get("feed") or _room_live_feeds.get(r_key) or "생각하는 중…"
+        stream_txt = snap.get("streamText") or ""
         return {
-            "roomId": snap.get("roomId") or r_key,
+            "roomId": target_room_id,
             "sessionId": snap.get("sessionId") or _room_session_ids.get(r_key),
             "jobId": snap.get("jobId") or "",
             "asstMsgId": snap.get("asstMsgId"),
@@ -261,13 +383,15 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             "startedAt": int(snap.get("startedAt") or int(start_ts * 1000)),
             "userCreatedAt": snap.get("userCreatedAt"),
             "elapsedSeconds": max(0, int(now_ts - start_ts)),
-            "feed": snap.get("feed") or _room_live_feeds.get(r_key) or "생각하는 중…",
-            "steps": [dict(s) for s in (snap.get("steps") or [])],
-            "streamText": snap.get("streamText") or "",
+            "feed": raw_feed if is_dev else format_simple_loading_feed(raw_feed, is_streaming=bool(stream_txt)),
+            "steps": filter_dev_steps(snap.get("steps"), is_dev_task=is_dev),
+            "streamText": stream_txt,
             "queueCount": len(queued_items),
             "queuedMessages": queued_items,
         }
 
+    is_dev = is_dev_task_room(r_key)
+    raw_feed = _room_live_feeds.get(r_key) or "대기열 처리 중…"
     return {
         "roomId": r_key,
         "sessionId": _room_session_ids.get(r_key),
@@ -280,7 +404,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
         "effort": get_effort(),
         "startedAt": int(now_ts * 1000),
         "elapsedSeconds": 0,
-        "feed": _room_live_feeds.get(r_key) or "대기열 처리 중…",
+        "feed": raw_feed if is_dev else format_simple_loading_feed(raw_feed, is_streaming=False),
         "steps": [],
         "streamText": "",
         "queueCount": len(queued_items),
