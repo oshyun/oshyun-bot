@@ -22,13 +22,13 @@ class TestAgentEngineWorkdirFallback(unittest.TestCase):
         fake_engine.build_cmd.return_value = {"cmd": ["echo"], "workdir": "dummy", "env": {}}
 
         with patch("bot.engine.agent_engine.get_engine_instance", return_value=fake_engine):
-            # 1. coding=True 일 때 무효 경로 -> ROOT_DIR 로 폴백
+            # 1. 일반 실행일 때 무효 경로 -> WORKDIR 로 폴백
             agent_engine._build_invocation(
-                "test", None, workdir="/nonexistent/path/xyz", model="test-model", coding=True
+                "test", None, workdir="/nonexistent/path/xyz", model="test-model"
             )
             fake_engine.build_cmd.assert_called_once()
             call_kwargs = fake_engine.build_cmd.call_args[1]
-            self.assertEqual(call_kwargs["workdir"], os.path.realpath(ROOT_DIR))
+            self.assertEqual(call_kwargs["workdir"], os.path.realpath(WORKDIR))
 
             # 2. expert_coding=True 일 때 무효 경로 -> ROOT_DIR 로 폴백
             fake_engine.reset_mock()

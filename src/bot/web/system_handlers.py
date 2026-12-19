@@ -20,7 +20,6 @@ from bot.engine.agent_engine import (
     ENGINES,
     clear_session,
     get_cached_agy_usage,
-    get_coding_mode,
     get_effort,
     get_engine,
     get_model,
@@ -30,7 +29,6 @@ from bot.engine.agent_engine import (
     get_session_workdir,
     get_supported_efforts,
     refresh_agy_quota_cache,
-    set_coding_mode,
     set_effort,
     set_engine,
     set_model,
@@ -52,8 +50,6 @@ def build_status_payload() -> dict:
     """현재 에이전트·모델·세션·TTS 음성 목록 상태를 담은 단일 페이로드를 생성한다."""
     current_engine = _get_mod_attr("get_engine", get_engine)()
     current_model = _get_mod_attr("get_model", get_model)()
-    is_coding = _get_mod_attr("get_coding_mode", get_coding_mode)()
-    session_namespace = "coding_" if is_coding else ""
     current_codedir = _get_mod_attr("CODEDIR", CODEDIR)
     current_workdir = _get_mod_attr("WORKDIR", WORKDIR)
     cur_agent_configs = _get_mod_attr("agent_configs", agent_configs)
@@ -66,9 +62,8 @@ def build_status_payload() -> dict:
         "engineLabel": ENGINE_LABELS.get(current_engine, current_engine),
         "model": current_model,
         "effort": _get_mod_attr("get_effort", get_effort)(),
-        "codingMode": is_coding,
-        "sessionId": _get_mod_attr("get_session", get_session)(ns=session_namespace),
-        "workdir": (current_codedir or current_workdir) if is_coding else current_workdir,
+        "sessionId": _get_mod_attr("get_session", get_session)(ns=""),
+        "workdir": current_workdir,
         "vaultDir": current_workdir,
         "codeDir": current_codedir,
         "availableEngines": [
@@ -190,7 +185,7 @@ async def handle_usage(request: web.Request) -> web.Response:
 
 
 async def handle_settings(request: web.Request) -> web.Response:
-    """POST /api/settings — 엔진·모델·Effort·코딩모드 변경 및 세션 초기화."""
+    """POST /api/settings — 엔진·모델·Effort 변경 및 세션 초기화."""
     try:
         payload = await request.json()
     except Exception:
@@ -200,8 +195,6 @@ async def handle_settings(request: web.Request) -> web.Response:
     set_eng_fn = _get_mod_attr("set_engine", set_engine)
     set_model_fn = _get_mod_attr("set_model", set_model)
     set_effort_fn = _get_mod_attr("set_effort", set_effort)
-    get_coding_fn = _get_mod_attr("get_coding_mode", get_coding_mode)
-    set_coding_fn = _get_mod_attr("set_coding_mode", set_coding_mode)
     clear_sess_fn = _get_mod_attr("clear_session", clear_session)
     cur_speech = _get_mod_attr("web_speech", web_speech)
 
@@ -224,19 +217,9 @@ async def handle_settings(request: web.Request) -> web.Response:
         requested_effort = payload.get("effort")
         set_effort_fn(requested_effort if requested_effort else None)
 
-    if "codingMode" in payload and isinstance(payload.get("codingMode"), bool):
-        requested_coding = payload["codingMode"]
-        if requested_coding and not _get_mod_attr("CODEDIR", CODEDIR):
-            return web.json_response(
-                {"error": "AGENT_CODEDIR가 설정되지 않아 코딩 모드를 켤 수 없습니다."},
-                status=400,
-            )
-        set_coding_fn(requested_coding)
-
     if payload.get("resetSession"):
-        session_namespace = "coding_" if get_coding_fn() else ""
-        clear_sess_fn(ns=session_namespace)
-        vault_log("🆕 세션 리셋", f"[웹/음성앱] {session_namespace or 'vault'} 세션 수동 초기화")
+        clear_sess_fn(ns="")
+        vault_log("🆕 세션 리셋", "[웹/음성앱] vault 세션 수동 초기화")
 
     requested_tts_voice = payload.get("ttsVoice")
     if isinstance(requested_tts_voice, str) and requested_tts_voice in VALID_TTS_VOICE_IDS:

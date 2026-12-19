@@ -285,23 +285,26 @@ async def _run_stream_tail_loop(
                             text_line = raw_part.decode("utf-8", "replace").strip()
                             if not text_line:
                                 continue
-                            extracted = extract_stream_events_from_line(text_line) if dev_task else []
+                            extracted = extract_stream_events_from_line(text_line)
                             for step_item in extracted:
                                 kind = step_item.get("kind")
                                 if kind == "tool_call":
                                     step_item["elapsedSeconds"] = int(time.time() - start_timestamp)
                                     collected_steps.append(step_item)
-                                    feed_txt = step_item.get("title") or "도구 실행 중…"
-                                    _room_live_feeds[room_key] = feed_txt
-                                    live_snapshot["feed"] = feed_txt
-                                    await current_broadcast({
-                                        "type": "agent_step",
-                                        "jobId": job_id,
-                                        "roomId": room_id,
-                                        "step": step_item,
-                                        "elapsedSeconds": step_item["elapsedSeconds"],
-                                    })
+                                    if dev_task:
+                                        feed_txt = step_item.get("title") or "도구 실행 중…"
+                                        _room_live_feeds[room_key] = feed_txt
+                                        live_snapshot["feed"] = feed_txt
+                                        await current_broadcast({
+                                            "type": "agent_step",
+                                            "jobId": job_id,
+                                            "roomId": room_id,
+                                            "step": step_item,
+                                            "elapsedSeconds": step_item["elapsedSeconds"],
+                                        })
                                 elif kind == "thinking":
+                                    if not dev_task:
+                                        continue
                                     detail_txt = step_item.get("detail") or ""
                                     if collected_steps and collected_steps[-1].get("kind") == "thinking":
                                         if collected_steps[-1].get("detail") == detail_txt:
@@ -337,13 +340,14 @@ async def _run_stream_tail_loop(
                                         last_step["detail"] = (
                                             (last_step.get("detail") or "") + f"\n결과: {res_detail[:300]}"
                                         ).strip()
-                                    await current_broadcast({
-                                        "type": "agent_step_update",
-                                        "jobId": job_id,
-                                        "roomId": room_id,
-                                        "stepIndex": last_idx,
-                                        "step": last_step,
-                                    })
+                                    if dev_task:
+                                        await current_broadcast({
+                                            "type": "agent_step_update",
+                                            "jobId": job_id,
+                                            "roomId": room_id,
+                                            "stepIndex": last_idx,
+                                            "step": last_step,
+                                        })
                             try:
                                 ev_obj = json.loads(text_line)
                             except json.JSONDecodeError:
@@ -398,13 +402,14 @@ async def _run_stream_tail_loop(
                                         target_step["detail"] = (
                                             (target_step.get("detail") or "") + f"\n결과 ({line_c}줄): {p_view}"
                                         ).strip()
-                                    await current_broadcast({
-                                        "type": "agent_step_update",
-                                        "jobId": job_id,
-                                        "roomId": room_id,
-                                        "stepIndex": target_i,
-                                        "step": target_step,
-                                    })
+                                    if dev_task:
+                                        await current_broadcast({
+                                            "type": "agent_step_update",
+                                            "jobId": job_id,
+                                            "roomId": room_id,
+                                            "stepIndex": target_i,
+                                            "step": target_step,
+                                        })
                                 elif st == "agent_response" and (state in ("ACTIVE", "DONE")):
                                     delta = su.get("text_delta") or ""
                                     if delta:
@@ -428,7 +433,7 @@ async def _run_stream_tail_loop(
                                     current_chat_db.update_message(
                                         asst_msg_id,
                                         text=live_snapshot.get("streamText") or "",
-                                        steps=collected_steps,
+                                        steps=filter_dev_steps(collected_steps, is_dev_task=dev_task),
                                         update_preview=False,
                                     )
                                 except Exception:

@@ -20,7 +20,7 @@ from typing import Any
 
 from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, AGY_MODEL_CANDIDATES, AGY_MODELS, DEFAULT_ENGINE, EFFORT_LEVELS, ENGINE_LABELS, ENGINE_REGISTRY, ENGINES, AGYEngine, BaseEngine, ProgressCb, _LEGACY_AGY_MODEL_ALIASES, get_engine_instance, get_instruction_dir, get_quota_alert_prompt, refresh_agy_models_cache, run_agy_models_refresh_loop
 from bot.engine.engine_sandbox import SANDBOX_ENABLED, _resolve_agy_model_effort, _sandbox_prefix, sandbox_placement_warnings
-from bot.engine.engine_settings import _DEFAULTS, _load_settings, _save_settings, _settings, check_and_reset_if_idle, clear_session, delete_session_files, get_coding_mode, get_effort, get_engine, get_last_activity, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_verbose, set_coding_mode, set_effort, set_engine, set_model, set_session, set_session_workdir, set_verbose, update_last_activity
+from bot.engine.engine_settings import _DEFAULTS, _load_settings, _save_settings, _settings, check_and_reset_if_idle, clear_session, delete_session_files, get_effort, get_engine, get_last_activity, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_verbose, set_effort, set_engine, set_model, set_session, set_session_workdir, set_verbose, update_last_activity
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, _append_session_log, _clip, _event_feed_lines, _filter_stderr, _parse_stream, _tool_label
 from bot.engine.usage_pricing import fmt_cost, format_token_usage, get_agy_usage_data, get_agy_usage_report, get_cached_agy_usage, refresh_agy_quota_cache, register_quota_update_listener, run_agy_quota_refresh_loop, schedule_agy_quota_refresh_debounced, unregister_quota_update_listener
 
@@ -40,7 +40,6 @@ def _build_invocation(
     extra_args: list[str] | None = None,
     slash_commands: bool = False,
     sandbox: bool | None = None,
-    coding: bool = False,
     orchestrator: bool = False,
     expert_vault: bool = False,
     expert_coding: bool = False,
@@ -57,7 +56,7 @@ def _build_invocation(
             "[agent_engine] 지정된 workdir 경로가 존재하지 않습니다: %s (안전 폴백 적용)",
             workdir,
         )
-        fallback = ROOT_DIR if (coding or expert_coding) else WORKDIR
+        fallback = ROOT_DIR if expert_coding else WORKDIR
         if not (fallback and os.path.isdir(fallback)):
             fallback = ROOT_DIR if os.path.isdir(ROOT_DIR) else WORKDIR
         if fallback and os.path.isdir(fallback):
@@ -74,7 +73,6 @@ def _build_invocation(
         extra_args=extra_args,
         slash_commands=slash_commands,
         sandbox=sandbox,
-        coding=coding,
         orchestrator=orchestrator,
         expert_vault=expert_vault,
         expert_coding=expert_coding,
@@ -181,7 +179,6 @@ def get_full_raw_prompt(
     orchestrator: bool = False,
     expert_vault: bool = False,
     expert_coding: bool = False,
-    coding: bool = False,
     web: bool = False,
     agent_id: str | None = None,
 ) -> str:
@@ -212,7 +209,6 @@ def spawn_agent(
     extra_args: list[str] | None = None,
     slash_commands: bool = False,
     sandbox: bool | None = None,
-    coding: bool = False,
     orchestrator: bool = False,
     expert_vault: bool = False,
     expert_coding: bool = False,
@@ -239,7 +235,6 @@ def spawn_agent(
         extra_args=extra_args,
         slash_commands=slash_commands,
         sandbox=sandbox,
-        coding=coding,
         orchestrator=orchestrator,
         expert_vault=expert_vault,
         expert_coding=expert_coding,
@@ -430,7 +425,6 @@ async def run_agent(
     timeout: int = 0,
     slash_commands: bool = False,
     sandbox: bool | None = None,
-    coding: bool = False,
     orchestrator: bool = False,
     expert_vault: bool = False,
     expert_coding: bool = False,
@@ -456,7 +450,6 @@ async def run_agent(
         extra_args=extra_args,
         slash_commands=slash_commands,
         sandbox=sandbox,
-        coding=coding,
         orchestrator=orchestrator,
         expert_vault=expert_vault,
         expert_coding=expert_coding,

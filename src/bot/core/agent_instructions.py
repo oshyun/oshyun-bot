@@ -122,7 +122,6 @@ def build_dynamic_routing_section(
         indent = "└ " if depth > 1 else ""
         if depth > 2:
             indent = ("  " * (depth - 2)) + "└ "
-        emoji = str(d.get("emoji") or "🤖").strip()
         name = str(d.get("name") or d.get("id") or "").strip()
         parent_hint = f" (소속: {d.get('parentName')})" if depth > 1 and d.get("parentName") else ""
         role = str(d.get("roleDescription") or "-").replace("|", "\\|").replace("\n", " ").strip()
@@ -130,7 +129,7 @@ def build_dynamic_routing_section(
         c_model = str(d.get("childModel") or d.get("model") or "글로벌").strip()
         c_effort = str(d.get("childEffort") or d.get("effort") or "medium").strip()
         lines.append(
-            f"| {indent}{emoji} {name}{parent_hint} | `{d['id']}` | {role} | `{workdir}` | `{c_model}` (`{c_effort}`) |"
+            f"| {indent}{name}{parent_hint} | `{d['id']}` | {role} | `{workdir}` | `{c_model}` (`{c_effort}`) |"
         )
     return "\n".join(lines)
 

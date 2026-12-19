@@ -18,7 +18,7 @@ from bot.core.bot_logger import logger, vault_log  # noqa: F401
 from bot.core.module_facade import install_facade
 from bot.core.paths import ATTACHED_FILES_DIR, CHATS_DIR, STATE_DIR, child_default_workdir  # noqa: F401
 from bot.engine.agent_engine import clear_session, delete_session_files, kill_job  # noqa: F401
-from bot.engine.engine_settings import get_coding_mode, get_effort, get_model  # noqa: F401
+from bot.engine.engine_settings import get_effort, get_model  # noqa: F401
 from bot.web.runtime_state import _get_mod_attr, get_master_supervisor  # noqa: F401
 
 # ── 도메인별 하위 모듈 심볼 재-익스포트 ──

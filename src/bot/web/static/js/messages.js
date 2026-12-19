@@ -105,9 +105,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       fullName: `${customCfg.name || rId}${customCfg.roleDescription ? ` (${customCfg.roleDescription})` : ''}`,
       role: 'expert_agent',
       avatarCls: 'is-subtask',
-      avatarIcon: (!customCfg.emoji || customCfg.emoji === '🤖')
-        ? (typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(customCfg.id) : `<span>🤖</span>`)
-        : `<span>${escapeHtml(customCfg.emoji)}</span>`,
+      avatarIcon: typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(customCfg.id) : ICONS.spark,
       roleBadgeHtml: ''
     };
   }
@@ -144,7 +142,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       avatarCls = 'is-subtask';
     } else if (parentCustomCfg) {
       workerName = `${parentCustomCfg.name || pId} 일꾼`;
-      avatarIcon = `<span>${escapeHtml(parentCustomCfg.emoji || '🤖')}</span>`;
+      avatarIcon = typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(parentCustomCfg.id) : ICONS.spark;
       avatarCls = 'is-subtask';
     }
 

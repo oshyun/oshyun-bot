@@ -13,7 +13,6 @@ import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 from bot.core.bot_logger import logger, vault_log
 from bot.engine.agent_engine import clear_session, delete_session_files, kill_job
-from bot.engine.engine_settings import get_coding_mode
 from bot.web.rooms_storage import (
     CORE_ORCHESTRATOR_ROOM_ID,
     EXPERT_CODING_ROOM_ID,
@@ -501,7 +500,7 @@ async def delete_room_messages_and_context(
         from bot.web.orchestrator_state import _resolve_agent_reset_meta
         session_ns, _, _ = _resolve_agent_reset_meta(actual_room_id)
     else:
-        session_ns = "coding_" if get_coding_mode() else ""
+        session_ns = ""
 
     mod = sys.modules.get("bot.web.server")
     ws_session_map = getattr(mod, "_room_session_ids", None) if mod else None

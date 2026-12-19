@@ -14,7 +14,7 @@ import bot.core.chat_db as chat_db
 from bot.core.bot_logger import logger
 from bot.core.paths import CHATS_DIR, STATE_DIR, child_default_workdir
 import bot.core.paths as paths
-from bot.engine.engine_settings import get_coding_mode, get_effort, get_model
+from bot.engine.engine_settings import get_effort, get_model
 from bot.web.runtime_state import _get_mod_attr
 
 HIDDEN_ROOMS_FILE = os.path.join(STATE_DIR, "hidden_chat_rooms.json")
@@ -317,7 +317,7 @@ def _resolve_room_defaults(merged: dict, canonical_id: str, all_orch_ids_set: se
         elif child_default_workdir(merged.get("parentAgentId")):
             merged["workdir"] = child_default_workdir(merged.get("parentAgentId"))
         else:
-            merged["workdir"] = (paths.CODEDIR or paths.WORKDIR) if get_coding_mode() else paths.WORKDIR
+            merged["workdir"] = paths.WORKDIR
 
     if merged.get("isOrchestratorChild") and not merged.get("parentAgentId"):
         merged["parentAgentId"] = CORE_ORCHESTRATOR_ROOM_ID

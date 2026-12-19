@@ -36,6 +36,7 @@ from bot.master.memory_text import (
     _strip_boilerplate,
     _task_ids_match,
     clean_memory_markdown,
+    extract_recent_user_interests,
     format_notify_memory,
     is_internal_system_noise,
     normalize_agent_id,
@@ -435,12 +436,17 @@ def _snapshot_unlocked(
         }
 
     norm_agent = normalize_agent_id(data.get("agentId") or agent_id)
+    recent_interests = extract_recent_user_interests(
+        data["tiers"]["warm"][-3:] + data["tiers"]["hot"],
+        max_topics=5,
+    )
     return {
         "version": CURRENT_VERSION,
         "agentId": norm_agent,
         "agentLabel": AGENT_LABELS.get(norm_agent, norm_agent),
         "tierOrder": list(TIERS),
         "tiers": tiers_out,
+        "recentInterests": recent_interests,
         "limits": copy.deepcopy(limits),
         "stats": dict(data["stats"]),
         "totalItems": total_items,
@@ -798,6 +804,10 @@ def _try_merge_report_unlocked(
                 "fromTier": disp.get("tier") if disp.get("tier") != target_tier else disp.get("fromTier"),
                 "demoteCount": int(disp.get("demoteCount") or 0),
             }
+            if disp.get("userIntent"):
+                folded["userIntent"] = disp["userIntent"]
+            if disp.get("topic"):
+                folded["topic"] = disp["topic"]
             data["tiers"][target_tier].append(folded)
             return folded
 
@@ -892,6 +902,9 @@ def add_memory(
     filter_noise: bool | None = None,
     llm_refine: bool = True,
     agent_id: str = "master",
+    user_intent: str = "",
+    action_taken: str = "",
+    topic: str = "",
 ) -> dict[str, Any]:
     """새 기억 항목을 지정 계층(기본 hot)에 추가하고 초과분을 하위 캐시로 연쇄 이동한다."""
     target_tier = str(tier or "hot").strip().lower()
@@ -912,6 +925,9 @@ def add_memory(
         clean_kind = str(kind or "note").strip() or "note"
         clean_room = str(room_id or "").strip()
         clean_task = str(task_id or "").strip()
+        clean_intent = _clip_text(user_intent, 80) if user_intent else ""
+        clean_action = _clip_text(action_taken, AUTO_SUMMARY_MAX_CHARS) if action_taken else ""
+        clean_topic = _clip_text(topic, 32) if topic else ""
         item_limit = int(data["limits"][target_tier]["itemMaxChars"])
         should_summarize = (clean_kind in AUTO_SUMMARY_KINDS) if summarize is None else bool(summarize)
 
@@ -987,6 +1003,12 @@ def add_memory(
             )
         refine_item_id: str | None = None
         if merged_item is not None:
+            if clean_intent and not merged_item.get("userIntent"):
+                merged_item["userIntent"] = clean_intent
+            if clean_action:
+                merged_item["actionTaken"] = clean_action
+            if clean_topic and not merged_item.get("topic"):
+                merged_item["topic"] = clean_topic
             cascade_info = _cascade_overflow_unlocked(data, now=now)
             _save_unlocked(data, now=now, agent_id=norm_agent)
             snap = _snapshot_unlocked(data, agent_id=norm_agent)
@@ -1043,6 +1065,12 @@ def add_memory(
                     "fromTier": None,
                     "demoteCount": 0,
                 }
+                if clean_intent:
+                    item["userIntent"] = clean_intent
+                if clean_action:
+                    item["actionTaken"] = clean_action
+                if clean_topic:
+                    item["topic"] = clean_topic
                 tier_list.append(item)
                 data["stats"]["totalAdded"] = int(data["stats"].get("totalAdded") or 0) + 1
                 cascade_info = _cascade_overflow_unlocked(data, now=now)

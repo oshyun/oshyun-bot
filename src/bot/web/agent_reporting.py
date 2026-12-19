@@ -823,6 +823,7 @@ async def _notify_master_agent(
                 task_id=task_id or "",
                 result_text=result_text or "",
             )
+            _, notify_action = master_memory._compact_prompt_tag(notify_summary)
             master_memory.add_memory(
                 notify_summary,
                 title=room_title or f"보고: {task_id or room_id}",
@@ -831,6 +832,8 @@ async def _notify_master_agent(
                 task_id=task_id or "",
                 summarize=True,
                 agent_id=master_memory.normalize_agent_id(target_ui_room_id),
+                action_taken=notify_action or notify_summary,
+                topic=room_title[:26] if room_title else "",
             )
             if target_parent_id != target_ui_room_id:
                 master_memory.add_memory(
@@ -841,6 +844,8 @@ async def _notify_master_agent(
                     task_id=task_id or "",
                     summarize=True,
                     agent_id=master_memory.normalize_agent_id(target_parent_id),
+                    action_taken=notify_action or notify_summary,
+                    topic=room_title[:26] if room_title else "",
                 )
         except Exception:
             pass

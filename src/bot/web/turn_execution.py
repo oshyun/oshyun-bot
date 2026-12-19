@@ -25,7 +25,6 @@ from bot.engine.agent_engine import (
     check_and_reset_if_idle,
     clear_session,
     fmt_cost,
-    get_coding_mode,
     get_effort,
     get_engine,
     get_model,
@@ -233,7 +232,7 @@ async def execute_chat_turn(
     room_key = room_id or "__default__"
     is_orchestrator = _is_orchestrator_room_id(room_key)
     agent_cfg = agent_configs.get_agent_config(room_key) if is_orchestrator else None
-    is_coding = get_coding_mode() or (room_key == EXPERT_CODING_ROOM_ID)
+    is_coding = False
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_spawn_agent = _get_mod_attr("spawn_agent", spawn_agent)
@@ -557,8 +556,7 @@ async def execute_chat_turn(
         "workdir": target_workdir,
         "out_file": out_file_path,
         "err_file": err_file_path,
-        "coding": is_coding,
-        "web": not use_orchestrator and not is_expert_vault and not is_coding and not is_custom_agent,
+        "web": not use_orchestrator and not is_expert_vault and not is_expert_coding and not is_custom_agent,
         "model": active_model,
         "effort": active_effort,
     }

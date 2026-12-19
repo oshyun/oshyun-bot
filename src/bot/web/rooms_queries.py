@@ -12,7 +12,7 @@ import bot.core.chat_db as chat_db
 import bot.core.paths as paths
 from bot.core.bot_logger import logger
 from bot.core.paths import child_default_workdir
-from bot.engine.engine_settings import get_coding_mode, get_effort, get_model
+from bot.engine.engine_settings import get_effort, get_model
 from bot.web.rooms_storage import (
     CORE_ORCHESTRATOR_ROOM_ID,
     EXPERT_CODING_ROOM_ID,
@@ -349,7 +349,7 @@ def _resolve_history_workdir(resolved_room_id: str, room_id: str, room_rec: dict
     parent_workdir = child_default_workdir(room_rec.get("parent_agent_id") if room_rec else None)
     if parent_workdir:
         return parent_workdir
-    return (paths.CODEDIR or paths.WORKDIR) if get_coding_mode() else paths.WORKDIR
+    return paths.WORKDIR
 
 
 async def handle_chat_history(request: web.Request) -> web.Response:

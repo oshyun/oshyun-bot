@@ -37,7 +37,7 @@ CHAT_ROOMS_BACKUP_FILE = os.path.join(STATE_DIR, "chat_rooms_backup.json")
 
 # ── agent_engine 심볼 Re-export (테스트 mock 호환용) ──────────────────────
 import bot.engine.agent_engine as agent_engine
-from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, register_quota_update_listener, run_agy_models_refresh_loop, run_agy_quota_refresh_loop, unregister_quota_update_listener, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, register_quota_update_listener, run_agy_models_refresh_loop, run_agy_quota_refresh_loop, unregister_quota_update_listener, kill_job, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 
 # ── 서브모듈 심볼 Re-export (100% 하위호환성 보장) ───────────────────────
 from bot.web.auth import (

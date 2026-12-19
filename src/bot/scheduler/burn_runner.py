@@ -369,7 +369,7 @@ async def execute_burn_task(
         err_file=err_file,
         model=effective_model,
         effort=effective_effort,
-        coding=(workdir_type == "repo"),
+        sandbox=(workdir_type != "repo"),
     )
 
     burn_todo.update_task(

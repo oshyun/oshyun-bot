@@ -169,7 +169,7 @@
           <div class="auto-card" style="margin-bottom: 10px;">
             <div class="auto-row">
               <span class="auto-badge ${item.enabled ? 'on' : ''}">${esc(item.statusLabel)}</span>
-              <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? `👑 마스터 → ${esc(item.targetAgentLabel || getAgentLabel(item.targetAgent))}` : '👑 마스터 자율 위임'}</span>
+              <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? `마스터 → ${esc(item.targetAgentLabel || getAgentLabel(item.targetAgent))}` : '마스터 자율 위임'}</span>
               <span class="auto-mono">${esc(item.cron)}</span>
               ${item.model ? `<span class="auto-badge">${esc(item.model)}</span>` : ''}
               ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}

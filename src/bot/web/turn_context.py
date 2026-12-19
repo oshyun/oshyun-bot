@@ -280,7 +280,7 @@ def resolve_room_execution_config(
     elif agent_cfg and agent_cfg.get("sessionNamespace"):
         session_namespace = str(agent_cfg["sessionNamespace"])
     else:
-        session_namespace = "coding_" if is_coding else ""
+        session_namespace = ""
 
     mod = sys.modules.get("bot.web.server")
     curr_workdir = getattr(mod, "WORKDIR", WORKDIR) if mod else WORKDIR
@@ -299,7 +299,7 @@ def resolve_room_execution_config(
     elif room_key in (EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID):
         target_workdir = curr_workdir
     else:
-        target_workdir = (curr_codedir or curr_workdir) if is_coding else curr_workdir
+        target_workdir = curr_workdir
 
     room_db = current_chat_db.get_room(room_key) if room_key != "__default__" else None
     room_model = (room_db.get("model") if room_db else None) or None
@@ -525,8 +525,7 @@ def assemble_effective_prompt(
         orchestrator=use_orchestrator,
         expert_vault=is_expert_vault,
         expert_coding=is_expert_coding,
-        coding=is_coding,
-        web=not use_orchestrator and not is_expert_vault and not is_coding and not is_custom_agent,
+        web=not use_orchestrator and not is_expert_vault and not is_expert_coding and not is_custom_agent,
         agent_id=room_key if is_orchestrator else None,
     )
 
