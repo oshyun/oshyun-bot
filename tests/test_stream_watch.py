@@ -160,6 +160,118 @@ class TestStreamWatchTailLoop(unittest.IsolatedAsyncioTestCase):
             if os.path.exists(t_dir):
                 os.rmdir(t_dir)
 
+    async def test_non_dev_room_collects_tool_steps_for_delegation_without_broadcasting_steps(self):
+        """비개발 방(__core__)에서도 위임 판별용 tool_call/tool_result 를 수집하되 step WS 브로드캐스트는 억제하는지 검증."""
+        from bot.web.orchestrator_dispatch import classify_turn_notification
+        from bot.web.push import should_push_for_payload
+        from bot.web.runtime_state import filter_dev_steps
+
+        with tempfile.NamedTemporaryFile("w+", encoding="utf-8", delete=False) as f:
+            temp_out_path = f.name
+
+        try:
+            tail_stop_event = asyncio.Event()
+            broadcast_mock = AsyncMock()
+            chat_db_mock = MagicMock()
+            collected_steps = []
+            live_snapshot = {"streamText": "", "feed": "답변을 준비하고 있어요…"}
+
+            loop_task = asyncio.create_task(
+                _run_stream_tail_loop(
+                    out_file_path=temp_out_path,
+                    tail_stop_event=tail_stop_event,
+                    room_key="__core__",
+                    room_id="__core__",
+                    job_id="job_core_test",
+                    asst_msg_id=101,
+                    start_timestamp=0.0,
+                    collected_steps=collected_steps,
+                    live_snapshot=live_snapshot,
+                    agy_conv_id=None,
+                    current_broadcast=broadcast_mock,
+                    current_chat_db=chat_db_mock,
+                    is_dev_task=False,
+                )
+            )
+
+            active_ev = json.dumps({
+                "event": "step_update",
+                "step_update": {
+                    "step_type": "tool",
+                    "state": "ACTIVE",
+                    "step_index": 1,
+                    "tool_name": "run_command",
+                    "tool_info": {
+                        "parameters": {
+                            "CommandLine": 'session-ctl spawn "봇개발 작업" "코드 확인" --parent __expert_coding__'
+                        }
+                    },
+                },
+            }) + "\n"
+            done_ev = json.dumps({
+                "event": "step_update",
+                "step_update": {
+                    "step_type": "tool",
+                    "state": "DONE",
+                    "step_index": 1,
+                    "tool_name": "run_command",
+                    "tool_info": {
+                        "output": "🚀 새 채팅방(AGY 세션) [봇개발 작업] (Room ID: room-sub-123) 생성"
+                    },
+                },
+            }) + "\n"
+
+            with open(temp_out_path, "a", encoding="utf-8") as f:
+                f.write(active_ev)
+                f.write(done_ev)
+                f.flush()
+
+            await asyncio.sleep(0.1)
+            tail_stop_event.set()
+            await loop_task
+
+            # 1. 내부 분석용 steps 는 수집되고 DONE 상태여야 함
+            self.assertEqual(len(collected_steps), 1)
+            self.assertEqual(collected_steps[0]["kind"], "tool_call")
+            self.assertEqual(collected_steps[0]["status"], "done")
+
+            # 2. UI/DB 노출용 filter_dev_steps 에서는 제거되어야 함
+            self.assertEqual(filter_dev_steps(collected_steps, is_dev_task=False), [])
+
+            # 3. 비개발 방이므로 agent_step / agent_step_update WS 브로드캐스트는 발송되지 않아야 함
+            step_events = [
+                call.args[0]
+                for call in broadcast_mock.call_args_list
+                if call.args[0].get("type") in ("agent_step", "agent_step_update")
+            ]
+            self.assertEqual(step_events, [])
+
+            # 4. classify_turn_notification 이 delegation_ack / silent 로 판별하고 푸시도 억제되어야 함
+            turn_type, notify_level, is_silent, delegated = classify_turn_notification(
+                "web",
+                collected_steps,
+                "봇개발 에이전트에서 첨부 이미지와 코드를 확인 중입니다.",
+            )
+            self.assertEqual(turn_type, "delegation_ack")
+            self.assertEqual(notify_level, "silent")
+            self.assertTrue(is_silent)
+            self.assertEqual(len(delegated), 1)
+            self.assertEqual(delegated[0]["roomId"], "room-sub-123")
+            self.assertFalse(
+                should_push_for_payload({
+                    "type": "result",
+                    "roomId": "__core__",
+                    "turnType": turn_type,
+                    "notifyLevel": notify_level,
+                    "silentNotification": is_silent,
+                    "delegatedRooms": delegated,
+                })
+            )
+
+        finally:
+            if os.path.exists(temp_out_path):
+                os.remove(temp_out_path)
+
 
 if __name__ == "__main__":
     unittest.main()
