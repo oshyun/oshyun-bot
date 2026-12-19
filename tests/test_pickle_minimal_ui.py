@@ -98,6 +98,18 @@ console.log('OK');
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertIn("OK", res.stdout)
 
+    def test_sidebar_declutter_minimal_pickle_rules(self):
+        """사이드바 중첩 트리선·반복 말풍선 아이콘·타임스탬프·단일 토픽 중복 헤더 제거 검증."""
+        layout_css = self._read("css", "layout.css")
+        self.assertIn(".sb-tree-icon {\n  display: none;\n}", layout_css)
+        self.assertIn(".sb-tree-time {\n  display: none;", layout_css)
+        self.assertIn(".sb-core-row > #btn-toggle-__core__", layout_css)
+        self.assertIn("border-bottom: none;", layout_css)
+
+        rooms_ui_js = self._read("js", "rooms-ui.js")
+        self.assertIn("if (blk.rooms.length === 1)", rooms_ui_js)
+        self.assertIn("window._topicContainerCollapsedMap[cKey] !== false", rooms_ui_js)
+
 
 if __name__ == "__main__":
     unittest.main()

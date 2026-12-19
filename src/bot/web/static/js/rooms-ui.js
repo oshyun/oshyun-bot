@@ -1101,7 +1101,8 @@ if (typeof document !== 'undefined') {
 
 function toggleTopicContainerCollapsed(containerKey) {
   if (!containerKey) return;
-  window._topicContainerCollapsedMap[containerKey] = !window._topicContainerCollapsedMap[containerKey];
+  const currentlyCollapsed = window._topicContainerCollapsedMap[containerKey] !== false;
+  window._topicContainerCollapsedMap[containerKey] = !currentlyCollapsed;
   renderRoomList();
 }
 
@@ -1179,8 +1180,11 @@ function renderMasterSubtaskTree(masterChildRooms) {
       if (blk.type === 'room') {
         return renderRoomItemHtml(blk.room, fallbackLabel);
       }
+      if (blk.rooms.length === 1) {
+        return renderRoomItemHtml(blk.rooms[0], fallbackLabel);
+      }
       const cKey = `${containerId}__${blk.containerId}`;
-      const isCollapsed = Boolean(window._topicContainerCollapsedMap[cKey]);
+      const isCollapsed = window._topicContainerCollapsedMap[cKey] !== false;
       const safeKey = escapeHtml(cKey);
       const safeCid = escapeHtml(blk.containerId);
       const hasActiveOrRunning = blk.rooms.some(r => r.id === currentRoomId || (roomLiveStates[r.id] && roomLiveStates[r.id].isRunning));
