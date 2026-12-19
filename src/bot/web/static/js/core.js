@@ -62,6 +62,44 @@ function isOrchestratorAgentRoomId(roomId) {
   if (clean.startsWith('__custom_') && clean.endsWith('__')) return true;
   return Boolean(getAgentConfigById(clean));
 }
+
+function isDevTaskRoom(roomOrId) {
+  if (!roomOrId) return false;
+  const room = (typeof roomOrId === 'string')
+    ? (typeof getRoomById === 'function' ? getRoomById(roomOrId) : { id: roomOrId })
+    : roomOrId;
+  if (!room) return false;
+  const rId = String(room.id || '').trim();
+  if (rId === EXPERT_CODING_ROOM_ID) return true;
+
+  const visited = new Set([rId]);
+  let curParent = String(room.parentAgentId || room.parentRoomId || '').trim();
+  if (!curParent && typeof masterTasksData !== 'undefined' && Array.isArray(masterTasksData)) {
+    const t = masterTasksData.find(x => x && x.roomId === rId);
+    if (t && t.parentAgentId) curParent = String(t.parentAgentId).trim();
+  }
+  while (curParent && !visited.has(curParent)) {
+    if (curParent === EXPERT_CODING_ROOM_ID) return true;
+    visited.add(curParent);
+    const parentCfg = getAgentConfigById(curParent);
+    const parentRoom = typeof getRoomById === 'function' ? getRoomById(curParent) : null;
+    curParent = String(
+      (parentCfg && parentCfg.parentAgentId)
+      || (parentRoom && (parentRoom.parentAgentId || parentRoom.parentRoomId))
+      || ''
+    ).trim();
+  }
+  return false;
+}
+
+function getSimpleLoadingFeed(rawFeed, isStreaming = false) {
+  if (isStreaming) return '답변 작성 중…';
+  const text = String(rawFeed || '').trim();
+  if (text === '내용 분석 및 답변 정리 중…' || text === '답변을 정리하고 있어요…') {
+    return '답변을 정리하고 있어요…';
+  }
+  return '답변을 준비하고 있어요…';
+}
 const CORE_ORCHESTRATOR_SUGGESTIONS = [
   { tag: '오늘 브리핑', title: '오늘 일정·할 일·메일 한눈에 정리', prompt: '오늘 캘린더 일정과 할 일, 최근 중요 메일을 확인해서 핵심만 간결히 브리핑해줘.' },
   { tag: '볼트 · 메모', title: '세컨브레인 볼트 최근 노트 요약', prompt: '세컨브레인 볼트에서 최근 수정된 노트와 미정리 메모를 확인해서 요약해줘.' },

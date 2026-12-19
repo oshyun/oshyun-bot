@@ -79,15 +79,6 @@
 .usage-bar-fill.danger { background: #EF4444; }
 .usage-bucket-reset { font-size: calc(11.5px * var(--ui-scale, 1)); color: var(--text-3); }
 .usage-meta-row { padding: 10px 16px; background: var(--bg-subtle); border-top: 1px solid var(--border); font-size: calc(11.5px * var(--ui-scale, 1)); color: var(--text-3); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
-@media (prefers-color-scheme: dark) {
-  .usage-bar-track { background: rgba(255, 255, 255, 0.14); }
-  .usage-bucket-pct.safe { color: #34D399; }
-  .usage-bucket-pct.warning { color: #FBBF24; }
-  .usage-bucket-pct.danger { color: #F87171; }
-  .usage-bar-fill.safe { background: #34D399; }
-  .usage-bar-fill.warning { background: #FBBF24; }
-  .usage-bar-fill.danger { background: #F87171; }
-}
 .settings-card { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-elevated); }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .setting-row:last-child { border-bottom: none; }

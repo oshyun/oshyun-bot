@@ -108,6 +108,11 @@ function formatLiveStepsSummaryLabel(steps) {
 
 function appendLiveAgentStepToDom(step) {
   const liveDetails = document.getElementById('live-steps-details');
+  const curRoom = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
+  if (typeof isDevTaskRoom === 'function' && !isDevTaskRoom(curRoom)) {
+    if (liveDetails) liveDetails.style.display = 'none';
+    return;
+  }
   const liveList = document.getElementById('live-steps-list');
   const liveCount = document.getElementById('live-steps-count');
   if (!liveList || !liveDetails) {

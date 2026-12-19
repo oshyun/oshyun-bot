@@ -1544,6 +1544,12 @@ function handleWsEvent(data) {
   }
 
   function _handleWsTurnStreamProgress(data, targetRoom, liveState, isCurrentRoom, isThreadRoom) {
+    const isDevTask = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(targetRoom) : false;
+    const toDisplayFeed = (raw, streaming = false) => (
+      isDevTask
+        ? raw
+        : (typeof getSimpleLoadingFeed === 'function' ? getSimpleLoadingFeed(raw, streaming) : '답변을 준비하고 있어요…')
+    );
     if (data.type === 'agent_step') {
       const stepObj = data.step || data;
       liveState.isRunning = true;
@@ -1551,14 +1557,15 @@ function handleWsEvent(data) {
       syncLiveElapsedTimer();
       liveState.steps.push(stepObj);
       const isThinking = (stepObj.kind === 'thinking');
-      liveState.feed = stepObj.title || (isThinking ? '생각하는 중…' : (stepObj.tool || '도구 실행 중…'));
+      const rawFeed = stepObj.title || (isThinking ? '생각하는 중…' : (stepObj.tool || '도구 실행 중…'));
+      liveState.feed = toDisplayFeed(rawFeed, Boolean(liveState.streamText));
       setAgentAvatarStatus(isThinking ? 'thinking' : 'working', liveState.feed);
       if (typeof updateSubAgentChipsStatus === 'function') {
         updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title);
       }
       if (isCurrentRoom) {
         setOrbState('thinking', liveState.feed);
-        appendLiveAgentStepToDom(stepObj);
+        if (isDevTask) appendLiveAgentStepToDom(stepObj);
         updateLiveFeedDom(liveState.feed);
       }
       if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();
@@ -1568,14 +1575,16 @@ function handleWsEvent(data) {
       const stepObj = data.step || {};
       const sIdx = typeof data.stepIndex === 'number' ? data.stepIndex : (liveState.steps.length - 1);
       if (sIdx >= 0 && sIdx < liveState.steps.length) liveState.steps[sIdx] = stepObj;
-      if (!liveState.streamText) liveState.feed = '내용 분석 및 답변 정리 중…';
+      if (!liveState.streamText) {
+        liveState.feed = isDevTask ? '내용 분석 및 답변 정리 중…' : '답변을 정리하고 있어요…';
+      }
       setAgentAvatarStatus('working', liveState.feed);
       if (typeof updateSubAgentChipsStatus === 'function') {
         updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title);
       }
       if (isCurrentRoom) {
         setOrbState('thinking', liveState.feed);
-        updateLiveAgentStepInDom(sIdx, stepObj, liveState.steps);
+        if (isDevTask) updateLiveAgentStepInDom(sIdx, stepObj, liveState.steps);
         updateLiveFeedDom(liveState.feed);
       }
       if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();
@@ -1594,13 +1603,16 @@ function handleWsEvent(data) {
     if (data.type === 'progress') {
       liveState.isRunning = true;
       const nextFeed = data.feed || data.text || '';
-      if (nextFeed && !liveState.streamText) liveState.feed = nextFeed;
-      setAgentAvatarStatus('working', liveState.feed || '실행 중…');
+      if (nextFeed && !liveState.streamText) {
+        liveState.feed = toDisplayFeed(nextFeed, false);
+      }
+      const activeFeed = liveState.feed || '답변을 준비하고 있어요…';
+      setAgentAvatarStatus('working', activeFeed);
       if (typeof updateSubAgentChipsStatus === 'function') {
-        updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed || '실행 중…', targetRoom.title);
+        updateSubAgentChipsStatus(targetRoom.id, 'running', activeFeed, targetRoom.title);
       }
       if (isCurrentRoom) {
-        setOrbState('thinking', liveState.feed || '실행 중…');
+        setOrbState('thinking', activeFeed);
         updateLiveFeedDom(liveState.feed);
       }
       if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();

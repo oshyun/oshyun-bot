@@ -37,20 +37,16 @@ class TestToastRoomClickNavigation(unittest.TestCase):
             self.html = f.read()
 
     def test_css_toast_tokens_and_visibility(self):
-        """토스트 전용 디자인 토큰(라이트/다크) 및 시인성/대비 스타일 정의 검증."""
-        # base.css 라이트 모드 토큰
+        """토스트 전용 디자인 토큰(라이트 화이트톤 SSOT) 및 시인성/대비 스타일 정의 검증."""
+        # base.css 라이트 모드 토큰 SSOT
         self.assertIn("--toast-bg:", self.base_css)
         self.assertIn("--toast-border:", self.base_css)
         self.assertIn("--toast-text:", self.base_css)
         self.assertIn("--toast-shadow:", self.base_css)
+        self.assertIn("color-scheme: light;", self.base_css)
 
-        # base.css 다크 모드 토큰
-        self.assertIn("@media (prefers-color-scheme: dark)", self.base_css)
-        dark_section = self.base_css.split("@media (prefers-color-scheme: dark)")[1]
-        self.assertIn("--toast-bg:", dark_section)
-        self.assertIn("--toast-text:", dark_section)
-        self.assertIn("--toast-border:", dark_section)
-        self.assertIn("--toast-shadow:", dark_section)
+        # 화이트톤 통일 원칙: 임의 다크 모드 오버라이드 제거 검증
+        self.assertNotIn("@media (prefers-color-scheme: dark)", self.base_css)
 
         # views-modals.css에서 하드코딩된 밝은 배경 대신 토큰 사용 검증
         self.assertNotIn("background: rgba(255, 255, 255, 0.88);", self.css)

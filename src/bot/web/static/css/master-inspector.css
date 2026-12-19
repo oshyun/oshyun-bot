@@ -424,7 +424,7 @@
   justify-content: flex-end;
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.06));
+  border-top: 1px solid var(--border-subtle);
 }
 .msb-mem-drag-ghost {
   position: fixed;
@@ -433,12 +433,12 @@
   width: 240px;
   max-width: 75vw;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--accent);
-  background: var(--bg-card, #1e293b);
-  color: var(--text-1);
-  box-shadow: 0 8px 20px rgba(0,0,0,0.28);
-  opacity: 0.42;
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  opacity: 0.92;
   transform: translate(-50%, -50%) scale(1.02);
   font-size: calc(11px * var(--ui-scale, 1));
 }
@@ -575,7 +575,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.12);
+  box-shadow: -4px 0 24px rgba(15, 23, 42, 0.06);
 }
 @media (min-width: 1025px) {
   .thread-sidebar {
@@ -826,7 +826,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.12);
+  box-shadow: -4px 0 24px rgba(15, 23, 42, 0.06);
 }
 @media (min-width: 1025px) {
   .note-sidebar {

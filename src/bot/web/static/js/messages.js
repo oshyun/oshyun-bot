@@ -2298,6 +2298,13 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
   const liveRow = document.createElement('div');
   liveRow.className = 'msg assistant live-generating';
   liveRow.classList.add('is-running-chat');
+  const isDevTask = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(room) : false;
+  if (typeof liveRow.setAttribute === 'function') {
+    liveRow.setAttribute('data-task-mode', isDevTask ? 'dev' : 'non-dev');
+  }
+  if (!isDevTask) {
+    liveRow.classList.add('is-non-dev-live');
+  }
   const stepsArr = filterToolSteps(liveState.steps);
   const queueBadgeHtml = `<span class="live-queue-badge" id="live-queue-badge" style="display:none"></span>`;
   const liveEffort = liveState.effort || (typeof serverStatus !== 'undefined' && serverStatus && serverStatus.effort ? serverStatus.effort : '');
@@ -2308,6 +2315,9 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
   const elapsedText = elapsedSec >= 1 ? `${elapsedSec}s` : '';
   const streamHtml = liveState.streamText ? formatMarkdown(liveState.streamText) : '';
   const hasStream = Boolean(streamHtml);
+  const displayFeed = isDevTask
+    ? (liveState.feed || '생각하는 중…')
+    : (typeof getSimpleLoadingFeed === 'function' ? getSimpleLoadingFeed(liveState.feed, hasStream) : '답변을 준비하고 있어요…');
   const liveAgentInfo = getAssistantDisplayInfo(room, null);
   liveRow.innerHTML = `
     <div class="assistant-head">
@@ -2318,7 +2328,7 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       ${queueBadgeHtml}
       ${buildMsgTimeHtml(liveState.startedAt)}
     </div>
-    <details class="steps" id="live-steps-details" ${wasStepsOpen ? 'open' : ''} ${stepsArr.length > 0 ? '' : 'style="display:none"'}>
+    <details class="steps" id="live-steps-details" ${wasStepsOpen && isDevTask ? 'open' : ''} ${isDevTask && stepsArr.length > 0 ? '' : 'style="display:none"'}>
       <summary><span class="steps-icon">${ICONS.tool}</span>${ICONS.chevRight}<span id="live-steps-count">${formatLiveStepsSummaryLabel(stepsArr)}</span></summary>
       <div class="steps-list" id="live-steps-list">${stepsArr.map((s, sIdx) => `<details class="step" ${openStepIndices.has(sIdx) ? 'open' : ''}>${buildStepItemHtml(s, false)}</details>`).join('')}</div>
     </details>
@@ -2326,7 +2336,7 @@ function buildLiveRowDom(liveState, room, queuedEntries) {
       <div class="md live-stream-md${hasStream ? ' is-streaming' : ''}" id="live-stream-md" ${hasStream ? '' : 'style="display:none"'}>${streamHtml}</div>
       <div class="thinking-line" id="live-thinking-line" ${hasStream ? 'style="display:none"' : ''}>
         <span class="spinner"></span>
-        <span class="feed shimmer" id="live-feed-text">${escapeHtml(liveState.feed || '생각하는 중…')}</span>
+        <span class="feed shimmer" id="live-feed-text">${escapeHtml(displayFeed)}</span>
         <span class="live-elapsed" id="live-elapsed-timer">${elapsedSec >= 1800 ? `${elapsedText} ⚠️` : elapsedText}</span>
       </div>
       <div class="sub-agent-dock" id="live-sub-agent-dock"></div>

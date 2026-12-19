@@ -1,45 +1,51 @@
 /* ═══════════════════════════════════════════════════════════════
-   디자인 토큰 — 라이트/다크 자동 전환
+   디자인 토큰 — 피클(Pickle) 미니멀 화이트톤 SSOT (Light Only)
    ═══════════════════════════════════════════════════════════════ */
 :root {
   --bg: #FFFFFF;
-  --bg-sidebar: #F7F7F8;
-  --bg-subtle: #F4F4F5;
-  --bg-hover: #EDEDEF;
-  --bg-active: #E6E6E9;
+  --bg-sidebar: #F9FAFB;
+  --bg-subtle: #F7F8FA;
+  --bg-hover: #F1F3F6;
+  --bg-active: #E9ECEF;
   --bg-elevated: #FFFFFF;
-  --border: #E6E6E9;
-  --border-strong: #D4D4D8;
-  --text: #18181B;
-  --text-2: #52525B;
-  --text-3: #9C9CA5;
+  --border: #ECEEF2;
+  --border-subtle: #F2F4F7;
+  --border-strong: #DCE1E8;
+  --text: #111827;
+  --text-1: var(--text);
+  --text-2: #4B5563;
+  --text-3: #9CA3AF;
+  --text-muted: var(--text-3);
   --accent: #10B981;
   --accent-strong: #059669;
-  --accent-soft: rgba(16, 185, 129, 0.10);
-  --accent-glow: rgba(16, 185, 129, 0.22);
+  --accent-soft: #ECFDF5;
+  --accent-subtle: rgba(16, 185, 129, 0.10);
+  --accent-glow: rgba(16, 185, 129, 0.18);
   --accent-text: #047857;
-  --selection-bg: rgba(16, 185, 129, 0.11);
-  --selection-border: rgba(16, 185, 129, 0.42);
+  --selection-bg: rgba(16, 185, 129, 0.08);
+  --selection-border: rgba(16, 185, 129, 0.30);
   --danger: #E5484D;
-  --danger-soft: rgba(229, 72, 77, 0.10);
+  --danger-soft: rgba(229, 72, 77, 0.09);
   --warning: #D97706;
-  --warning-soft: rgba(217, 119, 6, 0.10);
-  --user-bubble: #F1F1F4;
-  --user-bubble-gradient: linear-gradient(135deg, #F3F4F6 0%, #EAECEF 100%);
-  --code-bg: #F6F6F7;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
-  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06);
-  --radius-sm: 8px;
-  --radius: 12px;
+  --warning-soft: rgba(217, 119, 6, 0.09);
+  --user-bubble: #F3F5F8;
+  --user-bubble-gradient: #F3F5F8;
+  --code-bg: #F8FAFC;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.09), 0 2px 8px rgba(15, 23, 42, 0.04);
+  --shadow-floating: 0 10px 28px -4px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
+  --radius-sm: 9px;
+  --radius: 14px;
   --radius-lg: 20px;
-  --sidebar-w: 280px;
-  --right-sidebar-w: 420px;
-  --drawer-glass-bg: rgba(247, 247, 248, 0.90);
-  --drawer-scrim: rgba(0, 0, 0, 0.22);
-  --drawer-border: rgba(0, 0, 0, 0.08);
-  --thread-w: 760px;
+  --sidebar-w: 276px;
+  --right-sidebar-w: 410px;
+  --drawer-glass-bg: rgba(255, 255, 255, 0.96);
+  --drawer-scrim: rgba(15, 23, 42, 0.16);
+  --drawer-border: #ECEEF2;
+  --thread-w: 740px;
   --font: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", system-ui, sans-serif;
+  --sans: var(--font);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --ui-font-size: 14px;
   --ui-scale: 1;
@@ -49,112 +55,43 @@
   --bg-secondary: var(--bg-subtle);
   --bg-card: var(--bg-elevated);
   --text-primary: var(--text);
-  --skel-base: #F1F5F9;
-  --skel-highlight: rgba(255, 255, 255, 0.85);
-  --skel-emerald-glow: rgba(209, 250, 229, 0.45);
+  --skel-base: #F3F5F8;
+  --skel-highlight: rgba(255, 255, 255, 0.90);
+  --skel-emerald-glow: rgba(209, 250, 229, 0.42);
   --text-secondary: var(--text-2);
   --text-tertiary: var(--text-3);
   --border-color: var(--border);
 
-  /* 토스트 알림 전용 디자인 토큰 (Light Mode) */
-  --toast-bg: rgba(255, 255, 255, 0.94);
-  --toast-border: rgba(212, 212, 216, 0.95);
-  --toast-border-hover: rgba(16, 185, 129, 0.50);
-  --toast-text: #18181B;
-  --toast-text-muted: #52525B;
-  --toast-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.12), 0 4px 12px -2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.8) inset;
-  --toast-action-bg: #F4F4F5;
-  --toast-action-border: #E4E4E7;
-  --toast-action-text: #3F3F46;
-  --toast-close-hover: #EDEDEF;
+  /* 토스트 알림 전용 디자인 토큰 (Light SSOT) */
+  --toast-bg: rgba(255, 255, 255, 0.96);
+  --toast-border: #E5E7EB;
+  --toast-border-hover: rgba(16, 185, 129, 0.45);
+  --toast-text: #111827;
+  --toast-text-muted: #4B5563;
+  --toast-shadow: 0 12px 30px -4px rgba(15, 23, 42, 0.09), 0 4px 10px -2px rgba(15, 23, 42, 0.04);
+  --toast-action-bg: #F7F8FA;
+  --toast-action-border: #E5E7EB;
+  --toast-action-text: #374151;
+  --toast-close-hover: #F1F3F6;
 
-  /* 토스트 상태별 아이콘/배경 컬러 (Light) */
-  --toast-success-icon-bg: rgba(16, 185, 129, 0.12);
+  /* 토스트 상태별 아이콘/배경 컬러 (Light SSOT) */
+  --toast-success-icon-bg: #ECFDF5;
   --toast-success-icon-text: #059669;
-  --toast-success-icon-border: rgba(16, 185, 129, 0.28);
+  --toast-success-icon-border: rgba(16, 185, 129, 0.25);
 
-  --toast-info-icon-bg: rgba(59, 130, 246, 0.12);
+  --toast-info-icon-bg: #EFF6FF;
   --toast-info-icon-text: #2563EB;
-  --toast-info-border: rgba(59, 130, 246, 0.28);
+  --toast-info-border: rgba(59, 130, 246, 0.25);
 
-  --toast-warning-icon-bg: rgba(217, 119, 6, 0.12);
+  --toast-warning-icon-bg: #FFFBEB;
   --toast-warning-icon-text: #D97706;
-  --toast-warning-border: rgba(217, 119, 6, 0.28);
+  --toast-warning-border: rgba(217, 119, 6, 0.25);
 
-  --toast-error-icon-bg: rgba(229, 72, 77, 0.12);
+  --toast-error-icon-bg: #FEF2F2;
   --toast-error-icon-text: #DC2626;
-  --toast-error-border: rgba(229, 72, 77, 0.28);
+  --toast-error-border: rgba(229, 72, 77, 0.25);
 
   color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121215;
-    --bg-sidebar: #18181C;
-    --drawer-glass-bg: rgba(24, 24, 28, 0.88);
-    --drawer-scrim: rgba(0, 0, 0, 0.32);
-    --drawer-border: rgba(255, 255, 255, 0.08);
-    --bg-subtle: #1D1D22;
-    --bg-hover: #24242A;
-    --bg-active: #2B2B33;
-    --bg-elevated: #1C1C21;
-    --border: #282830;
-    --border-strong: #383842;
-    --text: #ECECEF;
-    --text-2: #A8A8B3;
-    --text-3: #6E6E7A;
-    --accent-soft: rgba(16, 185, 129, 0.16);
-    --accent-glow: rgba(16, 185, 129, 0.28);
-    --accent-text: #34D399;
-    --selection-bg: rgba(16, 185, 129, 0.16);
-    --selection-border: rgba(52, 211, 153, 0.45);
-    --user-bubble: #25252B;
-    --skel-base: #202025;
-    --skel-highlight: rgba(255, 255, 255, 0.08);
-    --skel-emerald-glow: rgba(16, 185, 129, 0.15);
-    --user-bubble-gradient: linear-gradient(135deg, #282830 0%, #212127 100%);
-    --code-bg: #19191E;
-    --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.42);
-    --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.65);
-    --bg-primary: var(--bg);
-    --bg-secondary: var(--bg-subtle);
-    --bg-card: var(--bg-elevated);
-    --text-primary: var(--text);
-    --text-secondary: var(--text-2);
-    --text-tertiary: var(--text-3);
-    --border-color: var(--border);
-
-    /* 토스트 알림 전용 디자인 토큰 (Dark Mode) */
-    --toast-bg: rgba(28, 28, 33, 0.95);
-    --toast-border: rgba(255, 255, 255, 0.15);
-    --toast-border-hover: rgba(52, 211, 153, 0.55);
-    --toast-text: #F4F4F5;
-    --toast-text-muted: #A1A1AA;
-    --toast-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.70), 0 6px 16px -2px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(255, 255, 255, 0.10) inset;
-    --toast-action-bg: rgba(255, 255, 255, 0.08);
-    --toast-action-border: rgba(255, 255, 255, 0.16);
-    --toast-action-text: #E4E4E7;
-    --toast-close-hover: rgba(255, 255, 255, 0.12);
-
-    /* 토스트 상태별 아이콘/배경 컬러 (Dark - 시인성 확보 고채도/고명도) */
-    --toast-success-icon-bg: rgba(16, 185, 129, 0.22);
-    --toast-success-icon-text: #34D399;
-    --toast-success-icon-border: rgba(52, 211, 153, 0.35);
-
-    --toast-info-icon-bg: rgba(59, 130, 246, 0.22);
-    --toast-info-icon-text: #60A5FA;
-    --toast-info-border: rgba(96, 165, 250, 0.35);
-
-    --toast-warning-icon-bg: rgba(245, 158, 11, 0.22);
-    --toast-warning-icon-text: #FBBF24;
-    --toast-warning-border: rgba(251, 191, 36, 0.35);
-
-    --toast-error-icon-bg: rgba(239, 68, 68, 0.22);
-    --toast-error-icon-text: #F87171;
-    --toast-error-border: rgba(248, 113, 113, 0.35);
-
-    color-scheme: dark;
-  }
 }
 
 /* 폰트 사이즈: --chat-font-size / --body-font-size CSS 변수로 동적 제어 */
@@ -176,8 +113,10 @@ body {
   color: var(--text);
   font-family: var(--font);
   font-size: var(--body-font-size, 15px);
-  line-height: 1.6;
+  line-height: 1.62;
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
   overscroll-behavior: none;
   overscroll-behavior-y: none;
@@ -187,18 +126,19 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent-text); text-decoration: none; }
 a:hover { text-decoration: underline; }
-svg.i { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+svg.i { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #E2E6EC; border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #CBD5E1; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* ═══ 공통 버튼 ═══ */
 .icon-btn {
-  width: 36px; height: 36px;
+  width: 34px; height: 34px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--text-2);
-  transition: background .15s, color .15s;
+  transition: background .15s ease, color .15s ease;
 }
 .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
 .icon-btn.active { color: var(--danger); background: var(--danger-soft); }
@@ -206,29 +146,29 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentCo
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 36px; padding: 0 14px;
   border-radius: var(--radius-sm);
-  font-size: calc(14px * var(--ui-scale, 1)); font-weight: 500;
+  font-size: calc(13.5px * var(--ui-scale, 1)); font-weight: 500;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--text);
-  transition: background .15s, border-color .15s, opacity .15s;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
   white-space: nowrap;
 }
 @media (hover: hover) and (pointer: fine) {
-  body:not(.kb-typing) .btn:hover { background: var(--bg-hover); }
-  body:not(.kb-typing) .btn.primary:hover { opacity: .88; }
+  body:not(.kb-typing) .btn:hover { background: var(--bg-subtle); border-color: var(--border-strong); }
+  body:not(.kb-typing) .btn.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
   body:not(.kb-typing) .btn.accent:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
-  body:not(.kb-typing) .btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
+  body:not(.kb-typing) .btn.ghost:hover { background: var(--bg-hover); color: var(--text); border-color: transparent; }
 }
 .btn:disabled { opacity: .45; cursor: default; }
-.btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+.btn.primary { background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 550; }
 .btn.primary:disabled {
   background: var(--bg-subtle);
   color: var(--text-3);
   border-color: var(--border);
   opacity: 0.85;
 }
-.btn.accent { background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 500; }
+.btn.accent { background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 550; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
 .btn.danger { color: var(--danger); }
-.btn.sm { height: 30px; padding: 0 10px; font-size: calc(13px * var(--ui-scale, 1)); }
-.btn svg.i { width: 16px; height: 16px; }
+.btn.sm { height: 30px; padding: 0 10px; font-size: calc(12.5px * var(--ui-scale, 1)); }
+.btn svg.i { width: 15px; height: 15px; }
