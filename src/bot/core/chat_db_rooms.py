@@ -492,14 +492,45 @@ def cleanup_stale_slot_messages(
                     cur.execute("DELETE FROM rooms WHERE id = ?;", (child_rid,))
                 fixed_count += 1
             else:
+                child_room_row = cur.execute(
+                    "SELECT status FROM rooms WHERE id = ?;",
+                    (child_rid or "",),
+                ).fetchone()
+                child_status = str(child_room_row["status"] or "").strip() if child_room_row else ""
+                child_reply_row = cur.execute(
+                    """
+                    SELECT text, model, effort, created_at
+                    FROM messages
+                    WHERE room_id = ?
+                      AND role = 'assistant'
+                      AND trim(coalesce(text, '')) != ''
+                    ORDER BY id DESC
+                    LIMIT 1;
+                    """,
+                    (child_rid or "",),
+                ).fetchone()
+                child_reply_text = str(child_reply_row["text"] or "").strip() if child_reply_row else ""
+
+                is_child_completed = (
+                    child_status == "completed"
+                    and bool(child_reply_text)
+                    and not child_reply_text.startswith(("⚠️", "🛑"))
+                )
+                target_status = "done" if is_child_completed else "failed"
+                target_reason = (
+                    "정상 완료"
+                    if is_child_completed
+                    else "서버 재시작 또는 비정상 종료로 작업이 중단되었습니다."
+                )
+
                 updated_steps = []
-                if isinstance(steps, list):
+                if isinstance(steps, list) and steps:
                     for s in steps:
                         if isinstance(s, dict) and (s.get("kind") == "subagent_bypass" or s.get("tool") == "bypass"):
                             s_copy = dict(s)
                             s_copy["isSlotPlaceholder"] = False
-                            s_copy["status"] = "failed"
-                            s_copy["reason"] = "서버 재시작 또는 비정상 종료로 작업이 중단되었습니다."
+                            s_copy["status"] = target_status
+                            s_copy["reason"] = target_reason
                             updated_steps.append(s_copy)
                         else:
                             updated_steps.append(s)
@@ -511,20 +542,82 @@ def cleanup_stale_slot_messages(
                         "title": task_title,
                         "roomId": child_rid or rid,
                         "taskId": task_id,
-                        "status": "failed",
-                        "reason": "서버 재시작 또는 비정상 종료로 작업이 중단되었습니다.",
+                        "status": target_status,
+                        "reason": target_reason,
                     }]
 
-                fail_text = f"⚠️ **[{task_title}]** 하위 작업이 중단되었습니다 (서버 재시작/비정상 종료)."
-                cur.execute(
-                    "UPDATE messages SET text = ?, steps_json = ? WHERE id = ?;",
-                    (fail_text, json.dumps(updated_steps, ensure_ascii=False), mid),
-                )
+                if is_child_completed:
+                    cur.execute(
+                        """
+                        UPDATE messages
+                        SET text = ?, steps_json = ?, model = COALESCE(?, model),
+                            effort = COALESCE(?, effort), created_at = COALESCE(?, created_at)
+                        WHERE id = ?;
+                        """,
+                        (
+                            child_reply_text,
+                            json.dumps(updated_steps, ensure_ascii=False),
+                            child_reply_row["model"] if child_reply_row else None,
+                            child_reply_row["effort"] if child_reply_row else None,
+                            child_reply_row["created_at"] if child_reply_row else None,
+                            mid,
+                        ),
+                    )
+                else:
+                    fail_text = f"⚠️ **[{task_title}]** 하위 작업이 중단되었습니다 (서버 재시작/비정상 종료)."
+                    cur.execute(
+                        "UPDATE messages SET text = ?, steps_json = ? WHERE id = ?;",
+                        (fail_text, json.dumps(updated_steps, ensure_ascii=False), mid),
+                    )
                 fixed_count += 1
 
         if fixed_count > 0:
             conn.commit()
     return fixed_count
+
+
+def find_unhydrated_slot_msg(
+    child_room_id: str,
+    task_id: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any] | None:
+    """하위 방(또는 task_id)에 대응하는 미하이드레이션(빈 텍스트) thread_bypass 슬롯 메시지를 조회한다."""
+    cid = str(child_room_id or "").strip()
+    tid = str(task_id or "").strip()
+    if not cid and not tid:
+        return None
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, room_id, steps_json, group_id, created_at
+            FROM messages
+            WHERE channel = 'thread_bypass'
+              AND (text IS NULL OR trim(text) = '')
+            ORDER BY id DESC
+            LIMIT 50;
+            """
+        ).fetchall()
+        for row in rows:
+            try:
+                steps = json.loads(row["steps_json"]) if row["steps_json"] else []
+            except Exception:
+                steps = []
+            if not isinstance(steps, list):
+                continue
+            for s in steps:
+                if not isinstance(s, dict):
+                    continue
+                if s.get("kind") != "subagent_bypass" and s.get("tool") != "bypass":
+                    continue
+                s_rid = str(s.get("roomId") or s.get("bypassedFromRoomId") or "").strip()
+                s_tid = str(s.get("taskId") or "").strip()
+                if (tid and s_tid == tid) or (cid and s_rid == cid):
+                    return {
+                        "id": row["id"],
+                        "roomId": row["room_id"],
+                        "groupId": row["group_id"],
+                    }
+    return None
 
 
 def _filter_unprotected_targets(targets: list[str], db_path: str | None = None) -> list[str]:

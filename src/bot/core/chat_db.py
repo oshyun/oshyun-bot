@@ -51,6 +51,7 @@ from bot.core.chat_db_rooms import (  # noqa: F401
     cleanup_stale_slot_messages,
     delete_room,
     delete_rooms_bulk,
+    find_unhydrated_slot_msg,
     get_or_create_room,
     get_room,
     get_rooms,

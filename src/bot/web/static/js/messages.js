@@ -1291,18 +1291,35 @@ function extractSlotMetadata(m) {
   let isErr = false;
   if (isBypassOrSlot) {
     const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
-    isSlotPending = !String(m.text || '').trim() && (
+    const isChildLiveRunning = Boolean(childLive && childLive.isRunning);
+    const hasServerActive = Boolean(typeof serverStatus !== 'undefined' && serverStatus && Array.isArray(serverStatus.activeRuns));
+    const isChildServerRunning = hasServerActive && Boolean(childRoomId) && serverStatus.activeRuns.some(r => r && (r.roomId === childRoomId || r.id === childRoomId));
+    const matchedTask = (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks))
+      ? latestMasterTasks.find(t => t && ((targetThreadTaskId && t.id === targetThreadTaskId) || (childRoomId && t.roomId === childRoomId)))
+      : null;
+    const taskSt = matchedTask ? String(matchedTask.status || '').toLowerCase() : '';
+    const subRoomSt = subRoom ? String(subRoom.status || '').toLowerCase() : '';
+    const isTaskTerminal = ['done', 'completed', 'failed', 'error', 'cancelled', 'stalled', 'superseded'].includes(taskSt);
+    const isRoomTerminal = ['completed', 'failed', 'error', 'cancelled'].includes(subRoomSt);
+    const rawCreated = Number(m.createdAt || 0);
+    const createdMs = rawCreated > 0 ? (rawCreated < 1e12 ? rawCreated * 1000 : rawCreated) : 0;
+    const isSlotAgedOut = hasServerActive && Boolean(childRoomId) && (!bypassStepObj || bypassStepObj.status !== 'queued') && createdMs > 0 && (Date.now() - createdMs > 10000);
+    const isAuthoritativelyFinished = !isChildLiveRunning && !isChildServerRunning && (isTaskTerminal || isRoomTerminal || isSlotAgedOut);
+
+    isSlotPending = !String(m.text || '').trim() && !isAuthoritativelyFinished && (
       Boolean(m.isSlotPlaceholder) ||
       (bypassStepObj && (bypassStepObj.isSlotPlaceholder || bypassStepObj.status === 'running' || bypassStepObj.status === 'queued')) ||
-      Boolean(childLive && childLive.isRunning)
+      isChildLiveRunning
     );
     isErr = Boolean(
       m.isError ||
       (bypassStepObj && (bypassStepObj.status === 'error' || bypassStepObj.status === 'failed' || bypassStepObj.status === 'cancelled' || bypassStepObj.status === 'lost')) ||
+      ['failed', 'error', 'cancelled', 'stalled'].includes(taskSt) ||
+      (!isChildLiveRunning && !isChildServerRunning && ['failed', 'error', 'cancelled'].includes(subRoomSt)) ||
       (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑')))
     );
     if (isSlotPending) {
-      const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !(childLive && childLive.isRunning);
+      const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !isChildLiveRunning;
       slotStatusText = isQ ? '대기 중' : '실행 중';
       slotStatusPillHtml = `<span class="model-tag slot-status-pill ${isQ ? 'is-queued' : 'is-running'}"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
     } else if (isErr) {
@@ -1364,7 +1381,7 @@ function buildSlotStepsDetailsDom(toolSteps) {
 }
 
 function buildSlotBodyDom(m, meta, isNested = false) {
-  const { childRoomId, targetThreadTitle, bypassStepObj, isBypassOrSlot, toolSteps, displayBody, isErrorMsg } = meta;
+  const { childRoomId, targetThreadTitle, bypassStepObj, isBypassOrSlot, isSlotPending, toolSteps, displayBody, isErrorMsg } = meta;
 
   if (displayBody && !isErrorMsg) {
     const md = document.createElement('div');
@@ -1430,6 +1447,23 @@ function buildSlotBodyDom(m, meta, isNested = false) {
 
   if (!displayBody && isBypassOrSlot) {
     const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
+    if (!isSlotPending) {
+      const doneCard = document.createElement('div');
+      doneCard.className = 'msg-slot-placeholder is-completed' + (childRoomId ? ' is-child-clickable' : '');
+      if (childRoomId) {
+        doneCard.setAttribute('data-child-room-id', childRoomId);
+        doneCard.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          handleSafeChildRoomNavigation(ev, childRoomId);
+        });
+      }
+      doneCard.innerHTML = `
+        <div class="slot-placeholder-top">
+          <span class="slot-live-feed-text">하위 작업이 완료되었습니다. 스레드에서 결과를 확인하세요.</span>
+        </div>
+      `;
+      return doneCard;
+    }
     const liveFeed = (childLive && childLive.isRunning && childLive.feed)
       ? childLive.feed
       : ((bypassStepObj && bypassStepObj.reason) || '하위 에이전트가 작업을 실행하고 있습니다…');

@@ -704,57 +704,33 @@ async def _watch_and_finish_web_job(
             except Exception as db_err:
                 logger.warning("[web_jobs] 재부착 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
 
+        is_user_cancelled_reply = bool(
+            reply_text and ("🛑" in reply_text or "사용자에 의해 실행이 중단되었습니다" in reply_text or "작업이 취소되었습니다" in reply_text)
+        )
         is_success = bool(
             reply_text
             and not agent_output.get("interrupted")
+            and not is_user_cancelled_reply
             and reply_text not in ("⚠️ 작업이 중단되었습니다.", "⚠️ 서버 재시작으로 답변이 중단되었습니다.")
         )
-        if task_id:
-            if is_success:
-                _rec = master_tasks.get_task(task_id) or {}
-                _now_done = time.time()
-                done_fields: dict[str, Any] = {
-                    "status": "done",
-                    "finishedAt": _now_done,
-                    "resultPreview": reply_text[:400],
-                    "sessionId": resolved_session_id,
-                    "feed": "완료",
-                }
-                if _rec.get("wait"):
-                    done_fields["reportedAt"] = _now_done
-                    done_fields["reviewed"] = True
-                    done_fields["reviewedAt"] = _now_done
-                master_tasks.update_task(task_id, **done_fields)
-                if rec.get("channel") == "orchestrator":
-                    await _notify_master_agent(room_id, task_id, reply_text, is_success=True)
-            else:
-                master_tasks.update_task(
-                    task_id,
-                    status="failed",
-                    finishedAt=time.time(),
-                    error="작업 중단됨",
-                )
-                if rec.get("channel") == "orchestrator":
-                    await _notify_master_agent(room_id, task_id, "작업 중단됨", is_success=False)
-        elif is_success and not is_orchestrator and rec.get("channel") == "orchestrator":
-            await _notify_master_agent(room_id, None, reply_text, is_success=True)
-        elif (
-            is_success
-            and not is_orchestrator
-            and rec.get("channel") not in child_error_report.NO_REPORT_CHANNELS
-        ):
-            sync_fn = _get_mod_attr("_sync_child_followup_to_parent", _sync_child_followup_to_parent)
-            await sync_fn(
-                room_id=room_id,
-                user_text=rec.get("user_text") or "",
-                result_text=reply_text,
-                resolved_session_id=resolved_session_id,
-                asst_msg_id=msg_id,
-                model=job_model,
-                effort=job_effort,
-            )
-
         reattach_channel = rec.get("channel", "web")
+        final_status = "cancelled" if is_user_cancelled_reply else ("done" if is_success else "failed")
+        await _finalize_orchestrator_completion(
+            room_id=room_id,
+            task_id=task_id,
+            channel=reattach_channel,
+            is_orchestrator=is_orchestrator,
+            is_success=is_success,
+            result_text=reply_text,
+            status=final_status,
+            resolved_session_id=resolved_session_id,
+            elapsed_seconds=int(time.time() - started_at),
+            error_text=None if is_success else (reply_text or "작업 중단됨"),
+            model=job_model,
+            effort=job_effort,
+            user_text=rec.get("user_text") or "",
+            asst_msg_id=msg_id,
+        )
         from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
         reattach_turn_type, reattach_notify_level, reattach_silent, reattach_delegated = classify_turn_notification(
             reattach_channel,

@@ -1687,6 +1687,37 @@ function handleWsEvent(data) {
     }
   }
 
+  function _reconcileParentSlotsForChild(childRoomId, taskId, replyText, isErr) {
+    if (!childRoomId || typeof chatRooms === 'undefined' || !Array.isArray(chatRooms)) return;
+    const fallbackSlotText = replyText || (isErr ? '⚠️ 작업이 중단되었습니다.' : '작업이 정상적으로 완료되었습니다.');
+    let hydratedCurrentRoom = false;
+    chatRooms.forEach(rm => {
+      if (!rm || rm.id === childRoomId || !Array.isArray(rm.messages)) return;
+      let rmChanged = false;
+      rm.messages.forEach(m => {
+        if (!m) return;
+        const matchesChild = m.bypassedFromRoomId === childRoomId ||
+          (taskId && m.slotTaskId === taskId) ||
+          (Array.isArray(m.steps) && m.steps.some(s => s && (s.roomId === childRoomId || s.bypassedFromRoomId === childRoomId || (taskId && s.taskId === taskId))));
+        if (matchesChild && (m.isSlotPlaceholder || !String(m.text || '').trim())) {
+          m.isSlotPlaceholder = false;
+          m.isError = Boolean(isErr);
+          if (!String(m.text || '').trim()) m.text = fallbackSlotText;
+          if (Array.isArray(m.steps)) {
+            m.steps = m.steps.map(s => (s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'))
+              ? { ...s, isSlotPlaceholder: false, status: isErr ? 'error' : 'done', reason: isErr ? '작업 중단' : '정상 완료' }
+              : s);
+          }
+          rmChanged = true;
+        }
+      });
+      if (rmChanged && rm.id === currentRoomId) hydratedCurrentRoom = true;
+    });
+    if (hydratedCurrentRoom && typeof renderMessagesForCurrentRoom === 'function') {
+      renderMessagesForCurrentRoom();
+    }
+  }
+
   function _finalizeSubagentLiveState(subRoomId, taskId, finalStatus) {
     if (!subRoomId) return;
     if (finalStatus !== 'running' && typeof roomLiveStates !== 'undefined' && roomLiveStates && roomLiveStates[subRoomId]) {
@@ -1768,6 +1799,11 @@ function handleWsEvent(data) {
     liveState.feed = remainingQueued > 0 ? '다음 대기열 질문 실행 준비 중…' : '';
     liveState.steps = [];
     liveState.streamText = '';
+
+    if (data.turnType !== 'delegation_result' && targetRoom && targetRoom.id) {
+      const childIsErr = Boolean(data.interrupted || data.isSuccess === false || data.error || (replyText && (replyText.startsWith('⚠️') || replyText.startsWith('🛑'))));
+      _reconcileParentSlotsForChild(targetRoom.id, data.taskId, replyText, childIsErr);
+    }
     liveState.startedAt = remainingQueued > 0 ? Date.now() : 0;
     liveState.queueCount = remainingQueued;
     syncLiveElapsedTimer();
@@ -1923,6 +1959,10 @@ function handleWsEvent(data) {
     liveState.feed = remainingQueued > 0 ? '다음 대기열 질문 실행 준비 중…' : '';
     liveState.steps = [];
     liveState.streamText = '';
+
+    if (targetRoom && targetRoom.id) {
+      _reconcileParentSlotsForChild(targetRoom.id, data.taskId, errMsg, true);
+    }
     liveState.startedAt = remainingQueued > 0 ? Date.now() : 0;
     liveState.queueCount = remainingQueued;
     syncLiveElapsedTimer();

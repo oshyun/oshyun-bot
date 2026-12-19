@@ -588,8 +588,18 @@ async def _notify_master_agent(
         t_orig = str((t_rec or {}).get("originRoomId") or "").strip()
         if not (t_orig and t_orig != room_id and _is_orchestrator_room_id(t_orig)):
             return
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    already_reported = False
+    task_rec = master_tasks.get_task(task_id) if task_id else None
     if task_id and not master_tasks.claim_report(task_id):
-        return  # 이미 보고됨(중복 방지)
+        unhydrated_slot = (
+            current_chat_db.find_unhydrated_slot_msg(room_id, task_id)
+            if current_chat_db and hasattr(current_chat_db, "find_unhydrated_slot_msg")
+            else None
+        )
+        if not unhydrated_slot:
+            return  # 이미 보고됨(중복 방지)
+        already_reported = True if task_rec is not None else False
     # task_id 없는(UI 직접 생성) 방의 오류는 (방, 원문) 단위로 멱등 처리
     error_claimed = False
     if not is_success and not task_id:
@@ -597,7 +607,6 @@ async def _notify_master_agent(
             return
         error_claimed = True
 
-    current_chat_db = _get_mod_attr("chat_db", chat_db)
     room_record = current_chat_db.get_room(room_id) if current_chat_db else None
     if not isinstance(room_record, dict):
         room_record = None
@@ -608,11 +617,10 @@ async def _notify_master_agent(
     if not _is_orchestrator_room_id(target_parent_id):
         target_parent_id = CORE_ORCHESTRATOR_ROOM_ID
 
-    # 발주처(origin_room_id) 및 사전 예약 슬롯(slot_msg_id) 해석: 태스크 레코드 우선 -> 방 레코드
+    # 발주처(origin_room_id) 및 사전 예약 슬롯(slot_msg_id) 해석: 태스크 레코드 -> 방 레코드 -> DB 미하이드레이션 슬롯
     origin_room_id: str | None = None
     slot_msg_id: int | None = None
-    if task_id:
-        task_rec = master_tasks.get_task(task_id) or {}
+    if task_rec:
         raw_orig = task_rec.get("originRoomId")
         if isinstance(raw_orig, str) and raw_orig.strip():
             origin_room_id = raw_orig.strip()
@@ -623,6 +631,16 @@ async def _notify_master_agent(
         raw_orig = room_record.get("originRoomId")
         if isinstance(raw_orig, str) and raw_orig.strip():
             origin_room_id = raw_orig.strip()
+    if slot_msg_id is None and current_chat_db and hasattr(current_chat_db, "find_unhydrated_slot_msg"):
+        try:
+            fallback_slot = current_chat_db.find_unhydrated_slot_msg(room_id, task_id)
+            if fallback_slot:
+                slot_msg_id = fallback_slot.get("id")
+                fb_rid = str(fallback_slot.get("roomId") or "").strip()
+                if not origin_room_id and fb_rid and _is_orchestrator_room_id(fb_rid):
+                    origin_room_id = fb_rid
+        except Exception:
+            pass
 
     target_ui_room_id = (
         origin_room_id if (origin_room_id and _is_orchestrator_room_id(origin_room_id)) else target_parent_id
@@ -693,24 +711,15 @@ async def _notify_master_agent(
     }]
 
     # 1. 마스터/발주처 메모리에 하위 작업 결과 요약 등록 (다음 질문 시 맥락 인지용)
-    try:
-        status_label = "성공" if is_success else "실패"
-        notify_summary = master_memory.format_notify_memory(
-            status_label=status_label,
-            room_id=room_id,
-            task_id=task_id or "",
-            result_text=result_text or "",
-        )
-        master_memory.add_memory(
-            notify_summary,
-            title=room_title or f"보고: {task_id or room_id}",
-            kind="notify",
-            room_id=room_id,
-            task_id=task_id or "",
-            summarize=True,
-            agent_id=master_memory.normalize_agent_id(target_ui_room_id),
-        )
-        if target_parent_id != target_ui_room_id:
+    if not already_reported:
+        try:
+            status_label = "성공" if is_success else "실패"
+            notify_summary = master_memory.format_notify_memory(
+                status_label=status_label,
+                room_id=room_id,
+                task_id=task_id or "",
+                result_text=result_text or "",
+            )
             master_memory.add_memory(
                 notify_summary,
                 title=room_title or f"보고: {task_id or room_id}",
@@ -718,10 +727,20 @@ async def _notify_master_agent(
                 room_id=room_id,
                 task_id=task_id or "",
                 summarize=True,
-                agent_id=master_memory.normalize_agent_id(target_parent_id),
+                agent_id=master_memory.normalize_agent_id(target_ui_room_id),
             )
-    except Exception:
-        pass
+            if target_parent_id != target_ui_room_id:
+                master_memory.add_memory(
+                    notify_summary,
+                    title=room_title or f"보고: {task_id or room_id}",
+                    kind="notify",
+                    room_id=room_id,
+                    task_id=task_id or "",
+                    summarize=True,
+                    agent_id=master_memory.normalize_agent_id(target_parent_id),
+                )
+        except Exception:
+            pass
 
     # 2. 발주처(또는 부모) 방에 어시스턴트 메시지로 인플레이스 하이드레이션 또는 직접 삽입 (Bypass)
     msg_id = None
@@ -824,7 +843,7 @@ async def _notify_master_agent(
     # 4. 완료 보고 vs 오류 보고 분기:
     # 정상 완료(is_success=True) 시: 마스터가 다시 정리해서 보고하지 않고 사용자에게 100% 바이패스 (2차 턴 차단)
     # 오류 발생(is_success=False) 시: 부모 에이전트(또는 마스터)에게 오류 보고를 전달하여 후속 조치/알림
-    if not is_success:
+    if not is_success and not already_reported:
         try:
             if not (model or effort) and room_record:
                 raw_m = room_record.get("model")
