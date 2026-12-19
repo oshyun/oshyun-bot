@@ -645,12 +645,32 @@
 }
 .sub-agent-summary {
   display: block;
+  line-height: 1.55;
 }
 .sub-agent-summary > *:first-child {
   margin-top: 0 !important;
 }
 .sub-agent-summary > *:last-child {
   margin-bottom: 0 !important;
+}
+.sub-agent-summary ul,
+.sub-agent-summary ol {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.sub-agent-summary li {
+  margin: 3px 0;
+}
+.sub-agent-summary p {
+  margin: 0 0 6px;
+}
+.sub-agent-summary code {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 0.9em;
+  color: var(--text);
 }
 .sub-agent-preview {
   display: block;
