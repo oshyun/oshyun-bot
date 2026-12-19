@@ -25,6 +25,7 @@ from bot.master.memory_text import (
     _RE_ROOM_ID,
     _RE_TASK_ID,
     _clip_text,
+    _condense_segments,
     _infer_item_status,
     _is_generic_report_title,
     _merge_texts,
@@ -32,6 +33,7 @@ from bot.master.memory_text import (
     _norm_plain,
     _now,
     _smart_clip,
+    _strip_boilerplate,
     _task_ids_match,
     clean_memory_markdown,
     format_notify_memory,
@@ -39,6 +41,7 @@ from bot.master.memory_text import (
     normalize_agent_id,
     summarize_memory_entry,
     summarize_memory_title,
+    summarize_user_query,
 )
 
 _INITIAL_MASTER_MEMORY_FILE = MASTER_MEMORY_FILE
@@ -1432,3 +1435,192 @@ def get_memory_snapshot(*, tier: str | None = None, limit_per_tier: int = 50, ag
             if _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent):
                 _save_unlocked(data, now=now, agent_id=norm_agent)
         return _snapshot_unlocked(data, tier=target_tier, limit_per_tier=limit_per_tier, agent_id=norm_agent)
+
+
+def _build_deleted_text_matchers(deleted_texts: list[str] | None) -> tuple[list[str], list[str], list[str]]:
+    """삭제된 메시지 텍스트 목록으로부터 (전체정규화, 핵심정규화, 질의요약정규화) 매칭 후보를 생성한다."""
+    full_norms: list[str] = []
+    snippet_norms: list[str] = []
+    query_norms: list[str] = []
+    for raw in deleted_texts or []:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        fn = _norm_plain(s)
+        if fn and fn not in full_norms:
+            full_norms.append(fn)
+        stripped = _strip_boilerplate(s, kind="turn")
+        condensed = _condense_segments(stripped, AUTO_SUMMARY_MAX_CHARS)
+        for cand in (stripped, condensed):
+            cn = _norm_plain(cand)
+            if cn and cn not in snippet_norms:
+                snippet_norms.append(cn)
+        q_sum = _norm_plain(summarize_user_query(s, max_chars=44))
+        if q_sum and q_sum not in query_norms:
+            query_norms.append(q_sum)
+    return full_norms, snippet_norms, query_norms
+
+
+def _item_matches_deleted_context(
+    it: dict[str, Any],
+    *,
+    clean_room: str,
+    is_same_agent_room: bool,
+    task_id_set: set[str],
+    child_room_set: set[str],
+    full_norms: list[str],
+    snippet_norms: list[str],
+    query_norms: list[str],
+    timestamps: list[float],
+    all_messages_deleted: bool,
+) -> bool:
+    """단일 메모리 항목이 삭제된 메시지/턴 컨텍스트와 연관되는지 판별한다."""
+    it_kind = str(it.get("kind") or "").strip()
+    it_rid = str(it.get("roomId") or "").strip()
+    it_tid = str(it.get("taskId") or "").strip()
+    it_text = str(it.get("text") or "")
+    it_title = str(it.get("title") or "")
+
+    # 1. taskId 직접 매칭 (항목 필드 또는 본문 내 태스크 ID)
+    found_tids = {it_tid} if it_tid else set()
+    found_tids.update(_RE_TASK_ID.findall(it_text))
+    found_tids.update(_RE_TASK_ID.findall(it_title))
+    found_tids.discard("")
+    if task_id_set and found_tids:
+        for ft in found_tids:
+            for target_tid in task_id_set:
+                if _task_ids_match(ft, target_tid, it_rid, ""):
+                    return True
+
+    # 2. 방 전체 메시지가 삭제된 경우 해당 방 귀속 메모리 일괄 제거
+    if all_messages_deleted and clean_room and it_rid == clean_room:
+        if not is_same_agent_room or it_kind in ("turn", "child_followup"):
+            return True
+
+    # 3. 다른 방의 무관한 항목은 텍스트 매칭에서 제외
+    relevant_rooms = set(child_room_set)
+    if clean_room:
+        relevant_rooms.add(clean_room)
+    if it_rid and relevant_rooms and it_rid not in relevant_rooms:
+        return False
+
+    # 4. 본문/제목 기반 텍스트 매칭 (turn, child_followup, notify, dispatch)
+    it_norm_text = _norm_plain(it_text)
+    it_norm_title = _norm_plain(it_title)
+    if not it_norm_text and not it_norm_title:
+        return False
+
+    for needle in snippet_norms + full_norms:
+        if len(needle) >= 12 and (needle in it_norm_text or (it_norm_title and needle in it_norm_title)):
+            return True
+
+    core_body = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", it_text).strip()
+    qa_parts: list[str] = []
+    if "→ A:" in core_body:
+        q_part, a_part = core_body.split("→ A:", 1)
+        qa_parts.append(re.sub(r"^Q:\s*", "", q_part).strip())
+        qa_parts.append(a_part.strip())
+    elif core_body:
+        qa_parts.append(core_body)
+
+    for part in qa_parts:
+        p_norm = _norm_plain(part)
+        if len(p_norm) >= 10 and any(p_norm in fn or fn in p_norm for fn in full_norms):
+            return True
+
+    # 짧은 질의/응답에 대해서는 동일 방 + 생성시각 근접성(±300초)까지 함께 확인
+    it_ts = float(it.get("createdAt") or it.get("updatedAt") or 0)
+    near_ts = any(abs(it_ts - ts) <= 300.0 for ts in timestamps) if (timestamps and it_ts > 0) else False
+    if near_ts and (not it_rid or it_rid in relevant_rooms):
+        for qn in query_norms:
+            if len(qn) >= 4 and ((it_norm_title and qn in it_norm_title) or qn in it_norm_text):
+                return True
+        for part in qa_parts:
+            p_norm = _norm_plain(part)
+            if len(p_norm) >= 4 and any(p_norm == fn or (len(fn) >= 4 and fn in p_norm) for fn in full_norms):
+                return True
+
+    return False
+
+
+def remove_memories_for_deleted_messages(
+    *,
+    room_id: str,
+    agent_ids: list[str] | None = None,
+    task_ids: list[str] | None = None,
+    child_room_ids: list[str] | None = None,
+    deleted_texts: list[str] | None = None,
+    timestamps: list[float] | None = None,
+    all_messages_deleted: bool = False,
+) -> dict[str, Any]:
+    """삭제된 메시지/턴과 연관된 4계층 메모리(HOT/WARM/COLD/FREEZE) 항목을 안전하게 제거한다."""
+    clean_room = str(room_id or "").strip()
+    task_id_set = {str(t).strip() for t in (task_ids or []) if str(t).strip()}
+    child_room_set = {str(r).strip() for r in (child_room_ids or []) if str(r).strip()}
+    ts_list = [float(t) for t in (timestamps or []) if isinstance(t, (int, float)) and float(t) > 0]
+    full_norms, snippet_norms, query_norms = _build_deleted_text_matchers(deleted_texts)
+
+    if not any((task_id_set, child_room_set, full_norms, all_messages_deleted)):
+        return {"removedCount": 0, "removedByScope": {}, "removedByTier": {}}
+
+    scopes: list[str] = []
+    for raw_aid in (agent_ids or ["master"]):
+        try:
+            norm = normalize_agent_id(raw_aid)
+        except ValueError:
+            continue
+        if norm not in scopes:
+            scopes.append(norm)
+    if "master" not in scopes:
+        scopes.append("master")
+
+    room_norm_scope: str | None = None
+    try:
+        room_norm_scope = normalize_agent_id(clean_room)
+    except ValueError:
+        room_norm_scope = None
+
+    total_removed = 0
+    removed_by_scope: dict[str, int] = {}
+    removed_by_tier: dict[str, int] = {t: 0 for t in TIERS}
+    now = _now()
+
+    with _lock:
+        for norm_agent in scopes:
+            data = _load_unlocked(norm_agent)
+            scope_removed = 0
+            is_same_agent_room = bool(room_norm_scope and room_norm_scope == norm_agent)
+            for tier_name in TIERS:
+                items = data["tiers"][tier_name]
+                kept: list[dict[str, Any]] = []
+                for it in items:
+                    if _item_matches_deleted_context(
+                        it,
+                        clean_room=clean_room,
+                        is_same_agent_room=is_same_agent_room,
+                        task_id_set=task_id_set,
+                        child_room_set=child_room_set,
+                        full_norms=full_norms,
+                        snippet_norms=snippet_norms,
+                        query_norms=query_norms,
+                        timestamps=ts_list,
+                        all_messages_deleted=all_messages_deleted,
+                    ):
+                        scope_removed += 1
+                        total_removed += 1
+                        removed_by_tier[tier_name] += 1
+                    else:
+                        kept.append(it)
+                if len(kept) != len(items):
+                    data["tiers"][tier_name] = kept
+            if scope_removed > 0:
+                _save_unlocked(data, now=now, agent_id=norm_agent)
+                removed_by_scope[norm_agent] = scope_removed
+        if total_removed > 0:
+            _prompt_checkpoints.clear()
+
+    return {
+        "removedCount": total_removed,
+        "removedByScope": removed_by_scope,
+        "removedByTier": removed_by_tier,
+    }

@@ -28,7 +28,7 @@ from bot.web.jobs import _is_task_rec_aborted, compute_remaining_timeout as _com
 from bot.web.speech import clean_text_for_speech
 
 import bot.core.child_error_report as child_error_report
-from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent
+from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent, finalize_cancelled_watch_turn
 from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 
 
@@ -804,35 +804,24 @@ async def _watch_and_finish_web_job(
         is_user_cancel = (room_id in _user_cancelled_rooms) and not is_shutting_down()
         _user_cancelled_rooms.discard(room_id)
         if is_user_cancel:
-            await _finalize_orchestrator_completion(
+            await finalize_cancelled_watch_turn(
                 room_id=room_id,
+                room_key=room_id,
+                job_id=job_id,
+                msg_id=msg_id,
+                user_msg_id=rec.get("user_msg_id"),
                 task_id=task_id,
                 channel=rec.get("channel", "web"),
                 is_orchestrator=is_orchestrator,
-                is_success=False,
-                result_text="작업이 취소되었습니다.",
-                status="cancelled",
-                error_text="작업이 취소되었습니다.",
+                is_steer_interrupt=False,
+                stream_text=live_snapshot.get("streamText") or "",
+                steps=steps,
+                model=rec.get("model") or get_model(),
+                effort=rec.get("effort") or get_effort(),
                 on_complete=None,
+                current_broadcast=current_broadcast,
+                current_chat_db=current_chat_db,
             )
-            poke_master_supervisor()
-            try:
-                await current_broadcast({"type": "cancelled", "jobId": job_id, "roomId": room_id})
-            except Exception:
-                pass
-            if msg_id:
-                curr_txt = (live_snapshot.get("streamText") or "").strip()
-                cancel_txt = f"{curr_txt}\n\n🛑 사용자에 의해 실행이 중단되었습니다." if curr_txt else "🛑 사용자에 의해 실행이 중단되었습니다."
-                try:
-                    current_chat_db.update_message(
-                        msg_id,
-                        text=cancel_txt,
-                        steps=steps,
-                        created_at=time.time(),
-                        update_preview=True,
-                    )
-                except Exception:
-                    pass
         else:
             # 서버 종료/재시작으로 인한 취소 — 다음 기동 시 다시 재부착할 수 있도록 job/출력 파일 보존
             should_cleanup_job = False

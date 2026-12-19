@@ -138,6 +138,7 @@ from bot.master.memory_store import (  # noqa: F401
     move_memory_item,
     promote_tier,
     rebalance_memory,
+    remove_memories_for_deleted_messages,
     update_memory_item_text,
     update_tier_limits,
 )

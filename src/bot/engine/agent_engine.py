@@ -131,13 +131,23 @@ def kill_job(pid: int | None) -> None:
     """분리 실행된 프로세스 그룹을 강제 종료한다."""
     if not pid or int(pid) <= 0:
         return
+    num_pid = int(pid)
+    killed_pg = False
     try:
-        os.killpg(os.getpgid(int(pid)), signal.SIGKILL)
+        pgid = os.getpgid(num_pid)
+        os.killpg(pgid, signal.SIGKILL)
+        killed_pg = True
     except (OSError, TypeError, ValueError):
+        pass
+    if not killed_pg:
         try:
-            os.kill(int(pid), signal.SIGKILL)
+            os.killpg(num_pid, signal.SIGKILL)
         except (OSError, TypeError, ValueError):
             pass
+    try:
+        os.kill(num_pid, signal.SIGKILL)
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def _inject_quota_alert_for_agy(

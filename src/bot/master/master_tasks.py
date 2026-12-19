@@ -811,3 +811,115 @@ def clear_terminal_tasks() -> int:
         if removed:
             _save(data)
     return removed
+
+
+def cleanup_tasks_for_deleted_messages(
+    room_id: str,
+    *,
+    deleted_msg_ids: list[int] | None = None,
+    task_ids: list[str] | None = None,
+    deleted_texts: list[str] | None = None,
+    remaining_count: int = 0,
+    latest_remaining_asst_text: str | None = None,
+    latest_remaining_msg_id: int | None = None,
+) -> dict[str, Any]:
+    """메시지/턴 삭제 시 연관된 작업 원장(`tasks`) 및 방 요약본(`room_summaries`)을 정리·재동기화한다."""
+    rid = str(room_id or "").strip()
+    if not rid:
+        return {"removedTasksCount": 0, "removedTaskIds": [], "summaryUpdated": False}
+
+    msg_id_set = {int(mid) for mid in (deleted_msg_ids or []) if isinstance(mid, int) and mid > 0}
+    task_id_set = {str(t).strip() for t in (task_ids or []) if str(t).strip()}
+    norm_deleted = [
+        " ".join(str(t or "").split()).lower()
+        for t in (deleted_texts or [])
+        if len(" ".join(str(t or "").split())) >= 8
+    ]
+    query_digests = {
+        _extract_query_digest(t)
+        for t in (deleted_texts or [])
+        if _extract_query_digest(t)
+    }
+
+    removed_task_ids: list[str] = []
+    summary_updated = False
+    now = _now()
+
+    with _lock:
+        data = _load()
+        tasks = data["tasks"]
+        for tid in list(tasks.keys()):
+            t = tasks[tid]
+            if not isinstance(t, dict) or t.get("status") in ACTIVE_STATUSES:
+                continue
+            t_slot = t.get("slotMsgId")
+            t_rid = str(t.get("roomId") or "").strip()
+            matched = False
+            if tid in task_id_set:
+                matched = True
+            elif isinstance(t_slot, int) and t_slot in msg_id_set:
+                matched = True
+            elif t_rid == rid:
+                if remaining_count <= 0:
+                    matched = True
+                elif norm_deleted:
+                    t_inst = " ".join(str(t.get("instruction") or "").split()).lower()
+                    t_prev = " ".join(str(t.get("resultPreview") or "").split()).lower()
+                    if any(
+                        (t_prev and (d in t_prev or t_prev in d))
+                        or (t_inst and (d in t_inst or t_inst in d))
+                        for d in norm_deleted
+                    ):
+                        matched = True
+            if matched:
+                tasks.pop(tid, None)
+                removed_task_ids.append(tid)
+
+        summaries = data.get("room_summaries") or {}
+        entry = summaries.get(rid)
+        if isinstance(entry, dict):
+            if remaining_count <= 0:
+                summaries.pop(rid, None)
+                summary_updated = True
+            else:
+                changed = False
+                if query_digests and isinstance(entry.get("queries"), list):
+                    filtered_q = [q for q in entry["queries"] if str(q).strip() not in query_digests]
+                    if len(filtered_q) != len(entry["queries"]):
+                        entry["queries"] = filtered_q
+                        changed = True
+
+                last_res_norm = " ".join(str(entry.get("lastResult") or "").split()).lower()
+                last_tid_removed = bool(entry.get("lastTaskId") and entry["lastTaskId"] in removed_task_ids)
+                last_res_deleted = bool(
+                    last_res_norm
+                    and any(last_res_norm in d or d in last_res_norm for d in norm_deleted)
+                )
+                if last_tid_removed or last_res_deleted:
+                    if last_tid_removed:
+                        entry["lastTaskId"] = ""
+                        entry["lastStatus"] = ""
+                    entry["lastResult"] = (
+                        _clip_line(latest_remaining_asst_text, _MAX_RESULT_DIGEST_CHARS)
+                        if latest_remaining_asst_text
+                        else ""
+                    )
+                    changed = True
+
+                if latest_remaining_msg_id is not None and int(entry.get("lastSyncedMsgId") or 0) > latest_remaining_msg_id:
+                    entry["lastSyncedMsgId"] = int(latest_remaining_msg_id)
+                    changed = True
+
+                if changed:
+                    entry["updatedAt"] = now
+                    entry["summary"] = _compose_room_summary_text(entry)
+                    summary_updated = True
+
+        if removed_task_ids or summary_updated:
+            _save(data)
+
+    return {
+        "removedTasksCount": len(removed_task_ids),
+        "removedTaskIds": removed_task_ids,
+        "summaryUpdated": summary_updated,
+    }

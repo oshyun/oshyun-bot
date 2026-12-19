@@ -78,36 +78,16 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                     if build_status_fn:
                         await send_json_safe(build_status_fn())
                 elif message_type == "cancel":
-                    target_room = incoming.get("roomId")
-                    if isinstance(target_room, str):
-                        target_room = target_room.strip() or None
-                    else:
-                        target_room = None
-                    terminate_session = bool(incoming.get("terminateSession", False))
-                    cancel_run_fn(target_room)
-                    if terminate_session:
-                        if target_room == CORE_ORCHESTRATOR_ROOM_ID:
-                            session_namespace = "core_"
-                        elif target_room == EXPERT_GENERAL_ROOM_ID:
-                            session_namespace = "general_"
-                        elif target_room == EXPERT_VAULT_ROOM_ID:
-                            session_namespace = "vault_"
-                        elif target_room == EXPERT_CODING_ROOM_ID:
-                            session_namespace = "coding_"
-                        else:
-                            session_namespace = "coding_" if get_coding_mode() else ""
-                        clear_session_fn(ns=session_namespace)
-                        vault_log_fn(
-                            "🛑 세션 종료",
-                            f"[음성/웹 대화 중단] roomId={target_room or '__default__'} 세션 강제 종료",
-                        )
-                    await broadcast_fn(
-                        {
-                            "type": "cancelled",
-                            "jobId": None,
-                            "roomId": target_room,
-                            "sessionTerminated": terminate_session,
-                        }
+                    from bot.web.room_queue import execute_cancel_request
+                    await execute_cancel_request(
+                        raw_room_id=incoming.get("roomId"),
+                        cancel_all=bool(incoming.get("all") or incoming.get("cancelAll")),
+                        terminate_session=bool(incoming.get("terminateSession", False)),
+                        cancel_run_fn=cancel_run_fn,
+                        broadcast_fn=broadcast_fn,
+                        clear_session_fn=clear_session_fn,
+                        build_status_fn=build_status_fn,
+                        vault_log_fn=vault_log_fn,
                     )
                 elif message_type == "cancel_queued":
                     raw_room = incoming.get("roomId")
@@ -294,6 +274,33 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                     })
                     if build_status_fn:
                         await broadcast_fn(build_status_fn())
+                elif message_type in ("delete_message", "delete_turn"):
+                    target_room = str(incoming.get("roomId") or "").strip()
+                    if not target_room:
+                        await send_json_safe({"type": "error", "message": "삭제 대상 roomId 가 필요합니다."})
+                        continue
+                    from bot.web.rooms import _parse_int_list, delete_room_messages_and_context
+                    raw_msg_id = incoming.get("messageId")
+                    parsed_id = None
+                    if raw_msg_id is not None and str(raw_msg_id).strip():
+                        try:
+                            parsed_id = int(raw_msg_id)
+                        except (TypeError, ValueError):
+                            await send_json_safe({"type": "error", "message": "messageId 형식이 올바르지 않습니다."})
+                            continue
+                    parsed_ids = _parse_int_list(incoming.get("messageIds"))
+                    raw_gid = str(incoming.get("groupId") or incoming.get("containerId") or "").strip() or None
+                    raw_reset = incoming.get("resetSession")
+                    reset_opt = bool(raw_reset) if raw_reset is not None else None
+                    status_code, res_body = await delete_room_messages_and_context(
+                        room_id=target_room,
+                        message_id=parsed_id,
+                        message_ids=parsed_ids or None,
+                        group_id=raw_gid,
+                        reset_session=reset_opt,
+                    )
+                    if status_code >= 400:
+                        await send_json_safe({"type": "error", "message": res_body.get("error") or "메시지 삭제에 실패했습니다."})
                 elif message_type in ("new_session", "reset"):
                     target_room = incoming.get("roomId")
                     if isinstance(target_room, str):

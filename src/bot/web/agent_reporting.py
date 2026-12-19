@@ -183,6 +183,109 @@ def cancel_slot_message_for_task(
     poke_master_supervisor()
 
 
+async def finalize_cancelled_watch_turn(
+    *,
+    room_id: str | None,
+    room_key: str,
+    job_id: str,
+    msg_id: int | None,
+    user_msg_id: int | None = None,
+    task_id: str | None,
+    channel: str,
+    is_orchestrator: bool,
+    is_steer_interrupt: bool = False,
+    stream_text: str = "",
+    steps: list[dict[str, Any]] | None = None,
+    model: str | None = None,
+    effort: str | None = None,
+    on_complete: Callable[[dict[str, Any]], Any] | None = None,
+    current_broadcast: Callable[[dict[str, Any]], Any] | None = None,
+    current_chat_db: Any = None,
+    remove_job_fn: Callable[[str], Any] | None = None,
+    temp_paths: tuple[str, ...] = (),
+) -> None:
+    """실행 중 취소(또는 steer 중단)된 턴의 DB·작업원장·브로드캐스트 정리를 일원화한다."""
+    import os
+
+    db = current_chat_db or _get_mod_attr("chat_db", chat_db)
+    bcast = current_broadcast or _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+    cancel_status = "superseded" if is_steer_interrupt else "cancelled"
+    cancel_reason = (
+        "후속 지시(steer)로 방향 전환되었습니다."
+        if is_steer_interrupt
+        else "작업이 취소되었습니다."
+    )
+    await _finalize_orchestrator_completion(
+        room_id=room_key,
+        task_id=task_id,
+        channel=channel,
+        is_orchestrator=is_orchestrator,
+        is_success=False,
+        result_text=cancel_reason,
+        status=cancel_status,
+        error_text=cancel_reason,
+        on_complete=on_complete,
+    )
+    poke_master_supervisor()
+
+    curr_txt = str(stream_text or "").strip()
+    suffix = (
+        "🔄 후속 지시(steer)로 방향이 전환되었습니다."
+        if is_steer_interrupt
+        else "🛑 사용자에 의해 실행이 중단되었습니다."
+    )
+    cancel_txt = f"{curr_txt}\n\n{suffix}" if curr_txt else suffix
+    cancel_ts = time.time()
+    step_list = list(steps or [])
+
+    if msg_id and db:
+        try:
+            db.update_message(
+                msg_id,
+                text=cancel_txt,
+                steps=step_list,
+                created_at=cancel_ts,
+                update_preview=True,
+            )
+        except Exception as db_err:
+            logger.debug("[agent_reporting] 취소 메시지 DB 갱신 경고 (%s): %s", msg_id, db_err)
+
+    if bcast:
+        payload: dict[str, Any] = {
+            "type": "cancelled",
+            "jobId": job_id,
+            "msgId": msg_id,
+            "userMsgId": user_msg_id,
+            "roomId": room_id if room_id is not None else room_key,
+            "text": cancel_txt,
+            "steps": step_list,
+            "model": model,
+            "effort": effort,
+            "createdAt": cancel_ts,
+            "steered": is_steer_interrupt,
+        }
+        try:
+            await bcast(payload)
+            build_status_fn = _get_mod_attr("build_status_payload", None)
+            if build_status_fn:
+                await bcast(build_status_fn())
+        except Exception:
+            pass
+
+    if remove_job_fn is not None and job_id:
+        try:
+            remove_job_fn(job_id)
+        except Exception:
+            pass
+    for temp_path in temp_paths:
+        if temp_path:
+            try:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+            except OSError:
+                pass
+
+
 async def _finalize_orchestrator_completion(
     *,
     room_id: str,

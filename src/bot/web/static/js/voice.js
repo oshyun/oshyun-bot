@@ -1,29 +1,38 @@
 // ─── 세션 중단 및 음성 입력 (Web Speech API & TTS) ───
-function abortCurrentSession(roomId = currentRoomId) {
-  currentSpeechTranscript = '';
-  hasDispatchedSpeech = true;
-  stopVoiceRecording(true);
-  const inputEl = document.getElementById('chat-input');
-  if (inputEl) { isImeComposing = false; onChatInput(); }
+async function abortCurrentSession(roomId = currentRoomId) {
+  const targetRoomId = String(roomId || currentRoomId || '').trim() || currentRoomId;
+  const isCurrentTarget = (targetRoomId === currentRoomId);
 
-  if (currentAudio) {
-    try { currentAudio.pause(); } catch (_) {}
-    currentAudio = null;
+  if (isCurrentTarget) {
+    currentSpeechTranscript = '';
+    hasDispatchedSpeech = true;
+    stopVoiceRecording(true);
+    const inputEl = document.getElementById('chat-input');
+    if (inputEl) { isImeComposing = false; onChatInput(); }
+
+    if (currentAudio) {
+      try { currentAudio.pause(); } catch (_) {}
+      currentAudio = null;
+    }
   }
 
+  let sentViaWs = false;
   if (socket && socket.readyState === WebSocket.OPEN) {
     try {
-      socket.send(JSON.stringify({ type: 'cancel', roomId: roomId, terminateSession: false }));
-    } catch (_) {}
+      socket.send(JSON.stringify({ type: 'cancel', roomId: targetRoomId, terminateSession: false }));
+      sentViaWs = true;
+    } catch (_) {
+      sentViaWs = false;
+    }
   }
 
-  const targetRoom = getRoomById(roomId) || getCurrentRoom();
+  const targetRoom = getRoomById(targetRoomId) || (isCurrentTarget ? getCurrentRoom() : null);
   if (targetRoom && Array.isArray(targetRoom.messages)) {
     targetRoom.messages = targetRoom.messages.filter(m => !(m && m.queued));
     saveChatRoomsToStorage();
   }
 
-  const liveState = roomLiveStates[roomId];
+  const liveState = roomLiveStates[targetRoomId];
   if (liveState) {
     liveState.isRunning = false;
     liveState.feed = '';
@@ -34,12 +43,40 @@ function abortCurrentSession(roomId = currentRoomId) {
   }
   syncLiveElapsedTimer();
 
-  setAgentAvatarStatus('idle', '대기 중');
-  setOrbState('idle', '중단됨');
-  renderMessagesForCurrentRoom();
+  if (isCurrentTarget) {
+    setAgentAvatarStatus('idle', '대기 중');
+    setOrbState('idle', '중단됨');
+    renderMessagesForCurrentRoom();
+    updateSendButtonState();
+  }
+  if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId === targetRoomId && typeof renderThreadPanelBody === 'function') {
+    renderThreadPanelBody();
+  }
   renderRoomList();
-  updateSendButtonState();
   showToast('생성을 중단했습니다.');
+
+  if (!sentViaWs) {
+    try {
+      await fetch('/api/chat/room/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: targetRoomId, terminateSession: false }),
+      });
+      if (targetRoom && typeof loadChatHistoryFromServer === 'function') {
+        loadChatHistoryFromServer(targetRoom.id, targetRoom.sessionId || null).catch(() => {});
+      }
+    } catch (_) {}
+  }
+}
+
+function handleAbortButtonClick(event, targetRoomId = currentRoomId) {
+  if (event && typeof event.stopPropagation === 'function') {
+    event.stopPropagation();
+  }
+  if (event && typeof event.preventDefault === 'function') {
+    event.preventDefault();
+  }
+  abortCurrentSession(targetRoomId || currentRoomId);
 }
 
 function tryStartVoice(silentFailure = false) {

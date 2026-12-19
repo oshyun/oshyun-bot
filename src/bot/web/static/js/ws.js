@@ -1119,6 +1119,12 @@ function handleWsEvent(data) {
   }
 
   function _handleWsRoomMetaEvent(data) {
+    if (data.type === 'message_deleted') {
+      if (typeof applyMessageDeletedLocal === 'function') {
+        applyMessageDeletedLocal(data);
+      }
+      return true;
+    }
     if (data.type === 'session_deleted') {
       const delSet = new Set();
       if (data.roomId) delSet.add(String(data.roomId).trim());
@@ -1643,6 +1649,24 @@ function handleWsEvent(data) {
     syncLiveElapsedTimer();
     if (Array.isArray(targetRoom.messages)) {
       targetRoom.messages = targetRoom.messages.filter(m => !(m && m.queued));
+      if (data.text || data.msgId) {
+        const cancelMsgText = String(data.text || '🛑 사용자에 의해 실행이 중단되었습니다.');
+        upsertRoomMessage(targetRoom, {
+          id: data.msgId || undefined,
+          sender: 'assistant',
+          role: 'assistant',
+          text: cancelMsgText,
+          steps: Array.isArray(data.steps) ? data.steps : [],
+          model: data.model || liveState.model || undefined,
+          effort: data.effort || liveState.effort || undefined,
+          isError: true,
+          createdAt: data.createdAt || Date.now()
+        }, { beforeQueued: true, updateTimestamp: true });
+        targetRoom.preview = cancelMsgText.slice(0, 60);
+        targetRoom.messageCount = targetRoom.messages.length;
+        targetRoom.updatedAt = data.createdAt || Date.now();
+        targetRoom.lastMessageAt = data.createdAt || Date.now();
+      }
       saveChatRoomsToStorage();
     }
     setAgentAvatarStatus('idle', '대기 중');

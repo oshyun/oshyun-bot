@@ -82,7 +82,7 @@
   <link rel="stylesheet" href="/css/automation.css?v=25">
   <link rel="stylesheet" href="/css/base.css?v=25">
   <link rel="stylesheet" href="/css/layout.css?v=30">
-  <link rel="stylesheet" href="/css/chat.css?v=40">
+  <link rel="stylesheet" href="/css/chat.css?v=41">
   <link rel="stylesheet" href="/css/views-modals.css?v=28">
   <link rel="stylesheet" href="/css/responsive.css?v=25">
   <link rel="stylesheet" href="/css/master-inspector.css?v=24">
@@ -1078,6 +1078,10 @@
             <span class="thread-status-badge" id="thread-panel-status">대기</span>
           </div>
           <div style="display:flex;align-items:center;gap:4px;">
+            <button type="button" class="btn sm ghost btn-thread-abort" id="btn-thread-abort" onclick="handleAbortButtonClick(event, currentThreadRoomId)" title="하위 작업 실행 중단" style="display:none;">
+              <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
+              <span>중단</span>
+            </button>
             <button type="button" class="icon-btn" onclick="expandThreadToFullRoom()" title="전체 대화방으로 열기" aria-label="전체 대화방으로 열기" style="width:32px;height:32px;">
               <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
             </button>
@@ -1720,13 +1724,13 @@
   <script src="/js/rooms-sync.js?v=41"></script>
   <script src="/js/agent-config-modal.js?v=2"></script>
   <script src="/js/master-memory.js?v=31"></script>
-  <script src="/js/ws.js?v=34"></script>
+  <script src="/js/ws.js?v=35"></script>
   <script src="/js/markdown.js?v=26"></script>
   <script src="/js/composer.js?v=34"></script>
-  <script src="/js/rooms-ui.js?v=35"></script>
-  <script src="/js/messages.js?v=45"></script>
+  <script src="/js/rooms-ui.js?v=36"></script>
+  <script src="/js/messages.js?v=46"></script>
   <script src="/js/gestures.js?v=29"></script>
-  <script src="/js/voice.js?v=25"></script>
+  <script src="/js/voice.js?v=26"></script>
   <script src="/js/vault.js?v=27"></script>
   <script src="/js/settings.js?v=29"></script>
   <script src="/js/prompts-center.js?v=28"></script>

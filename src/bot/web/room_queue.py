@@ -92,16 +92,17 @@ def resolve_dispatch_delivery_mode(
 def cancel_active_run(target_room_id: str | None = None) -> bool:
     """특정 대화방(또는 전체 대화방)의 진행 중 에이전트 프로세스 및 대기열을 즉시 중단한다."""
     was_running = False
-    target_keys = (
-        [target_room_id]
-        if target_room_id is not None
-        else list(
+    if target_room_id is not None:
+        clean_target = str(target_room_id).strip() or "__default__"
+        target_keys = [clean_target]
+    else:
+        target_keys = list(
             set(_active_watch_tasks.keys())
             | set(_active_agent_pids.keys())
             | set(_room_queues.keys())
             | set(_room_live_snapshots.keys())
         )
-    )
+    kill_job_fn = _get_mod_attr("kill_job", kill_job)
     for r_key in target_keys:
         _user_cancelled_rooms.add(r_key)
         q = _room_queues.get(r_key)
@@ -151,19 +152,120 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
 
         pid = _active_agent_pids.pop(r_key, None)
         if pid is not None:
-            kill_job_fn = _get_mod_attr("kill_job", kill_job)
             kill_job_fn(pid)
             was_running = True
         task = _active_watch_tasks.pop(r_key, None)
-        if task is not None and not task.done():
+        has_live_task = task is not None and not task.done()
+        if has_live_task:
             task.cancel()
             was_running = True
         _room_live_feeds.pop(r_key, None)
         if _room_live_snapshots.pop(r_key, None) is not None:
             was_running = True
+
+        # watch_task 가 없으나 web_jobs.json 에 남아있는 고아/재부착 직전 프로세스도 함께 종료 정리
+        if not has_live_task:
+            try:
+                from bot.web.job_recovery import _load_web_jobs, _remove_web_job
+                load_jobs_fn = _get_mod_attr("_load_web_jobs", _load_web_jobs)
+                remove_job_fn = _get_mod_attr("_remove_web_job", _remove_web_job)
+                jobs_data = load_jobs_fn()
+                for jid, jrec in list(jobs_data.items()):
+                    if not isinstance(jrec, dict):
+                        continue
+                    if str(jrec.get("room_id") or "").strip() == r_key:
+                        j_pid = jrec.get("pid")
+                        if j_pid and j_pid != pid:
+                            kill_job_fn(j_pid)
+                            was_running = True
+                        j_tid = jrec.get("task_id")
+                        if j_tid and j_tid != snap_tid:
+                            master_tasks.update_task(
+                                j_tid,
+                                status="cancelled",
+                                user_cancelled=True,
+                                user_confirmed=True,
+                                reviewed=True,
+                                error="사용자에 의해 작업이 취소되었습니다.",
+                                finishedAt=time.time(),
+                            )
+                        remove_job_fn(jid)
+                        was_running = True
+            except Exception:
+                pass
     if was_running:
         poke_master_supervisor()
     return was_running
+
+
+async def execute_cancel_request(
+    *,
+    raw_room_id: Any = None,
+    cancel_all: bool = False,
+    terminate_session: bool = False,
+    cancel_run_fn: Callable[[str | None], Any] | None = None,
+    broadcast_fn: Callable[[dict[str, Any]], Any] | None = None,
+    clear_session_fn: Callable[..., Any] | None = None,
+    build_status_fn: Callable[[], dict[str, Any]] | None = None,
+    vault_log_fn: Callable[[str, str], Any] | None = None,
+) -> dict[str, Any]:
+    """WebSocket / REST 취소 요청의 공통 실행·세션정리·브로드캐스트 헬퍼."""
+    from bot.engine.agent_engine import clear_session, get_coding_mode
+    from bot.core.bot_logger import vault_log
+
+    target_room = raw_room_id.strip() or None if isinstance(raw_room_id, str) else None
+    cancel_target = None if cancel_all else (target_room or "__default__")
+
+    active_cancel_fn = cancel_run_fn or _get_mod_attr("cancel_active_run", cancel_active_run)
+    active_broadcast_fn = broadcast_fn or _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+    active_clear_fn = clear_session_fn or _get_mod_attr("clear_session", clear_session)
+    active_status_fn = build_status_fn or _get_mod_attr("build_status_payload", None)
+    active_vlog_fn = vault_log_fn or _get_mod_attr("vault_log", vault_log)
+
+    snap_key = cancel_target or "__default__"
+    snap = _room_live_snapshots.get(snap_key) if cancel_target is not None else None
+    had_live_task = bool(
+        cancel_target is not None
+        and snap_key in _active_watch_tasks
+        and not _active_watch_tasks[snap_key].done()
+    )
+    was_running = bool(active_cancel_fn(cancel_target))
+
+    if terminate_session:
+        from bot.web.orchestrator_state import _is_orchestrator_room_id, _resolve_agent_reset_meta
+
+        if target_room and _is_orchestrator_room_id(target_room):
+            session_namespace, _, _ = _resolve_agent_reset_meta(target_room)
+        else:
+            session_namespace = "coding_" if get_coding_mode() else ""
+        active_clear_fn(ns=session_namespace)
+        if target_room:
+            _room_session_ids.pop(target_room, None)
+        if active_vlog_fn:
+            active_vlog_fn(
+                "🛑 세션 종료",
+                f"[음성/웹 대화 중단] roomId={target_room or '__default__'} 세션 강제 종료",
+            )
+
+    if active_broadcast_fn:
+        await active_broadcast_fn(
+            {
+                "type": "cancelled",
+                "jobId": snap.get("jobId") if isinstance(snap, dict) else None,
+                "roomId": target_room,
+                "sessionTerminated": terminate_session,
+                "pendingFinalize": had_live_task,
+            }
+        )
+        if not had_live_task and active_status_fn:
+            await active_broadcast_fn(active_status_fn())
+
+    return {
+        "ok": True,
+        "roomId": target_room,
+        "cancelled": was_running,
+        "sessionTerminated": terminate_session,
+    }
 
 
 def interrupt_active_run_for_steer(
