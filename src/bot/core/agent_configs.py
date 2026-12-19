@@ -94,7 +94,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "id": CORE_ORCHESTRATOR_ROOM_ID,
             "name": "마스터 오케스트레이터",
             "title": "마스터 에이전트",
-            "emoji": "👑",
+            "emoji": "",
             "color": "#3b82f6",
             "parentAgentId": None,
             "memoryScope": "master",
@@ -122,7 +122,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "id": EXPERT_GENERAL_ROOM_ID,
             "name": "일반 대화",
             "title": "일반 대화",
-            "emoji": "💬",
+            "emoji": "",
             "color": "#64748b",
             "parentAgentId": CORE_ORCHESTRATOR_ROOM_ID,
             "memoryScope": "general",
@@ -146,7 +146,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "id": EXPERT_VAULT_ROOM_ID,
             "name": "세컨브레인",
             "title": "세컨브레인 에이전트",
-            "emoji": "🧠",
+            "emoji": "",
             "color": "#d97706",
             "parentAgentId": CORE_ORCHESTRATOR_ROOM_ID,
             "memoryScope": "second_brain",
@@ -175,7 +175,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "id": EXPERT_CODING_ROOM_ID,
             "name": "봇개발",
             "title": "봇개발 에이전트",
-            "emoji": "💻",
+            "emoji": "",
             "color": "#3b82f6",
             "parentAgentId": CORE_ORCHESTRATOR_ROOM_ID,
             "memoryScope": "bot_dev",
@@ -274,7 +274,7 @@ def _normalize_agent_record(
         "id": agent_id,
         "name": "전문 에이전트",
         "title": "전문 에이전트",
-        "emoji": "🤖",
+        "emoji": "",
         "color": "#10b981",
         "parentAgentId": CORE_ORCHESTRATOR_ROOM_ID,
         "memoryScope": f"expert_{agent_id.strip('_')}",
@@ -557,7 +557,6 @@ def build_dynamic_routing_section(
         indent = "└ " if depth > 1 else ""
         if depth > 2:
             indent = ("  " * (depth - 2)) + "└ "
-        emoji = str(d.get("emoji") or "🤖").strip()
         name = str(d.get("name") or d.get("id") or "").strip()
         parent_hint = f" (소속: {d.get('parentName')})" if depth > 1 and d.get("parentName") else ""
         role = str(d.get("roleDescription") or "-").replace("|", "\\|").replace("\n", " ").strip()
@@ -565,7 +564,7 @@ def build_dynamic_routing_section(
         c_model = str(d.get("childModel") or d.get("model") or "글로벌").strip()
         c_effort = str(d.get("childEffort") or d.get("effort") or "medium").strip()
         lines.append(
-            f"| {indent}{emoji} {name}{parent_hint} | `{d['id']}` | {role} | `{workdir}` | `{c_model}` (`{c_effort}`) |"
+            f"| {indent}{name}{parent_hint} | `{d['id']}` | {role} | `{workdir}` | `{c_model}` (`{c_effort}`) |"
         )
     return "\n".join(lines)
 
@@ -1171,7 +1170,7 @@ def build_agent_prompt_preview(
             {
                 "id": d["id"],
                 "name": d["name"],
-                "emoji": d.get("emoji") or "🤖",
+                "emoji": d.get("emoji") or "",
                 "parentAgentId": d.get("parentAgentId"),
                 "roleDescription": d.get("roleDescription") or "",
                 "depth": d.get("depth", 1),
@@ -1208,7 +1207,7 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, dict[str, str]] = {
         "id": "common",
         "name": "전체 공통 시스템 지침 (Common Rules)",
         "category": "global",
-        "emoji": "🌐",
+        "emoji": "",
         "color": "#10b981",
         "description": "모든 에이전트와 대화방이 상속하는 최상위 공통 행동 원칙, 도구 규칙, Obsidian 볼트 탐색 및 응답 가이드라인",
         "injectScope": "모든 CLI 실행 시 최우선 지침(--add-dir common)으로 주입",
@@ -1217,19 +1216,10 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, dict[str, str]] = {
         "id": "web",
         "name": "웹 대화 기본 지침 (Web Chat Rules)",
         "category": "channel",
-        "emoji": "💬",
+        "emoji": "",
         "color": "#64748b",
-        "description": "웹/모바일 브라우저 사용자 대화 전용 마크다운 서식, obsid.net 위키링크 및 간결한 결론 중심 보고 원칙",
-        "injectScope": "일반 대화 및 웹 채널 기본 실행 시(--add-dir web) 주입",
-    },
-    "coding": {
-        "id": "coding",
-        "name": "코딩 모드 기본 지침 (Coding Mode Rules)",
-        "category": "channel",
-        "emoji": "💻",
-        "color": "#3b82f6",
-        "description": "코드 저장소 직접 편집 및 일반 코딩 모드 실행 시 적용되는 개발 원칙",
-        "injectScope": "코딩 모드 세션 실행 시(--add-dir coding) 주입",
+        "description": "일반 웹 대화방 및 에이전트 하위 워커 세션 실행 시 적용되는 마크다운 서식, obsid.net 위키링크 및 간결한 결론 중심 보고 원칙",
+        "injectScope": "일반 대화방 및 하위 워커 세션 기본 실행 시(--add-dir web) 주입",
     },
 }
 
@@ -1333,7 +1323,7 @@ def list_all_prompt_layers() -> list[dict[str, Any]]:
             "targetType": "agent",
             "category": "agent",
             "name": f"{ag.get('name')} 지침",
-            "emoji": ag.get("emoji") or "🤖",
+            "emoji": ag.get("emoji") or "",
             "color": ag.get("color") or "#3b82f6",
             "description": ag.get("roleDescription") or f"{ag.get('name')} 전용 시스템 지침",
             "injectScope": scope_desc,
@@ -1489,7 +1479,7 @@ def get_prompt_layer_detail(target_id: str, sample_task: str = "") -> dict[str, 
         "targetType": "agent",
         "category": "agent",
         "name": f"{cfg.get('name')} 지침",
-        "emoji": cfg.get("emoji") or "🤖",
+        "emoji": cfg.get("emoji") or "",
         "color": cfg.get("color") or "#3b82f6",
         "description": cfg.get("roleDescription") or "에이전트 전용 시스템 지침",
         "injectScope": f"{cfg.get('name')} 방 대화 및 세션 실행 시 자동 주입",

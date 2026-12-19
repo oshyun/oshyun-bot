@@ -28,7 +28,7 @@ ProgressCb = Callable[[str], Awaitable[None]]
 
 
 def get_instruction_dir(mode: str) -> str:
-    """모드별 AGY 시스템 지침 디렉토리 경로 반환 (common, web, coding, orchestrator).
+    """모드별 AGY 시스템 지침 디렉토리 경로 반환 (common, web, orchestrator 등).
     사용자 커스텀 오버라이드 파일이 존재하면 해당 디렉토리를 우선 사용한다.
     """
     from bot.core.paths import CUSTOM_INSTRUCTIONS_DIR
@@ -136,7 +136,6 @@ def _resolve_system_prompt(
     orchestrator: bool = False,
     expert_vault: bool = False,
     expert_coding: bool = False,
-    coding: bool = False,
     web: bool = False,
     agent_id: str | None = None,
 ) -> str:
@@ -166,31 +165,12 @@ def _resolve_system_prompt(
         return EXPERT_VAULT_SYSTEM_PROMPT
     if expert_coding:
         return EXPERT_CODING_SYSTEM_PROMPT
-    if coding:
-        return CODING_SYSTEM_PROMPT
     if web:
         return WEB_SYSTEM_PROMPT
     return SYSTEM_PROMPT
 
 
 get_system_prompt = _resolve_system_prompt
-
-# 코딩 모드용 시스템 프롬프트
-_FALLBACK_CODING_PROMPT = """\
-코딩 모드다. 사용자가 웹 앱(주로 휴대폰)으로 너와 대화하며 코드 작업을 시킨다.
-너는 현재 작업 디렉토리(코드 저장소) 안에서 동작하며, 그 안의 코드가 너의 작업 대상이다.
-도구로 파일을 읽고 수정하고 명령을 실행할 수 있다.
-
-답변은 웹 채팅으로 표시된다. 화면에 맞게 간결하게 답하라:
-- 무엇을 했는지·무엇을 바꿨는지 핵심만 요약한다. 장황한 설명과 코드 전체 덤프는 피한다.
-- 코드는 꼭 필요한 짧은 조각만 보여라. 코드펜스(```)와 인라인 백틱(`)은 그대로 써도 된다(렌더링됨).
-- 표(| ... |)와 # 제목 같은 마크다운 서식도 렌더링되니 필요할 때만 절제해서 써라.
-- 강조가 필요하면 이모지(✅ 🔴 ⚠️ 📌)나 줄바꿈으로 표현한다."""
-
-_DEFAULT_CODING_SYSTEM_PROMPT = _combine_instructions("coding", _FALLBACK_CODING_PROMPT)
-CODING_SYSTEM_PROMPT = os.getenv(
-    "OSHYUN_BOT_CODING_SYSTEM_PROMPT", _DEFAULT_CODING_SYSTEM_PROMPT
-)
 
 _SESSION_CTL_BIN = os.path.join(_ROOT_DIR, "scripts", "session-ctl")
 
@@ -329,7 +309,6 @@ class BaseEngine(ABC):
         extra_args: list[str] | None,
         slash_commands: bool,
         sandbox: bool | None,
-        coding: bool,
         orchestrator: bool = False,
         expert_vault: bool = False,
         expert_coding: bool = False,
@@ -384,7 +363,6 @@ class AGYEngine(BaseEngine):
         extra_args: list[str] | None,
         slash_commands: bool,
         sandbox: bool | None,
-        coding: bool,
         orchestrator: bool = False,
         expert_vault: bool = False,
         expert_coding: bool = False,
@@ -415,11 +393,7 @@ class AGYEngine(BaseEngine):
             else (
                 "expert_vault"
                 if expert_vault
-                else (
-                    "expert_coding"
-                    if expert_coding
-                    else ("coding" if coding else "web")
-                )
+                else ("expert_coding" if expert_coding else "web")
             )
         )
         mode_dir = get_instruction_dir(mode_name)
@@ -481,7 +455,7 @@ class AGYEngine(BaseEngine):
             cmd += ["--effort", valid_effort]
 
         use_sandbox = True if sandbox is None else sandbox
-        if use_sandbox and not coding and not is_agent_mode:
+        if use_sandbox and not is_agent_mode:
             cmd += ["--sandbox"]
         if extra_args:
             cmd += extra_args

@@ -1973,6 +1973,11 @@ function handleWsEvent(data) {
     targetRoom.messageCount = targetRoom.messages.length;
     targetRoom.updatedAt = Date.now();
     targetRoom.lastMessageAt = data.createdAt || Date.now();
+    const notifyLevel = data.notifyLevel || (data.silentNotification ? 'silent' : 'alert');
+    const isSilent = notifyLevel === 'silent' || Boolean(data.silentNotification);
+    const isDelegationResult = data.turnType === 'delegation_result';
+    const isChildRoom = Boolean(targetRoom && (targetRoom.isOrchestratorChild || targetRoom.parentAgentId));
+
     if (targetRoom.id === currentRoomId) {
       targetRoom.unread = false;
       if (Array.isArray(latestMasterTasks)) {
@@ -1996,7 +2001,7 @@ function handleWsEvent(data) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomId: targetRoom.id })
       }).catch(() => {});
-    } else {
+    } else if (!isSilent && (!isChildRoom || isDelegationResult)) {
       targetRoom.unread = true;
     }
     sortChatRooms();
@@ -2008,10 +2013,6 @@ function handleWsEvent(data) {
         loadChatHistoryFromServer(targetRoom.id, targetRoom.sessionId || null).catch(() => {});
       }
     }
-
-    const notifyLevel = data.notifyLevel || (data.silentNotification ? 'silent' : 'alert');
-    const isSilent = notifyLevel === 'silent' || Boolean(data.silentNotification);
-    const isChildRoom = Boolean(targetRoom && (targetRoom.isOrchestratorChild || targetRoom.parentAgentId));
 
     if (targetRoom.id === currentRoomId) {
       const keepThinking = Boolean(liveState.isRunning);

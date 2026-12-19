@@ -115,7 +115,6 @@ class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
                 extra_args=None,
                 slash_commands=False,
                 sandbox=False,
-                coding=False,
                 orchestrator=True,
                 add_dirs=[dir1, dir2],
             )
@@ -133,10 +132,12 @@ class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
     @patch("bot.web.turn_execution.spawn_agent")
     @patch("bot.web.turn_execution.watch_agent")
     @patch("bot.web.turn_execution.broadcast_ws_json")
+    @patch("bot.web.rooms.chat_db")
     @patch("bot.web.turn_execution.chat_db")
     async def test_execute_chat_turn_passes_add_dirs_to_spawn_agent(
         self,
         mock_chat_db,
+        mock_rooms_chat_db,
         mock_broadcast,
         mock_watch,
         mock_spawn,
@@ -146,22 +147,27 @@ class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
         from bot.web.turn_execution import execute_chat_turn
 
         sample_add_dirs = ["/tmp/custom_agent_dir"]
-        mock_chat_db.get_room.return_value = {
-            "id": "room-with-dirs",
+        test_room_id = "room-test-agent-add-dirs"
+        test_room_meta = {
+            "id": test_room_id,
+            "title": "[테스트: test_agent_add_dirs] 방 addDirs 주입 검증",
             "model": "gemini-3.8-flash",
             "effort": "medium",
             "addDirs": sample_add_dirs,
         }
+        mock_chat_db.get_room.return_value = test_room_meta
         mock_chat_db.add_message.return_value = 101
+        mock_rooms_chat_db.get_room.return_value = test_room_meta
+        mock_rooms_chat_db.add_message.return_value = 100
         mock_proc = MagicMock()
         mock_proc.pid = 9876
         mock_spawn.return_value = mock_proc
         mock_watch.return_value = {"result": "응답 완료", "status": "done"}
 
         res = await execute_chat_turn(
-            user_text="작업 실행해줘",
+            user_text="[테스트: test_agent_add_dirs] addDirs 주입 검증용 임시 발화",
             is_voice_mode=False,
-            room_id="room-with-dirs",
+            room_id=test_room_id,
         )
 
         self.assertTrue(res.get("ok"))

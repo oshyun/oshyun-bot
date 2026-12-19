@@ -85,15 +85,21 @@ class TestRuntimeMetadataInjection(unittest.IsolatedAsyncioTestCase):
         if web_server is not None:
             mods.append(web_server)
 
+        import bot.web.rooms as web_rooms
+        import bot.web.turn_execution as web_turn_execution
+
         with contextlib.ExitStack() as stack:
             for mod in mods:
                 stack.enter_context(patch.object(mod, "spawn_agent", side_effect=mock_spawn))
                 stack.enter_context(patch.object(mod, "chat_db", mock_db))
                 stack.enter_context(patch.object(mod, "watch_agent", return_value={"result": "성공", "session_id": "sess-child-1"}))
                 stack.enter_context(patch.object(mod, "broadcast_ws_json", return_value=None))
+            stack.enter_context(patch.object(web_rooms, "chat_db", mock_db))
+            stack.enter_context(patch.object(web_turn_execution, "_save_web_job", MagicMock()))
+            stack.enter_context(patch.object(web_turn_execution, "_remove_web_job", MagicMock()))
 
             res = await web_execution.execute_chat_turn(
-                user_text="버그를 수정해줘.",
+                user_text="[테스트: test_streamlined_prompts] 하위 코딩 세션 메타데이터 주입 검증 — 버그를 수정해줘.",
                 is_voice_mode=False,
                 room_id="child-room-1",
                 channel="orchestrator",

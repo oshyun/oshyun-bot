@@ -2498,7 +2498,6 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             extra_args=[],
             slash_commands=None,
             sandbox=False,
-            coding=False,
             orchestrator=True,
         )
         cmd_joined = " ".join(inv["cmd"])
@@ -2558,7 +2557,6 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             extra_args=[],
             slash_commands=False,
             sandbox=False,
-            coding=False,
             web=True,
         )
         web_cmd = " ".join(inv_web["cmd"])
@@ -2588,7 +2586,6 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             extra_args=[],
             slash_commands=False,
             sandbox=False,
-            coding=False,
             web=False,
         )
         default_cmd = " ".join(inv_default["cmd"])
@@ -2628,7 +2625,6 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             extra_args=[],
             slash_commands=False,
             sandbox=True,
-            coding=False,
             expert_vault=True,
         )
         vault_cmd_str = " ".join(inv_vault["cmd"])
@@ -2651,7 +2647,6 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             extra_args=[],
             slash_commands=False,
             sandbox=True,
-            coding=True,
             expert_coding=True,
         )
         coding_cmd_str = " ".join(inv_coding["cmd"])

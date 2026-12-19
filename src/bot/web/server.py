@@ -42,7 +42,7 @@ CHAT_ROOMS_BACKUP_FILE = os.path.join(STATE_DIR, "chat_rooms_backup.json")
 
 # ── agent_engine 심볼 Re-export (테스트 mock 호환용) ──────────────────────
 import bot.engine.agent_engine as agent_engine
-from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_coding_mode, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, register_quota_update_listener, run_agy_models_refresh_loop, run_agy_quota_refresh_loop, unregister_quota_update_listener, kill_job, set_coding_mode, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
+from bot.engine.agent_engine import ENGINE_LABELS, ENGINES, clear_session, get_effort, get_engine, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_cached_agy_usage, refresh_agy_models_cache, refresh_agy_quota_cache, register_quota_update_listener, run_agy_models_refresh_loop, run_agy_quota_refresh_loop, unregister_quota_update_listener, kill_job, set_effort, set_engine, set_model, set_session, set_session_workdir, spawn_agent, update_last_activity, watch_agent
 
 # ── 서브모듈 심볼 Re-export (100% 하위 호환성 보장) ───────────────────────
 from bot.web.auth import (
@@ -113,17 +113,14 @@ def build_status_payload() -> dict:
     """현재 에이전트·모델·세션·TTS 음성 목록 상태를 담은 단일 페이로드를 생성한다."""
     current_engine = get_engine()
     current_model = get_model()
-    is_coding = get_coding_mode()
-    session_namespace = "coding_" if is_coding else ""
     return {
         "type": "status",
         "engine": current_engine,
         "engineLabel": ENGINE_LABELS.get(current_engine, current_engine),
         "model": current_model,
         "effort": get_effort(),
-        "codingMode": is_coding,
-        "sessionId": get_session(ns=session_namespace),
-        "workdir": (CODEDIR or WORKDIR) if is_coding else WORKDIR,
+        "sessionId": get_session(ns=""),
+        "workdir": WORKDIR,
         "vaultDir": WORKDIR,
         "codeDir": CODEDIR,
         "availableEngines": [
@@ -271,19 +268,9 @@ async def handle_settings(request: web.Request) -> web.Response:
         requested_effort = payload.get("effort")
         set_effort(requested_effort if requested_effort else None)
 
-    if "codingMode" in payload and isinstance(payload.get("codingMode"), bool):
-        requested_coding = payload["codingMode"]
-        if requested_coding and not CODEDIR:
-            return web.json_response(
-                {"error": "AGENT_CODEDIR가 설정되지 않아 코딩 모드를 켤 수 없습니다."},
-                status=400,
-            )
-        set_coding_mode(requested_coding)
-
     if payload.get("resetSession"):
-        session_namespace = "coding_" if get_coding_mode() else ""
-        clear_session(ns=session_namespace)
-        vault_log("🆕 세션 리셋", f"[웹/음성앱] {session_namespace or 'vault'} 세션 수동 초기화")
+        clear_session(ns="")
+        vault_log("🆕 세션 리셋", "[웹/음성앱] vault 세션 수동 초기화")
 
     requested_tts_voice = payload.get("ttsVoice")
     if isinstance(requested_tts_voice, str) and requested_tts_voice in VALID_TTS_VOICE_IDS:

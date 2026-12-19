@@ -863,6 +863,23 @@ def format_notify_memory(
     return _smart_clip(f"{tag} {condensed}" if condensed else tag, max_chars)
 
 
+def _format_narrative_qa(q_part: str, a_part: str, *, max_chars: int) -> str:
+    """질문/의도(q_part)와 답변/조치(a_part)를 기계적 Q/A 태그 없는 자연스러운 맥락 문장으로 결합한다."""
+    q = " ".join(str(q_part or "").split()).strip(" ·,;:-—")
+    a = " ".join(str(a_part or "").split()).strip(" ·,;:-—")
+    if q and a:
+        nq = _norm_plain(q)
+        na = _norm_plain(a)
+        if nq and na and (nq in na or na.startswith(nq)):
+            return _smart_clip(a, max_chars)
+        return _smart_clip(f"{q} — {a}", max_chars)
+    if a:
+        return _smart_clip(a, max_chars)
+    if q:
+        return _smart_clip(f"{q} 문의", max_chars)
+    return ""
+
+
 def format_child_followup_memory(
     *,
     room_id: str = "",
@@ -872,7 +889,7 @@ def format_child_followup_memory(
     followup_count: int = 0,
     max_chars: int = AUTO_SUMMARY_MAX_CHARS,
 ) -> str:
-    """하위 채팅방 직접 후속 대화(질문+결론)를 부모 에이전트 메모리용 단일 요약으로 압축한다."""
+    """하위 채팅방 직접 후속 대화(질문+결론)를 부모 에이전트 메모리용 단일 맥락 요약으로 압축한다."""
     tag_head = f"후속대화#{followup_count}" if followup_count > 1 else "후속대화"
     tag = _format_id_tag(tag_head, room_id)
     avail = max(24, max_chars - len(tag) - 1)
@@ -881,16 +898,11 @@ def format_child_followup_memory(
     a_clean = _strip_boilerplate(str(result_text or "").strip(), kind="notify")
     q_budget = min(48, max(20, avail // 3))
     q_part = _condense_segments(q_clean, q_budget) if q_clean else ""
-    a_budget = max(24, avail - (len(q_part) + 6 if q_part else 0))
+    a_budget = max(24, avail - (len(q_part) + 5 if q_part else 0))
     a_part = _condense_segments(a_clean, a_budget) if a_clean else ""
 
-    if q_part and a_part:
-        body = f"Q:{q_part} → A:{a_part}"
-    elif a_part:
-        body = a_part
-    elif q_part:
-        body = f"Q:{q_part}"
-    else:
+    body = _format_narrative_qa(q_part, a_part, max_chars=avail)
+    if not body:
         body = _smart_clip(room_title or "하위 방 후속 대화", avail)
     return _smart_clip(f"{tag} {body}", max_chars)
 
@@ -1032,15 +1044,14 @@ def summarize_memory_entry(
                 avail = max(20, limit - len("[정기점검] "))
                 return _smart_clip(f"[정기점검] {_condense_segments(a_clean, avail)}", limit)
 
-            q_budget = min(44, max(20, int(limit * 0.26)))
+            q_budget = min(44, max(20, int(limit * 0.28)))
             q_clean = summarize_user_query(q_raw, max_chars=q_budget)
             a_clean = _strip_boilerplate(a_raw, kind="turn")
-            prefix = f"Q: {q_clean} → A: " if q_clean else ""
-            a_budget = max(24, limit - len(prefix))
+            a_budget = max(24, limit - (len(q_clean) + 4 if q_clean else 0))
             condensed_a = _condense_segments(a_clean, a_budget)
             if not condensed_a:
                 condensed_a = _smart_clip(clean_memory_markdown(a_raw), a_budget)
-            return _smart_clip(f"{prefix}{condensed_a}", limit)
+            return _format_narrative_qa(q_clean, condensed_a, max_chars=limit)
 
         return _condense_segments(_strip_boilerplate(raw, kind="turn"), limit)
 
@@ -1124,6 +1135,8 @@ def is_internal_system_noise(
         qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", raw_t, re.DOTALL)
         if qa_m:
             ans_body = qa_m.group(2).strip()
+        elif " — " in raw_t:
+            ans_body = raw_t.split(" — ", 1)[1].strip()
         elif raw_t.startswith("[스케줄:"):
             ans_body = re.sub(r"^\[스케줄:[^\]]+\]\s*", "", raw_t).strip()
         if ans_body.strip(" .!~").lower() in _TRIVIAL_ACK_REPLIES or _is_pure_delegation_status_reply(ans_body):
@@ -1190,29 +1203,73 @@ def _compact_prompt_tag(text: str) -> tuple[str, str]:
     return "", rest
 
 
+def _strip_prompt_noise(text: str) -> str:
+    """프롬프트 주입 및 관심사 추출용으로 내부 ID·이모지·중복 공백을 제거한다."""
+    s = _RE_PROMPT_NOISE_ID.sub("", str(text or ""))
+    s = _RE_EMOJI_DECOR.sub(" ", s)
+    return re.sub(r"\s{2,}", " ", s).strip(" ·,;:-")
+
+
+def extract_recent_user_interests(items: list[dict[str, Any]], *, max_topics: int = 5) -> list[str]:
+    """메모리 항목 목록에서 최근 사용자의 관심사·주제 키워드를 중복 없이 추출한다."""
+    topics: list[str] = []
+    seen: list[str] = []
+    for it in reversed(items):
+        if not isinstance(it, dict):
+            continue
+        raw_cand = (
+            str(it.get("topic") or "").strip()
+            or str(it.get("userIntent") or "").strip()
+            or str(it.get("taskGoal") or "").strip()
+            or str(it.get("title") or "").strip()
+        )
+        if not raw_cand:
+            continue
+        cand = clean_memory_markdown(_strip_prompt_noise(re.sub(r"^\[[^\]]+\]\s*", "", raw_cand)))
+        cand = " ".join(cand.split()).strip(" ·,;:-—")
+        if not cand or len(cand) < 2 or _is_generic_report_title(cand):
+            continue
+        if cand in ("정기점검", "하위보고", "일반대화"):
+            continue
+        cand = _smart_clip(cand, 26)
+        norm = _norm_plain(cand)
+        if not norm or any(norm == s or (len(norm) >= 4 and (norm in s or s in norm)) for s in seen):
+            continue
+        seen.append(norm)
+        topics.append(cand)
+        if len(topics) >= max_topics:
+            break
+    return topics
+
+
 def _format_prompt_memory_line(
     item: dict[str, Any],
     *,
     max_text_chars: int,
     max_title_chars: int = 28,
 ) -> str:
-    """메모리 항목 1건을 중복·내부ID·개행 없는 컴팩트 1줄 프롬프트 라인으로 포맷한다."""
+    """메모리 항목 1건을 '[제목] 내용' 대신 질문·관심사와 답변·조치 맥락이 드러나는 컴팩트 1줄로 포맷한다."""
     raw_title = " ".join(str(item.get("title") or "").split())
     raw_text = " ".join(str(item.get("text") or "").split())
-    if not raw_text:
+    raw_intent = " ".join(str(item.get("userIntent") or "").split())
+    raw_action = " ".join(str(item.get("actionTaken") or "").split())
+    if not raw_text and not raw_action:
         return ""
 
     short_tag, body = _compact_prompt_tag(raw_text)
 
     qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", body)
     if qa_m:
-        if not raw_title:
-            raw_title = qa_m.group(1).strip()
+        if not raw_intent:
+            raw_intent = qa_m.group(1).strip()
         body = qa_m.group(2).strip()
+    elif not raw_intent and " — " in body and not short_tag:
+        parts = body.split(" — ", 1)
+        if 2 <= len(parts[0].strip()) <= 44 and parts[1].strip():
+            raw_intent = parts[0].strip()
+            body = parts[1].strip()
 
-    body = _RE_PROMPT_NOISE_ID.sub("", body)
-    body = _RE_EMOJI_DECOR.sub(" ", body)
-    body = re.sub(r"\s{2,}", " ", body).strip(" ·,;:-")
+    body = _strip_prompt_noise(body)
 
     if " · " in body:
         kept_segs = [
@@ -1222,14 +1279,38 @@ def _format_prompt_memory_line(
         ]
         if kept_segs:
             body = " · ".join(kept_segs)
+    elif _RE_LOW_SIGNAL_SEGMENT.match(body):
+        body = ""
 
-    short_title = _smart_clip(raw_title, max_title_chars) if raw_title else ""
-    if short_title and body.startswith(short_title):
-        trimmed = body[len(short_title) :].lstrip(" ·,:—-")
+    body = re.sub(
+        r"(?:필요하시면|원하시면)\s*[^?]*?(?:해\s*드릴까요|드릴까요|진행할까요|알려드릴까요|반영할까요)\??$",
+        "",
+        body,
+    ).strip(" ·,;:-")
+
+    context_src = _strip_prompt_noise(raw_intent or raw_title)
+    short_context = _smart_clip(context_src, max_title_chars) if context_src else ""
+
+    effective_body = body or raw_action or raw_text
+    if short_context and effective_body.startswith(short_context):
+        trimmed = effective_body[len(short_context) :].lstrip(" ·,:—-")
         if trimmed:
-            body = trimmed
+            effective_body = trimmed
 
-    clipped_body = _smart_clip(body or raw_text, max_text_chars)
-    title_part = f"[{short_title}] " if short_title else ""
-    tag_part = f"{short_tag} " if short_tag else ""
-    return f"  - {title_part}{tag_part}{clipped_body}".rstrip()
+    clipped_body = _smart_clip(effective_body, max_text_chars)
+    norm_ctx = _norm_plain(short_context) if short_context else ""
+    norm_body = _norm_plain(clipped_body)
+    has_distinct_ctx = bool(
+        short_context
+        and not _is_generic_report_title(short_context)
+        and (not norm_ctx or norm_ctx not in norm_body)
+    )
+
+    if short_tag:
+        if has_distinct_ctx:
+            return f"  - {short_tag} {short_context}: {clipped_body}".rstrip()
+        return f"  - {short_tag} {clipped_body}".rstrip()
+
+    if has_distinct_ctx:
+        return f"  - {short_context} — {clipped_body}".rstrip()
+    return f"  - {clipped_body}".rstrip()

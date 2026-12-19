@@ -22,7 +22,7 @@ import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 from bot.engine.agent_engine import clear_session, delete_session_files, kill_job
 from bot.core.bot_logger import logger, vault_log
-from bot.engine.engine_settings import get_coding_mode, get_effort, get_model
+from bot.engine.engine_settings import get_effort, get_model
 import bot.core.paths as paths
 from bot.core.paths import ATTACHED_FILES_DIR, CHATS_DIR, STATE_DIR, child_default_workdir
 from bot.web.runtime_state import _get_mod_attr, get_master_supervisor
@@ -449,8 +449,7 @@ def _load_chat_rooms_index() -> list[dict]:
             elif child_default_workdir(merged.get("parentAgentId")):
                 merged["workdir"] = child_default_workdir(merged.get("parentAgentId"))
             else:
-                is_coding = get_coding_mode()
-                merged["workdir"] = (paths.CODEDIR or paths.WORKDIR) if is_coding else paths.WORKDIR
+                merged["workdir"] = paths.WORKDIR
 
         if merged.get("isOrchestratorChild") and not merged.get("parentAgentId"):
             merged["parentAgentId"] = CORE_ORCHESTRATOR_ROOM_ID
@@ -1207,8 +1206,7 @@ async def handle_chat_history(request: web.Request) -> web.Response:
         elif child_default_workdir(room_rec.get("parent_agent_id") if room_rec else None):
             resolved_workdir = child_default_workdir(room_rec.get("parent_agent_id"))
         else:
-            is_coding = get_coding_mode()
-            resolved_workdir = (paths.CODEDIR or paths.WORKDIR) if is_coding else paths.WORKDIR
+            resolved_workdir = paths.WORKDIR
 
     elapsed = time.perf_counter() - t0
     if elapsed >= SLOW_API_THRESHOLD_SECONDS:
@@ -1515,7 +1513,7 @@ async def delete_room_messages_and_context(
         from bot.web.orchestrator_state import _resolve_agent_reset_meta
         session_ns, _, _ = _resolve_agent_reset_meta(actual_room_id)
     else:
-        session_ns = "coding_" if get_coding_mode() else ""
+        session_ns = ""
 
     mod = sys.modules.get("bot.web.server")
     ws_session_map = getattr(mod, "_room_session_ids", None) if mod else None

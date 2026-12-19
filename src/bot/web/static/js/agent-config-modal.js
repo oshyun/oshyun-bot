@@ -84,6 +84,9 @@ function getAgentMonolineIconSvg(agentId, className = 'i') {
   if (agentId === CORE_ROOM_ID || agentId === 'master') {
     return `<svg class="${className}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="3" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="21" y2="12"/></svg>`;
   }
+  if (agentId === EXPERT_GENERAL_ROOM_ID || agentId === 'general') {
+    return `<svg class="${className}" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  }
   if (agentId === EXPERT_VAULT_ROOM_ID || agentId === 'second_brain') {
     return `<svg class="${className}" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>`;
   }
@@ -124,9 +127,7 @@ function renderAgentConfigSelectorBar(activeId) {
     const isSel = (activeId && a.id === activeId);
     const safeId = escapeHtml(a.id);
     const name = escapeHtml(a.name || a.id);
-    const iconHtml = (a.builtin || !a.emoji || a.emoji === '🤖' || ['👑', '🧠', '💻'].includes(a.emoji))
-      ? getAgentMonolineIconSvg(a.id)
-      : `<span class="agent-cfg-symbol">${escapeHtml(a.emoji)}</span>`;
+    const iconHtml = getAgentMonolineIconSvg(a.id);
     return `
       <button type="button" class="agent-cfg-chip ${isSel ? 'active' : ''}" onclick="openAgentConfigModal('${safeId}')">
         <span class="agent-cfg-chip-icon">${iconHtml}</span>
@@ -197,10 +198,8 @@ function populateAgentConfigForm(targetAgentId = null) {
   if (avatarEl) {
     if (!editingAgentId) {
       avatarEl.innerHTML = `<svg class="i" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
-    } else if (isBuiltin || !formVals.emoji || formVals.emoji === '🤖' || ['👑', '🧠', '💻'].includes(formVals.emoji)) {
-      avatarEl.innerHTML = getAgentMonolineIconSvg(editingAgentId);
     } else {
-      avatarEl.innerHTML = `<span class="agent-cfg-avatar-symbol">${escapeHtml(formVals.emoji)}</span>`;
+      avatarEl.innerHTML = getAgentMonolineIconSvg(editingAgentId);
     }
   }
 
@@ -308,8 +307,10 @@ function populateAgentConfigForm(targetAgentId = null) {
     if (descAgents.length > 0) {
       subWrap.style.display = 'block';
       subList.innerHTML = descAgents.map(a => (
-        `<button type="button" class="btn xs ghost" style="border:1px solid var(--border);background:var(--bg);color:var(--text);" onclick="openAgentConfigModal('${escapeHtml(a.id)}')">` +
-        `${escapeHtml(a.emoji || '🤖')} ${escapeHtml(a.name || a.id)} <span style="color:var(--text-3);font-size:11px;">(${escapeHtml(a.id)})</span>` +
+        `<button type="button" class="btn xs ghost" style="display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);background:var(--bg);color:var(--text);" onclick="openAgentConfigModal('${escapeHtml(a.id)}')">` +
+        `<span class="agent-cfg-chip-icon">${getAgentMonolineIconSvg(a.id)}</span>` +
+        `<span>${escapeHtml(a.name || a.id)}</span>` +
+        `<span style="color:var(--text-3);font-size:11px;">(${escapeHtml(a.id)})</span>` +
         `</button>`
       )).join('');
     } else {
@@ -423,7 +424,7 @@ function collectAgentConfigFormDraft() {
   const idVal = (document.getElementById('agent-cfg-id')?.value || '').trim();
   const nameVal = (document.getElementById('agent-cfg-name')?.value || '').trim();
   const existingCfg = editingAgentId ? getAgentConfigById(editingAgentId) : null;
-  const emojiVal = (existingCfg && existingCfg.emoji) ? existingCfg.emoji : '🤖';
+  const emojiVal = '';
   const parentVal = (document.getElementById('agent-cfg-parent')?.value || '').trim();
   const roleVal = (document.getElementById('agent-cfg-role')?.value || '').trim();
   const workdirVal = (document.getElementById('agent-cfg-workdir')?.value || '').trim();
@@ -485,10 +486,8 @@ function onAgentConfigFieldInput() {
   if (avatarEl) {
     if (!editingAgentId) {
       avatarEl.innerHTML = `<svg class="i" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
-    } else if (!draft.emoji || draft.emoji === '🤖' || ['👑', '🧠', '💻'].includes(draft.emoji)) {
-      avatarEl.innerHTML = getAgentMonolineIconSvg(editingAgentId);
     } else {
-      avatarEl.innerHTML = `<span class="agent-cfg-avatar-symbol">${escapeHtml(draft.emoji)}</span>`;
+      avatarEl.innerHTML = getAgentMonolineIconSvg(editingAgentId);
     }
   }
 

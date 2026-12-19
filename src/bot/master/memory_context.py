@@ -25,6 +25,7 @@ from bot.master.memory_text import (
     _condense_segments,
     _extract_delegation_info,
     _format_id_tag,
+    _format_narrative_qa,
     _format_prompt_memory_line,
     _infer_item_status,
     _is_pure_delegation_status_reply,
@@ -34,6 +35,7 @@ from bot.master.memory_text import (
     _now,
     _strip_boilerplate,
     _strip_report_template,
+    extract_recent_user_interests,
     normalize_agent_id,
     summarize_user_query,
 )
@@ -167,7 +169,7 @@ def record_orchestrator_turn_memory(
         a_budget = max(40, AUTO_SUMMARY_MAX_CHARS - (len(q_summary) + 8 if q_summary else 0))
         a_summary = _condense_segments(a_clean, a_budget)
 
-    turn_text = f"Q: {q_summary} → A: {a_summary}" if q_summary else a_summary
+    turn_text = _format_narrative_qa(q_summary, a_summary, max_chars=AUTO_SUMMARY_MAX_CHARS) if q_summary else a_summary
     snap = add_memory(
         turn_text,
         title=q_summary[:AUTO_SUMMARY_TITLE_CHARS] if q_summary else f"{AGENT_LABELS.get(resolved_agent, '에이전트')} 응답",
@@ -177,6 +179,9 @@ def record_orchestrator_turn_memory(
         summarize=True,
         raw_text_for_llm=reply_clean,
         agent_id=resolved_agent,
+        user_intent=q_summary,
+        action_taken=a_summary,
+        topic=q_summary[:26] if q_summary else "",
     )
     if snap.get("addedItem") is None:
         return None
@@ -345,6 +350,9 @@ def build_memory_prompt_context(
         f"[{label} 4계층 메모리]",
         f"• 현황: HOT {len(tiers['hot'])} | WARM {len(tiers['warm'])} | COLD {cold_count} | FREEZE {freeze_count}",
     ]
+    recent_interests = extract_recent_user_interests(warm_items + hot_items, max_topics=5)
+    if recent_interests:
+        lines.append(f"• 최근 사용자 관심사: {', '.join(recent_interests)}")
     if hot_items:
         lines.append("• HOT (즉각 활성 컨텍스트):")
         for it in hot_items:

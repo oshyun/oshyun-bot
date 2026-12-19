@@ -72,7 +72,6 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
             orchestrator=True,
         )
         cmd_master = cmd_info_master["cmd"]
@@ -98,7 +97,6 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
             extra_args=None,
             slash_commands=False,
             sandbox=False,
-            coding=False,
             orchestrator=False,
             expert_vault=True,
         )
@@ -119,10 +117,12 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
     @patch("bot.web.turn_execution.spawn_agent")
     @patch("bot.web.turn_execution.watch_agent")
     @patch("bot.web.turn_execution.broadcast_ws_json")
+    @patch("bot.web.rooms.chat_db")
     @patch("bot.web.turn_execution.chat_db")
     async def test_execute_chat_turn_fast_path_effort(
         self,
         mock_chat_db,
+        mock_rooms_chat_db,
         mock_broadcast,
         mock_watch,
         mock_spawn,
@@ -131,8 +131,16 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
         """단순 인사 발화 시 execute_chat_turn이 active_effort를 low로 완화하는지 검증."""
         from bot.web.turn_execution import execute_chat_turn
 
-        mock_chat_db.get_room.return_value = {"id": "__core__", "effort": "medium"}
+        test_room_id = "room-test-greeting-latency-fast-path"
+        test_room_meta = {
+            "id": test_room_id,
+            "title": "[테스트: test_greeting_latency] 단순 인사 Fast-Path effort 완화 검증",
+            "effort": "medium",
+        }
+        mock_chat_db.get_room.return_value = test_room_meta
         mock_chat_db.add_message.return_value = 999
+        mock_rooms_chat_db.get_room.return_value = test_room_meta
+        mock_rooms_chat_db.add_message.return_value = 998
         mock_proc = MagicMock()
         mock_proc.pid = 12345
         mock_spawn.return_value = mock_proc
@@ -141,7 +149,7 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
         res = await execute_chat_turn(
             user_text="안녕?",
             is_voice_mode=False,
-            room_id="__core__",
+            room_id=test_room_id,
             effort="medium",
         )
 
@@ -154,6 +162,10 @@ class TestGreetingLatencyOptimization(unittest.IsolatedAsyncioTestCase):
             "low",
             "단순 인사 발화 시 spawn_agent의 effort는 'low'로 완화되어야 함",
         )
+        # rooms.chat_db 가 격리되어 실제 운영 DB(__core__)에 기록되지 않는지 검증
+        mock_rooms_chat_db.add_message.assert_called_once()
+        add_kwargs = mock_rooms_chat_db.add_message.call_args.kwargs
+        self.assertEqual(add_kwargs.get("room_id"), test_room_id)
 
 
 if __name__ == "__main__":

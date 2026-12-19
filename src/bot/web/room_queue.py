@@ -222,7 +222,7 @@ async def execute_cancel_request(
     vault_log_fn: Callable[[str, str], Any] | None = None,
 ) -> dict[str, Any]:
     """WebSocket / REST 취소 요청의 공통 실행·세션정리·브로드캐스트 헬퍼."""
-    from bot.engine.agent_engine import clear_session, get_coding_mode
+    from bot.engine.agent_engine import clear_session
     from bot.core.bot_logger import vault_log
 
     target_room = raw_room_id.strip() or None if isinstance(raw_room_id, str) else None
@@ -249,7 +249,7 @@ async def execute_cancel_request(
         if target_room and _is_orchestrator_room_id(target_room):
             session_namespace, _, _ = _resolve_agent_reset_meta(target_room)
         else:
-            session_namespace = "coding_" if get_coding_mode() else ""
+            session_namespace = ""
         active_clear_fn(ns=session_namespace)
         if target_room:
             _room_session_ids.pop(target_room, None)

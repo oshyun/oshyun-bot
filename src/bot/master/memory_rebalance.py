@@ -51,12 +51,12 @@ async def _run_flash_low_summary(raw_text: str, *, kind: str, title: str) -> str
     from bot.engine.agy_wrapper import run_agy_cli
 
     prompt = (
-        "다음 마스터 에이전트 기억을 메모리 저장용으로 핵심 팩트·결론·수치·파일명만 남겨 "
-        "개행 없는 평문 1문장(최대 100자)으로 요약하라.\n"
+        "다음 에이전트 기억을 메모리 저장용으로 '사용자가 무엇을 요청/관심 가졌고, 어떤 답변/조치를 했는지' "
+        "맥락이 자연스럽게 드러나도록 핵심 팩트·결론·수치·파일명만 남겨 개행 없는 평문 1문장(최대 100자)으로 요약하라.\n"
         "규칙: 마크다운·이모지·번호목록·인사말·상투어('확인했습니다', '진행할까요?' 등)·"
-        "room-/mt- ID 금지. 제목의 질문을 반복하지 말 것. 요약문만 출력.\n\n"
+        "room-/mt- ID·'[제목]' 괄호 나열·'Q:/A:' 접두어 금지. 요약문만 출력.\n\n"
         f"유형: {kind}\n"
-        f"제목: {title}\n"
+        f"제목(관심사/주제): {title}\n"
         f"원문:\n{str(raw_text or '')[:1500]}"
     )
     extra = ["--model", LLM_SUMMARY_MODEL, "--effort", LLM_SUMMARY_EFFORT, "--sandbox"]
@@ -147,6 +147,7 @@ async def _run_flash_low_rebalance_batch(
             "age": _format_age_label(float(it.get("updatedAt") or it.get("createdAt") or now), now),
             "kind": it.get("kind") or "note",
             "title": str(it.get("title") or "")[:40],
+            "userIntent": str(it.get("userIntent") or "")[:48],
             "text": str(it.get("text") or "")[:240],
             "needsSummary": not bool(it.get("llmSummarized")),
         }
@@ -155,8 +156,8 @@ async def _run_flash_low_rebalance_batch(
     prompt = (
         "너는 마스터 에이전트 4계층 메모리(hot→warm→cold→freeze) 리밸런싱 관리자다.\n"
         "아래 항목 목록을 보고 각 항목의 (1) 보존 가치 및 적정 계층(`tier`: `hot|warm|cold|freeze|delete`)을 판단하고, "
-        "(2) 유지할 항목 중 `needsSummary=true`이거나 원문이 지저분하면 핵심 팩트·결론·수치·파일명만 남긴 "
-        "개행 없는 평문 1문장(최대 100자, 마크다운/이모지/ID/질문반복/상투어 금지)으로 `summary`를 작성하라.\n\n"
+        "(2) 유지할 항목 중 `needsSummary=true`이거나 원문이 지저분하면 '사용자의 질문/관심사와 그에 대한 답변/조치 맥락'이 "
+        "자연스럽게 드러나는 개행 없는 평문 1문장(최대 100자, 마크다운/이모지/ID/'[제목]' 괄호/'Q:/A:' 접두어/상투어 금지)으로 `summary`를 작성하라.\n\n"
         "엄격한 삭제(`delete`) 기준 — 다음에 해당하면 무조건 `\"tier\": \"delete\"`로 분류하라:\n"
         "- 시스템 내부 개발·코드 수정·버그픽스 히스토리 (예: 함수/파일 수정, 렌더링 오류 수정, UI/버튼/슬라이더 개편, 단위 테스트 통과, 내부 리셋/재부착/유사도 로직, 스킬/프레임워크 설정 변경 완료 이력)\n"
         "- 무의미한 정기점검·스케줄 패스 로그 (예: 토큰 버닝 기준 미달 패스, 이상 없음, 메모리 리밸런싱 자체 실행 완료 보고)\n"

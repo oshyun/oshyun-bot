@@ -953,6 +953,42 @@ class TestMasterMemoryExtensions(unittest.TestCase):
             resolved_tasks = master_tasks._get_tasks_file()
             self.assertFalse(resolved_tasks.startswith(paths._INITIAL_STATE_DIR))
 
+    def test_context_centered_memory_storage_injection_and_legacy_compat(self):
+        """질문-조치 맥락 중심 저장, 최근 사용자 관심사 요약 주입, 레거시 데이터 하위 호환을 검증한다."""
+        # 1. 신규 턴 기록 시 기계적 'Q:/A:' 대신 자연스러운 맥락 서술 및 구조화 필드 저장
+        turn_snap = master_memory.record_orchestrator_turn_memory(
+            user_text="이번 주 저녁 스킨케어 루틴에서 레티놀 빈도 어떻게 조정할까?",
+            reply_text="레티놀은 주 2회로 줄이고 나머지 날은 세라마이드 보습제를 바르도록 루틴을 조정했습니다.",
+            channel="web",
+        )
+        self.assertIsNotNone(turn_snap)
+        item = turn_snap["addedItem"]
+        self.assertNotIn("Q:", item["text"])
+        self.assertNotIn("→ A:", item["text"])
+        self.assertTrue(item.get("userIntent"))
+        self.assertTrue(item.get("actionTaken"))
+        self.assertIn("레티놀", item["text"])
+        self.assertIn("recentInterests", turn_snap)
+        self.assertTrue(any("스킨케어" in t for t in turn_snap["recentInterests"]))
+
+        # 2. 레거시 포맷('Q: ... → A: ...' 및 구조화 필드 없는 일반 노트) 혼합
+        master_memory.add_memory(
+            "Q: 자동차보험 마일리지 특약 환급 조건 확인 → A: 연 10,000km 이하 주행 시 22% 환급 안내",
+            title="자동차보험 마일리지",
+            kind="turn",
+            tier="warm",
+            summarize=False,
+        )
+
+        # 3. 프롬프트 주입 시 '[제목] 내용' 대신 최근 사용자 관심사 + 자연스러운 맥락 문장으로 출력
+        ctx = master_memory.build_memory_prompt_context()
+        self.assertIn("최근 사용자 관심사:", ctx)
+        self.assertIn("스킨케어", ctx)
+        self.assertIn("자동차보험", ctx)
+        self.assertNotIn("[자동차보험 마일리지]", ctx)
+        self.assertNotIn("Q:", ctx)
+        self.assertIn("22% 환급 안내", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

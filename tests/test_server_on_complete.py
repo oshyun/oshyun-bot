@@ -105,6 +105,11 @@ class TestWebExecutionOnComplete(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(mod, "broadcast_ws_json", mock_broadcast))
             stack.enter_context(patch.object(mod, "chat_db", mock_db))
             stack.enter_context(patch.object(mod, "vault_log", MagicMock()))
+        import bot.web.rooms as web_rooms
+        import bot.web.turn_execution as web_turn_execution
+        stack.enter_context(patch.object(web_rooms, "chat_db", mock_db))
+        stack.enter_context(patch.object(web_turn_execution, "_save_web_job", MagicMock()))
+        stack.enter_context(patch.object(web_turn_execution, "_remove_web_job", MagicMock()))
         stack.enter_context(patch.object(web_execution, "_notify_master_agent", mock_notify))
         stack.enter_context(patch.object(web_execution, "master_tasks", mock_tasks))
         return mock_tasks, mock_notify, mock_db
@@ -231,9 +236,9 @@ class TestWebExecutionOnComplete(unittest.IsolatedAsyncioTestCase):
                 )
                 with self.assertRaises(asyncio.CancelledError):
                     await web_execution.execute_chat_turn(
-                        "서버 재시작 중 작업",
+                        "[테스트: test_server_on_complete.test_execute_chat_turn_shutdown_detach_skips_on_complete] 서버 재시작(detach) 시 on_complete 생략 검증",
                         False,
-                        room_id="room-sub-detach",
+                        room_id="room-test-server-on-complete-detach",
                         channel="orchestrator",
                         task_id="mt-detach-1",
                         on_complete=on_complete,

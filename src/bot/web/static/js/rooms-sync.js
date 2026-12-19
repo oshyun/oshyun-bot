@@ -244,9 +244,9 @@ function updateCoreAgentSlotUi() {
     : [];
 
   const defaultAgents = [
-    { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화', roleDescription: '사전 제약 없이 자유롭게 대화하는 순수 범용 비서', emoji: '💬', color: '#64748b', parentAgentId: CORE_ROOM_ID, builtin: true },
-    { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', roleDescription: 'Obsidian 볼트 지식·5대 도메인 동기화 전문 에이전트', emoji: '🧠', color: '#d97706', parentAgentId: CORE_ROOM_ID, builtin: true },
-    { id: EXPERT_CODING_ROOM_ID, name: '봇개발', roleDescription: 'oshyun-bot 소스코드 개발·테스트·토큰버닝 전문 에이전트', emoji: '💻', color: '#3b82f6', parentAgentId: CORE_ROOM_ID, builtin: true },
+    { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화', roleDescription: '사전 제약 없이 자유롭게 대화하는 순수 범용 비서', emoji: '', color: '#64748b', parentAgentId: CORE_ROOM_ID, builtin: true },
+    { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', roleDescription: 'Obsidian 볼트 지식·5대 도메인 동기화 전문 에이전트', emoji: '', color: '#d97706', parentAgentId: CORE_ROOM_ID, builtin: true },
+    { id: EXPERT_CODING_ROOM_ID, name: '봇개발', roleDescription: 'oshyun-bot 소스코드 개발·테스트·토큰버닝 전문 에이전트', emoji: '', color: '#3b82f6', parentAgentId: CORE_ROOM_ID, builtin: true },
   ];
   for (const def of defaultAgents) {
     if (!allAgents.some(a => a && a.id === def.id)) {
@@ -300,10 +300,8 @@ function updateCoreAgentSlotUi() {
         iconHtml = `<svg class="i" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>`;
       } else if (isCoding) {
         iconHtml = `<svg class="i" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
-      } else if (!agent.emoji || agent.emoji === '🤖') {
-        iconHtml = getAgentMonolineIconSvg(agent.id);
       } else {
-        iconHtml = `<span class="agent-cfg-symbol">${escapeHtml(agent.emoji)}</span>`;
+        iconHtml = getAgentMonolineIconSvg(agent.id);
       }
 
       // 하위 에이전트 재귀 중첩 렌더링
