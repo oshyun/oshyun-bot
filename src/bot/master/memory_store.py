@@ -222,6 +222,8 @@ def _compact_and_dedup_unlocked(
             it["text"] = new_text
             it["chars"] = len(new_text)
             it["tier"] = t
+            if it.get("llmSummarized") and it.get("actionTaken"):
+                it.pop("actionTaken", None)
 
             if kind == "dispatch" and task_id:
                 rep_match = _find_matching_report(task_id, room_id)
@@ -883,6 +885,7 @@ def update_memory_item_text(
                     it["chars"] = len(cleaned)
                     if llm_summarized:
                         it["llmSummarized"] = True
+                        it.pop("actionTaken", None)
                     _save_unlocked(data, now=now, agent_id=norm_agent)
                     return True
     return False
@@ -1362,9 +1365,18 @@ def apply_memory_batch(operations: list[dict[str, Any]], *, agent_id: str = "mas
                         it["text"] = cleaned
                         it["chars"] = len(cleaned)
                         it["llmSummarized"] = True
+                        it.pop("actionTaken", None)
                 new_title = op.get("title")
                 if new_title is not None and str(new_title).strip():
                     it["title"] = _clip_text(str(new_title).strip(), AUTO_SUMMARY_TITLE_CHARS)
+                if op.get("userIntent") is not None:
+                    it["userIntent"] = _clip_text(str(op.get("userIntent") or "").strip(), 80)
+                if op.get("actionTaken") is not None:
+                    act_val = _clip_text(str(op.get("actionTaken") or "").strip(), AUTO_SUMMARY_MAX_CHARS)
+                    if act_val:
+                        it["actionTaken"] = act_val
+                if op.get("topic") is not None:
+                    it["topic"] = _clip_text(str(op.get("topic") or "").strip(), 32)
                 it["updatedAt"] = now
                 updated_cnt += 1
 

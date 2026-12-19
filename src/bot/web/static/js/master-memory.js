@@ -578,25 +578,48 @@ function renderMsbMemory(memory = latestMasterMemory) {
     listEl.innerHTML = `${interestsHtml}<div class="msb-empty">${currentMsbMemoryTier.toUpperCase()} 계층이 비어 있습니다.</div>`;
     return;
   }
+  const KIND_LABELS = {
+    turn: '대화',
+    dispatch: '위임',
+    notify: '보고',
+    task_event: '이벤트',
+    child_followup: '후속',
+    note: '메모',
+  };
+  const renderMd = (s) => (typeof formatMarkdown === 'function')
+    ? formatMarkdown(s)
+    : escapeHtml(s).replace(/\n/g, '<br>');
+
   listEl.innerHTML = interestsHtml + items.map(it => {
-    const title = escapeHtml(it.topic || it.userIntent || it.title || it.kind || currentMsbMemoryTier.toUpperCase());
-    const rawText = String(it.text || '');
+    const rawText = String(it.text || '').trim();
     const userIntent = String(it.userIntent || '').trim();
     const actionTaken = String(it.actionTaken || '').trim();
+    const isRefined = Boolean(it.llmSummarized);
+    const statusText = String(it.status || '').trim();
+    const kindLabel = KIND_LABELS[it.kind] || String(it.kind || currentMsbMemoryTier).toUpperCase();
+    const badgeSub = statusText || kindLabel;
+
     let bodyHtml = '';
-    if (userIntent && actionTaken && userIntent !== actionTaken) {
-      const actionRendered = (typeof formatMarkdown === 'function')
-        ? formatMarkdown(actionTaken)
-        : escapeHtml(actionTaken).replace(/\n/g, '<br>');
+    const legacyQaMatch = !isRefined ? rawText.match(/^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$/s) : null;
+    const qaPair = (!isRefined && userIntent && actionTaken && userIntent !== actionTaken)
+      ? [userIntent, actionTaken]
+      : (legacyQaMatch ? [legacyQaMatch[1].trim(), legacyQaMatch[2].trim()] : null);
+
+    if (qaPair) {
       bodyHtml = `
-        <div style="font-size:11px;color:var(--text-3);margin-bottom:2px;line-height:1.35;">요청·관심: ${escapeHtml(userIntent)}</div>
-        <div class="msb-mem-card-text md md-compact">${actionRendered}</div>
+        <div class="msb-mem-qa">
+          <div class="msb-mem-qa-row">
+            <span class="msb-mem-qa-tag">질문</span>
+            <span class="msb-mem-qa-q">${escapeHtml(qaPair[0])}</span>
+          </div>
+          <div class="msb-mem-qa-row">
+            <span class="msb-mem-qa-tag is-ans">답변</span>
+            <div class="msb-mem-card-text md md-compact">${renderMd(qaPair[1])}</div>
+          </div>
+        </div>
       `;
     } else {
-      const textHtml = (typeof formatMarkdown === 'function')
-        ? formatMarkdown(rawText)
-        : escapeHtml(rawText).replace(/\n/g, '<br>');
-      bodyHtml = `<div class="msb-mem-card-text md md-compact">${textHtml}</div>`;
+      bodyHtml = `<div class="msb-mem-card-text md md-compact">${renderMd(rawText)}</div>`;
     }
     const when = it.movedAt ? `${it.fromTier ? it.fromTier.toUpperCase() + '→' : ''}${formatRelativeTime(it.movedAt)}` : formatRelativeTime(it.createdAt);
 
@@ -606,7 +629,7 @@ function renderMsbMemory(memory = latestMasterMemory) {
           <div style="display:flex;align-items:center;gap:5px;min-width:0;">
             <span class="msb-mem-drag-handle" title="상단 계층 슬롯으로 드래그하여 이동" aria-hidden="true">⋮⋮</span>
             <span class="msb-mem-badge ${escapeHtml(currentMsbMemoryTier)}">${escapeHtml(currentMsbMemoryTier)}</span>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${title}</span>
+            <span class="msb-mem-kind-pill">${escapeHtml(badgeSub)}</span>
           </div>
           <span class="msb-mem-card-meta">${escapeHtml(when)} (${it.chars || 0}자)</span>
         </div>

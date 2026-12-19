@@ -795,6 +795,9 @@ async def handle_orchestrator_memory_post(request: web.Request) -> web.Response:
                 tier=str(payload.get("tier") or "hot").strip().lower(),
                 limits_override=limits_override,
                 agent_id=agent_id,
+                user_intent=str(payload.get("userIntent") or payload.get("user_intent") or "").strip(),
+                action_taken=str(payload.get("actionTaken") or payload.get("action_taken") or "").strip(),
+                topic=str(payload.get("topic") or "").strip(),
             )
         elif action == "demote":
             from_tier = str(payload.get("fromTier") or payload.get("from_tier") or payload.get("tier") or "hot").strip().lower()

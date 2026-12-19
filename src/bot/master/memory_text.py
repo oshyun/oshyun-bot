@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any
 
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
 AUTO_SUMMARY_MAX_CHARS = 180
 AUTO_SUMMARY_TITLE_CHARS = 44
 AUTO_SUMMARY_KINDS: frozenset[str] = frozenset({"dispatch", "notify", "task_event", "turn", "child_followup"})
@@ -165,7 +165,7 @@ _RE_AGENT_PROGRESS_MENTION = re.compile(
 _RE_AGENT_PROGRESS_SEGMENT = re.compile(
     r"(?:에이전트|전문가|하위\s*(?:작업|세션|워커|방))(?:에서|에게|가|은|는|를|로)?\s*"
     r"[^.\n]{0,70}?"
-    r"(?:확인|검토|조사|점검|분석|수정|개선|처리|작성|추가|기록|반영|정리|진행|실행|대기|준비|조율|수행|파악|검증)"
+    r"(?:확인|검토|조사|점검|분석|수정|개선|처리|작성|추가|기록|반영|정리|진행|실행|대기|준비|조율|수행|파악|검증|제거|삭제|변경|적용|배포|재시작|구현|해결|탐색|교체|연결|추출)"
     r"(?:\s*(?:및|후|·)\s*[가-힣]+)*\s*"
     r"(?:중입니다|중이다|중|시작했습니다|시작했다|시작함|위임했습니다|위임했다|위임함|요청했습니다|요청했다|요청함|전달했습니다|전달했다)\.?$"
 )
@@ -1306,11 +1306,14 @@ def _format_prompt_memory_line(
         and (not norm_ctx or norm_ctx not in norm_body)
     )
 
+    if item.get("llmSummarized"):
+        return f"  - {short_tag} {clipped_body}".rstrip() if short_tag else f"  - {clipped_body}".rstrip()
+
     if short_tag:
         if has_distinct_ctx:
-            return f"  - {short_tag} {short_context}: {clipped_body}".rstrip()
+            return f"  - {short_tag} {short_context} → {clipped_body}".rstrip()
         return f"  - {short_tag} {clipped_body}".rstrip()
 
     if has_distinct_ctx:
-        return f"  - {short_context} — {clipped_body}".rstrip()
+        return f"  - {short_context} → {clipped_body}".rstrip()
     return f"  - {clipped_body}".rstrip()

@@ -265,7 +265,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
             json.dump(legacy_payload, f, ensure_ascii=False)
 
         snap = master_memory.get_memory_snapshot()
-        self.assertEqual(snap["version"], 3)
+        self.assertEqual(snap["version"], 4)
         # 동일 taskId 의 dispatch + notify + task_report turn 3건이 1건으로 통합되고 제목은 dispatch 제목을 상속해야 함
         self.assertEqual(snap["tiers"]["hot"]["itemCount"], 1)
         self.assertLess(snap["tiers"]["hot"]["charCount"], 200)
@@ -988,6 +988,61 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         self.assertNotIn("[자동차보험 마일리지]", ctx)
         self.assertNotIn("Q:", ctx)
         self.assertIn("22% 환급 안내", ctx)
+
+    def test_v4_migration_clears_legacy_qa_and_stale_action_taken(self):
+        """v3->v4 마이그레이션, update_memory_item_text의 actionTaken 정리, 위임상태 노이즈 차단을 검증한다."""
+        # 1. '제거 중입니다' 등 중간 위임 상태 안내는 turn 메모리에 저장되지 않아야 함
+        filler_res = master_memory.record_orchestrator_turn_memory(
+            user_text="이 허접한 이모지 없애라고 했잖아",
+            reply_text="봇개발 에이전트에서 해당 이모지 위치를 확인해 제거 중입니다.",
+            channel="web",
+        )
+        self.assertIsNone(filler_res)
+
+        # 2. update_memory_item_text 호출 시 낡은 actionTaken이 제거되고 프롬프트 주입에 중복이 없어야 함
+        snap = master_memory.record_orchestrator_turn_memory(
+            user_text="스킨케어 루틴에서 레티놀 빈도는?",
+            reply_text="주 2회 사용 후 보습제를 충분히 발라주세요.",
+            channel="web",
+        )
+        item_id = snap["addedItem"]["id"]
+        ok = master_memory.update_memory_item_text(
+            item_id,
+            "스킨케어 레티놀 빈도 문의에 주 2회 사용 및 보습 병행을 안내했음.",
+            llm_summarized=True,
+        )
+        self.assertTrue(ok)
+        after = master_memory.get_memory_snapshot()["tiers"]["hot"]["items"][0]
+        self.assertTrue(after.get("llmSummarized"))
+        self.assertNotIn("actionTaken", after)
+        ctx = master_memory.build_memory_prompt_context()
+        self.assertIn("스킨케어 레티놀 빈도 문의에 주 2회 사용 및 보습 병행을 안내했음.", ctx)
+        self.assertNotIn("스킨케어 루틴에서 레티놀 빈도는? — 스킨케어 레티놀 빈도 문의에", ctx)
+
+        # 3. v3 레거시 파일의 'Q: ... → A: ...' 항목이 v4 로드 시 자동 변환됨
+        v3_payload = {
+            "version": 3,
+            "tiers": {
+                "hot": [{
+                    "id": "mm-legacy3",
+                    "tier": "hot",
+                    "kind": "turn",
+                    "title": "에이전트 메모리를",
+                    "text": "Q: 에이전트 메모리를 → A: 메모리 구조를 관심사·맥락 중심으로 개편함.",
+                    "chars": 45,
+                    "createdAt": 1000.0,
+                    "updatedAt": 1000.0,
+                }],
+                "warm": [], "cold": [], "freeze": [],
+            },
+        }
+        with open(self._tmp_file, "w", encoding="utf-8") as f:
+            json.dump(v3_payload, f, ensure_ascii=False)
+        migrated = master_memory.get_memory_snapshot()
+        self.assertEqual(migrated["version"], 4)
+        m_text = migrated["tiers"]["hot"]["items"][0]["text"]
+        self.assertNotIn("Q:", m_text)
+        self.assertNotIn("→ A:", m_text)
 
 
 if __name__ == "__main__":
