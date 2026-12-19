@@ -660,6 +660,7 @@ def _create_dispatch_slot_and_task(
                 task_id=task_id,
                 message=message,
             )
+            intent_hint = master_memory.summarize_user_query(message, max_chars=48) or room_title
             master_memory.add_memory(
                 dispatch_summary,
                 title=room_title,
@@ -668,6 +669,8 @@ def _create_dispatch_slot_and_task(
                 task_id=task_id,
                 summarize=True,
                 agent_id=master_memory.normalize_agent_id(parent_agent_id),
+                user_intent=intent_hint,
+                topic=room_title[:26],
             )
         except Exception:
             pass

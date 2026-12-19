@@ -537,6 +537,7 @@ def _record_notify_memory(
                 pass
         if not notify_title:
             notify_title = f"보고: {task_id or room_id}" if (task_id or room_id) else "하위보고"
+        _, notify_action = master_memory._compact_prompt_tag(notify_summary)
         master_memory.add_memory(
             notify_summary,
             title=notify_title,
@@ -545,6 +546,8 @@ def _record_notify_memory(
             task_id=task_id or "",
             summarize=True,
             agent_id=master_memory.normalize_agent_id(parent_agent_id),
+            action_taken=notify_action or notify_summary,
+            topic=notify_title[:26] if not notify_title.startswith("보고:") else "",
         )
     except Exception:
         pass

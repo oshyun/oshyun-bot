@@ -566,16 +566,38 @@ function renderMsbMemory(memory = latestMasterMemory) {
   if (!listEl) return;
   initMsbMemoryDragAndDrop();
   const items = Array.isArray(cur.items) ? cur.items : [];
+  const interests = Array.isArray(snap.recentInterests) ? snap.recentInterests : [];
+  const interestsHtml = interests.length > 0
+    ? `<div class="msb-mem-interests" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 8px;margin-bottom:8px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px;font-size:11px;color:var(--text-2);">
+        <span style="font-weight:600;color:var(--text-3);margin-right:2px;">최근 관심사</span>
+        ${interests.map(tp => `<span style="padding:1px 6px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);color:var(--text);font-size:10.5px;">${escapeHtml(tp)}</span>`).join('')}
+      </div>`
+    : '';
+
   if (items.length === 0) {
-    listEl.innerHTML = `<div class="msb-empty">${currentMsbMemoryTier.toUpperCase()} 계층이 비어 있습니다.</div>`;
+    listEl.innerHTML = `${interestsHtml}<div class="msb-empty">${currentMsbMemoryTier.toUpperCase()} 계층이 비어 있습니다.</div>`;
     return;
   }
-  listEl.innerHTML = items.map(it => {
-    const title = escapeHtml(it.title || it.kind || currentMsbMemoryTier.toUpperCase());
+  listEl.innerHTML = interestsHtml + items.map(it => {
+    const title = escapeHtml(it.topic || it.userIntent || it.title || it.kind || currentMsbMemoryTier.toUpperCase());
     const rawText = String(it.text || '');
-    const textHtml = (typeof formatMarkdown === 'function')
-      ? formatMarkdown(rawText)
-      : escapeHtml(rawText).replace(/\n/g, '<br>');
+    const userIntent = String(it.userIntent || '').trim();
+    const actionTaken = String(it.actionTaken || '').trim();
+    let bodyHtml = '';
+    if (userIntent && actionTaken && userIntent !== actionTaken) {
+      const actionRendered = (typeof formatMarkdown === 'function')
+        ? formatMarkdown(actionTaken)
+        : escapeHtml(actionTaken).replace(/\n/g, '<br>');
+      bodyHtml = `
+        <div style="font-size:11px;color:var(--text-3);margin-bottom:2px;line-height:1.35;">요청·관심: ${escapeHtml(userIntent)}</div>
+        <div class="msb-mem-card-text md md-compact">${actionRendered}</div>
+      `;
+    } else {
+      const textHtml = (typeof formatMarkdown === 'function')
+        ? formatMarkdown(rawText)
+        : escapeHtml(rawText).replace(/\n/g, '<br>');
+      bodyHtml = `<div class="msb-mem-card-text md md-compact">${textHtml}</div>`;
+    }
     const when = it.movedAt ? `${it.fromTier ? it.fromTier.toUpperCase() + '→' : ''}${formatRelativeTime(it.movedAt)}` : formatRelativeTime(it.createdAt);
 
     return `
@@ -588,7 +610,7 @@ function renderMsbMemory(memory = latestMasterMemory) {
           </div>
           <span class="msb-mem-card-meta">${escapeHtml(when)} (${it.chars || 0}자)</span>
         </div>
-        <div class="msb-mem-card-text md md-compact">${textHtml}</div>
+        ${bodyHtml}
         <div class="msb-mem-card-footer">
           <button type="button" class="btn xs ghost" onclick="deleteMasterMemoryItem('${escapeHtml(it.id)}')" title="이 메모리 삭제" style="color:var(--danger,#ef4444);padding:1px 4px;font-size:10px;">삭제</button>
         </div>
