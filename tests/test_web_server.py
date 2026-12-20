@@ -2851,10 +2851,10 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertEqual(res_graph.status, 200)
         g_data = await res_graph.json()
         mem_snap = g_data["graph"]["memory"]
-        self.assertEqual(mem_snap["tiers"]["hot"]["items"][0]["title"], "K4")
-        self.assertEqual(mem_snap["tiers"]["warm"]["items"][0]["title"], "K3")
-        self.assertEqual(mem_snap["tiers"]["cold"]["items"][0]["title"], "K2")
-        self.assertEqual(mem_snap["tiers"]["freeze"]["items"][0]["title"], "K1")
+        self.assertEqual(mem_snap["tiers"]["hot"]["items"][0]["topic"], "K4")
+        self.assertEqual(mem_snap["tiers"]["warm"]["items"][0]["topic"], "K3")
+        self.assertEqual(mem_snap["tiers"]["cold"]["items"][0]["topic"], "K2")
+        self.assertEqual(mem_snap["tiers"]["freeze"]["items"][0]["topic"], "K1")
 
         # 3. __core__ 대화방, 하위 방, 태스크 준비 후 cascade 초기화
         chat_db.get_or_create_room("__core__", session_id="core-sess-1", title="마스터 에이전트", model="agy-3", effort="high")

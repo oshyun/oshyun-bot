@@ -15,6 +15,7 @@ from bot.master.memory_store import (
     _save_unlocked,
     _snapshot_unlocked,
     add_memory,
+    upsert_extracted_memory,
 )
 from bot.master.memory_text import (
     AGENT_DOMAIN_TAGS,
@@ -35,8 +36,11 @@ from bot.master.memory_text import (
     _now,
     _strip_boilerplate,
     _strip_report_template,
+    extract_clean_topic,
     extract_recent_user_interests,
     normalize_agent_id,
+    normalize_category,
+    strip_memory_meta_tags,
     summarize_user_query,
 )
 
@@ -169,19 +173,34 @@ def record_orchestrator_turn_memory(
         a_budget = max(40, AUTO_SUMMARY_MAX_CHARS - (len(q_summary) + 8 if q_summary else 0))
         a_summary = _condense_segments(a_clean, a_budget)
 
+    # 프로덕션 비동기 LLM 모드에서는 1채팅=1메모리 기계적 저장을 하지 않고,
+    # 채팅 내용을 분석해 의미 있는 기억 단위만 추출·병합한다.
+    from bot.master.memory_rebalance import _schedule_turn_memory_extraction
+    if _schedule_turn_memory_extraction(
+        user_text=user_str,
+        reply_text=reply_clean,
+        channel=ch,
+        room_id=room_id,
+        task_id=task_id,
+        agent_id=resolved_agent,
+    ):
+        return None
+
     turn_text = _format_narrative_qa(q_summary, a_summary, max_chars=AUTO_SUMMARY_MAX_CHARS) if q_summary else a_summary
+    turn_text = strip_memory_meta_tags(turn_text) or turn_text
+    clean_topic = extract_clean_topic("", title=q_summary, text=turn_text)
+    clean_cat = normalize_category("", kind="turn", text=turn_text)
     snap = add_memory(
         turn_text,
-        title=q_summary[:AUTO_SUMMARY_TITLE_CHARS] if q_summary else f"{AGENT_LABELS.get(resolved_agent, '에이전트')} 응답",
         kind="turn",
+        category=clean_cat,
+        topic=clean_topic,
         room_id=room_id,
         task_id=task_id,
         summarize=True,
         raw_text_for_llm=reply_clean,
         agent_id=resolved_agent,
-        user_intent=q_summary,
-        action_taken=a_summary,
-        topic=q_summary[:26] if q_summary else "",
+        upsert_by_topic=True,
     )
     if snap.get("addedItem") is None:
         return None
@@ -354,15 +373,15 @@ def build_memory_prompt_context(
     if recent_interests:
         lines.append(f"• 최근 사용자 관심사: {', '.join(recent_interests)}")
     if hot_items:
-        lines.append("• HOT (즉각 활성 컨텍스트):")
+        lines.append("• HOT (핵심 활성 기억):")
         for it in hot_items:
-            line = _format_prompt_memory_line(it, max_text_chars=115, max_title_chars=28)
+            line = _format_prompt_memory_line(it, max_text_chars=115, max_title_chars=24)
             if line:
                 lines.append(line)
     if warm_items:
-        lines.append("• WARM (최근 하위 이동 요약):")
+        lines.append("• WARM (단기 기억):")
         for it in warm_items:
-            line = _format_prompt_memory_line(it, max_text_chars=75, max_title_chars=24)
+            line = _format_prompt_memory_line(it, max_text_chars=95, max_title_chars=24)
             if line:
                 lines.append(line)
     if cold_count or freeze_count:

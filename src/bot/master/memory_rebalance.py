@@ -19,16 +19,21 @@ from bot.master.memory_store import (
     _save_unlocked,
     _snapshot_unlocked,
     update_memory_item_text,
+    upsert_extracted_memory,
 )
 from bot.master.memory_text import (
     AUTO_SUMMARY_KINDS,
     AUTO_SUMMARY_MAX_CHARS,
+    MEMORY_CATEGORIES,
     TIERS,
     _compact_prompt_tag,
     _now,
     _smart_clip,
     clean_memory_markdown,
+    extract_clean_topic,
     normalize_agent_id,
+    normalize_category,
+    strip_memory_meta_tags,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,6 +49,154 @@ else:
     LLM_SUMMARY_ENABLED = "unittest" not in sys.modules
 
 _bg_refine_tasks: set[asyncio.Task[Any]] = set()
+_agent_extract_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_extract_lock(agent_id: str) -> asyncio.Lock:
+    lock = _agent_extract_locks.get(agent_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _agent_extract_locks[agent_id] = lock
+    return lock
+
+
+async def extract_and_upsert_turn_memories(
+    *,
+    user_text: str,
+    reply_text: str,
+    channel: str = "web",
+    room_id: str = "",
+    task_id: str = "",
+    agent_id: str = "master",
+) -> int:
+    """채팅 내용을 분석해 기억할 가치가 있는 단위(fact/preference/rule/decision/qa/interest/task)만 추출·병합한다."""
+    if not LLM_SUMMARY_ENABLED:
+        return 0
+    norm_agent = normalize_agent_id(agent_id)
+    lock = _get_extract_lock(norm_agent)
+    async with lock:
+        from bot.engine.agy_wrapper import run_agy_cli
+
+        with _lock:
+            data = _load_unlocked(norm_agent)
+            existing_pool = []
+            for t in ("hot", "warm"):
+                for it in data["tiers"][t][-12:]:
+                    existing_pool.append({
+                        "id": it.get("id"),
+                        "tier": t,
+                        "category": it.get("category") or "fact",
+                        "topic": it.get("topic") or "",
+                        "summary": str(it.get("text") or "")[:120],
+                    })
+
+        prompt = (
+            "너는 개인 비서 봇의 장기·단기 메모리 추출기다.\n"
+            "아래 대화 턴을 분석해 '1채팅=1메모리'로 기계적 저장하지 말고, 앞으로도 기억할 가치가 있는 핵심 정보만 0~3건 추출하라.\n"
+            "단순 인사·일회성 확인·일시적 지시('오늘만 ~해줘')·내부 코드/버그수정 잡담·무의미한 점검 로그는 반드시 빈 배열 `[]`을 반환하라.\n\n"
+            "카테고리(`category`):\n"
+            "- `fact`: 개인/생활/일정/볼트/건강/자산 등 객관적 사실\n"
+            "- `preference`: 사용자 취향·선호·비선호\n"
+            "- `rule`: 앞으로 계속 지켜야 할 영구 규칙·원칙\n"
+            "- `decision`: 확정된 결정사항·변경사항\n"
+            "- `qa`: 재참조 가치가 높은 핵심 질문→답변 결론\n"
+            "- `interest`: 사용자가 지속적으로 관심 갖는 주제\n"
+            "- `task`: 현재 진행 중이거나 후속 추적이 필요한 작업(`status`: `진행중|완료`)\n\n"
+            "규칙:\n"
+            "1. 기존 메모리에 동일 주제(`topic`)나 상반되는 선호/결정이 있으면 새 항목을 추가하지 말고 `action: \"update\"`와 해당 `targetId`로 덮어쓰기/병합하라.\n"
+            "2. `summary`는 개행 없는 평문 1문장(최대 120자). `room-`/`mt-` ID, `Q:`/`A:`, `[제목]`, 이모지, 마크다운, 상투어 절대 금지.\n"
+            "3. `tier`는 진행중 작업·영구 규칙·선호·최신 결정이면 `hot`, 일반 사실·완료 지식·관심사·Q&A는 `warm`으로 지정하라.\n\n"
+            "반드시 JSON 배열만 출력하라:\n"
+            '[{"action":"add|update","targetId":"(update시 기존 id)","category":"fact|preference|rule|decision|qa|interest|task","topic":"2~14자 주제","summary":"핵심 1문장","status":"진행중|완료|(비작업은 빈문자열)","tier":"hot|warm"}]\n\n'
+            f"기존 메모리:\n{json.dumps(existing_pool, ensure_ascii=False)}\n\n"
+            f"채널: {channel}\n"
+            f"사용자 발화:\n{str(user_text or '')[:900]}\n\n"
+            f"에이전트 응답:\n{str(reply_text or '')[:1200]}"
+        )
+        extra = ["--model", LLM_SUMMARY_MODEL, "--effort", LLM_SUMMARY_EFFORT, "--sandbox"]
+        try:
+            res = await run_agy_cli(prompt, timeout_sec=25, extra_args=extra)
+        except Exception as exc:
+            logger.debug("[master_memory] 턴 메모리 추출 LLM 호출 실패: %s", exc)
+            return 0
+        if res.exit_status != "NORMAL" or not (res.stdout or "").strip():
+            return 0
+
+        m = re.search(r"\[[\s\S]*\]", res.stdout.strip())
+        if not m:
+            return 0
+        try:
+            parsed = json.loads(m.group(0))
+        except Exception:
+            return 0
+        if not isinstance(parsed, list):
+            return 0
+
+        applied = 0
+        for entry in parsed[:3]:
+            if not isinstance(entry, dict):
+                continue
+            action = str(entry.get("action") or "add").strip().lower()
+            if action == "skip":
+                continue
+            summary = str(entry.get("summary") or "").strip()
+            if not summary or len(summary) < 4:
+                continue
+            cat = normalize_category(str(entry.get("category") or "fact"), text=summary, status=str(entry.get("status") or ""))
+            topic = extract_clean_topic(str(entry.get("topic") or ""), text=summary)
+            tier = str(entry.get("tier") or ("hot" if cat in ("rule", "preference", "decision", "task") else "warm")).strip().lower()
+            if tier not in ("hot", "warm"):
+                tier = "warm"
+            target_id = str(entry.get("targetId") or "").strip() if action == "update" else ""
+            status = str(entry.get("status") or "").strip()
+            res_snap = upsert_extracted_memory(
+                text=summary,
+                category=cat,
+                topic=topic,
+                tier=tier,
+                status=status,
+                target_id=target_id,
+                room_id=room_id,
+                task_id=task_id,
+                agent_id=norm_agent,
+                llm_summarized=True,
+            )
+            if res_snap and res_snap.get("addedItem"):
+                applied += 1
+        return applied
+
+
+def _schedule_turn_memory_extraction(
+    *,
+    user_text: str,
+    reply_text: str,
+    channel: str = "web",
+    room_id: str = "",
+    task_id: str = "",
+    agent_id: str = "master",
+) -> bool:
+    """비동기 이벤트 루프에서 채팅 내용 분석·메모리 추출 태스크를 예약한다."""
+    if not LLM_SUMMARY_ENABLED:
+        return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    if len(_bg_refine_tasks) >= 6:
+        return False
+    task = loop.create_task(
+        extract_and_upsert_turn_memories(
+            user_text=user_text,
+            reply_text=reply_text,
+            channel=channel,
+            room_id=room_id,
+            task_id=task_id,
+            agent_id=agent_id,
+        )
+    )
+    _bg_refine_tasks.add(task)
+    task.add_done_callback(_bg_refine_tasks.discard)
+    return True
 
 
 async def _run_flash_low_summary(raw_text: str, *, kind: str, title: str) -> str:
@@ -145,9 +298,8 @@ async def _run_flash_low_rebalance_batch(
             "id": it["id"],
             "tier": it["tier"],
             "age": _format_age_label(float(it.get("updatedAt") or it.get("createdAt") or now), now),
-            "kind": it.get("kind") or "note",
-            "title": str(it.get("title") or "")[:40],
-            "userIntent": str(it.get("userIntent") or "")[:48],
+            "category": it.get("category") or "fact",
+            "topic": str(it.get("topic") or "")[:24],
             "text": str(it.get("text") or "")[:240],
             "needsSummary": not bool(it.get("llmSummarized")),
         }
@@ -155,20 +307,21 @@ async def _run_flash_low_rebalance_batch(
     ]
     prompt = (
         "너는 마스터 에이전트 4계층 메모리(hot→warm→cold→freeze) 리밸런싱 관리자다.\n"
-        "아래 항목 목록을 보고 각 항목의 (1) 보존 가치 및 적정 계층(`tier`: `hot|warm|cold|freeze|delete`)을 판단하고, "
-        "(2) 유지할 항목 중 `needsSummary=true`이거나 원문이 지저분하면 '사용자의 질문/관심사와 그에 대한 답변/조치 맥락'이 "
-        "자연스럽게 드러나는 개행 없는 평문 1문장(최대 100자, 마크다운/이모지/ID/'[제목]' 괄호/'Q:/A:' 접두어/상투어 금지)으로 `summary`를 작성하라.\n\n"
-        "엄격한 삭제(`delete`) 기준 — 다음에 해당하면 무조건 `\"tier\": \"delete\"`로 분류하라:\n"
-        "- 시스템 내부 개발·코드 수정·버그픽스 히스토리 (예: 함수/파일 수정, 렌더링 오류 수정, UI/버튼/슬라이더 개편, 단위 테스트 통과, 내부 리셋/재부착/유사도 로직, 스킬/프레임워크 설정 변경 완료 이력)\n"
-        "- 무의미한 정기점검·스케줄 패스 로그 (예: 토큰 버닝 기준 미달 패스, 이상 없음, 메모리 리밸런싱 자체 실행 완료 보고)\n"
-        "- 단순 인사, 일회성 확인, 다른 항목과 내용이 겹치는 중복 기억\n\n"
-        "보존할 가치 있는 기억 및 계층 배치 기준:\n"
-        "- hot (최대 8건): **현재 진행 중·미완결 사용자 작업**, **사용자의 선호·지시·규칙**, **최근 핵심 의사결정**\n"
-        "- warm (최대 16건): 최근 완료된 **옵시디언 볼트 지식/개인 기록**(가계부, 건강, 진료, 보험, 차량, 주유, 카드, 주식, 일정 등) 중 단기 참조 맥락\n"
-        "- cold (최대 32건): 완전히 종결된 과거 볼트 작업, 일회성 유용한 조회 결과\n"
-        "- freeze (최대 100건): 오래되었으나 장기 보존 가치가 있는 개인 기록·아카이브\n\n"
-        "반드시 JSON 배열만 출력하라. 형식:\n"
-        '[{"id":"...","tier":"hot|warm|cold|freeze|delete","summary":"...(변경 불필요 또는 delete 시 빈 문자열)"}]\n\n'
+        "전 계층(HOT/WARM/COLD/FREEZE)을 제목/내용 구분 없는 단일 의미 단위(`category`, `topic`, `summary`)로 통일한다.\n"
+        "각 항목의 (1) 보존 가치 및 적정 계층(`tier`: `hot|warm|cold|freeze|delete`), "
+        "(2) `category`(`fact|preference|rule|decision|qa|interest|task`)와 짧은 `topic`(2~14자), "
+        "(3) `needsSummary=true`이거나 원문에 ID/태그가 섞여 있으면 개행 없는 평문 1문장(최대 100자, 마크다운/이모지/ID/'[제목]'/'Q:/A:'/상투어 금지)으로 `summary`를 작성하라.\n\n"
+        "엄격한 삭제(`delete`) 기준:\n"
+        "- 시스템 내부 개발·코드 수정·버그픽스 히스토리\n"
+        "- 무의미한 정기점검·스케줄 패스 로그 (이상 없음, 리밸런싱 완료 등)\n"
+        "- 단순 인사, 일회성 확인, 다른 항목과 중복되는 기억\n\n"
+        "계층 배치 기준:\n"
+        "- hot (최대 8건): 진행중 작업, 영구 규칙·선호, 최신 핵심 결정\n"
+        "- warm (최대 16건): 최근 완료된 볼트 지식/개인 기록/관심사/핵심 Q&A\n"
+        "- cold (최대 32건): 종결된 과거 기록·참조용 사실\n"
+        "- freeze (최대 100건): 장기 보존 아카이브\n\n"
+        "반드시 JSON 배열만 출력하라:\n"
+        '[{"id":"...","tier":"hot|warm|cold|freeze|delete","category":"fact|preference|rule|decision|qa|interest|task","topic":"주제","summary":"...(변경 불필요 또는 delete 시 빈 문자열)"}]\n\n'
         f"항목 목록:\n{json.dumps(compact_payload, ensure_ascii=False)}"
     )
     extra = ["--model", LLM_SUMMARY_MODEL, "--effort", LLM_SUMMARY_EFFORT, "--sandbox"]
@@ -205,6 +358,8 @@ async def _run_flash_low_rebalance_batch(
         decisions[eid] = {
             "tier": resolved_tier,
             "summary": str(entry.get("summary") or "").strip(),
+            "category": str(entry.get("category") or "").strip().lower(),
+            "topic": str(entry.get("topic") or "").strip(),
         }
     return decisions
 
@@ -262,21 +417,26 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
 
                 new_sum = dec.get("summary") or ""
                 if new_sum:
-                    cleaned = clean_memory_markdown(new_sum)
+                    cleaned = strip_memory_meta_tags(clean_memory_markdown(new_sum))
                     cleaned = " ".join(cleaned.split()).strip(" \"'·-:;")
                     if len(cleaned) >= 6:
-                        short_tag, _ = _compact_prompt_tag(str(it.get("text") or ""))
-                        final_text = (
-                            f"{short_tag} {cleaned}".strip()
-                            if (short_tag and not cleaned.startswith("["))
-                            else cleaned
-                        )
-                        final_text = _smart_clip(final_text, AUTO_SUMMARY_MAX_CHARS)
+                        final_text = _smart_clip(cleaned, AUTO_SUMMARY_MAX_CHARS)
                         if final_text and final_text != it.get("text"):
                             it["text"] = final_text
                             it["chars"] = len(final_text)
                             it["llmSummarized"] = True
                             summarized_cnt += 1
+                new_cat = dec.get("category") or ""
+                if new_cat in MEMORY_CATEGORIES:
+                    it["category"] = new_cat
+                new_topic = dec.get("topic") or ""
+                if new_topic:
+                    cleaned_topic = extract_clean_topic(new_topic, text=str(it.get("text") or ""))
+                    if cleaned_topic:
+                        it["topic"] = cleaned_topic
+                it.pop("title", None)
+                it.pop("userIntent", None)
+                it.pop("actionTaken", None)
 
                 if target_tier in TIERS and target_tier != cur_tier:
                     if it in data["tiers"][cur_tier]:

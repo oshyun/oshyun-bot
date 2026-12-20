@@ -798,6 +798,8 @@ async def handle_orchestrator_memory_post(request: web.Request) -> web.Response:
                 user_intent=str(payload.get("userIntent") or payload.get("user_intent") or "").strip(),
                 action_taken=str(payload.get("actionTaken") or payload.get("action_taken") or "").strip(),
                 topic=str(payload.get("topic") or "").strip(),
+                category=str(payload.get("category") or "").strip(),
+                status=str(payload.get("status") or "").strip(),
             )
         elif action == "demote":
             from_tier = str(payload.get("fromTier") or payload.get("from_tier") or payload.get("tier") or "hot").strip().lower()
@@ -818,7 +820,9 @@ async def handle_orchestrator_memory_post(request: web.Request) -> web.Response:
                 "action": "update",
                 "id": item_id,
                 "text": payload.get("text"),
-                "title": payload.get("title"),
+                "topic": payload.get("topic") if payload.get("topic") is not None else payload.get("title"),
+                "category": payload.get("category"),
+                "status": payload.get("status"),
                 "tier": payload.get("tier") or payload.get("toTier"),
             }], agent_id=agent_id)
         elif action == "batch":

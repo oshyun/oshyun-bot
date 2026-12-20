@@ -19,7 +19,9 @@ from bot.master.memory_text import (  # noqa: F401
     AUTO_SUMMARY_KINDS,
     AUTO_SUMMARY_MAX_CHARS,
     AUTO_SUMMARY_TITLE_CHARS,
+    CATEGORY_LABELS,
     CURRENT_VERSION,
+    MEMORY_CATEGORIES,
     NEXT_TIER,
     PREV_TIER,
     TIER_LABELS,
@@ -93,6 +95,7 @@ from bot.master.memory_text import (  # noqa: F401
     _strip_ui_paste_noise,
     _task_ids_match,
     clean_memory_markdown,
+    extract_clean_topic,
     extract_recent_user_interests,
     format_child_followup_memory,
     format_dispatch_memory,
@@ -100,6 +103,8 @@ from bot.master.memory_text import (  # noqa: F401
     format_task_event_memory,
     is_internal_system_noise,
     normalize_agent_id,
+    normalize_category,
+    strip_memory_meta_tags,
     summarize_memory_entry,
     summarize_memory_title,
     summarize_user_query,
@@ -143,6 +148,7 @@ from bot.master.memory_store import (  # noqa: F401
     remove_memories_for_deleted_messages,
     update_memory_item_text,
     update_tier_limits,
+    upsert_extracted_memory,
 )
 from bot.master.memory_rebalance import (  # noqa: F401
     LLM_SUMMARY_EFFORT,
@@ -154,6 +160,8 @@ from bot.master.memory_rebalance import (  # noqa: F401
     _run_flash_low_rebalance_batch,
     _run_flash_low_summary,
     _schedule_llm_refine,
+    _schedule_turn_memory_extraction,
+    extract_and_upsert_turn_memories,
     rebalance_memory_with_llm,
 )
 from bot.master.memory_context import (  # noqa: F401

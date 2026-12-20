@@ -6,10 +6,29 @@ import re
 import time
 from typing import Any
 
-CURRENT_VERSION = 4
+CURRENT_VERSION = 5
 AUTO_SUMMARY_MAX_CHARS = 180
 AUTO_SUMMARY_TITLE_CHARS = 44
 AUTO_SUMMARY_KINDS: frozenset[str] = frozenset({"dispatch", "notify", "task_event", "turn", "child_followup"})
+
+MEMORY_CATEGORIES: tuple[str, ...] = (
+    "fact",
+    "preference",
+    "rule",
+    "decision",
+    "qa",
+    "interest",
+    "task",
+)
+CATEGORY_LABELS: dict[str, str] = {
+    "fact": "사실",
+    "preference": "선호",
+    "rule": "규칙",
+    "decision": "결정",
+    "qa": "Q&A",
+    "interest": "관심사",
+    "task": "작업",
+}
 
 TIERS: tuple[str, ...] = ("hot", "warm", "cold", "freeze")
 NEXT_TIER: dict[str, str | None] = {
@@ -1210,6 +1229,103 @@ def _strip_prompt_noise(text: str) -> str:
     return re.sub(r"\s{2,}", " ", s).strip(" ·,;:-")
 
 
+def normalize_category(
+    category: str = "",
+    *,
+    kind: str = "",
+    text: str = "",
+    status: str = "",
+) -> str:
+    """메모리 항목의 의미론적 카테고리(fact/preference/rule/decision/qa/interest/task)를 정규화한다."""
+    raw = str(category or "").strip().lower()
+    alias = {
+        "사실": "fact",
+        "선호": "preference",
+        "규칙": "rule",
+        "결정": "decision",
+        "q&a": "qa",
+        "질문": "qa",
+        "관심사": "interest",
+        "작업": "task",
+    }
+    raw = alias.get(raw, raw)
+    if raw in MEMORY_CATEGORIES:
+        return raw
+
+    k = str(kind or "").strip().lower()
+    s = str(status or "").strip()
+    t = str(text or "").strip()
+
+    if k == "dispatch" or s == "진행중":
+        return "task"
+    if re.search(r"(?:절대|항상|금지|원칙|규칙|무조건|하지\s*마|해야\s*함|유지해야)", t):
+        return "rule"
+    if re.search(r"(?:선호|좋아|싫어|취향|스타일|원함|선호함)", t):
+        return "preference"
+    if re.search(r"(?:확정|결정|채택|하기로\s*함|폐지|도입|전환|변경함)", t):
+        return "decision"
+    if re.search(r"(?:궁금|관심|알아보|찾아보)", t):
+        return "interest"
+    if re.match(r"^(?:Q:|질문[:\s])", t) or " → " in t:
+        return "qa"
+    if k in ("notify", "task_event") and s in ("완료", "실패"):
+        return "fact"
+    return "fact"
+
+
+def extract_clean_topic(topic: str = "", *, title: str = "", text: str = "", max_chars: int = 24) -> str:
+    """메타 태그·날짜·ID·접두어를 제거한 깔끔한 주제 키워드(2~24자)를 추출한다."""
+    for raw_src in (topic, title):
+        cand = str(raw_src or "").strip()
+        if not cand:
+            continue
+        cand = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", cand)
+        cand = re.sub(r"^(?:보고|스케줄|정기점검|위임|후속대화)\s*:\s*", "", cand)
+        cand = re.sub(r"^(?:매일|매주|매월)\s*(?:오전|오후|아침|저녁)?\s*\d{1,2}:\d{2}\s*[—\-·]?\s*", "", cand)
+        cand = _RE_PROMPT_NOISE_ID.sub("", cand)
+        cand = _RE_EMOJI_DECOR.sub(" ", cand)
+        cand = clean_memory_markdown(cand)
+        cand = " ".join(cand.split()).strip(" ·,;:-—…")
+        if " · " in cand:
+            cand = cand.split(" · ")[-1].strip(" ·,;:-—…")
+        if cand and not _is_generic_report_title(cand) and cand not in ("정기점검", "하위보고", "일반대화", "메모리"):
+            return _smart_clip(cand, max_chars)
+
+    # topic/title 모두 빈약하면 text 첫 구절에서 주제 힌트 추출
+    t_clean = strip_memory_meta_tags(str(text or ""))
+    t_clean = _strip_prompt_noise(clean_memory_markdown(t_clean))
+    if not t_clean:
+        return ""
+    first_clause = re.split(r"[—\-\n]|(?:\s+·\s+)", t_clean, maxsplit=1)[0].strip(" ·,;:-—")
+    words = first_clause.split()
+    if not words:
+        return ""
+    cand = " ".join(words[:3])
+    return _smart_clip(cand, max_chars) if len(cand) >= 2 else ""
+
+
+def strip_memory_meta_tags(text: str) -> str:
+    """저장·표시·주입용 본문에서 `[완료|room-...|mt-...]`, `Q:/A:`, `[후속대화|...]` 등 기계적 메타 태그를 제거한다."""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    # 앞부분 대괄호 메타태그 제거 (단, 의미 있는 도메인 태그 [세컨브레인]/[스킨케어] 등은 마지막에 정규화)
+    while True:
+        m = _RE_PROMPT_TAG.match(s)
+        if not m:
+            break
+        s = s[m.end() :].strip()
+    s = re.sub(r"^\[(?:완료|진행중|실패|완료응답|후속대화(?:#\d+)?|보고:[^\]]+|위임:[^\]]+|COMPLETED:[^\]]+|FAILED:[^\]]+|PARTIAL_SUCCESS:[^\]]+|INTERIM_REPORT:[^\]]+)\]\s*", "", s)
+    qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", s, re.DOTALL)
+    if qa_m:
+        q_part = qa_m.group(1).strip()
+        a_part = qa_m.group(2).strip()
+        s = _format_narrative_qa(q_part, a_part, max_chars=AUTO_SUMMARY_MAX_CHARS)
+    s = _RE_PROMPT_NOISE_ID.sub("", s)
+    s = re.sub(r"\s{2,}", " ", s).strip(" ·,;:-")
+    return s
+
+
 def extract_recent_user_interests(items: list[dict[str, Any]], *, max_topics: int = 5) -> list[str]:
     """메모리 항목 목록에서 최근 사용자의 관심사·주제 키워드를 중복 없이 추출한다."""
     topics: list[str] = []
@@ -1225,13 +1341,11 @@ def extract_recent_user_interests(items: list[dict[str, Any]], *, max_topics: in
         )
         if not raw_cand:
             continue
-        cand = clean_memory_markdown(_strip_prompt_noise(re.sub(r"^\[[^\]]+\]\s*", "", raw_cand)))
-        cand = " ".join(cand.split()).strip(" ·,;:-—")
+        cand = extract_clean_topic(raw_cand, max_chars=26)
         if not cand or len(cand) < 2 or _is_generic_report_title(cand):
             continue
         if cand in ("정기점검", "하위보고", "일반대화"):
             continue
-        cand = _smart_clip(cand, 26)
         norm = _norm_plain(cand)
         if not norm or any(norm == s or (len(norm) >= 4 and (norm in s or s in norm)) for s in seen):
             continue
@@ -1246,29 +1360,14 @@ def _format_prompt_memory_line(
     item: dict[str, Any],
     *,
     max_text_chars: int,
-    max_title_chars: int = 28,
+    max_title_chars: int = 24,
 ) -> str:
-    """메모리 항목 1건을 '[제목] 내용' 대신 질문·관심사와 답변·조치 맥락이 드러나는 컴팩트 1줄로 포맷한다."""
-    raw_title = " ".join(str(item.get("title") or "").split())
+    """전 계층(HOT/WARM/COLD/FREEZE) 공통으로 `[유형/주제] 핵심 기억` 단일 포맷 1줄을 생성한다."""
     raw_text = " ".join(str(item.get("text") or "").split())
-    raw_intent = " ".join(str(item.get("userIntent") or "").split())
-    raw_action = " ".join(str(item.get("actionTaken") or "").split())
-    if not raw_text and not raw_action:
+    if not raw_text:
         return ""
 
-    short_tag, body = _compact_prompt_tag(raw_text)
-
-    qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", body)
-    if qa_m:
-        if not raw_intent:
-            raw_intent = qa_m.group(1).strip()
-        body = qa_m.group(2).strip()
-    elif not raw_intent and " — " in body and not short_tag:
-        parts = body.split(" — ", 1)
-        if 2 <= len(parts[0].strip()) <= 44 and parts[1].strip():
-            raw_intent = parts[0].strip()
-            body = parts[1].strip()
-
+    body = strip_memory_meta_tags(raw_text)
     body = _strip_prompt_noise(body)
 
     if " · " in body:
@@ -1288,32 +1387,26 @@ def _format_prompt_memory_line(
         body,
     ).strip(" ·,;:-")
 
-    context_src = _strip_prompt_noise(raw_intent or raw_title)
-    short_context = _smart_clip(context_src, max_title_chars) if context_src else ""
+    if not body:
+        return ""
 
-    effective_body = body or raw_action or raw_text
-    if short_context and effective_body.startswith(short_context):
-        trimmed = effective_body[len(short_context) :].lstrip(" ·,:—-")
-        if trimmed:
-            effective_body = trimmed
-
-    clipped_body = _smart_clip(effective_body, max_text_chars)
-    norm_ctx = _norm_plain(short_context) if short_context else ""
-    norm_body = _norm_plain(clipped_body)
-    has_distinct_ctx = bool(
-        short_context
-        and not _is_generic_report_title(short_context)
-        and (not norm_ctx or norm_ctx not in norm_body)
+    cat = normalize_category(
+        str(item.get("category") or ""),
+        kind=str(item.get("kind") or ""),
+        text=body,
+        status=str(item.get("status") or ""),
     )
+    cat_label = CATEGORY_LABELS.get(cat, "사실")
+    topic = extract_clean_topic(
+        str(item.get("topic") or ""),
+        title=str(item.get("title") or ""),
+        max_chars=max_title_chars,
+    )
+    status = str(item.get("status") or "").strip()
+    if not status and cat == "task":
+        status = _infer_item_status(str(item.get("kind") or ""), raw_text)
 
-    if item.get("llmSummarized"):
-        return f"  - {short_tag} {clipped_body}".rstrip() if short_tag else f"  - {clipped_body}".rstrip()
-
-    if short_tag:
-        if has_distinct_ctx:
-            return f"  - {short_tag} {short_context} → {clipped_body}".rstrip()
-        return f"  - {short_tag} {clipped_body}".rstrip()
-
-    if has_distinct_ctx:
-        return f"  - {short_context} → {clipped_body}".rstrip()
-    return f"  - {clipped_body}".rstrip()
+    clipped_body = _smart_clip(body, max_text_chars)
+    prefix = f"[{cat_label}/{topic}]" if topic else f"[{cat_label}]"
+    status_suffix = f" ({status})" if status in ("진행중", "실패") else ""
+    return f"  - {prefix} {clipped_body}{status_suffix}".rstrip()

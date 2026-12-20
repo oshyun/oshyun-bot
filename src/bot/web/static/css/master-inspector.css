@@ -476,44 +476,39 @@
   padding: 1px 6px;
   border-radius: 999px;
   font-size: calc(10px * var(--ui-scale, 1));
-  font-weight: 500;
+  font-weight: 600;
   background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+.msb-mem-topic-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: calc(10px * var(--ui-scale, 1));
+  font-weight: 500;
+  background: var(--bg-card);
   border: 1px solid var(--border);
   color: var(--text-3);
 }
-.msb-mem-qa {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.msb-mem-qa-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-}
-.msb-mem-qa-tag {
-  flex-shrink: 0;
-  margin-top: 2px;
-  padding: 0 5px;
+.msb-mem-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
   border-radius: 4px;
   font-size: calc(9.5px * var(--ui-scale, 1));
   font-weight: 600;
-  line-height: 1.5;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  color: var(--text-3);
-}
-.msb-mem-qa-tag.is-ans {
-  background: rgba(16, 185, 129, 0.1);
-  border-color: rgba(16, 185, 129, 0.28);
+  background: rgba(16, 185, 129, 0.12);
   color: var(--accent, #10b981);
 }
-.msb-mem-qa-q {
-  font-size: calc(11.5px * var(--ui-scale, 1));
-  color: var(--text-1);
-  line-height: 1.42;
-  word-break: break-word;
+.msb-mem-status-pill.is-fail {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger, #ef4444);
 }
 .msb-mem-badge {
   display: inline-flex;

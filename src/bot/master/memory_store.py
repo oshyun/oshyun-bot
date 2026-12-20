@@ -17,6 +17,7 @@ from bot.master.memory_text import (
     AUTO_SUMMARY_MAX_CHARS,
     AUTO_SUMMARY_TITLE_CHARS,
     CURRENT_VERSION,
+    MEMORY_CATEGORIES,
     NEXT_TIER,
     PREV_TIER,
     TIER_LABELS,
@@ -36,10 +37,13 @@ from bot.master.memory_text import (
     _strip_boilerplate,
     _task_ids_match,
     clean_memory_markdown,
+    extract_clean_topic,
     extract_recent_user_interests,
     format_notify_memory,
     is_internal_system_noise,
     normalize_agent_id,
+    normalize_category,
+    strip_memory_meta_tags,
     summarize_memory_entry,
     summarize_memory_title,
     summarize_user_query,
@@ -158,6 +162,7 @@ def _compact_and_dedup_unlocked(
     seen_recurring_rooms: set[str] = set()
     report_entries: list[tuple[str, str, str, dict[str, Any]]] = []
     seen_dispatch_by_task: list[tuple[str, str, str, dict[str, Any]]] = []
+    generic_topic_items: set[int] = set()
 
     def _find_matching_report(tid: str, rid: str) -> tuple[str, dict[str, Any]] | None:
         for r_tid, r_rid, r_tier, r_it in report_entries:
@@ -195,8 +200,9 @@ def _compact_and_dedup_unlocked(
                         it["roomId"] = room_id
 
             target_cap = min(item_max, AUTO_SUMMARY_MAX_CHARS) if kind in AUTO_SUMMARY_KINDS else item_max
+            legacy_title = str(it.get("title") or it.get("userIntent") or "").strip()
             new_title = summarize_memory_title(
-                str(it.get("title") or ""), kind=kind, room_id=room_id, task_id=task_id,
+                legacy_title, kind=kind, room_id=room_id, task_id=task_id,
             )
             if kind in AUTO_SUMMARY_KINDS:
                 new_text = summarize_memory_entry(
@@ -204,6 +210,12 @@ def _compact_and_dedup_unlocked(
                 )
             else:
                 new_text = _clip_text(raw_text, target_cap)
+
+            inferred_status = str(it.get("status") or "").strip() or _infer_item_status(kind, new_text or raw_text)
+            clean_body = strip_memory_meta_tags(new_text)
+            if not clean_body:
+                clean_body = strip_memory_meta_tags(raw_text)
+            new_text = _smart_clip(clean_body, target_cap) if clean_body else ""
 
             if not new_text:
                 cleaned += 1
@@ -215,31 +227,49 @@ def _compact_and_dedup_unlocked(
                 cleaned += 1
                 continue
 
-            if new_text != raw_text or new_title != str(it.get("title") or ""):
+            clean_topic = extract_clean_topic(
+                str(it.get("topic") or ""),
+                title=new_title,
+                text=new_text,
+            )
+            if not it.get("topic") and (not new_title or _is_generic_report_title(new_title)):
+                generic_topic_items.add(id(it))
+            clean_cat = normalize_category(
+                str(it.get("category") or ""),
+                kind=kind,
+                text=new_text,
+                status=inferred_status,
+            )
+
+            if new_text != raw_text or "title" in it or "userIntent" in it or "actionTaken" in it:
                 compacted += 1
 
-            it["title"] = new_title
+            it["category"] = clean_cat
+            if clean_topic:
+                it["topic"] = clean_topic
+            else:
+                it.pop("topic", None)
+            it["status"] = inferred_status if (clean_cat == "task" or inferred_status in ("진행중", "실패")) else ""
             it["text"] = new_text
             it["chars"] = len(new_text)
             it["tier"] = t
-            if it.get("llmSummarized") and it.get("actionTaken"):
-                it.pop("actionTaken", None)
+            it.pop("title", None)
+            it.pop("userIntent", None)
+            it.pop("actionTaken", None)
 
             if kind == "dispatch" and task_id:
                 rep_match = _find_matching_report(task_id, room_id)
                 if rep_match is not None:
                     _, keeper = rep_match
-                    if _is_generic_report_title(keeper.get("title") or "") and not _is_generic_report_title(new_title):
-                        keeper["title"] = new_title
+                    if clean_topic and (not keeper.get("topic") or id(keeper) in generic_topic_items):
+                        keeper["topic"] = clean_topic
+                        generic_topic_items.discard(id(keeper))
                     merged += 1
                     continue
 
             is_report_like = bool(
                 task_id
-                and (
-                    kind in ("notify", "task_event")
-                    or (kind == "turn" and new_text.startswith(("[완료응답", "[보고:")))
-                )
+                and kind in ("notify", "task_event", "turn")
             )
             if is_report_like:
                 rep_match = _find_matching_report(task_id, room_id)
@@ -251,23 +281,23 @@ def _compact_and_dedup_unlocked(
                     keeper["updatedAt"] = max(float(keeper.get("updatedAt") or 0), float(it.get("updatedAt") or ts))
                     if len(task_id) > len(str(keeper.get("taskId") or "")):
                         keeper["taskId"] = task_id
-                    if _is_generic_report_title(keeper.get("title") or "") and not _is_generic_report_title(new_title):
-                        keeper["title"] = new_title
+                    if not keeper.get("topic") and clean_topic:
+                        keeper["topic"] = clean_topic
                     merged += 1
                     continue
 
                 for d_idx in range(len(seen_dispatch_by_task) - 1, -1, -1):
                     d_tid, d_rid, d_tier, d_it = seen_dispatch_by_task[d_idx]
                     if _task_ids_match(task_id, d_tid, room_id, d_rid):
-                        if _is_generic_report_title(it.get("title") or "") and not _is_generic_report_title(d_it.get("title") or ""):
-                            it["title"] = d_it["title"]
+                        if not it.get("topic") and d_it.get("topic"):
+                            it["topic"] = d_it["topic"]
                         target_list = new_items if d_tier == t else data["tiers"][d_tier]
                         if d_it in target_list:
                             target_list.remove(d_it)
                         seen_dispatch_by_task.pop(d_idx)
                         merged += 1
 
-            norm_key = _norm_dedup_key(kind, new_text)
+            norm_key = _norm_dedup_key(clean_cat, new_text)
             if norm_key in seen_texts:
                 merged += 1
                 continue
@@ -544,7 +574,7 @@ def _dedup_recurring_and_burst_notify_unlocked(
                 cand = items[idx]
                 if cand.get("kind") != "notify" or str(cand.get("roomId") or "").strip() != clean_room:
                     continue
-                if _is_recurring_schedule_item(str(cand.get("title") or ""), str(cand.get("text") or "")):
+                if _is_recurring_schedule_item(str(cand.get("topic") or cand.get("title") or ""), str(cand.get("text") or "")):
                     items.pop(idx)
         return
 
@@ -559,7 +589,7 @@ def _dedup_recurring_and_burst_notify_unlocked(
         for idx, cand in enumerate(hot_items)
         if cand.get("kind") == "notify"
         and str(cand.get("roomId") or "").strip() == clean_room
-        and _norm_plain(str(cand.get("title") or "")) == norm_title
+        and _norm_plain(str(cand.get("topic") or cand.get("title") or "")) == norm_title
     ]
     if len(same_topic_indices) >= 2:
         warm_lim = int(data["limits"]["warm"]["itemMaxChars"])
@@ -728,9 +758,7 @@ def _try_merge_report_unlocked(
     """동일 taskId 를 가진 완료 보고/후속 응답이 있으면 기존 항목 또는 대기 dispatch 에 병합한다."""
     if not clean_task:
         return None
-    is_report_item = clean_kind in ("notify", "task_event") or (
-        clean_kind == "turn" and clean_text.startswith("[완료응답")
-    )
+    is_report_item = clean_kind in ("notify", "task_event", "turn")
     if not is_report_item:
         return None
 
@@ -785,19 +813,27 @@ def _try_merge_report_unlocked(
                 if m_tag:
                     final_text = _smart_clip(f"{m_tag.group(1)} {d_title} — {m_tag.group(2)}", summary_limit)
 
-            d_goal = str(disp.get("taskGoal") or "").strip()
-            if not d_goal:
-                d_goal = _RE_DISPATCH_TAG_PREFIX.sub("", str(disp.get("text") or "")).strip() or d_title
-
+            clean_body = strip_memory_meta_tags(final_text) or final_text
+            clean_topic = extract_clean_topic(
+                str(disp.get("topic") or ""),
+                title=resolved_title,
+                text=clean_body,
+            )
+            final_status = _infer_item_status(clean_kind, final_text)
+            final_cat = normalize_category(
+                str(disp.get("category") or ""),
+                kind=clean_kind,
+                text=clean_body,
+                status=final_status,
+            )
             folded = {
                 "id": disp.get("id") or f"mm-{uuid.uuid4().hex[:8]}",
                 "tier": target_tier,
+                "category": final_cat,
                 "kind": clean_kind,
-                "status": _infer_item_status(clean_kind, final_text),
-                "title": resolved_title,
-                "taskGoal": _smart_clip(d_goal, 120) if d_goal else "",
-                "text": final_text,
-                "chars": len(final_text),
+                "status": final_status if (final_cat == "task" or final_status in ("진행중", "실패")) else "",
+                "text": _smart_clip(clean_body, summary_limit),
+                "chars": len(_smart_clip(clean_body, summary_limit)),
                 "roomId": clean_room or disp.get("roomId") or "",
                 "taskId": clean_task,
                 "createdAt": disp.get("createdAt") or now,
@@ -806,10 +842,8 @@ def _try_merge_report_unlocked(
                 "fromTier": disp.get("tier") if disp.get("tier") != target_tier else disp.get("fromTier"),
                 "demoteCount": int(disp.get("demoteCount") or 0),
             }
-            if disp.get("userIntent"):
-                folded["userIntent"] = disp["userIntent"]
-            if disp.get("topic"):
-                folded["topic"] = disp["topic"]
+            if clean_topic:
+                folded["topic"] = clean_topic
             data["tiers"][target_tier].append(folded)
             return folded
 
@@ -844,14 +878,20 @@ def _try_merge_child_followup_unlocked(
                 continue
             if str(cand.get("roomId") or "").strip() != clean_room:
                 continue
-            cand["text"] = clean_text
-            cand["chars"] = len(clean_text)
+            clean_followup_body = strip_memory_meta_tags(clean_text) or clean_text
+            cand["text"] = clean_followup_body
+            cand["chars"] = len(clean_followup_body)
             cand["updatedAt"] = now
             cand["followupCount"] = int(cand.get("followupCount") or 1) + 1
             if clean_task and not cand.get("taskId"):
                 cand["taskId"] = clean_task
-            if clean_title:
-                cand["title"] = clean_title
+            new_topic = extract_clean_topic(str(cand.get("topic") or ""), title=clean_title, text=clean_followup_body)
+            if new_topic:
+                cand["topic"] = new_topic
+            cand["category"] = normalize_category(str(cand.get("category") or ""), kind=clean_kind, text=clean_followup_body)
+            cand.pop("title", None)
+            cand.pop("userIntent", None)
+            cand.pop("actionTaken", None)
             if search_tier != target_tier and target_tier == "hot":
                 items.pop(idx)
                 cand["tier"] = target_tier
@@ -908,6 +948,9 @@ def add_memory(
     user_intent: str = "",
     action_taken: str = "",
     topic: str = "",
+    category: str = "",
+    status: str = "",
+    upsert_by_topic: bool = False,
 ) -> dict[str, Any]:
     """새 기억 항목을 지정 계층(기본 hot)에 추가하고 초과분을 하위 캐시로 연쇄 이동한다."""
     target_tier = str(tier or "hot").strip().lower()
@@ -928,24 +971,32 @@ def add_memory(
         clean_kind = str(kind or "note").strip() or "note"
         clean_room = str(room_id or "").strip()
         clean_task = str(task_id or "").strip()
-        clean_intent = _clip_text(user_intent, 80) if user_intent else ""
-        clean_action = _clip_text(action_taken, AUTO_SUMMARY_MAX_CHARS) if action_taken else ""
-        clean_topic = _clip_text(topic, 32) if topic else ""
         item_limit = int(data["limits"][target_tier]["itemMaxChars"])
         should_summarize = (clean_kind in AUTO_SUMMARY_KINDS) if summarize is None else bool(summarize)
 
         summary_limit = min(item_limit, AUTO_SUMMARY_MAX_CHARS) if should_summarize else item_limit
-        clean_title = summarize_memory_title(title, kind=clean_kind, room_id=clean_room, task_id=clean_task)
+        clean_title = summarize_memory_title(title or user_intent, kind=clean_kind, room_id=clean_room, task_id=clean_task)
+
+        raw_input = str(text or "").strip()
+        if not raw_input and action_taken:
+            raw_input = str(action_taken).strip()
 
         if should_summarize:
             clean_text = summarize_memory_entry(
-                text, kind=clean_kind, title=clean_title, room_id=clean_room, task_id=clean_task, max_chars=summary_limit,
+                raw_input, kind=clean_kind, title=clean_title, room_id=clean_room, task_id=clean_task, max_chars=summary_limit,
             )
         else:
-            clean_text = _clip_text(text, item_limit)
+            clean_text = _clip_text(raw_input, item_limit)
+
+        inferred_status = str(status or "").strip() or _infer_item_status(clean_kind, clean_text or raw_input)
+        clean_text = strip_memory_meta_tags(clean_text) or clean_text
+        clean_text = _smart_clip(clean_text, summary_limit if should_summarize else item_limit)
 
         if not clean_text:
             raise ValueError("저장할 메모리 내용이 비어 있습니다.")
+
+        clean_topic = extract_clean_topic(topic, title=clean_title, text=clean_text)
+        clean_cat = normalize_category(category, kind=clean_kind, text=clean_text, status=inferred_status)
 
         should_filter = should_summarize if filter_noise is None else bool(filter_noise)
         if should_filter:
@@ -1006,12 +1057,14 @@ def add_memory(
             )
         refine_item_id: str | None = None
         if merged_item is not None:
-            if clean_intent and not merged_item.get("userIntent"):
-                merged_item["userIntent"] = clean_intent
-            if clean_action:
-                merged_item["actionTaken"] = clean_action
             if clean_topic and not merged_item.get("topic"):
                 merged_item["topic"] = clean_topic
+            merged_item["category"] = normalize_category(
+                str(merged_item.get("category") or clean_cat),
+                kind=clean_kind,
+                text=str(merged_item.get("text") or clean_text),
+                status=str(merged_item.get("status") or inferred_status),
+            )
             cascade_info = _cascade_overflow_unlocked(data, now=now)
             _save_unlocked(data, now=now, agent_id=norm_agent)
             snap = _snapshot_unlocked(data, agent_id=norm_agent)
@@ -1021,24 +1074,43 @@ def add_memory(
                 refine_item_id = str(merged_item.get("id") or "") or None
         else:
             tier_list = data["tiers"][target_tier]
-            norm_new = _norm_dedup_key(clean_kind, clean_text)
+            norm_new = _norm_dedup_key(clean_cat, clean_text)
             dup_idx = next(
                 (
                     idx
                     for idx in range(len(tier_list) - 1, -1, -1)
                     if _norm_dedup_key(
-                        str(tier_list[idx].get("kind") or "note"),
+                        str(tier_list[idx].get("category") or tier_list[idx].get("kind") or "fact"),
                         str(tier_list[idx].get("text") or ""),
                     )
                     == norm_new
                 ),
                 None,
             )
+            if dup_idx is None and upsert_by_topic and clean_topic:
+                norm_topic = _norm_plain(clean_topic)
+                if norm_topic:
+                    dup_idx = next(
+                        (
+                            idx
+                            for idx in range(len(tier_list) - 1, -1, -1)
+                            if _norm_plain(str(tier_list[idx].get("topic") or "")) == norm_topic
+                            and str(tier_list[idx].get("category") or "") == clean_cat
+                        ),
+                        None,
+                    )
             if dup_idx is not None:
                 duplicate_item = tier_list.pop(dup_idx)
+                duplicate_item["text"] = clean_text
+                duplicate_item["chars"] = len(clean_text)
+                duplicate_item["category"] = clean_cat
+                duplicate_item["status"] = inferred_status if (clean_cat == "task" or inferred_status in ("진행중", "실패")) else ""
                 duplicate_item["updatedAt"] = now
-                if clean_title:
-                    duplicate_item["title"] = clean_title
+                if clean_topic:
+                    duplicate_item["topic"] = clean_topic
+                duplicate_item.pop("title", None)
+                duplicate_item.pop("userIntent", None)
+                duplicate_item.pop("actionTaken", None)
                 tier_list.append(duplicate_item)
                 item = dict(duplicate_item)
                 cascade_info = {"cascaded": 0, "dropped": 0}
@@ -1055,9 +1127,9 @@ def add_memory(
                 item = {
                     "id": f"mm-{uuid.uuid4().hex[:8]}",
                     "tier": target_tier,
+                    "category": clean_cat,
                     "kind": clean_kind,
-                    "status": _infer_item_status(clean_kind, clean_text),
-                    "title": clean_title,
+                    "status": inferred_status if (clean_cat == "task" or inferred_status in ("진행중", "실패")) else "",
                     "text": clean_text,
                     "chars": len(clean_text),
                     "roomId": clean_room,
@@ -1068,10 +1140,6 @@ def add_memory(
                     "fromTier": None,
                     "demoteCount": 0,
                 }
-                if clean_intent:
-                    item["userIntent"] = clean_intent
-                if clean_action:
-                    item["actionTaken"] = clean_action
                 if clean_topic:
                     item["topic"] = clean_topic
                 tier_list.append(item)
@@ -1360,23 +1428,26 @@ def apply_memory_batch(operations: list[dict[str, Any]], *, agent_id: str = "mas
             if act == "update":
                 new_text = op.get("text")
                 if new_text is not None:
-                    cleaned = _smart_clip(clean_memory_markdown(str(new_text)), AUTO_SUMMARY_MAX_CHARS)
+                    cleaned = _smart_clip(
+                        strip_memory_meta_tags(clean_memory_markdown(str(new_text))) or clean_memory_markdown(str(new_text)),
+                        AUTO_SUMMARY_MAX_CHARS,
+                    )
                     if cleaned:
                         it["text"] = cleaned
                         it["chars"] = len(cleaned)
                         it["llmSummarized"] = True
-                        it.pop("actionTaken", None)
-                new_title = op.get("title")
-                if new_title is not None and str(new_title).strip():
-                    it["title"] = _clip_text(str(new_title).strip(), AUTO_SUMMARY_TITLE_CHARS)
-                if op.get("userIntent") is not None:
-                    it["userIntent"] = _clip_text(str(op.get("userIntent") or "").strip(), 80)
-                if op.get("actionTaken") is not None:
-                    act_val = _clip_text(str(op.get("actionTaken") or "").strip(), AUTO_SUMMARY_MAX_CHARS)
-                    if act_val:
-                        it["actionTaken"] = act_val
-                if op.get("topic") is not None:
-                    it["topic"] = _clip_text(str(op.get("topic") or "").strip(), 32)
+                if op.get("category") is not None:
+                    it["category"] = normalize_category(str(op.get("category") or ""), kind=str(it.get("kind") or ""), text=str(it.get("text") or ""))
+                if op.get("status") is not None:
+                    it["status"] = str(op.get("status") or "").strip()
+                new_topic = op.get("topic") if op.get("topic") is not None else op.get("title")
+                if new_topic is not None and str(new_topic).strip():
+                    cleaned_topic = extract_clean_topic(str(new_topic).strip(), text=str(it.get("text") or ""))
+                    if cleaned_topic:
+                        it["topic"] = cleaned_topic
+                it.pop("title", None)
+                it.pop("userIntent", None)
+                it.pop("actionTaken", None)
                 it["updatedAt"] = now
                 updated_cnt += 1
 
@@ -1400,6 +1471,134 @@ def apply_memory_batch(operations: list[dict[str, Any]], *, agent_id: str = "mas
             "cascaded": cascade_info["cascaded"],
             "dropped": cascade_info["dropped"],
         }
+        return snap
+
+
+def upsert_extracted_memory(
+    *,
+    text: str,
+    category: str = "fact",
+    topic: str = "",
+    tier: str = "hot",
+    status: str = "",
+    target_id: str = "",
+    room_id: str = "",
+    task_id: str = "",
+    agent_id: str = "master",
+    llm_summarized: bool = True,
+) -> dict[str, Any] | None:
+    """채팅 내용 분석으로 추출된 단일 의미 메모리(fact/preference/rule/decision/qa/interest/task)를 Upsert한다."""
+    norm_agent = normalize_agent_id(agent_id)
+    target_tier = str(tier or "hot").strip().lower()
+    if target_tier not in TIERS:
+        target_tier = "hot"
+
+    clean_body = _smart_clip(strip_memory_meta_tags(clean_memory_markdown(text)), AUTO_SUMMARY_MAX_CHARS)
+    if not clean_body or len(clean_body) < 4:
+        return None
+
+    clean_status = str(status or "").strip()
+    clean_cat = normalize_category(category, text=clean_body, status=clean_status)
+    clean_topic = extract_clean_topic(topic, text=clean_body)
+    is_noise, _ = is_internal_system_noise(clean_body, title=clean_topic, kind=clean_cat, agent_id=norm_agent)
+    if is_noise:
+        return None
+
+    now = _now()
+    with _lock:
+        data = _load_unlocked(norm_agent)
+        cap = min(int(data["limits"][target_tier]["itemMaxChars"]), AUTO_SUMMARY_MAX_CHARS)
+        final_text = _smart_clip(clean_body, cap)
+
+        # 1) 명시적 target_id가 있으면 해당 항목 제자리 갱신
+        matched_tier: str | None = None
+        matched_idx: int = -1
+        if target_id:
+            for t in TIERS:
+                for idx, it in enumerate(data["tiers"][t]):
+                    if it.get("id") == target_id:
+                        matched_tier, matched_idx = t, idx
+                        break
+                if matched_tier is not None:
+                    break
+
+        # 2) 동일 (category, topic) 또는 동일 텍스트 중복이 HOT/WARM에 있으면 제자리 갱신
+        if matched_tier is None:
+            norm_topic = _norm_plain(clean_topic) if clean_topic else ""
+            norm_new = _norm_dedup_key(clean_cat, final_text)
+            for t in ("hot", "warm"):
+                items = data["tiers"][t]
+                for idx in range(len(items) - 1, -1, -1):
+                    cand = items[idx]
+                    cand_norm = _norm_dedup_key(str(cand.get("category") or "fact"), str(cand.get("text") or ""))
+                    if cand_norm == norm_new:
+                        matched_tier, matched_idx = t, idx
+                        break
+                    cand_topic = _norm_plain(str(cand.get("topic") or ""))
+                    if norm_topic and cand_topic and cand_topic == norm_topic and str(cand.get("category") or "") == clean_cat:
+                        matched_tier, matched_idx = t, idx
+                        break
+                if matched_tier is not None:
+                    break
+
+        if matched_tier is not None and matched_idx >= 0:
+            item = data["tiers"][matched_tier].pop(matched_idx)
+            item["text"] = final_text
+            item["chars"] = len(final_text)
+            item["category"] = clean_cat
+            item["status"] = clean_status if (clean_cat == "task" or clean_status in ("진행중", "실패")) else ""
+            if clean_topic:
+                item["topic"] = clean_topic
+            if room_id:
+                item["roomId"] = room_id
+            if task_id:
+                item["taskId"] = task_id
+            item["updatedAt"] = now
+            item["llmSummarized"] = bool(llm_summarized)
+            item.pop("title", None)
+            item.pop("userIntent", None)
+            item.pop("actionTaken", None)
+            if matched_tier != target_tier and target_tier == "hot":
+                item["fromTier"] = matched_tier
+                item["movedAt"] = now
+                item["tier"] = target_tier
+                data["tiers"][target_tier].append(item)
+            else:
+                item["tier"] = matched_tier
+                data["tiers"][matched_tier].append(item)
+            cascade_info = _cascade_overflow_unlocked(data, now=now)
+            _save_unlocked(data, now=now, agent_id=norm_agent)
+            snap = _snapshot_unlocked(data, agent_id=norm_agent)
+            snap["addedItem"] = dict(item)
+            snap["lastOperation"] = {"action": "upsert", "merged": True, "tier": item["tier"], **cascade_info}
+            return snap
+
+        item = {
+            "id": f"mm-{uuid.uuid4().hex[:8]}",
+            "tier": target_tier,
+            "category": clean_cat,
+            "kind": "turn",
+            "status": clean_status if (clean_cat == "task" or clean_status in ("진행중", "실패")) else "",
+            "text": final_text,
+            "chars": len(final_text),
+            "roomId": room_id,
+            "taskId": task_id,
+            "createdAt": now,
+            "updatedAt": now,
+            "movedAt": None,
+            "fromTier": None,
+            "demoteCount": 0,
+            "llmSummarized": bool(llm_summarized),
+        }
+        if clean_topic:
+            item["topic"] = clean_topic
+        data["tiers"][target_tier].append(item)
+        data["stats"]["totalAdded"] = int(data["stats"].get("totalAdded") or 0) + 1
+        cascade_info = _cascade_overflow_unlocked(data, now=now)
+        _save_unlocked(data, now=now, agent_id=norm_agent)
+        snap = _snapshot_unlocked(data, agent_id=norm_agent)
+        snap["addedItem"] = dict(item)
+        snap["lastOperation"] = {"action": "upsert", "merged": False, "tier": target_tier, **cascade_info}
         return snap
 
 

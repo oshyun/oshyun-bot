@@ -578,58 +578,45 @@ function renderMsbMemory(memory = latestMasterMemory) {
     listEl.innerHTML = `${interestsHtml}<div class="msb-empty">${currentMsbMemoryTier.toUpperCase()} 계층이 비어 있습니다.</div>`;
     return;
   }
+  const CATEGORY_LABELS = {
+    fact: '사실',
+    preference: '선호',
+    rule: '규칙',
+    decision: '결정',
+    qa: 'Q&A',
+    interest: '관심사',
+    task: '작업',
+  };
   const KIND_LABELS = {
-    turn: '대화',
-    dispatch: '위임',
-    notify: '보고',
+    turn: '기억',
+    dispatch: '작업',
+    notify: '사실',
     task_event: '이벤트',
     child_followup: '후속',
     note: '메모',
   };
-  const renderMd = (s) => (typeof formatMarkdown === 'function')
-    ? formatMarkdown(s)
-    : escapeHtml(s).replace(/\n/g, '<br>');
-
   listEl.innerHTML = interestsHtml + items.map(it => {
     const rawText = String(it.text || '').trim();
-    const userIntent = String(it.userIntent || '').trim();
-    const actionTaken = String(it.actionTaken || '').trim();
-    const isRefined = Boolean(it.llmSummarized);
+    const catKey = String(it.category || '').trim().toLowerCase();
+    const catLabel = CATEGORY_LABELS[catKey] || KIND_LABELS[it.kind] || String(it.kind || currentMsbMemoryTier).toUpperCase();
+    const topicText = String(it.topic || '').trim();
     const statusText = String(it.status || '').trim();
-    const kindLabel = KIND_LABELS[it.kind] || String(it.kind || currentMsbMemoryTier).toUpperCase();
-    const badgeSub = statusText || kindLabel;
-
-    let bodyHtml = '';
-    const legacyQaMatch = !isRefined ? rawText.match(/^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$/s) : null;
-    const qaPair = (!isRefined && userIntent && actionTaken && userIntent !== actionTaken)
-      ? [userIntent, actionTaken]
-      : (legacyQaMatch ? [legacyQaMatch[1].trim(), legacyQaMatch[2].trim()] : null);
-
-    if (qaPair) {
-      bodyHtml = `
-        <div class="msb-mem-qa">
-          <div class="msb-mem-qa-row">
-            <span class="msb-mem-qa-tag">질문</span>
-            <span class="msb-mem-qa-q">${escapeHtml(qaPair[0])}</span>
-          </div>
-          <div class="msb-mem-qa-row">
-            <span class="msb-mem-qa-tag is-ans">답변</span>
-            <div class="msb-mem-card-text md md-compact">${renderMd(qaPair[1])}</div>
-          </div>
-        </div>
-      `;
-    } else {
-      bodyHtml = `<div class="msb-mem-card-text md md-compact">${renderMd(rawText)}</div>`;
-    }
+    const showStatus = statusText === '진행중' || statusText === '실패';
+    const renderedText = (typeof formatMarkdown === 'function')
+      ? formatMarkdown(rawText)
+      : escapeHtml(rawText).replace(/\n/g, '<br>');
+    const bodyHtml = `<div class="msb-mem-card-text md md-compact">${renderedText}</div>`;
     const when = it.movedAt ? `${it.fromTier ? it.fromTier.toUpperCase() + '→' : ''}${formatRelativeTime(it.movedAt)}` : formatRelativeTime(it.createdAt);
 
     return `
       <div class="msb-mem-card" draggable="true" data-item-id="${escapeHtml(it.id)}" data-tier="${escapeHtml(currentMsbMemoryTier)}">
         <div class="msb-mem-card-head">
-          <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+          <div style="display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
             <span class="msb-mem-drag-handle" title="상단 계층 슬롯으로 드래그하여 이동" aria-hidden="true">⋮⋮</span>
             <span class="msb-mem-badge ${escapeHtml(currentMsbMemoryTier)}">${escapeHtml(currentMsbMemoryTier)}</span>
-            <span class="msb-mem-kind-pill">${escapeHtml(badgeSub)}</span>
+            <span class="msb-mem-kind-pill">${escapeHtml(catLabel)}</span>
+            ${topicText ? `<span class="msb-mem-topic-pill">${escapeHtml(topicText)}</span>` : ''}
+            ${showStatus ? `<span class="msb-mem-status-pill ${statusText === '실패' ? 'is-fail' : 'is-active'}">${escapeHtml(statusText)}</span>` : ''}
           </div>
           <span class="msb-mem-card-meta">${escapeHtml(when)} (${it.chars || 0}자)</span>
         </div>

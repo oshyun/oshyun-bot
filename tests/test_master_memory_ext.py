@@ -90,8 +90,9 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         )
         added = snap["addedItem"]
         self.assertLessEqual(len(added["text"]), master_memory.AUTO_SUMMARY_MAX_CHARS)
-        self.assertIn("room-1794798536167-97ca", added["text"])
-        self.assertIn("mt-7d342cf2", added["text"])
+        self.assertEqual(added["roomId"], "room-1794798536167-97ca")
+        self.assertEqual(added["taskId"], "mt-7d342cf2")
+        self.assertNotIn("room-1794798536167-97ca", added["text"])
         self.assertIn("연금저축펀드", added["text"])
         self.assertNotIn("[세부 지시]", added["text"])
         self.assertNotIn("/Users/user/", added["text"])
@@ -120,7 +121,8 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         )
         item1 = snap1["addedItem"]
         self.assertLessEqual(len(item1["text"]), master_memory.AUTO_SUMMARY_MAX_CHARS)
-        self.assertIn("mt-f67f6443", item1["text"])
+        self.assertEqual(item1["taskId"], "mt-f67f6443")
+        self.assertNotIn("mt-f67f6443", item1["text"])
         self.assertIn("+60,975,502원", item1["text"])
         self.assertNotIn("**", item1["text"])
         self.assertNotIn("###", item1["text"])
@@ -149,7 +151,8 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         self.assertEqual(snap2["tiers"]["hot"]["itemCount"], 1)
         merged_txt = snap2["tiers"]["hot"]["items"][0]["text"]
         self.assertLessEqual(len(merged_txt), master_memory.AUTO_SUMMARY_MAX_CHARS)
-        self.assertIn("mt-f67f6443", merged_txt)
+        self.assertEqual(snap2["tiers"]["hot"]["items"][0]["taskId"], "mt-f67f6443")
+        self.assertNotIn("mt-f67f6443", merged_txt)
         self.assertNotIn("하위 작업 완료 보고", merged_txt)
         self.assertNotIn("※ 마스터 지침", merged_txt)
 
@@ -265,13 +268,14 @@ class TestMasterMemoryExtensions(unittest.TestCase):
             json.dump(legacy_payload, f, ensure_ascii=False)
 
         snap = master_memory.get_memory_snapshot()
-        self.assertEqual(snap["version"], 4)
-        # 동일 taskId 의 dispatch + notify + task_report turn 3건이 1건으로 통합되고 제목은 dispatch 제목을 상속해야 함
+        self.assertEqual(snap["version"], 5)
+        # 동일 taskId 의 dispatch + notify + task_report turn 3건이 1건으로 통합되고 주제는 dispatch 주제를 상속해야 함
         self.assertEqual(snap["tiers"]["hot"]["itemCount"], 1)
         self.assertLess(snap["tiers"]["hot"]["charCount"], 200)
         self.assertEqual(snap["limits"]["hot"]["itemMaxChars"], 220)
         it = snap["tiers"]["hot"]["items"][0]
-        self.assertEqual(it["title"], "네이버페이 정산")
+        self.assertEqual(it.get("topic"), "네이버페이 정산")
+        self.assertNotIn("title", it)
         self.assertLessEqual(len(it["text"]), master_memory.AUTO_SUMMARY_MAX_CHARS)
         self.assertNotIn("[세부 지시]", it["text"])
         self.assertNotIn("하위 작업 완료 보고", it["text"])
@@ -351,7 +355,8 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         )
         self.assertEqual(snap_done["tiers"]["hot"]["itemCount"], 1)
         folded = snap_done["tiers"]["hot"]["items"][0]
-        self.assertEqual(folded["title"], "네이버페이 가계부 정산 동기화")
+        self.assertEqual(folded.get("topic"), "네이버페이 가계부 정산 동기화")
+        self.assertNotIn("title", folded)
         self.assertIn("1,250,000원", folded["text"])
         self.assertNotIn("정밀 분석한 결과입니다", folded["text"])
 
@@ -376,10 +381,10 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         )
         self.assertIsNotNone(turn_snap)
         added_turn = turn_snap["addedItem"]
-        self.assertNotIn("🎨", added_turn["title"])
+        self.assertNotIn("🎨", added_turn.get("topic", ""))
 
         ctx = master_memory.build_memory_prompt_context()
-        self.assertIn("[성공]", ctx)
+        self.assertIn("[사실/웹 UI 폰트 크기 슬라이더 개편", ctx)
         self.assertNotIn("room-1794971854263-5dd5", ctx)
         self.assertNotIn("mt-a85416de", ctx)
         self.assertNotIn("Q: 토큰버닝탭이", ctx)
@@ -394,7 +399,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
 
         # 1. 새 세션은 전체 컨텍스트 주입
         ctx_first = master_memory.build_memory_prompt_context(session_key="sess-alpha")
-        self.assertIn("HOT (즉각 활성 컨텍스트)", ctx_first)
+        self.assertIn("HOT (핵심 활성 기억)", ctx_first)
         self.assertIn("초기항목1", ctx_first)
         self.assertIn("워밍업", ctx_first)
 
@@ -413,7 +418,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
 
         # 4. 다른 세션은 체크포인트가 없으므로 전체 컨텍스트 주입
         ctx_other = master_memory.build_memory_prompt_context(session_key="sess-beta")
-        self.assertIn("HOT (즉각 활성 컨텍스트)", ctx_other)
+        self.assertIn("HOT (핵심 활성 기억)", ctx_other)
         self.assertIn("초기항목1", ctx_other)
         self.assertIn("신규보고", ctx_other)
 
@@ -455,7 +460,6 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         updated_snap = master_memory.get_memory_snapshot(tier="hot")
         updated_item = next(it for it in updated_snap["tiers"]["hot"]["items"] if it["id"] == item_id)
         self.assertTrue(updated_item.get("llmSummarized"))
-        self.assertIn("[완료]", updated_item["text"])
         self.assertIn("택시 10% 할인 카드 2종 보유 확인 및 비교 완료", updated_item["text"])
 
     def test_rebalance_memory_with_llm_summarizes_promotes_and_demotes(self):
@@ -517,7 +521,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         cold_ids = {it["id"]: it for it in snap["tiers"]["cold"]["items"]}
         self.assertIn(id_warm_active, hot_ids)
         self.assertIn(id_hot_done, cold_ids)
-        self.assertIn("[성공]", hot_ids[id_warm_active]["text"])
+        self.assertIn("미완결 버그 수정 진행 중 및 후속 검증 필요", hot_ids[id_warm_active]["text"])
         self.assertIn("어제 날씨 맑음 확인", cold_ids[id_hot_done]["text"])
 
     def test_apply_memory_batch_deletes_updates_and_moves(self):
@@ -698,7 +702,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         self.assertEqual(turn_snap["tiers"]["hot"]["items"][0]["status"], "진행중")
 
         ctx_running = master_memory.build_memory_prompt_context()
-        self.assertIn("[진행중]", ctx_running)
+        self.assertIn("(진행중)", ctx_running)
 
         # 4. 완료 보고가 오면 [진행중] dispatch를 [완료]로 대체하고 원 작업 제목/목표를 보존
         done_notify = master_memory.format_notify_memory(
@@ -718,12 +722,12 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         self.assertEqual(snap_done["tiers"]["hot"]["itemCount"], 1)
         done_item = snap_done["tiers"]["hot"]["items"][0]
         self.assertEqual(done_item["status"], "완료")
-        self.assertEqual(done_item["title"], "2026년 12월 카드테크 전략 보고")
-        self.assertTrue(done_item.get("taskGoal"))
+        self.assertEqual(done_item.get("topic"), "2026년 12월 카드테크 전략 보고")
+        self.assertNotIn("title", done_item)
 
         ctx_done = master_memory.build_memory_prompt_context()
-        self.assertIn("[완료]", ctx_done)
-        self.assertNotIn("[진행중]", ctx_done)
+        self.assertIn("2026년 12월 카드테크 전략 보고", ctx_done)
+        self.assertNotIn("(진행중)", ctx_done)
 
     def test_hot_pins_in_progress_tasks_and_reconciles_with_master_tasks(self):
         """HOT 초과 시 [진행중] 작업은 우선 보존되고, master_tasks 원장 완료/실패 시 자동 갱신되는지 검증."""
@@ -760,7 +764,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         with patch("bot.master.master_tasks.get_task", return_value=fake_task):
             ctx = master_memory.build_memory_prompt_context()
 
-        self.assertIn("[실패]", ctx)
+        self.assertIn("(실패)", ctx)
         self.assertIn("실행 타임아웃", ctx)
         after_snap = master_memory.get_memory_snapshot(tier="hot")
         target = next(it for it in after_snap["tiers"]["hot"]["items"] if it.get("taskId") == "mt-9999aaaa")
@@ -965,9 +969,11 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         item = turn_snap["addedItem"]
         self.assertNotIn("Q:", item["text"])
         self.assertNotIn("→ A:", item["text"])
-        self.assertTrue(item.get("userIntent"))
-        self.assertTrue(item.get("actionTaken"))
+        self.assertNotIn("title", item)
+        self.assertNotIn("userIntent", item)
+        self.assertNotIn("actionTaken", item)
         self.assertIn("레티놀", item["text"])
+        self.assertTrue(item.get("category"))
         self.assertIn("recentInterests", turn_snap)
         self.assertTrue(any("스킨케어" in t for t in turn_snap["recentInterests"]))
 
@@ -1039,10 +1045,123 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         with open(self._tmp_file, "w", encoding="utf-8") as f:
             json.dump(v3_payload, f, ensure_ascii=False)
         migrated = master_memory.get_memory_snapshot()
-        self.assertEqual(migrated["version"], 4)
-        m_text = migrated["tiers"]["hot"]["items"][0]["text"]
-        self.assertNotIn("Q:", m_text)
-        self.assertNotIn("→ A:", m_text)
+        self.assertEqual(migrated["version"], 5)
+        m_item = migrated["tiers"]["hot"]["items"][0]
+        self.assertNotIn("Q:", m_item["text"])
+        self.assertNotIn("→ A:", m_item["text"])
+        self.assertNotIn("title", m_item)
+        self.assertNotIn("userIntent", m_item)
+        self.assertNotIn("actionTaken", m_item)
+
+    def test_v5_migration_clears_title_content_across_all_tiers(self):
+        """v4 레거시 파일의 HOT/WARM/COLD/FREEZE 전 계층에서 title/userIntent/actionTaken/[완료|room-...]이 제거됨을 검증."""
+        v4_payload = {
+            "version": 4,
+            "tiers": {
+                "hot": [{
+                    "id": "mm-h1", "tier": "hot", "kind": "turn",
+                    "title": "커피 취향", "userIntent": "커피 취향", "actionTaken": "커피는 아이스 아메리카노만 마심.",
+                    "text": "커피는 아이스 아메리카노만 마심.", "chars": 19, "createdAt": 100.0, "updatedAt": 100.0,
+                }],
+                "warm": [{
+                    "id": "mm-w1", "tier": "warm", "kind": "notify",
+                    "title": "12/7 오전 8시 수신 메일… · 12/16 오전 8시",
+                    "text": "[완료|room-1796598022189-facc|mt-c8a55637] 불필요 메일 7건을 휴지통으로 이동함.",
+                    "chars": 60, "createdAt": 100.0, "updatedAt": 100.0,
+                }],
+                "cold": [{
+                    "id": "mm-c1", "tier": "cold", "kind": "notify",
+                    "title": "12/14 운동 기록",
+                    "text": "[완료|room-1797238210020-9499|mt-93d0a041] 푸시업 20개 운동 일지를 추가함.",
+                    "chars": 50, "createdAt": 100.0, "updatedAt": 100.0,
+                }],
+                "freeze": [{
+                    "id": "mm-f1", "tier": "freeze", "kind": "notify",
+                    "title": "약 복용 기록",
+                    "text": "[완료|room-1797056543862-4f56|mt-1be1bd06] 비타민C 3000mg 식후 복용 루틴 정리함.",
+                    "chars": 50, "createdAt": 100.0, "updatedAt": 100.0,
+                }],
+            },
+        }
+        with open(self._tmp_file, "w", encoding="utf-8") as f:
+            json.dump(v4_payload, f, ensure_ascii=False)
+
+        snap = master_memory.get_memory_snapshot()
+        self.assertEqual(snap["version"], 5)
+        for tier_name in ("hot", "warm", "cold", "freeze"):
+            items = snap["tiers"][tier_name]["items"]
+            self.assertEqual(len(items), 1)
+            it = items[0]
+            self.assertNotIn("title", it)
+            self.assertNotIn("userIntent", it)
+            self.assertNotIn("actionTaken", it)
+            self.assertNotIn("[완료|", it["text"])
+            self.assertNotIn("room-", it["text"])
+            self.assertIn(it.get("category"), master_memory.MEMORY_CATEGORIES)
+            self.assertTrue(it.get("topic"))
+
+    def test_semantic_extraction_and_upsert_replaces_1chat_1memory(self):
+        """LLM 의미 추출이 단순 잡담을 스킵(0건)하고, 선호/규칙을 추출하며, 상반 선호는 덮어쓰기 갱신하는지 검증."""
+        import asyncio
+        from types import SimpleNamespace
+
+        responses = [
+            # 1) 단순 인사/확인 턴 -> 빈 배열(0건 스킵)
+            "[]",
+            # 2) 선호 추출 턴
+            json.dumps([{
+                "action": "add",
+                "category": "preference",
+                "topic": "커피 취향",
+                "summary": "커피는 아이스 라떼를 가장 선호함.",
+                "status": "",
+                "tier": "hot",
+            }], ensure_ascii=False),
+            # 3) 상반 선호 변경 턴 -> 기존 targetId 덮어쓰기
+        ]
+
+        async def fake_run_agy_cli(prompt, timeout_sec=25, extra_args=None, cwd=None, env=None):
+            if responses:
+                out = responses.pop(0)
+            else:
+                snap_now = master_memory.get_memory_snapshot(tier="hot")
+                tid = snap_now["tiers"]["hot"]["items"][0]["id"]
+                out = json.dumps([{
+                    "action": "update",
+                    "targetId": tid,
+                    "category": "preference",
+                    "topic": "커피 취향",
+                    "summary": "앞으로 라떼 대신 아이스 아메리카노만 마심.",
+                    "status": "",
+                    "tier": "hot",
+                }], ensure_ascii=False)
+            return SimpleNamespace(exit_status="NORMAL", return_code=0, stdout=out, stderr="")
+
+        with patch.object(master_memory, "LLM_SUMMARY_ENABLED", True), \
+             patch("bot.engine.agy_wrapper.run_agy_cli", side_effect=fake_run_agy_cli):
+            c1 = asyncio.run(master_memory.extract_and_upsert_turn_memories(
+                user_text="오늘 날씨 어때?", reply_text="서울은 맑고 5도입니다.",
+            ))
+            self.assertEqual(c1, 0)
+            self.assertEqual(master_memory.get_memory_snapshot()["totalItems"], 0)
+
+            c2 = asyncio.run(master_memory.extract_and_upsert_turn_memories(
+                user_text="나는 커피는 아이스 라떼만 마셔", reply_text="아이스 라떼 선호를 기억하겠습니다.",
+            ))
+            self.assertEqual(c2, 1)
+
+            c3 = asyncio.run(master_memory.extract_and_upsert_turn_memories(
+                user_text="앞으로 라떼 안 마시고 아이스 아메리카노만 마실래", reply_text="아이스 아메리카노 선호로 변경했습니다.",
+            ))
+            self.assertEqual(c3, 1)
+
+        snap = master_memory.get_memory_snapshot(tier="hot")
+        self.assertEqual(snap["tiers"]["hot"]["itemCount"], 1)
+        item = snap["tiers"]["hot"]["items"][0]
+        self.assertEqual(item["category"], "preference")
+        self.assertEqual(item["topic"], "커피 취향")
+        self.assertIn("아메리카노만 마심", item["text"])
+        self.assertNotIn("라떼를 가장 선호", item["text"])
 
 
 if __name__ == "__main__":
