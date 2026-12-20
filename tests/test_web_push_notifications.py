@@ -240,6 +240,35 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0]["endpoint"], "https://push.example/valid")
 
+    async def test_send_push_notification_parses_generated_pem_through_real_pywebpush(self) -> None:
+        """ensure_vapid_keys()가 생성한 PEM 키가 실제 pywebpush.webpush()에서 ASN.1 오류 없이 서명되는지 검증한다."""
+        if not push._WEBPUSH_AVAILABLE:
+            self.skipTest("pywebpush가 설치되어 있지 않습니다.")
+
+        push.upsert_subscription({
+            "endpoint": "https://fcm.googleapis.com/fcm/send/test-endpoint",
+            "keys": {"p256dh": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", "auth": "tBHItJI5svbpez7KI4CCXg"},
+        })
+
+        with mock.patch("pywebpush.WebPusher.send", return_value=SimpleNamespace(status_code=201)) as mocked_send:
+            res = await push.send_push_notification({
+                "title": "스킨케어",
+                "body": "오늘 저녁 루틴",
+                "roomId": "room-test",
+                "tag": "msg-1",
+                "url": "/?room=room-test",
+            })
+
+        self.assertEqual(res["sent"], 1)
+        self.assertEqual(res["failed"], 0)
+        mocked_send.assert_called_once()
+        call_headers = mocked_send.call_args.kwargs.get("headers")
+        if call_headers is None and len(mocked_send.call_args.args) > 1:
+            call_headers = mocked_send.call_args.args[1]
+        call_headers = {str(k).lower(): v for k, v in (call_headers or {}).items()}
+        self.assertIn("authorization", call_headers)
+        self.assertTrue(str(call_headers["authorization"]).startswith("vapid "))
+
 
 class TestNotificationTriggerFixes(unittest.IsolatedAsyncioTestCase):
     async def test_notify_master_agent_emits_alert_delegation_result(self) -> None:

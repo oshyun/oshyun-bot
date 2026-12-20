@@ -255,6 +255,19 @@ def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _load_vapid_key(raw_key: str | bytes) -> Any:
+    """PEM 문자열, 파일 경로, 또는 raw base64url 문자열을 pywebpush용 Vapid 객체로 변환한다."""
+    if Vapid is None:
+        return raw_key
+    if isinstance(raw_key, str) and len(raw_key) < 260 and "\n" not in raw_key and os.path.isfile(raw_key):
+        return Vapid.from_file(raw_key)
+    text = raw_key if isinstance(raw_key, str) else raw_key.decode("utf-8", errors="ignore")
+    if "-----BEGIN" in text:
+        pem_bytes = text.replace("\\n", "\n").strip().encode("utf-8")
+        return Vapid.from_pem(pem_bytes)
+    return Vapid.from_string(text.strip())
+
+
 async def send_push_notification(notification: dict[str, Any]) -> dict[str, int]:
     """등록된 모든 Web Push 구독자에게 알림을 비동기 발송하고 만료 구독을 정리한다."""
     if not _WEBPUSH_AVAILABLE or webpush is None:
@@ -269,6 +282,12 @@ async def send_push_notification(notification: dict[str, Any]) -> dict[str, int]
     if not priv_pem:
         return {"sent": 0, "failed": 0, "removed": 0}
 
+    try:
+        vapid_key = _load_vapid_key(priv_pem)
+    except Exception as exc:
+        logger.warning("[web_push] VAPID 개인키 파싱 실패: %s", exc)
+        return {"sent": 0, "failed": len(subs), "removed": 0}
+
     payload_json = json.dumps(notification, ensure_ascii=False)
     vapid_claims = {"sub": _get_vapid_subject()}
 
@@ -280,7 +299,7 @@ async def send_push_notification(notification: dict[str, Any]) -> dict[str, int]
                 webpush,
                 subscription_info=sub_info,
                 data=payload_json,
-                vapid_private_key=priv_pem,
+                vapid_private_key=vapid_key,
                 vapid_claims=dict(vapid_claims),
                 timeout=5,
             )
