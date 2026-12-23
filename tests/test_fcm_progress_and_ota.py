@@ -1,0 +1,195 @@
+"""진행 중 FCM 알림(started/progress/cancelled/done) 및 OTA 자동 업데이트 API 단위 테스트."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+import time
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase, unittest_run_loop
+
+from bot.web import app_update, fcm, push
+
+
+class TestFcmProgressNotifications(unittest.TestCase):
+    def setUp(self) -> None:
+        fcm._active_progress_rooms.clear()
+
+    def tearDown(self) -> None:
+        fcm._active_progress_rooms.clear()
+
+    def test_started_emits_progress_start_and_skips_child_room(self) -> None:
+        with patch.object(push, "_resolve_room_info", return_value=("하위 방", True)):
+            self.assertIsNone(fcm.build_progress_fcm_notification({
+                "type": "started",
+                "roomId": "child-1",
+                "userText": "내부 작업",
+            }))
+
+        with patch.object(push, "_resolve_room_info", return_value=("마스터", False)):
+            notif = fcm.build_progress_fcm_notification({
+                "type": "started",
+                "roomId": "__core__",
+                "userText": "오늘 일정 요약해줘",
+                "startedAt": 1700000000.5,
+            })
+        self.assertIsNotNone(notif)
+        assert notif is not None
+        self.assertEqual(notif["eventType"], "progress_start")
+        self.assertEqual(notif["channel"], fcm.CHANNEL_PROGRESS)
+        self.assertEqual(notif["title"], "마스터")
+        self.assertIn("오늘 일정 요약해줘", notif["body"])
+        self.assertEqual(notif["startedAt"], 1700000000500)
+
+        msg = fcm.build_fcm_message("tok-1", notif)
+        self.assertEqual(msg["message"]["data"]["eventType"], "progress_start")
+        self.assertEqual(msg["message"]["data"]["channel"], "oshyun_progress")
+        self.assertEqual(msg["message"]["data"]["startedAt"], "1700000000500")
+
+    def test_progress_throttles_and_deduplicates_feed(self) -> None:
+        with patch.object(push, "_resolve_room_info", return_value=("대화방", False)):
+            fcm.build_progress_fcm_notification({"type": "started", "roomId": "r1"})
+
+        # 직후(8초 이내)는 스로틀되어 None
+        self.assertIsNone(fcm.build_progress_fcm_notification({
+            "type": "progress",
+            "roomId": "r1",
+            "feed": "파일 읽는 중…",
+        }))
+
+        # 8초 경과 후 새 피드 -> 전송
+        fcm._active_progress_rooms["r1"]["lastSentAt"] = time.time() - 10.0
+        upd = fcm.build_progress_fcm_notification({
+            "type": "progress",
+            "roomId": "r1",
+            "feed": "파일 읽는 중…",
+        })
+        self.assertIsNotNone(upd)
+        assert upd is not None
+        self.assertEqual(upd["eventType"], "progress_update")
+        self.assertEqual(upd["body"], "파일 읽는 중…")
+
+        # 8초 더 경과해도 동일 피드면 중복 억제
+        fcm._active_progress_rooms["r1"]["lastSentAt"] = time.time() - 10.0
+        self.assertIsNone(fcm.build_progress_fcm_notification({
+            "type": "progress",
+            "roomId": "r1",
+            "feed": "파일 읽는 중…",
+        }))
+
+    def test_cancelled_and_pop_progress_room(self) -> None:
+        with patch.object(push, "_resolve_room_info", return_value=("대화방", False)):
+            fcm.build_progress_fcm_notification({"type": "started", "roomId": "r2"})
+
+        cancel_notif = fcm.build_progress_fcm_notification({"type": "cancelled", "roomId": "r2"})
+        self.assertIsNotNone(cancel_notif)
+        assert cancel_notif is not None
+        self.assertEqual(cancel_notif["eventType"], "progress_cancel")
+        self.assertFalse(fcm.pop_progress_room("r2"))
+
+        with patch.object(push, "_resolve_room_info", return_value=("대화방", False)):
+            fcm.build_progress_fcm_notification({"type": "started", "roomId": "r3"})
+        self.assertTrue(fcm.pop_progress_room("r3"))
+        self.assertFalse(fcm.pop_progress_room("r3"))
+
+
+class TestAppUpdateRoutes(AioHTTPTestCase):
+    async def get_application(self) -> web.Application:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._releases_dir = os.path.join(self._tmpdir.name, "releases")
+        self._latest_file = os.path.join(self._releases_dir, "latest.json")
+        self._p_dir = patch.object(app_update, "RELEASES_DIR", self._releases_dir)
+        self._p_latest = patch.object(app_update, "LATEST_RELEASE_FILE", self._latest_file)
+        self._p_dir.start()
+        self._p_latest.start()
+        app = web.Application()
+        app_update.register_app_update_routes(app)
+        return app
+
+    async def tearDownAsync(self) -> None:
+        self._p_latest.stop()
+        self._p_dir.stop()
+        self._tmpdir.cleanup()
+
+    def _seed_release(self, content: bytes = b"FAKE-APK-BYTES") -> str:
+        os.makedirs(self._releases_dir, exist_ok=True)
+        fname = "second-bot-v1.1.0-c2.apk"
+        with open(os.path.join(self._releases_dir, fname), "wb") as fh:
+            fh.write(content)
+        digest = hashlib.sha256(content).hexdigest()
+        app_update.write_release_metadata({
+            "versionCode": 2,
+            "versionName": "1.1.0",
+            "filename": fname,
+            "sha256": digest,
+            "fileSize": len(content),
+            "changelog": "진행 알림 및 OTA 추가",
+            "publishedAt": 1700000000.0,
+            "mandatory": False,
+        })
+        return digest
+
+    @unittest_run_loop
+    async def test_version_unavailable_then_available(self) -> None:
+        resp0 = await self.client.get("/api/app/version")
+        self.assertEqual(resp0.status, 200)
+        body0 = await resp0.json()
+        self.assertTrue(body0["ok"])
+        self.assertFalse(body0["available"])
+
+        digest = self._seed_release()
+        resp1 = await self.client.get("/api/app/version")
+        self.assertEqual(resp1.status, 200)
+        body1 = await resp1.json()
+        self.assertTrue(body1["available"])
+        self.assertEqual(body1["versionCode"], 2)
+        self.assertEqual(body1["versionName"], "1.1.0")
+        self.assertEqual(body1["sha256"], digest)
+        self.assertEqual(body1["downloadUrl"], "/api/app/download")
+
+    @unittest_run_loop
+    async def test_download_and_path_traversal_block(self) -> None:
+        payload = b"REAL-TEST-APK-CONTENT"
+        self._seed_release(payload)
+
+        dl = await self.client.get("/api/app/download")
+        self.assertEqual(dl.status, 200)
+        self.assertEqual(dl.headers.get("Content-Type"), "application/vnd.android.package-archive")
+        self.assertEqual(await dl.read(), payload)
+
+        # 경로 탐색 차단 확인
+        self.assertIsNone(app_update.resolve_release_apk_path("../secret.apk"))
+        self.assertIsNone(app_update.resolve_release_apk_path("a/b.apk"))
+        self.assertIsNone(app_update.resolve_release_apk_path("notes.txt"))
+
+        bad = await self.client.get("/api/app/download/..%2Fsecret.apk")
+        self.assertEqual(bad.status, 404)
+
+    @unittest_run_loop
+    async def test_notify_update_sends_fcm(self) -> None:
+        missing = await self.client.post("/api/app/notify-update")
+        self.assertEqual(missing.status, 404)
+
+        self._seed_release()
+        mock_send = AsyncMock(return_value={"sent": 1, "failed": 0, "removed": 0})
+        with (
+            patch.object(fcm, "is_fcm_configured", return_value=True),
+            patch.object(fcm, "send_fcm_notification", mock_send),
+        ):
+            resp = await self.client.post("/api/app/notify-update")
+            self.assertEqual(resp.status, 200)
+            body = await resp.json()
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["sent"], 1)
+            sent_notif = mock_send.await_args.args[0]
+            self.assertEqual(sent_notif["eventType"], "app_update")
+            self.assertEqual(sent_notif["versionCode"], 2)
+            self.assertEqual(sent_notif["versionName"], "1.1.0")
+
+
+if __name__ == "__main__":
+    unittest.main()

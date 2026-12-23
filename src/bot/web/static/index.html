@@ -805,6 +805,25 @@
                       <button type="button" class="btn sm" onclick="openAndroidNotificationChannel('oshyun_digest')">채널 설정</button>
                     </div>
                   </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">응답 생성 중</div>
+                      <div class="setting-desc">AI가 답변을 만드는 동안 무음 진행바·경과 시간·중단 버튼 표시</div>
+                    </div>
+                    <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
+                      <button type="button" class="btn sm ghost" onclick="sendAndroidTestProgressNotification()">테스트</button>
+                      <button type="button" class="btn sm" onclick="openAndroidNotificationChannel('oshyun_progress')">채널 설정</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">앱 버전 및 자동 업데이트</div>
+                      <div class="setting-desc" id="android-app-version-desc">현재 버전 확인 중…</div>
+                    </div>
+                    <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
+                      <button type="button" class="btn sm accent" onclick="checkAndroidAppUpdate()">업데이트 확인</button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1778,7 +1797,7 @@
   <script src="/js/rooms-sync.js?v=42"></script>
   <script src="/js/agent-config-modal.js?v=2"></script>
   <script src="/js/master-memory.js?v=34"></script>
-  <script src="/js/ws.js?v=36"></script>
+  <script src="/js/ws.js?v=37"></script>
   <script src="/js/markdown.js?v=26"></script>
   <script src="/js/composer.js?v=35"></script>
   <script src="/js/rooms-ui.js?v=37"></script>
@@ -1789,7 +1808,7 @@
   <script src="/js/gestures.js?v=29"></script>
   <script src="/js/voice.js?v=27"></script>
   <script src="/js/vault.js?v=27"></script>
-  <script src="/js/settings-notifications.js?v=2"></script>
+  <script src="/js/settings-notifications.js?v=3"></script>
   <script src="/js/settings-google.js?v=1"></script>
   <script src="/js/settings.js?v=31"></script>
   <script src="/js/prompts-center.js?v=28"></script>

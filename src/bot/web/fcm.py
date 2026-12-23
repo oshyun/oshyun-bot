@@ -33,7 +33,18 @@ CHANNEL_CHAT = "oshyun_chat"
 CHANNEL_MASTER = "oshyun_master"
 CHANNEL_ERROR = "oshyun_error"
 CHANNEL_DIGEST = "oshyun_digest"
-VALID_CHANNELS = frozenset({CHANNEL_CHAT, CHANNEL_MASTER, CHANNEL_ERROR, CHANNEL_DIGEST})
+CHANNEL_PROGRESS = "oshyun_progress"
+VALID_CHANNELS = frozenset({
+    CHANNEL_CHAT,
+    CHANNEL_MASTER,
+    CHANNEL_ERROR,
+    CHANNEL_DIGEST,
+    CHANNEL_PROGRESS,
+})
+
+# 방별 진행 중 FCM 알림 스로틀 상태 {room_key: {"lastSentAt": float, "lastFeed": str, "title": str}}
+_active_progress_rooms: dict[str, dict[str, Any]] = {}
+PROGRESS_UPDATE_MIN_INTERVAL_SECONDS = 8.0
 
 # 자격증명 파일 경로/mtime 기반 캐시 (토큰 리프레시 재사용)
 _cached_creds_meta: tuple[str, float] | None = None
@@ -208,6 +219,7 @@ def build_fcm_message(token: str, notification: dict[str, Any]) -> dict[str, Any
     channel = classify_notification_channel(notification)
     url = str(notification.get("url") or (f"/?room={quote(room_id)}" if room_id else "/"))
     data = {
+        "eventType": str(notification.get("eventType") or "message"),
         "title": str(notification.get("title") or "[second-bot] 알림"),
         "body": str(notification.get("body") or "답변이 도착했습니다."),
         "roomId": room_id,
@@ -218,6 +230,10 @@ def build_fcm_message(token: str, notification: dict[str, Any]) -> dict[str, Any
         "isError": "true" if notification.get("isError") else "false",
         "channel": channel,
     }
+    for extra_key in ("startedAt", "versionCode", "versionName"):
+        val = notification.get(extra_key)
+        if val is not None and str(val) != "":
+            data[extra_key] = str(val)
     return {
         "message": {
             "token": token,
@@ -227,6 +243,155 @@ def build_fcm_message(token: str, notification: dict[str, Any]) -> dict[str, Any
             },
         }
     }
+
+
+def _resolve_progress_room_info(room_id: str) -> tuple[str, bool]:
+    """진행 중 알림용 (방 제목, 하위 에이전트 방 여부)를 반환한다."""
+    if not room_id:
+        return "second-bot", False
+    try:
+        from bot.web.push import _extract_clean_agent_name, _is_master_room, _resolve_room_info
+
+        title, is_child = _resolve_room_info(room_id)
+        if _is_master_room(room_id, title):
+            return "마스터", is_child
+        clean = _extract_clean_agent_name(title) or title
+        return clean or "second-bot", is_child
+    except Exception:
+        return room_id, False
+
+
+def _short_text(raw: Any, max_len: int = 80) -> str:
+    text = " ".join(str(raw or "").split()).strip()
+    if not text:
+        return ""
+    return (text[: max_len - 1] + "…") if len(text) > max_len else text
+
+
+def pop_progress_room(room_id: str | None) -> bool:
+    """방의 활성 진행 FCM 추적 상태를 제거하고, 존재했는지 여부를 반환한다."""
+    room_key = str(room_id or "").strip() or "__default__"
+    return _active_progress_rooms.pop(room_key, None) is not None
+
+
+def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """WS started/progress/agent_step/cancelled 이벤트로부터 진행 중 FCM 페이로드를 생성한다."""
+    if not isinstance(payload, dict):
+        return None
+    msg_type = str(payload.get("type") or "").strip()
+    room_id = str(payload.get("roomId") or "").strip()
+    room_key = room_id or "__default__"
+    now_ts = time.time()
+
+    if msg_type == "started":
+        title, is_child = _resolve_progress_room_info(room_id)
+        if is_child:
+            return None
+        user_preview = _short_text(payload.get("userText"), max_len=50)
+        body = f"응답 생성 중… ({user_preview})" if user_preview else "응답 생성 중…"
+        started_at = payload.get("startedAt")
+        try:
+            started_ms = int(float(started_at) * 1000) if started_at else int(now_ts * 1000)
+        except (TypeError, ValueError):
+            started_ms = int(now_ts * 1000)
+        _active_progress_rooms[room_key] = {
+            "lastSentAt": now_ts,
+            "lastFeed": body,
+            "title": title,
+            "startedAtMs": started_ms,
+        }
+        return {
+            "eventType": "progress_start",
+            "title": title,
+            "body": body,
+            "roomId": room_id,
+            "channel": CHANNEL_PROGRESS,
+            "tag": f"progress-{room_key}",
+            "startedAt": started_ms,
+        }
+
+    if msg_type in ("progress", "agent_step"):
+        state = _active_progress_rooms.get(room_key)
+        if not state:
+            return None
+        if now_ts - float(state.get("lastSentAt") or 0.0) < PROGRESS_UPDATE_MIN_INTERVAL_SECONDS:
+            return None
+        if msg_type == "agent_step":
+            step = payload.get("step") if isinstance(payload.get("step"), dict) else {}
+            feed = _short_text(step.get("summary") or step.get("label") or step.get("tool") or payload.get("feed"))
+        else:
+            feed = _short_text(payload.get("feed") or payload.get("text"))
+        if not feed or feed == state.get("lastFeed"):
+            return None
+        state["lastSentAt"] = now_ts
+        state["lastFeed"] = feed
+        return {
+            "eventType": "progress_update",
+            "title": str(state.get("title") or "second-bot"),
+            "body": feed,
+            "roomId": room_id,
+            "channel": CHANNEL_PROGRESS,
+            "tag": f"progress-{room_key}",
+            "startedAt": state.get("startedAtMs") or int(now_ts * 1000),
+        }
+
+    if msg_type == "cancelled":
+        had_active = _active_progress_rooms.pop(room_key, None) is not None
+        if not had_active and not room_id:
+            return None
+        return {
+            "eventType": "progress_cancel",
+            "title": "second-bot",
+            "body": "",
+            "roomId": room_id,
+            "channel": CHANNEL_PROGRESS,
+            "tag": f"progress-{room_key}",
+        }
+
+    return None
+
+
+def _on_fcm_task_done(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("[fcm] 백그라운드 진행 FCM 태스크 예외: %s", exc)
+
+
+def _dispatch_fcm_task(notification: dict[str, Any]) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(send_fcm_notification(notification))
+    task.add_done_callback(_on_fcm_task_done)
+
+
+def schedule_fcm_progress_for_ws_payload(payload: dict[str, Any]) -> None:
+    """WS started/progress/agent_step/cancelled 이벤트에 대해 진행 중 FCM 알림을 비동기 예약한다."""
+    notif = build_progress_fcm_notification(payload)
+    if notif is None:
+        return
+    if not is_fcm_configured() or not list_fcm_tokens():
+        return
+    _dispatch_fcm_task(notif)
+
+
+def schedule_fcm_progress_done(room_id: str | None) -> None:
+    """Silent 턴 종료 시 남아있는 진행 중 FCM 알림을 닫기 위한 정리 메시지를 예약한다."""
+    if not is_fcm_configured() or not list_fcm_tokens():
+        return
+    clean_room_id = str(room_id or "").strip()
+    room_key = clean_room_id or "__default__"
+    _dispatch_fcm_task({
+        "eventType": "progress_done",
+        "title": "second-bot",
+        "body": "",
+        "roomId": clean_room_id,
+        "channel": CHANNEL_PROGRESS,
+        "tag": f"progress-{room_key}",
+    })
 
 
 def _should_remove_token_for_response(status_code: int, response_text: str) -> bool:

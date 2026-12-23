@@ -5,34 +5,38 @@ import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
 object ServerApiClient {
+    private fun applyCommonHeaders(conn: HttpURLConnection, cleanBase: String) {
+        conn.connectTimeout = 8000
+        conn.readTimeout = 15000
+        conn.setRequestProperty("User-Agent", "OshyunAndroidApp/1.0")
+        val cookie = runCatching { CookieManager.getInstance().getCookie(cleanBase) }.getOrNull()
+        if (!cookie.isNullOrBlank()) {
+            conn.setRequestProperty("Cookie", cookie)
+        }
+    }
+
     private fun postJson(serverUrl: String, path: String, body: JSONObject): Boolean {
         val cleanBase = serverUrl.trimEnd('/')
-        val url = URL("$cleanBase$path")
         var conn: HttpURLConnection? = null
         return try {
-            conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (URL("$cleanBase$path").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 10000
                 doOutput = true
+                applyCommonHeaders(this, cleanBase)
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("User-Agent", "OshyunAndroidApp/1.0")
-                val cookie = runCatching { CookieManager.getInstance().getCookie(cleanBase) }.getOrNull()
-                if (!cookie.isNullOrBlank()) {
-                    setRequestProperty("Cookie", cookie)
-                }
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(body.toString())
                 writer.flush()
             }
-            val code = conn.responseCode
-            code in 200..299
+            conn.responseCode in 200..299
         } catch (_: Exception) {
             false
         } finally {
@@ -60,4 +64,76 @@ object ServerApiClient {
             }
             postJson(serverUrl, "/api/chat/quick-reply", payload)
         }
+
+    suspend fun cancelRoom(serverUrl: String, roomId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                if (roomId.isNotBlank()) put("roomId", roomId)
+            }
+            postJson(serverUrl, "/api/chat/room/cancel", payload)
+        }
+
+    suspend fun fetchLatestVersion(serverUrl: String): JSONObject? =
+        withContext(Dispatchers.IO) {
+            val cleanBase = serverUrl.trimEnd('/')
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("$cleanBase/api/app/version").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    applyCommonHeaders(this, cleanBase)
+                }
+                if (conn.responseCode !in 200..299) return@withContext null
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                JSONObject(raw)
+            } catch (_: Exception) {
+                null
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+    suspend fun downloadFile(
+        serverUrl: String,
+        path: String,
+        destFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanBase = serverUrl.trimEnd('/')
+        val fullUrl = if (path.startsWith("http://") || path.startsWith("https://")) {
+            path
+        } else {
+            "$cleanBase/${path.trimStart('/')}"
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            destFile.parentFile?.mkdirs()
+            conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                applyCommonHeaders(this, cleanBase)
+                readTimeout = 60000
+            }
+            if (conn.responseCode !in 200..299) return@withContext false
+            val total = conn.contentLengthLong
+            var downloaded = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress(downloaded, total)
+                    }
+                    output.flush()
+                }
+            }
+            true
+        } catch (_: Exception) {
+            runCatching { destFile.delete() }
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
 }

@@ -345,11 +345,32 @@ def _on_push_task_done(task: asyncio.Task) -> None:
 
 
 def schedule_push_for_ws_payload(payload: dict[str, Any]) -> None:
-    """WS 브로드캐스트 페이로드가 알림 대상이면 Web Push 및 FCM 비동기 태스크를 예약한다."""
-    if not should_push_for_payload(payload):
+    """WS 브로드캐스트 페이로드가 알림/진행 대상이면 Web Push 및 FCM 비동기 태스크를 예약한다."""
+    if not isinstance(payload, dict):
         return
 
-    from bot.web.fcm import is_fcm_configured, list_fcm_tokens, send_fcm_notification
+    from bot.web.fcm import (
+        is_fcm_configured,
+        list_fcm_tokens,
+        pop_progress_room,
+        schedule_fcm_progress_done,
+        schedule_fcm_progress_for_ws_payload,
+        send_fcm_notification,
+    )
+
+    msg_type = str(payload.get("type") or "").strip()
+    if msg_type in ("started", "progress", "agent_step", "cancelled"):
+        schedule_fcm_progress_for_ws_payload(payload)
+        return
+
+    room_id = str(payload.get("roomId") or "").strip()
+    if not should_push_for_payload(payload):
+        if msg_type in ("result", "error") and pop_progress_room(room_id):
+            schedule_fcm_progress_done(room_id)
+        return
+
+    if msg_type in ("result", "error"):
+        pop_progress_room(room_id)
 
     has_web_subs = bool(list_subscriptions())
     has_fcm = is_fcm_configured() and bool(list_fcm_tokens())

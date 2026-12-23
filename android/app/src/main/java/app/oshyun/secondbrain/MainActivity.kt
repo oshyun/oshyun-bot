@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private var pageLoadedOnce = false
+    private var checkedUpdateOnLaunch = false
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
@@ -85,6 +86,7 @@ class MainActivity : AppCompatActivity() {
             context = applicationContext,
             onRequestNotificationPermission = { runOnUiThread { requestNotificationPermissionIfNeeded(force = true) } },
             onSyncFcmToken = { syncFcmTokenWithServer() },
+            onCheckForAppUpdate = { runOnUiThread { AppUpdater.checkForUpdate(this, silent = false) } },
         )
         webView.addJavascriptInterface(bridge, "OshyunAndroid")
 
@@ -108,6 +110,10 @@ class MainActivity : AppCompatActivity() {
                 val loadedPath = url?.let { Uri.parse(it).path }.orEmpty()
                 if (!loadedPath.startsWith("/login")) {
                     syncFcmTokenWithServer()
+                    if (!checkedUpdateOnLaunch) {
+                        checkedUpdateOnLaunch = true
+                        AppUpdater.checkForUpdate(this@MainActivity, silent = true)
+                    }
                 }
             }
         }
@@ -171,14 +177,26 @@ class MainActivity : AppCompatActivity() {
             "$baseUrl/"
         }
         webView.loadUrl(startUrl)
+
+        if (intent?.getBooleanExtra(NotificationHelper.EXTRA_ACTION_UPDATE, false) == true) {
+            checkedUpdateOnLaunch = true
+            AppUpdater.checkForUpdate(this, silent = false)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(NotificationHelper.EXTRA_ACTION_UPDATE, false)) {
+            AppUpdater.checkForUpdate(this, silent = false)
+            return
+        }
         val roomId = intent.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
         if (roomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, roomId)
+            if (AppPrefs.getNotificationMode(this) == "background") {
+                NotificationHelper.cancelProgressNotification(this, roomId)
+            }
             AppState.activeRoomId = roomId
             if (pageLoadedOnce) {
                 val quoted = JSONObject.quote(roomId)
@@ -198,11 +216,27 @@ class MainActivity : AppCompatActivity() {
         AppState.isForeground = true
         if (AppState.activeRoomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, AppState.activeRoomId)
+            if (AppPrefs.getNotificationMode(this) == "background") {
+                NotificationHelper.cancelProgressNotification(this, AppState.activeRoomId)
+            }
         }
+        AppUpdater.resumePendingInstallIfReady(this)
     }
 
     override fun onPause() {
         AppState.isForeground = false
+        // 포그라운드에서 질문 후 홈으로 나간 경우 즉시 진행 중 알림 표시
+        if (AppPrefs.getNotificationMode(this) != "off") {
+            AppState.runningRooms.values.forEach { info ->
+                NotificationHelper.showProgressNotification(
+                    context = applicationContext,
+                    roomId = info.roomId,
+                    title = info.title,
+                    statusText = info.statusText,
+                    startedAtMs = info.startedAtMs,
+                )
+            }
+        }
         CookieManager.getInstance().flush()
         super.onPause()
     }

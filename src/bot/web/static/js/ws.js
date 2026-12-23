@@ -1078,6 +1078,10 @@ function handleWsEvent(data) {
     _handleWsTurnContainerOrTitle(data);
   }
 
+  if (typeof syncAndroidGenerationState === 'function') {
+    syncAndroidGenerationState(data, targetRoom);
+  }
+
   function _handleWsGlobalEvent(data) {
     if (data.type === 'orchestrator_skill_done') {
       if (data.skill === 'memory-rebalance') {

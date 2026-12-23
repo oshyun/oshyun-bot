@@ -15,8 +15,15 @@ object NotificationChannels {
     const val CHANNEL_MASTER = "oshyun_master"
     const val CHANNEL_ERROR = "oshyun_error"
     const val CHANNEL_DIGEST = "oshyun_digest"
+    const val CHANNEL_PROGRESS = "oshyun_progress"
 
-    val VALID_CHANNELS = setOf(CHANNEL_CHAT, CHANNEL_MASTER, CHANNEL_ERROR, CHANNEL_DIGEST)
+    val VALID_CHANNELS = setOf(
+        CHANNEL_CHAT,
+        CHANNEL_MASTER,
+        CHANNEL_ERROR,
+        CHANNEL_DIGEST,
+        CHANNEL_PROGRESS,
+    )
 
     fun normalize(raw: String?): String {
         val candidate = raw?.trim().orEmpty()
@@ -83,6 +90,18 @@ object NotificationChannels {
             enableVibration(false)
         }
 
-        nm.createNotificationChannels(listOf(chat, master, error, digest))
+        val progress = NotificationChannel(
+            CHANNEL_PROGRESS,
+            "응답 생성 중",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "AI가 답변을 만드는 동안 표시되는 무음 진행 알림"
+            group = GROUP_ID
+            enableVibration(false)
+            setSound(null, null)
+            setShowBadge(false)
+        }
+
+        nm.createNotificationChannels(listOf(chat, master, error, digest, progress))
     }
 }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -9,6 +11,15 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+val versionProps = Properties().apply {
+    val versionFile = rootProject.file("version.properties")
+    if (versionFile.exists()) {
+        versionFile.inputStream().use { load(it) }
+    }
+}
+val appVersionCode = versionProps.getProperty("VERSION_CODE", "1").trim().toInt()
+val appVersionName = versionProps.getProperty("VERSION_NAME", "1.0.0").trim()
+
 android {
     namespace = "app.oshyun.secondbrain"
     compileSdk = 35
@@ -17,8 +28,8 @@ android {
         applicationId = "app.oshyun.secondbrain"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         buildConfigField("String", "SERVER_URL", "\"https://oshyun.duckdns.org:58392\"")
     }

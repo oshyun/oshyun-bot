@@ -70,6 +70,56 @@ function requestAndroidNotificationPermission() {
   }
 }
 
+function syncAndroidGenerationState(data, targetRoom) {
+  if (!isAndroidNativeApp() || !data || !targetRoom) return;
+  if (typeof window.OshyunAndroid.onGenerationStateChanged !== 'function') return;
+  if (targetRoom.isOrchestratorChild || targetRoom.parentAgentId) return;
+
+  const roomId = String(targetRoom.id || '').trim();
+  const title = String(targetRoom.title || 'second-bot').trim() || 'second-bot';
+  const evType = data.type;
+  try {
+    if (evType === 'started') {
+      window.OshyunAndroid.onGenerationStateChanged(roomId, title, '응답 생성 중…', true);
+    } else if (evType === 'progress') {
+      const feed = String(data.feed || data.text || '응답 생성 중…').trim();
+      window.OshyunAndroid.onGenerationStateChanged(roomId, title, feed, true);
+    } else if (evType === 'result' || evType === 'error' || evType === 'cancelled') {
+      window.OshyunAndroid.onGenerationStateChanged(roomId, title, '', false);
+    }
+  } catch (_) {}
+}
+
+function sendAndroidTestProgressNotification() {
+  if (!isAndroidNativeApp()) return;
+  try {
+    const currentRoom = (typeof getRoomById === 'function') ? getRoomById(currentRoomId) : null;
+    const roomTitle = currentRoom ? currentRoom.title : '테스트 대화방';
+    const roomId = currentRoomId || '__core__';
+    if (typeof window.OshyunAndroid.sendTestProgressNotification === 'function') {
+      window.OshyunAndroid.sendTestProgressNotification(roomId, roomTitle);
+      showToast('응답 생성 중 테스트 알림을 발송했습니다.');
+    } else {
+      sendAndroidTestNotification('oshyun_progress');
+    }
+  } catch (err) {
+    showToast('진행 알림 테스트 중 오류: ' + (err.message || String(err)));
+  }
+}
+
+function checkAndroidAppUpdate() {
+  if (!isAndroidNativeApp()) return;
+  try {
+    if (typeof window.OshyunAndroid.checkForAppUpdate === 'function') {
+      window.OshyunAndroid.checkForAppUpdate();
+    } else {
+      showToast('이 앱 버전에서는 인앱 업데이트 확인을 지원하지 않습니다.');
+    }
+  } catch (err) {
+    showToast('업데이트 확인 중 오류: ' + (err.message || String(err)));
+  }
+}
+
 function getNotificationMode() {
   try {
     const val = localStorage.getItem(STORAGE_KEY_NOTIFICATION_MODE);
@@ -470,6 +520,18 @@ function updateNotificationUi() {
       fcmStatusDesc.innerHTML = fcmReady
         ? '<span style="color:var(--accent); font-weight:600;">✓ FCM 연동 활성</span> (앱 종료 시에도 백그라운드 알림 수신)'
         : '<span style="color:var(--text-2);">FCM 미설정</span> (google-services.json 추가 후 재빌드 시 자동 활성)';
+    }
+    const verDesc = document.getElementById('android-app-version-desc');
+    if (verDesc) {
+      try {
+        const vName = (typeof window.OshyunAndroid.getAppVersionName === 'function')
+          ? String(window.OshyunAndroid.getAppVersionName() || '')
+          : '';
+        const vCode = (typeof window.OshyunAndroid.getAppVersionCode === 'function')
+          ? window.OshyunAndroid.getAppVersionCode()
+          : '';
+        verDesc.textContent = vName ? `현재 버전 v${vName} (build ${vCode})` : '버전 정보를 확인하려면 앱을 업데이트하세요.';
+      } catch (_) {}
     }
     return;
   }

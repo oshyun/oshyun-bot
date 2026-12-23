@@ -14,12 +14,19 @@ object NotificationHelper {
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_CHANNEL_ID = "extra_channel_id"
     const val EXTRA_ORIGINAL_TITLE = "extra_original_title"
+    const val EXTRA_ACTION_UPDATE = "extra_action_update"
     const val KEY_TEXT_REPLY = "key_text_reply"
+
+    private const val PROGRESS_ID_OFFSET = 500000
+    private const val UPDATE_NOTIFICATION_ID = 999001
 
     fun notificationIdForRoom(roomId: String): Int {
         val key = roomId.ifBlank { "__default__" }
-        return (key.hashCode() and 0x7fffffff).coerceAtLeast(1)
+        return (key.hashCode() and 0x3fffffff).coerceAtLeast(1)
     }
+
+    fun progressNotificationIdForRoom(roomId: String): Int =
+        notificationIdForRoom(roomId) + PROGRESS_ID_OFFSET
 
     fun showMessageNotification(
         context: Context,
@@ -29,6 +36,9 @@ object NotificationHelper {
         channelId: String,
         isError: Boolean = false,
     ) {
+        // 완료/오류 알림 표시 시 기존 진행 중 알림을 먼저 제거해 잔존 방지
+        cancelProgressNotification(context, roomId)
+
         NotificationChannels.ensureAll(context)
         val resolvedChannel = if (isError) {
             NotificationChannels.CHANNEL_ERROR
@@ -37,7 +47,6 @@ object NotificationHelper {
         }
         val notifId = notificationIdForRoom(roomId)
 
-        // 알림 탭 시 MainActivity로 이동하고 해당 대화방 즉시 열기
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_ROOM_ID, roomId)
@@ -49,7 +58,6 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 인라인 빠른 답장 (Android 12+ 대응: 명시적 Intent + FLAG_MUTABLE)
         val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
             .setLabel("빠른 답장 입력…")
             .build()
@@ -106,7 +114,102 @@ object NotificationHelper {
         try {
             NotificationManagerCompat.from(context).notify(notifId, notification)
         } catch (_: SecurityException) {
-            // POST_NOTIFICATIONS 미허용 상태
+        }
+    }
+
+    fun showProgressNotification(
+        context: Context,
+        roomId: String,
+        title: String,
+        statusText: String,
+        startedAtMs: Long,
+    ) {
+        NotificationChannels.ensureAll(context)
+        val notifId = progressNotificationIdForRoom(roomId)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ROOM_ID, roomId)
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val cancelIntent = Intent(context, CancelActionReceiver::class.java).apply {
+            putExtra(EXTRA_ROOM_ID, roomId)
+        }
+        val cancelPendingIntent = PendingIntent.getBroadcast(
+            context,
+            notifId + 200000,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.brand_accent))
+            .setContentTitle(title.ifBlank { "second-bot" })
+            .setContentText(statusText.ifBlank { "응답 생성 중…" })
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setUsesChronometer(true)
+            .setWhen(if (startedAtMs > 0L) startedAtMs else System.currentTimeMillis())
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openPendingIntent)
+            .addAction(R.drawable.ic_notification, "중단", cancelPendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelProgressNotification(context: Context, roomId: String) {
+        NotificationManagerCompat.from(context).cancel(progressNotificationIdForRoom(roomId))
+    }
+
+    fun showUpdateAvailableNotification(
+        context: Context,
+        versionName: String,
+        body: String,
+    ) {
+        NotificationChannels.ensureAll(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ACTION_UPDATE, true)
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            UPDATE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_CHAT)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.brand_accent))
+            .setContentTitle("second-bot 업데이트 v$versionName")
+            .setContentText(body.ifBlank { "새 버전이 준비되었습니다. 탭하여 업데이트하세요." })
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(body.ifBlank { "새 버전이 준비되었습니다. 탭하여 업데이트하세요." })
+            )
+            .setAutoCancel(true)
+            .setContentIntent(openPendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
         }
     }
 

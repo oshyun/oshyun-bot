@@ -11,6 +11,7 @@ class AndroidJsBridge(
     private val context: Context,
     private val onRequestNotificationPermission: () -> Unit,
     private val onSyncFcmToken: () -> Unit,
+    private val onCheckForAppUpdate: () -> Unit,
 ) {
     @JavascriptInterface
     fun isNativeApp(): Boolean = true
@@ -24,17 +25,69 @@ class AndroidJsBridge(
     fun getFcmToken(): String = AppPrefs.getFcmToken(context)
 
     @JavascriptInterface
+    fun getAppVersionName(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
+    fun getAppVersionCode(): Int = BuildConfig.VERSION_CODE
+
+    @JavascriptInterface
+    fun checkForAppUpdate() {
+        onCheckForAppUpdate()
+    }
+
+    @JavascriptInterface
     fun setActiveRoom(roomId: String?) {
         val clean = roomId?.trim().orEmpty()
         AppState.activeRoomId = clean
         if (clean.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(context, clean)
+            if (AppPrefs.getNotificationMode(context) == "background") {
+                NotificationHelper.cancelProgressNotification(context, clean)
+            }
         }
     }
 
     @JavascriptInterface
     fun setNotificationMode(mode: String?) {
         AppPrefs.setNotificationMode(context, mode ?: "background")
+    }
+
+    @JavascriptInterface
+    fun onGenerationStateChanged(
+        roomId: String?,
+        title: String?,
+        statusText: String?,
+        isRunning: Boolean,
+    ) {
+        val cleanRoom = roomId?.trim().orEmpty()
+        val roomKey = AppState.keyForRoom(cleanRoom)
+        if (!isRunning) {
+            AppState.runningRooms.remove(roomKey)
+            NotificationHelper.cancelProgressNotification(context, cleanRoom)
+            return
+        }
+        val prev = AppState.runningRooms[roomKey]
+        val resolvedTitle = title?.trim().orEmpty().ifEmpty { prev?.title ?: "second-bot" }
+        val resolvedStatus = statusText?.trim().orEmpty().ifEmpty { "응답 생성 중…" }
+        val startedAtMs = prev?.startedAtMs ?: System.currentTimeMillis()
+        AppState.runningRooms[roomKey] = RunningRoomInfo(
+            roomId = cleanRoom,
+            title = resolvedTitle,
+            statusText = resolvedStatus,
+            startedAtMs = startedAtMs,
+        )
+
+        val mode = AppPrefs.getNotificationMode(context)
+        if (mode == "off") return
+        val viewingSameRoom = AppState.isForeground && cleanRoom.isNotEmpty() && AppState.activeRoomId == cleanRoom
+        if (mode == "background" && viewingSameRoom) return
+        NotificationHelper.showProgressNotification(
+            context = context,
+            roomId = cleanRoom,
+            title = resolvedTitle,
+            statusText = resolvedStatus,
+            startedAtMs = startedAtMs,
+        )
     }
 
     @JavascriptInterface
@@ -64,6 +117,10 @@ class AndroidJsBridge(
     @JavascriptInterface
     fun sendTestLocalNotification(title: String?, body: String?, roomId: String?, channelId: String?) {
         val resolvedChannel = NotificationChannels.normalize(channelId)
+        if (resolvedChannel == NotificationChannels.CHANNEL_PROGRESS) {
+            sendTestProgressNotification(roomId, title)
+            return
+        }
         NotificationHelper.showMessageNotification(
             context = context,
             title = title?.ifBlank { "second-bot 테스트 알림" } ?: "second-bot 테스트 알림",
@@ -72,6 +129,17 @@ class AndroidJsBridge(
             roomId = roomId?.trim().orEmpty(),
             channelId = resolvedChannel,
             isError = resolvedChannel == NotificationChannels.CHANNEL_ERROR,
+        )
+    }
+
+    @JavascriptInterface
+    fun sendTestProgressNotification(roomId: String?, title: String?) {
+        NotificationHelper.showProgressNotification(
+            context = context,
+            roomId = roomId?.trim().orEmpty(),
+            title = title?.trim().orEmpty().ifEmpty { "second-bot" },
+            statusText = "응답 생성 중… (테스트 알림)",
+            startedAtMs = System.currentTimeMillis(),
         )
     }
 
