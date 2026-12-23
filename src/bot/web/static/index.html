@@ -758,6 +758,54 @@
                     </select>
                   </div>
                 </div>
+                <div id="android-notification-channels-group" style="display:none; border-top:1px solid var(--border); padding-top:12px; margin-top:8px;">
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">Android 네이티브 알림 채널</div>
+                      <div class="setting-desc" id="android-fcm-status-desc">FCM 상태 확인 중…</div>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">일반 답변</div>
+                      <div class="setting-desc">일반 대화방의 AI 답변 완료 알림 소리·진동·팝업 설정</div>
+                    </div>
+                    <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
+                      <button type="button" class="btn sm ghost" onclick="sendAndroidTestNotification('oshyun_chat')">테스트</button>
+                      <button type="button" class="btn sm" onclick="openAndroidNotificationChannel('oshyun_chat')">채널 설정</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">마스터 · 하위 에이전트</div>
+                      <div class="setting-desc">마스터 보고 및 위임된 하위 에이전트 완료 알림 설정</div>
+                    </div>
+                    <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
+                      <button type="button" class="btn sm ghost" onclick="sendAndroidTestNotification('oshyun_master')">테스트</button>
+                      <button type="button" class="btn sm" onclick="openAndroidNotificationChannel('oshyun_master')">채널 설정</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">오류 · 주의</div>
+                      <div class="setting-desc">작업 실패, 타임아웃 등 긴급 오류 알림 설정</div>
+                    </div>
+                    <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
+                      <button type="button" class="btn sm ghost" onclick="sendAndroidTestNotification('oshyun_error')">테스트</button>
+                      <button type="button" class="btn sm" onclick="openAndroidNotificationChannel('oshyun_error')">채널 설정</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-label">정기 다이제스트</div>
+                      <div class="setting-desc">스케줄된 정기 요약·리포트 알림 설정</div>
+                    </div>
+                    <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
+                      <button type="button" class="btn sm ghost" onclick="sendAndroidTestNotification('oshyun_digest')">테스트</button>
+                      <button type="button" class="btn sm" onclick="openAndroidNotificationChannel('oshyun_digest')">채널 설정</button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
             </div>
@@ -1733,7 +1781,7 @@
   <script src="/js/ws.js?v=36"></script>
   <script src="/js/markdown.js?v=26"></script>
   <script src="/js/composer.js?v=35"></script>
-  <script src="/js/rooms-ui.js?v=36"></script>
+  <script src="/js/rooms-ui.js?v=37"></script>
   <script src="/js/messages-subagents.js?v=2"></script>
   <script src="/js/messages-actions.js?v=1"></script>
   <script src="/js/messages.js?v=48"></script>
@@ -1741,7 +1789,7 @@
   <script src="/js/gestures.js?v=29"></script>
   <script src="/js/voice.js?v=27"></script>
   <script src="/js/vault.js?v=27"></script>
-  <script src="/js/settings-notifications.js?v=1"></script>
+  <script src="/js/settings-notifications.js?v=2"></script>
   <script src="/js/settings-google.js?v=1"></script>
   <script src="/js/settings.js?v=31"></script>
   <script src="/js/prompts-center.js?v=28"></script>

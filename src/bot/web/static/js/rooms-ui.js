@@ -976,6 +976,13 @@ async function selectRoom(roomId, options = {}) {
   if (typeof updatePwaManifestForRoom === 'function') {
     updatePwaManifestForRoom(roomId);
   }
+  if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp()) {
+    try {
+      if (typeof window.OshyunAndroid.setActiveRoom === 'function') {
+        window.OshyunAndroid.setActiveRoom(roomId || '');
+      }
+    } catch (_) {}
+  }
   saveChatRoomsToStorage();
   renderRoomList();
   updateSessionBar({ skipMasterUi: true });

@@ -6,6 +6,7 @@ from typing import Any
 
 from aiohttp import web
 
+from bot.web.fcm import register_fcm_routes
 from bot.web.push import register_push_routes
 
 
@@ -124,3 +125,5 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
 
     # Web Push (VAPID) 구독 및 테스트 API
     register_push_routes(web_app)
+    # Android FCM (HTTP v1) 토큰 등록·발송 및 인라인 빠른 답장 API
+    register_fcm_routes(web_app)

@@ -42,6 +42,15 @@ htmlcov/
 src/web-app/build/
 src/web-app/.dart_tool/
 
+# Android build artifacts & secrets
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/app/google-services.json
+*.keystore
+*.jks
+
 # IDE 및 편집기 설정
 .vscode/
 .idea/

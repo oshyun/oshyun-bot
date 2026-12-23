@@ -2,6 +2,74 @@ const STORAGE_KEY_NOTIFICATION_MODE = 'oshyun_notification_mode'; // 'background
 const STORAGE_KEY_NOTIFICATION_SOUND = 'oshyun_notification_sound'; // 'true' | 'false'
 let hasAutoPromptedNotification = false;
 
+function isAndroidNativeApp() {
+  try {
+    return Boolean(
+      window.OshyunAndroid &&
+      typeof window.OshyunAndroid.isNativeApp === 'function' &&
+      window.OshyunAndroid.isNativeApp()
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+window.OshyunNativeBridge = {
+  openRoom(roomId) {
+    const cleanId = String(roomId || '').trim();
+    if (cleanId && typeof selectRoom === 'function') {
+      selectRoom(cleanId);
+    }
+  },
+  syncFcmStatus() {
+    if (typeof updateNotificationUi === 'function') {
+      updateNotificationUi();
+    }
+  }
+};
+
+function openAndroidNotificationChannel(channelId) {
+  if (!isAndroidNativeApp()) return;
+  try {
+    if (typeof window.OshyunAndroid.openChannelSettings === 'function') {
+      window.OshyunAndroid.openChannelSettings(String(channelId || ''));
+    }
+  } catch (err) {
+    console.warn('[AndroidBridge] 채널 설정 열기 실패:', err);
+  }
+}
+
+function sendAndroidTestNotification(channelId) {
+  if (!isAndroidNativeApp()) return;
+  try {
+    const currentRoom = (typeof getRoomById === 'function') ? getRoomById(currentRoomId) : null;
+    const roomTitle = currentRoom ? currentRoom.title : '테스트 대화방';
+    const roomId = currentRoomId || '__core__';
+    if (typeof window.OshyunAndroid.sendTestLocalNotification === 'function') {
+      window.OshyunAndroid.sendTestLocalNotification(
+        `[${roomTitle}] 알림 테스트`,
+        '인라인 답장 및 채널별 소리·진동 설정을 확인해 보세요.',
+        roomId,
+        String(channelId || 'oshyun_chat')
+      );
+      showToast('안드로이드 네이티브 테스트 알림을 발송했습니다.');
+    }
+  } catch (err) {
+    showToast('테스트 알림 발송 중 오류: ' + (err.message || String(err)));
+  }
+}
+
+function requestAndroidNotificationPermission() {
+  if (!isAndroidNativeApp()) return;
+  try {
+    if (typeof window.OshyunAndroid.requestNotificationPermission === 'function') {
+      window.OshyunAndroid.requestNotificationPermission();
+    }
+  } catch (err) {
+    console.warn('[AndroidBridge] 권한 요청 실패:', err);
+  }
+}
+
 function getNotificationMode() {
   try {
     const val = localStorage.getItem(STORAGE_KEY_NOTIFICATION_MODE);
@@ -120,6 +188,8 @@ function playNotificationChime() {
 }
 
 async function triggerSystemNotification({ title, body, roomId, msgId }) {
+  // Android 네이티브 래퍼 앱에서는 FCM/네이티브 알림이 담당하므로 브라우저 중복 알림을 억제
+  if (isAndroidNativeApp()) return false;
   if (!('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
@@ -171,6 +241,8 @@ function handleAgentResponseNotification(targetRoom, replyText, opts = {}) {
   const mode = getNotificationMode();
   if (mode === 'off') return;
   if (opts && opts.silent) return;
+  // Android 네이티브 래퍼 앱에서는 백엔드 FCM data-only 푸시 + 네이티브 알림을 사용
+  if (isAndroidNativeApp()) return;
 
   // 하위 에이전트 방 자체는 알림 침묵 (단, 부모 방으로 바이패스된 delegation_result는 부모 방 알림으로 정상 발송)
   const isBypass = Boolean(opts && opts.isBypass);
@@ -289,6 +361,14 @@ async function unsubscribeWebPush() {
 }
 
 function maybeRequestNotificationPermission() {
+  if (isAndroidNativeApp()) {
+    try {
+      if (typeof window.OshyunAndroid.setNotificationMode === 'function') {
+        window.OshyunAndroid.setNotificationMode(getNotificationMode());
+      }
+    } catch (_) {}
+    return;
+  }
   if (!('Notification' in window)) return;
   if (Notification.permission === 'granted') {
     ensureWebPushSubscription();
@@ -333,6 +413,10 @@ async function requestNotificationPermissionManual() {
 }
 
 function testNotificationManual() {
+  if (isAndroidNativeApp()) {
+    sendAndroidTestNotification('oshyun_chat');
+    return;
+  }
   if (!('Notification' in window)) {
     showToast('이 브라우저는 웹 알림을 지원하지 않습니다.');
     return;
@@ -357,9 +441,40 @@ function updateNotificationUi() {
   const btnReq = document.getElementById('btn-request-notification');
   const selMode = document.getElementById('select-notification-mode');
   const selSound = document.getElementById('select-notification-sound');
+  const androidGroup = document.getElementById('android-notification-channels-group');
+  const fcmStatusDesc = document.getElementById('android-fcm-status-desc');
 
   if (selMode) selMode.value = getNotificationMode();
   if (selSound) selSound.value = isNotificationSoundEnabled() ? 'true' : 'false';
+
+  if (isAndroidNativeApp()) {
+    if (androidGroup) androidGroup.style.display = '';
+    let fcmReady = false;
+    try {
+      if (typeof window.OshyunAndroid.isFcmConfigured === 'function') {
+        fcmReady = Boolean(window.OshyunAndroid.isFcmConfigured());
+      }
+      if (typeof window.OshyunAndroid.setNotificationMode === 'function') {
+        window.OshyunAndroid.setNotificationMode(getNotificationMode());
+      }
+    } catch (_) {}
+    if (permDesc) {
+      permDesc.innerHTML = '<span style="color:var(--accent); font-weight:600;">✓ Android 네이티브 앱</span> (채널별 세부 설정 사용)';
+    }
+    if (btnReq) {
+      btnReq.style.display = 'inline-flex';
+      btnReq.innerText = '알림 권한';
+      btnReq.onclick = requestAndroidNotificationPermission;
+    }
+    if (fcmStatusDesc) {
+      fcmStatusDesc.innerHTML = fcmReady
+        ? '<span style="color:var(--accent); font-weight:600;">✓ FCM 연동 활성</span> (앱 종료 시에도 백그라운드 알림 수신)'
+        : '<span style="color:var(--text-2);">FCM 미설정</span> (google-services.json 추가 후 재빌드 시 자동 활성)';
+    }
+    return;
+  }
+
+  if (androidGroup) androidGroup.style.display = 'none';
 
   if (!('Notification' in window)) {
     if (permDesc) permDesc.innerHTML = '<span style="color:var(--text-3);">이 브라우저는 알림을 지원하지 않습니다.</span>';
@@ -392,6 +507,15 @@ function onNotificationModeChange() {
   try {
     localStorage.setItem(STORAGE_KEY_NOTIFICATION_MODE, sel.value);
   } catch (_) {}
+  if (isAndroidNativeApp()) {
+    try {
+      if (typeof window.OshyunAndroid.setNotificationMode === 'function') {
+        window.OshyunAndroid.setNotificationMode(sel.value);
+      }
+    } catch (_) {}
+    showToast('안드로이드 알림 모드가 동기화되었습니다.');
+    return;
+  }
   if (sel.value === 'off') {
     unsubscribeWebPush();
     showToast('알림 모드가 저장되었습니다.');

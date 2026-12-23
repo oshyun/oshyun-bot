@@ -243,6 +243,15 @@ def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
     tag = f"msg-{msg_id}" if msg_id else f"room-{room_id or 'general'}"
     url = f"/?room={quote(room_id)}" if room_id else "/"
 
+    from bot.web.fcm import classify_notification_channel
+
+    channel = classify_notification_channel({
+        **payload,
+        "roomId": room_id,
+        "turnType": turn_type,
+        "isError": is_error,
+    })
+
     return {
         "title": title,
         "body": body,
@@ -252,6 +261,7 @@ def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
         "url": url,
         "turnType": turn_type,
         "isError": is_error,
+        "channel": channel,
     }
 
 
@@ -335,18 +345,27 @@ def _on_push_task_done(task: asyncio.Task) -> None:
 
 
 def schedule_push_for_ws_payload(payload: dict[str, Any]) -> None:
-    """WS 브로드캐스트 페이로드가 알림 대상이면 비동기 Web Push 태스크를 예약한다."""
+    """WS 브로드캐스트 페이로드가 알림 대상이면 Web Push 및 FCM 비동기 태스크를 예약한다."""
     if not should_push_for_payload(payload):
         return
-    if not list_subscriptions():
+
+    from bot.web.fcm import is_fcm_configured, list_fcm_tokens, send_fcm_notification
+
+    has_web_subs = bool(list_subscriptions())
+    has_fcm = is_fcm_configured() and bool(list_fcm_tokens())
+    if not has_web_subs and not has_fcm:
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
     notification = build_push_notification(payload)
-    task = loop.create_task(send_push_notification(notification))
-    task.add_done_callback(_on_push_task_done)
+    if has_web_subs:
+        web_task = loop.create_task(send_push_notification(notification))
+        web_task.add_done_callback(_on_push_task_done)
+    if has_fcm:
+        fcm_task = loop.create_task(send_fcm_notification(notification))
+        fcm_task.add_done_callback(_on_push_task_done)
 
 
 def register_push_routes(web_app: web.Application) -> None:
