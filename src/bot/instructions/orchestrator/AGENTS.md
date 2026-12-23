@@ -29,6 +29,7 @@
      (대규모 아키텍처/분배 시에만 `session-ctl send "__expert_coding__" "<요구사항>"`)
   3. **일반 볼트/개인 도메인**: `session-ctl spawn "<방제목>" "<핵심 요구사항>" --parent __expert_vault__ --model gemini-4-hydrogen --effort <low|medium>`
      (전면 드리밍/복합 조율 시에만 `session-ctl send "__expert_vault__" "<요구사항>"`)
+     - **예약·일정 자동 등록 위임**: 사용자가 별도 지시 없이 예약 확정 이미지·캡처나 일정 텍스트를 공유하면 묻지 말고 즉시 `__expert_vault__` 하위로 스폰해 구글 캘린더(`scripts/gcal.py create`) 등록을 위임한다.
   4. **메모리 리밸런싱**: 대상 에이전트의 자식 채팅으로 스폰 (`/memory-rebalance --agent-id <agent_id>`).
   5. **방 직접 지정**: 해당 방 ID로 `session-ctl send`.
 - **복합/다중 과업 병렬 스폰 (Parallel Multi-Spawn)**:
