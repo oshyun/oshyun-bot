@@ -1,4 +1,4 @@
 # Keep JavascriptInterface bridge methods
--keepclassmembers class org.duckdns.oshyun.bot.AndroidJsBridge {
+-keepclassmembers class app.oshyun.secondbrain.AndroidJsBridge {
     @android.webkit.JavascriptInterface <methods>;
 }

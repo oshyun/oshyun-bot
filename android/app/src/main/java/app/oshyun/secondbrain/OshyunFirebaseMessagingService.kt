@@ -1,4 +1,4 @@
-package org.duckdns.oshyun.bot
+package app.oshyun.secondbrain
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -33,7 +33,7 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        val title = data["title"] ?: message.notification?.title ?: "oshyun-bot"
+        val title = data["title"] ?: message.notification?.title ?: "second-bot"
         val body = data["body"] ?: message.notification?.body ?: "답변이 도착했습니다."
         val channel = data["channel"] ?: NotificationChannels.CHANNEL_CHAT
 

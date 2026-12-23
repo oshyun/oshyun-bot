@@ -1,4 +1,4 @@
-package org.duckdns.oshyun.bot
+package app.oshyun.secondbrain
 
 import android.content.Context
 import android.content.Intent
@@ -66,7 +66,7 @@ class AndroidJsBridge(
         val resolvedChannel = NotificationChannels.normalize(channelId)
         NotificationHelper.showMessageNotification(
             context = context,
-            title = title?.ifBlank { "oshyun-bot 테스트 알림" } ?: "oshyun-bot 테스트 알림",
+            title = title?.ifBlank { "second-bot 테스트 알림" } ?: "second-bot 테스트 알림",
             body = body?.ifBlank { "인라인 답장 및 채널 설정을 테스트할 수 있습니다." }
                 ?: "인라인 답장 및 채널 설정을 테스트할 수 있습니다.",
             roomId = roomId?.trim().orEmpty(),

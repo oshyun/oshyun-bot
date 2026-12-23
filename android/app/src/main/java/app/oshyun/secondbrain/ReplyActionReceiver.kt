@@ -1,4 +1,4 @@
-package org.duckdns.oshyun.bot
+package app.oshyun.secondbrain
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -27,7 +27,7 @@ class ReplyActionReceiver : BroadcastReceiver() {
         val channelId = intent.getStringExtra(NotificationHelper.EXTRA_CHANNEL_ID)
             ?: NotificationChannels.CHANNEL_CHAT
         val originalTitle = intent.getStringExtra(NotificationHelper.EXTRA_ORIGINAL_TITLE)
-            ?: "oshyun-bot"
+            ?: "second-bot"
 
         NotificationHelper.updateNotificationStatus(
             context = context,

@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OshyunBot"
+rootProject.name = "SecondBot"
 include(":app")

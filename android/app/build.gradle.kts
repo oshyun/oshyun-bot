@@ -10,11 +10,11 @@ if (file("google-services.json").exists()) {
 }
 
 android {
-    namespace = "org.duckdns.oshyun.bot"
+    namespace = "app.oshyun.secondbrain"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "org.duckdns.oshyun.bot"
+        applicationId = "app.oshyun.secondbrain"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

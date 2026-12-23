@@ -208,7 +208,7 @@ def build_fcm_message(token: str, notification: dict[str, Any]) -> dict[str, Any
     channel = classify_notification_channel(notification)
     url = str(notification.get("url") or (f"/?room={quote(room_id)}" if room_id else "/"))
     data = {
-        "title": str(notification.get("title") or "[oshyun-bot] 알림"),
+        "title": str(notification.get("title") or "[second-bot] 알림"),
         "body": str(notification.get("body") or "답변이 도착했습니다."),
         "roomId": room_id,
         "msgId": str(notification.get("msgId") or ""),
@@ -366,7 +366,7 @@ def register_fcm_routes(web_app: web.Application) -> None:
         channel = str(data.get("channel") or CHANNEL_CHAT).strip()
         if channel not in VALID_CHANNELS:
             channel = CHANNEL_CHAT
-        title = str(data.get("title") or "[oshyun-bot] FCM 테스트 알림").strip()
+        title = str(data.get("title") or "[second-bot] FCM 테스트 알림").strip()
         body = str(data.get("body") or "안드로이드 네이티브 FCM 알림이 정상적으로 수신되었습니다.").strip()
         notif = {
             "title": title,

@@ -1,4 +1,4 @@
-package org.duckdns.oshyun.bot
+package app.oshyun.secondbrain
 
 import android.Manifest
 import android.annotation.SuppressLint

@@ -1,4 +1,4 @@
-package org.duckdns.oshyun.bot
+package app.oshyun.secondbrain
 
 import android.app.PendingIntent
 import android.content.Context
@@ -84,7 +84,7 @@ object NotificationHelper {
         val notification = NotificationCompat.Builder(context, resolvedChannel)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.brand_accent))
-            .setContentTitle(title.ifBlank { "oshyun-bot" })
+            .setContentTitle(title.ifBlank { "second-bot" })
             .setContentText(body.ifBlank { "답변이 도착했습니다." })
             .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "답변이 도착했습니다." }))
             .setAutoCancel(true)
@@ -122,7 +122,7 @@ object NotificationHelper {
         val notification = NotificationCompat.Builder(context, NotificationChannels.normalize(channelId))
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.brand_accent))
-            .setContentTitle(title.ifBlank { "oshyun-bot" })
+            .setContentTitle(title.ifBlank { "second-bot" })
             .setContentText(statusText)
             .setAutoCancel(autoCancel)
             .setOnlyAlertOnce(true)
