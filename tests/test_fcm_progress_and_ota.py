@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import tempfile
@@ -102,15 +103,19 @@ class TestAppUpdateRoutes(AioHTTPTestCase):
         self._tmpdir = tempfile.TemporaryDirectory()
         self._releases_dir = os.path.join(self._tmpdir.name, "releases")
         self._latest_file = os.path.join(self._releases_dir, "latest.json")
+        self._notified_file = os.path.join(self._tmpdir.name, "app_update_notified.json")
         self._p_dir = patch.object(app_update, "RELEASES_DIR", self._releases_dir)
         self._p_latest = patch.object(app_update, "LATEST_RELEASE_FILE", self._latest_file)
+        self._p_notified = patch.object(app_update, "LAST_NOTIFIED_FILE", self._notified_file)
         self._p_dir.start()
         self._p_latest.start()
+        self._p_notified.start()
         app = web.Application()
         app_update.register_app_update_routes(app)
         return app
 
     async def tearDownAsync(self) -> None:
+        self._p_notified.stop()
         self._p_latest.stop()
         self._p_dir.stop()
         self._tmpdir.cleanup()
@@ -178,17 +183,57 @@ class TestAppUpdateRoutes(AioHTTPTestCase):
         mock_send = AsyncMock(return_value={"sent": 1, "failed": 0, "removed": 0})
         with (
             patch.object(fcm, "is_fcm_configured", return_value=True),
+            patch.object(fcm, "list_fcm_tokens", return_value=[{"token": "tok-1"}]),
             patch.object(fcm, "send_fcm_notification", mock_send),
         ):
             resp = await self.client.post("/api/app/notify-update")
             self.assertEqual(resp.status, 200)
             body = await resp.json()
             self.assertTrue(body["ok"])
+            self.assertTrue(body["notified"])
             self.assertEqual(body["sent"], 1)
             sent_notif = mock_send.await_args.args[0]
             self.assertEqual(sent_notif["eventType"], "app_update")
             self.assertEqual(sent_notif["versionCode"], 2)
             self.assertEqual(sent_notif["versionName"], "1.1.0")
+
+    def test_auto_notify_deduplicates_and_retries_after_failure(self) -> None:
+        # 1. 발송 실패(sent=0) 시에는 기록하지 않아 다음 주기에 재시도됨
+        self._seed_release()
+        fail_send = AsyncMock(return_value={"sent": 0, "failed": 1, "removed": 0})
+        with (
+            patch.object(fcm, "is_fcm_configured", return_value=True),
+            patch.object(fcm, "list_fcm_tokens", return_value=[{"token": "tok-1"}]),
+            patch.object(fcm, "send_fcm_notification", fail_send),
+        ):
+            res0 = asyncio.run(app_update.check_and_notify_new_release())
+        self.assertFalse(res0["notified"])
+        self.assertEqual(app_update.get_last_notified_release(), {})
+
+        # 2. 발송 성공 시 기록되어 동일 릴리즈는 중복 발송되지 않음
+        ok_send = AsyncMock(return_value={"sent": 1, "failed": 0, "removed": 0})
+        with (
+            patch.object(fcm, "is_fcm_configured", return_value=True),
+            patch.object(fcm, "list_fcm_tokens", return_value=[{"token": "tok-1"}]),
+            patch.object(fcm, "send_fcm_notification", ok_send),
+        ):
+            res1 = asyncio.run(app_update.check_and_notify_new_release())
+            res2 = asyncio.run(app_update.check_and_notify_new_release())
+        self.assertTrue(res1["notified"])
+        self.assertFalse(res2["notified"])
+        self.assertEqual(res2["reason"], "already_notified")
+        self.assertEqual(ok_send.await_count, 1)
+
+        # 3. 같은 versionCode라도 sha256이 바뀌었거나 versionCode가 올라가면 자동 재발송
+        self._seed_release(b"REBUILT-APK-BYTES")
+        with (
+            patch.object(fcm, "is_fcm_configured", return_value=True),
+            patch.object(fcm, "list_fcm_tokens", return_value=[{"token": "tok-1"}]),
+            patch.object(fcm, "send_fcm_notification", ok_send),
+        ):
+            res3 = asyncio.run(app_update.check_and_notify_new_release())
+        self.assertTrue(res3["notified"])
+        self.assertEqual(ok_send.await_count, 2)
 
 
 if __name__ == "__main__":

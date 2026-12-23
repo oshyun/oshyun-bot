@@ -102,6 +102,7 @@ _container_reconcile_task: Any = None
 _agy_models_refresh_task: Any = None
 _agy_quota_refresh_task: Any = None
 _idle_compact_task: Any = None
+_app_update_watch_task: Any = None
 
 # ── 웹 서버 기본 설정 ─────────────────────────────────────────────────────
 WEB_ENABLED = os.getenv("WEB_ENABLED", os.getenv("VOICE_WEB_ENABLED", "1")).strip() != "0"
@@ -158,7 +159,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             pass
 
     async def _on_web_startup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task, _app_update_watch_task
         web_runtime_state.set_shutting_down(False)
         register_quota_update_listener(_broadcast_quota_update)
         is_test_env = _is_test_runner_env()
@@ -195,6 +196,13 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
 
             from bot.web import idle_compact
             _idle_compact_task = asyncio.create_task(idle_compact.run_idle_compact_loop())
+
+            from bot.web import app_update
+            _app_update_watch_task = asyncio.create_task(
+                app_update.run_app_update_watch_loop(
+                    interval=float(os.getenv("APP_UPDATE_WATCH_INTERVAL", "30.0"))
+                )
+            )
 
         if not is_test_env and os.getenv("WEB_SCHEDULER_ENABLED", "1") != "0":
             try:
@@ -238,7 +246,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             logger.warning("[web_jobs] 종료 시 태스크 분리 경고: %s", exc)
 
     async def _on_web_cleanup(_app: web.Application) -> None:
-        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task
+        global _master_supervisor_task, _scheduler_task, _burn_recover_task, _zombie_reaper_task, _agy_models_refresh_task, _agy_quota_refresh_task, _container_reconcile_task, _idle_compact_task, _app_update_watch_task
         unregister_quota_update_listener(_broadcast_quota_update)
         for task in (
             _master_supervisor_task,
@@ -249,6 +257,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
             _agy_quota_refresh_task,
             _container_reconcile_task,
             _idle_compact_task,
+            _app_update_watch_task,
         ):
             if task and not task.done():
                 task.cancel()
@@ -264,6 +273,7 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
         _agy_quota_refresh_task = None
         _container_reconcile_task = None
         _idle_compact_task = None
+        _app_update_watch_task = None
         web_runtime_state._master_supervisor_task = None
         web_runtime_state._zombie_reaper_task = None
         web_runtime_state.set_shutting_down(False)

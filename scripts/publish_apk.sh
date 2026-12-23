@@ -12,7 +12,7 @@ fi
 BUMP="none"
 CUSTOM_VERSION_NAME=""
 NOTES=""
-SEND_NOTIFY=0
+SEND_NOTIFY=1
 MANDATORY="false"
 
 while [[ $# -gt 0 ]]; do
@@ -33,12 +33,16 @@ while [[ $# -gt 0 ]]; do
       SEND_NOTIFY=1
       shift
       ;;
+    --no-notify)
+      SEND_NOTIFY=0
+      shift
+      ;;
     --mandatory)
       MANDATORY="true"
       shift
       ;;
     *)
-      echo "사용법: $0 [--bump patch|minor|major|none] [--version-name X.Y.Z] [--notes \"변경사항\"] [--notify] [--mandatory]" >&2
+      echo "사용법: $0 [--bump patch|minor|major|none] [--version-name X.Y.Z] [--notes \"변경사항\"] [--notify|--no-notify] [--mandatory]" >&2
       exit 1
       ;;
   esac
@@ -131,22 +135,15 @@ os.replace(tmp_path, latest_path)
 print(f"[publish_apk] 메타데이터 저장 완료: {latest_path} (sha256={meta['sha256'][:16]}..., size={meta['fileSize']})")
 PY
 
-# 4. 선택적 FCM 업데이트 푸시 발송
+# 4. FCM 업데이트 푸시 자동 발송 (--no-notify 로만 생략 가능)
 if [[ "$SEND_NOTIFY" -eq 1 ]]; then
   echo "[publish_apk] 등록된 모든 기기에 업데이트 FCM 알림 발송 중…"
   PYTHONPATH="$ROOT_DIR/src" "$PY_BIN" - <<'PY'
 import asyncio
-from bot.web.app_update import build_update_fcm_notification, get_latest_release
-from bot.web.fcm import is_fcm_configured, send_fcm_notification
+from bot.web.app_update import check_and_notify_new_release
 
-rel = get_latest_release()
-if not rel:
-    print("[publish_apk] latest.json 로드 실패 — 알림 생략")
-elif not is_fcm_configured():
-    print("[publish_apk] FCM 미설정 — 알림 생략")
-else:
-    res = asyncio.run(send_fcm_notification(build_update_fcm_notification(rel)))
-    print(f"[publish_apk] FCM 업데이트 알림 발송 결과: {res}")
+res = asyncio.run(check_and_notify_new_release(force=True))
+print(f"[publish_apk] FCM 업데이트 알림 발송 결과: {res}")
 PY
 fi
 

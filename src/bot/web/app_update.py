@@ -1,17 +1,21 @@
-"""app_update — Android APK 자체 호스팅 OTA 업데이트 메타데이터·다운로드·알림 API."""
+"""app_update — Android APK 자체 호스팅 OTA 업데이트 메타데이터·다운로드·자동 알림 API."""
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 from typing import Any
 
 from aiohttp import web
 
+from bot.core.bot_logger import logger
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import DATA_DIR
+from bot.core.paths import DATA_DIR, STATE_DIR
 
 RELEASES_DIR = os.path.join(DATA_DIR, "releases")
 LATEST_RELEASE_FILE = os.path.join(RELEASES_DIR, "latest.json")
+LAST_NOTIFIED_FILE = os.path.join(STATE_DIR, "app_update_notified.json")
 
 
 def _is_safe_filename(filename: str) -> bool:
@@ -76,6 +80,44 @@ def write_release_metadata(meta: dict[str, Any]) -> None:
     write_json_atomic(LATEST_RELEASE_FILE, meta, indent=2)
 
 
+def get_last_notified_release() -> dict[str, Any]:
+    """마지막으로 자동/수동 업데이트 알림이 발송된 릴리즈 정보를 반환한다."""
+    return read_json(LAST_NOTIFIED_FILE, {}, expect_type=dict)
+
+
+def record_notified_release(release: dict[str, Any]) -> None:
+    """알림 발송 완료된 릴리즈 정보를 영속 저장한다."""
+    write_json_atomic(
+        LAST_NOTIFIED_FILE,
+        {
+            "versionCode": int(release.get("versionCode") or 0),
+            "versionName": str(release.get("versionName") or ""),
+            "sha256": str(release.get("sha256") or "").strip().lower(),
+            "notifiedAt": time.time(),
+        },
+        indent=2,
+    )
+
+
+def is_unnotified_release(release: dict[str, Any]) -> bool:
+    """주어진 릴리즈가 아직 알림 발송되지 않은 새 버전/리빌드인지 판별한다."""
+    last = get_last_notified_release()
+    if not last:
+        return True
+    try:
+        last_code = int(last.get("versionCode") or 0)
+    except (TypeError, ValueError):
+        last_code = 0
+    curr_code = int(release.get("versionCode") or 0)
+    if curr_code > last_code:
+        return True
+    curr_sha = str(release.get("sha256") or "").strip().lower()
+    last_sha = str(last.get("sha256") or "").strip().lower()
+    if curr_code == last_code and curr_sha and curr_sha != last_sha:
+        return True
+    return False
+
+
 def build_update_fcm_notification(release: dict[str, Any]) -> dict[str, Any]:
     """OTA 업데이트 FCM 푸시 페이로드를 생성한다."""
     from bot.web.fcm import CHANNEL_CHAT
@@ -97,6 +139,78 @@ def build_update_fcm_notification(release: dict[str, Any]) -> dict[str, Any]:
         "versionCode": version_code,
         "versionName": version_name,
     }
+
+
+async def check_and_notify_new_release(*, force: bool = False) -> dict[str, Any]:
+    """latest.json을 확인해 미발송 새 버전이면 FCM 업데이트 알림을 발송하고 기록한다."""
+    release = get_latest_release()
+    if release is None:
+        return {"notified": False, "reason": "no_release", "sent": 0, "failed": 0, "removed": 0}
+
+    if not force and not is_unnotified_release(release):
+        return {
+            "notified": False,
+            "reason": "already_notified",
+            "versionCode": release["versionCode"],
+            "versionName": release["versionName"],
+            "sent": 0,
+            "failed": 0,
+            "removed": 0,
+        }
+
+    from bot.web.fcm import is_fcm_configured, list_fcm_tokens, send_fcm_notification
+
+    if not is_fcm_configured() or not list_fcm_tokens():
+        return {
+            "notified": False,
+            "reason": "fcm_unavailable",
+            "versionCode": release["versionCode"],
+            "versionName": release["versionName"],
+            "sent": 0,
+            "failed": 0,
+            "removed": 0,
+        }
+
+    res = await send_fcm_notification(build_update_fcm_notification(release))
+    sent = int(res.get("sent") or 0)
+    if sent > 0:
+        record_notified_release(release)
+        logger.info(
+            "[app_update] 새 버전 FCM 업데이트 알림 자동 발송 완료: v%s (code=%s, sent=%d)",
+            release["versionName"],
+            release["versionCode"],
+            sent,
+        )
+    return {
+        "notified": sent > 0,
+        "versionCode": release["versionCode"],
+        "versionName": release["versionName"],
+        **res,
+    }
+
+
+async def run_app_update_watch_loop(interval: float = 30.0) -> None:
+    """data/releases/latest.json 변경을 주기적으로 감시해 새 버전 알림을 자동 발송한다."""
+    poll_interval = max(5.0, float(interval))
+    last_mtime: float | None = None
+    await asyncio.sleep(2.0)
+    while True:
+        try:
+            try:
+                curr_mtime = os.path.getmtime(LATEST_RELEASE_FILE)
+            except OSError:
+                curr_mtime = None
+
+            if curr_mtime is not None and (last_mtime is None or curr_mtime != last_mtime):
+                last_mtime = curr_mtime
+                await check_and_notify_new_release(force=False)
+            elif curr_mtime is None:
+                last_mtime = None
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("[app_update] 업데이트 감시 루프 경고: %s", exc)
+        await asyncio.sleep(poll_interval)
 
 
 def register_app_update_routes(web_app: web.Application) -> None:
@@ -127,14 +241,12 @@ def register_app_update_routes(web_app: web.Application) -> None:
         release = get_latest_release()
         if release is None:
             return web.json_response({"ok": False, "error": "배포된 최신 릴리즈가 없습니다."}, status=404)
-        from bot.web.fcm import is_fcm_configured, send_fcm_notification
+        from bot.web.fcm import is_fcm_configured
 
-        res = await send_fcm_notification(build_update_fcm_notification(release))
+        res = await check_and_notify_new_release(force=True)
         return web.json_response({
             "ok": True,
             "configured": is_fcm_configured(),
-            "versionCode": release["versionCode"],
-            "versionName": release["versionName"],
             **res,
         })
 
