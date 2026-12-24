@@ -477,9 +477,19 @@ function initPullToRefresh() {
           try { navigator.vibrate(15); } catch (_) {}
         }
 
-        setTimeout(() => {
-          window.location.reload();
-        }, 260);
+        const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+          (typeof socket !== 'undefined' && socket && socket.readyState !== WebSocket.OPEN);
+        if (isOffline) {
+          // 오프라인 상태에서 하드 리로드하면 화면이 날아가며 깜박이므로 부드럽게 재연결만 시도
+          if (typeof connectWs === 'function') connectWs();
+          if (typeof syncRoomsWithServer === 'function') syncRoomsWithServer().catch(() => {});
+          if (typeof showToast === 'function') showToast('서버에 다시 연결하는 중입니다…');
+          setTimeout(() => resetPullToRefreshIndicator(false), 450);
+        } else {
+          setTimeout(() => {
+            window.location.reload();
+          }, 260);
+        }
       } else {
         // 취소 또는 임계값 미달 복귀 시: returning 트랜지션을 활성화하여 잔존 없이 부드럽게 원복
         resetPullToRefreshIndicator(false);

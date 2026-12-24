@@ -289,6 +289,17 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
         with open(os.path.join(android_dir, "MainActivity.kt"), "r", encoding="utf-8") as fh:
             main_kt = fh.read()
         self.assertIn("WindowInsetsCompat.CONSUMED", main_kt)
+        self.assertIn("wasNetworkLost", main_kt)
+
+        with open(os.path.join(static_dir, "css", "layout-topbar.css"), "r", encoding="utf-8") as fh:
+            topbar_css = fh.read()
+        self.assertIn("position: absolute;", topbar_css)
+        self.assertIn("opacity: 0;", topbar_css)
+
+        with open(os.path.join(static_dir, "js", "ws.js"), "r", encoding="utf-8") as fh:
+            ws_js = fh.read()
+        self.assertIn("_connBannerTimer", ws_js)
+        self.assertIn("_wsReconnectTimer", ws_js)
 
 
 if __name__ == "__main__":

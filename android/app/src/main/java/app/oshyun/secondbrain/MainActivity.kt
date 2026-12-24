@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: RichContentWebView
     private lateinit var splashOverlay: View
     private lateinit var offlineOverlay: View
+    private var offlineRetryButton: Button? = null
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var cameraPhotoUri: Uri? = null
@@ -73,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private var pageLoadedOnce = false
     private var checkedUpdateOnLaunch = false
     private var hasMainFrameError = false
+    private var wasNetworkLost = false
+    private var lastAutoReloadMs = 0L
     private var lastImeVisible: Boolean? = null
     private var lastBackPressedMs = 0L
 
@@ -84,14 +87,17 @@ class MainActivity : AppCompatActivity() {
         getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) {
+            wasNetworkLost = true
+        }
+
         override fun onAvailable(network: Network) {
             runOnUiThread {
-                if (hasMainFrameError && !isFinishing && !isDestroyed) {
-                    hasMainFrameError = false
-                    offlineOverlay.visibility = View.GONE
-                    splashOverlay.alpha = 1f
-                    splashOverlay.visibility = View.VISIBLE
-                    webView.reload()
+                val now = System.currentTimeMillis()
+                if (hasMainFrameError && wasNetworkLost && now - lastAutoReloadMs >= 5000L && !isFinishing && !isDestroyed) {
+                    wasNetworkLost = false
+                    lastAutoReloadMs = now
+                    triggerOfflineRetry()
                 }
             }
         }
@@ -264,21 +270,25 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
-                if (!hasMainFrameError) {
+                if (!hasMainFrameError && url?.startsWith("chrome-error://") != true) {
                     hideSplashOverlay()
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                pageLoadedOnce = true
+                val isErrorPage = url?.startsWith("chrome-error://") == true
+                pageLoadedOnce = !isErrorPage
                 CookieManager.getInstance().flush()
-                if (!hasMainFrameError) {
+                if (!hasMainFrameError && !isErrorPage) {
                     hideSplashOverlay()
                     offlineOverlay.visibility = View.GONE
+                    resetOfflineRetryButton()
+                } else {
+                    resetOfflineRetryButton()
                 }
                 val loadedPath = url?.let { Uri.parse(it).path }.orEmpty()
-                if (!loadedPath.startsWith("/login")) {
+                if (!isErrorPage && !loadedPath.startsWith("/login")) {
                     syncFcmTokenWithServer()
                     if (!checkedUpdateOnLaunch) {
                         checkedUpdateOnLaunch = true
@@ -297,6 +307,7 @@ class MainActivity : AppCompatActivity() {
                 if (request?.isForMainFrame == true) {
                     hasMainFrameError = true
                     splashOverlay.visibility = View.GONE
+                    resetOfflineRetryButton()
                     offlineOverlay.visibility = View.VISIBLE
                 }
             }
@@ -538,17 +549,31 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
             setPadding(dp(24), dp(10), dp(24), dp(10))
             setOnClickListener {
-                hasMainFrameError = false
-                offlineOverlay.visibility = View.GONE
-                splashOverlay.alpha = 1f
-                splashOverlay.visibility = View.VISIBLE
-                webView.reload()
+                triggerOfflineRetry()
             }
         }
+        offlineRetryButton = retryBtn
         container.addView(title)
         container.addView(desc)
         container.addView(retryBtn)
         return container
+    }
+
+    private fun triggerOfflineRetry() {
+        // 스플래시와 오프라인 화면을 번갈아 깜박이지 않고, 버튼 상태만 바꾼 채 백그라운드 재연결
+        hasMainFrameError = false
+        offlineRetryButton?.apply {
+            isEnabled = false
+            text = "연결 확인 중…"
+        }
+        webView.reload()
+    }
+
+    private fun resetOfflineRetryButton() {
+        offlineRetryButton?.apply {
+            isEnabled = true
+            text = "다시 시도"
+        }
     }
 
     private fun hideSplashOverlay() {

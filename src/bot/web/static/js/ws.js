@@ -1,9 +1,30 @@
 // ─── WebSocket ───
 let wsInitialConnected = false;
+let _wsReconnectTimer = null;
+let _connBannerTimer = null;
+let _wsReconnectDelayMs = 1500;
+const WS_RECONNECT_MAX_DELAY_MS = 8000;
+const CONN_BANNER_DELAY_MS = 1200;
 const pendingChatQueue = [];
+
+function _clearWsTimers() {
+  if (_wsReconnectTimer) {
+    clearTimeout(_wsReconnectTimer);
+    _wsReconnectTimer = null;
+  }
+  if (_connBannerTimer) {
+    clearTimeout(_connBannerTimer);
+    _connBannerTimer = null;
+  }
+}
+
 function connectWs() {
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
     return;
+  }
+  if (_wsReconnectTimer) {
+    clearTimeout(_wsReconnectTimer);
+    _wsReconnectTimer = null;
   }
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const token = getGatewayToken();
@@ -12,6 +33,8 @@ function connectWs() {
 
   socket.onopen = () => {
     if (typeof addBreadcrumb === 'function') addBreadcrumb('ws', 'WebSocket 연결 수립');
+    _clearWsTimers();
+    _wsReconnectDelayMs = 1500;
     const banner = document.getElementById('conn-banner');
     if (banner) banner.classList.remove('show');
     if (wsInitialConnected) {
@@ -45,10 +68,24 @@ function connectWs() {
 
   socket.onclose = (e) => {
     if (typeof addBreadcrumb === 'function') addBreadcrumb('ws_close', `소켓 연결 해제 (code=${e?.code || 'unknown'}, clean=${e?.wasClean})`);
-    const banner = document.getElementById('conn-banner');
-    if (banner) banner.classList.add('show');
+    if (!_connBannerTimer) {
+      _connBannerTimer = setTimeout(() => {
+        _connBannerTimer = null;
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+          const banner = document.getElementById('conn-banner');
+          if (banner) banner.classList.add('show');
+        }
+      }, CONN_BANNER_DELAY_MS);
+    }
     setAgentAvatarStatus('offline', '재연결 중…');
-    setTimeout(connectWs, 2000);
+    if (!_wsReconnectTimer) {
+      const delay = _wsReconnectDelayMs;
+      _wsReconnectDelayMs = Math.min(WS_RECONNECT_MAX_DELAY_MS, Math.round(_wsReconnectDelayMs * 1.6));
+      _wsReconnectTimer = setTimeout(() => {
+        _wsReconnectTimer = null;
+        connectWs();
+      }, delay);
+    }
   };
 
   socket.onerror = () => {

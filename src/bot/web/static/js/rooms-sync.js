@@ -793,13 +793,16 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
       updateSessionBar({ skipMasterUi: true });
       syncMasterModeUi({ loadData: true });
 
+      const alreadyLoaded = typeof isAppInitialized !== 'undefined' && Boolean(isAppInitialized);
       const cur = getCurrentRoom();
-      renderMessagesForCurrentRoom(true);
+      if (!alreadyLoaded || !(cur && cur.historyLoaded)) {
+        renderMessagesForCurrentRoom(true);
+      }
       if (cur && !cur.userCreatedEmpty) {
         await loadChatHistoryFromServer(cur.id, cur.sessionId);
       }
       if (typeof addBreadcrumb === 'function') addBreadcrumb('rooms_sync', `대화방 ${data.rooms.length}개 로드 성공`);
-      focusChatInput();
+      if (!alreadyLoaded) focusChatInput();
     } else {
       throw new Error((data && data.error) || '대화방 목록 응답 형식 비정상');
     }
@@ -809,6 +812,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
     if (typeof reportClientError === 'function') {
       reportClientError('ROOMS_FETCH_FAILURE', err.message || String(err));
     }
+    const alreadyLoaded = typeof isAppInitialized !== 'undefined' && Boolean(isAppInitialized);
     ensureCoreRoom();
     if (!currentRoomId || !chatRooms.some(r => r && (r.id === currentRoomId || r.sessionId === currentRoomId))) {
       currentRoomId = CORE_ROOM_ID;
@@ -818,8 +822,11 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
     syncMasterModeUi({ loadData: false });
     const cur = getCurrentRoom();
     if (cur) cur.historyLoaded = true;
-    renderMessagesForCurrentRoom(true);
-    focusChatInput();
+    // 이미 로드된 상태에서 오프라인/일시 실패 시 전체 DOM 재렌더로 화면이 깜박이지 않도록 기존 화면 유지
+    if (!alreadyLoaded || !cur) {
+      renderMessagesForCurrentRoom(true);
+      focusChatInput();
+    }
   } finally {
     isInitialRoomsLoading = false;
     if (typeof markAppReady === 'function') {

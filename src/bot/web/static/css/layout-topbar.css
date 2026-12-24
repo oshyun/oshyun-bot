@@ -425,14 +425,29 @@
 .mobile-only { display: none !important; }
 
 .conn-banner {
-  display: none;
+  position: absolute;
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
   align-items: center; justify-content: center; gap: 8px;
   font-size: calc(13px * var(--ui-scale, 1)); color: var(--warning);
   background: var(--warning-soft);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   padding: 6px 12px;
   border-bottom: 1px solid rgba(217, 119, 6, 0.2);
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+  transition: opacity .2s ease, transform .2s ease;
 }
-.conn-banner.show { display: flex; }
+.conn-banner.show {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
 
 .main-views-wrap {
   flex: 1;
