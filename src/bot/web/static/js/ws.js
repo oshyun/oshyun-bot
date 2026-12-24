@@ -1240,6 +1240,10 @@ function handleWsEvent(data) {
         if (data.defaultEffort !== undefined) room.defaultEffort = data.defaultEffort;
         saveChatRoomsToStorage();
         if (targetId === currentRoomId) updateRoomConfigBar();
+        if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId === targetId && typeof _syncThreadPanelHeaderStatus === 'function') {
+          const tLive = typeof roomLiveStates !== 'undefined' ? roomLiveStates[targetId] : null;
+          _syncThreadPanelHeaderStatus(Boolean(tLive && tLive.isRunning), room, tLive);
+        }
       }
       return true;
     }

@@ -1142,24 +1142,32 @@
       <!-- 우측 슬라이드 스레드 패널 (Thread Slide-over Panel) -->
       <aside class="thread-sidebar" id="thread-slide-panel" aria-label="하위 작업 스레드 패널">
         <div class="thread-sidebar-header">
-          <div class="thread-sidebar-title">
-            <span class="thread-icon" style="display:inline-flex;align-items:center;color:var(--accent);">
-              <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            </span>
-            <span id="thread-panel-title">하위 작업</span>
-            <span class="thread-status-badge" id="thread-panel-status">대기</span>
+          <div class="thread-sidebar-header-top">
+            <div class="thread-sidebar-title">
+              <span class="thread-icon" style="display:inline-flex;align-items:center;color:var(--accent);">
+                <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </span>
+              <span id="thread-panel-title">하위 작업</span>
+            </div>
+            <div class="thread-sidebar-actions">
+              <button type="button" class="btn sm ghost btn-thread-abort" id="btn-thread-abort" onclick="handleAbortButtonClick(event, currentThreadRoomId)" title="하위 작업 실행 중단" style="display:none;">
+                <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
+                <span>중단</span>
+              </button>
+              <button type="button" class="icon-btn" onclick="expandThreadToFullRoom()" title="전체 대화방으로 열기" aria-label="전체 대화방으로 열기" style="width:32px;height:32px;">
+                <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+              <button class="drawer-close-btn" onclick="closeThreadPanel()" title="스레드 닫기" aria-label="닫기">
+                <svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
           </div>
-          <div style="display:flex;align-items:center;gap:4px;">
-            <button type="button" class="btn sm ghost btn-thread-abort" id="btn-thread-abort" onclick="handleAbortButtonClick(event, currentThreadRoomId)" title="하위 작업 실행 중단" style="display:none;">
-              <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
-              <span>중단</span>
-            </button>
-            <button type="button" class="icon-btn" onclick="expandThreadToFullRoom()" title="전체 대화방으로 열기" aria-label="전체 대화방으로 열기" style="width:32px;height:32px;">
-              <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-            </button>
-            <button class="drawer-close-btn" onclick="closeThreadPanel()" title="스레드 닫기" aria-label="닫기">
-              <svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
+          <div class="thread-sidebar-meta" id="thread-panel-meta">
+            <span class="thread-status-badge" id="thread-panel-status">대기</span>
+            <span class="thread-model-pill" id="thread-panel-model-pill" style="display:none;" title="사용 중인 모델 및 추론 강도(Effort)">
+              <span class="thread-model-name" id="thread-panel-model"></span>
+              <span class="thread-model-effort" id="thread-panel-effort" style="display:none;"></span>
+            </span>
           </div>
         </div>
         <div class="thread-sidebar-body" id="thread-panel-body">

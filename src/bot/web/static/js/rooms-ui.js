@@ -620,6 +620,13 @@ function formatShortModelName(modelId) {
   return normId.length > 10 ? normId.slice(0, 8) + '..' : normId;
 }
 
+function formatShortEffort(effort) {
+  const eff = String(effort || '').trim().toLowerCase();
+  if (!eff) return '';
+  const shortMap = { low: 'low', medium: 'med', high: 'high', xhigh: 'xhigh', max: 'max' };
+  return shortMap[eff] || eff;
+}
+
 function getSupportedEffortsForModel(modelId) {
   const targetId = modelId || (serverStatus && serverStatus.model) || '';
   if (serverStatus && Array.isArray(serverStatus.availableModels)) {
@@ -718,10 +725,9 @@ function updateRoomConfigBar() {
 
   // 1. 상단바 뱃지(Pill) 텍스트 및 스타일 갱신
   const displayEffort = (curEffortVal || roomDefaultEffort || 'med').toLowerCase();
-  const effortShortMap = { low: 'low', medium: 'med', high: 'high', xhigh: 'xhigh', max: 'max' };
 
   if (pillModel) pillModel.textContent = formatShortModelName(displayModel);
-  if (pillEffort) pillEffort.textContent = effortShortMap[displayEffort] || displayEffort;
+  if (pillEffort) pillEffort.textContent = formatShortEffort(displayEffort);
   if (pillBtn) {
     pillBtn.classList.toggle('customized', isCustomized);
     const effortFull = curEffortVal ? `${curEffortVal.toUpperCase()} (방 전용)` : `${roomDefaultEffort.toUpperCase()} (기본)`;
@@ -1785,7 +1791,7 @@ async function openThreadPanel(taskId, roomId, title = '') {
 
   const live = roomId ? roomLiveStates[roomId] : null;
   const isRunning = Boolean(live && live.isRunning);
-  _syncThreadPanelHeaderStatus(isRunning);
+  _syncThreadPanelHeaderStatus(isRunning, targetRoom, live);
 
   if (bodyEl) {
     const hasMessages = Boolean(targetRoom && Array.isArray(targetRoom.messages) && targetRoom.messages.length > 0);
@@ -1812,7 +1818,52 @@ async function openThreadPanel(taskId, roomId, title = '') {
   }
 }
 
-function _syncThreadPanelHeaderStatus(isRunning) {
+function resolveThreadModelAndEffort(room, live) {
+  const defCfg = getRoomEffectiveDefaultConfig(room);
+  const roomHasExplicit = Boolean(room && (room.model || room.effort));
+  let resolvedModel = '';
+  let resolvedEffort = '';
+
+  if (live && live.isRunning && live.model) {
+    resolvedModel = live.model;
+    resolvedEffort = live.effort || '';
+  } else if (roomHasExplicit) {
+    resolvedModel = room.model || defCfg.model || '';
+    resolvedEffort = room.effort || defCfg.effort || '';
+  } else {
+    let lastAsstWithModel = null;
+    const msgs = (room && Array.isArray(room.messages)) ? room.messages : [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m && !m.isSlotPlaceholder && m.role !== 'user' && m.sender !== 'user' && m.model) {
+        lastAsstWithModel = m;
+        break;
+      }
+    }
+    if (lastAsstWithModel) {
+      resolvedModel = lastAsstWithModel.model;
+      resolvedEffort = lastAsstWithModel.effort || '';
+    } else {
+      resolvedModel = defCfg.model || '';
+      resolvedEffort = defCfg.effort || '';
+    }
+  }
+
+  if (resolvedModel && typeof getSupportedEffortsForModel === 'function') {
+    const supported = getSupportedEffortsForModel(resolvedModel);
+    if (Array.isArray(supported) && supported.length === 0) {
+      resolvedEffort = '';
+    }
+  }
+
+  return {
+    model: resolvedModel,
+    effort: resolvedEffort,
+    customized: roomHasExplicit,
+  };
+}
+
+function _syncThreadPanelHeaderStatus(isRunning, room, live) {
   const statusEl = document.getElementById('thread-panel-status');
   if (statusEl) {
     statusEl.textContent = isRunning ? '실행 중' : '완료';
@@ -1821,6 +1872,36 @@ function _syncThreadPanelHeaderStatus(isRunning) {
   const abortBtn = document.getElementById('btn-thread-abort');
   if (abortBtn) {
     abortBtn.style.display = isRunning ? 'inline-flex' : 'none';
+  }
+
+  const modelPillEl = document.getElementById('thread-panel-model-pill');
+  const modelNameEl = document.getElementById('thread-panel-model');
+  const effortEl = document.getElementById('thread-panel-effort');
+  if (modelPillEl && modelNameEl && effortEl) {
+    const targetRoom = room !== undefined ? room : (currentThreadRoomId ? getRoomById(currentThreadRoomId) : null);
+    const targetLive = live !== undefined ? live : (currentThreadRoomId ? roomLiveStates[currentThreadRoomId] : null);
+    const info = resolveThreadModelAndEffort(targetRoom, targetLive);
+    if (info.model) {
+      const shortModel = formatShortModelName(info.model) || info.model;
+      const fullModelLabel = resolveModelDisplayLabel(info.model) || info.model;
+      const effortLower = String(info.effort || '').trim().toLowerCase();
+      const shortEffort = formatShortEffort(effortLower);
+
+      modelNameEl.textContent = shortModel;
+      modelPillEl.classList.toggle('customized', Boolean(info.customized));
+      modelPillEl.style.display = 'inline-flex';
+      if (shortEffort) {
+        effortEl.textContent = shortEffort;
+        effortEl.style.display = 'inline-flex';
+        modelPillEl.title = `사용 중인 모델: ${fullModelLabel} [${effortLower.toUpperCase()}]`;
+      } else {
+        effortEl.textContent = '';
+        effortEl.style.display = 'none';
+        modelPillEl.title = `사용 중인 모델: ${fullModelLabel}`;
+      }
+    } else {
+      modelPillEl.style.display = 'none';
+    }
   }
 }
 
@@ -1861,7 +1942,7 @@ function renderThreadPanelBody() {
     const live = currentThreadRoomId ? roomLiveStates[currentThreadRoomId] : null;
     const isRunning = Boolean(live && live.isRunning);
 
-    _syncThreadPanelHeaderStatus(isRunning);
+    _syncThreadPanelHeaderStatus(isRunning, room, live);
 
     let html = [];
 
