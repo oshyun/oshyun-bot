@@ -841,6 +841,110 @@ function loadMoreFlatMessages(roomId) {
   }
 }
 
+function _getDelegatedRoomsList(m) {
+  if (!m || typeof m !== 'object') return [];
+  if (Array.isArray(m.delegatedRooms)) return m.delegatedRooms;
+  if (Array.isArray(m.delegated_rooms)) return m.delegated_rooms;
+  return [];
+}
+
+function hasLinkedSubAgentInFlatEntries(m, entryPos, activeEntries) {
+  if (!m || !Array.isArray(activeEntries)) return false;
+  const isUserEntry = (e) => e && e.m && (e.m.sender || e.m.role || 'assistant') === 'user';
+  const isSubAgentEntry = (e) => e && e.m && (
+    (typeof isSubAgentSlotMessage === 'function' && isSubAgentSlotMessage(e.m)) ||
+    (typeof isSubAgentReportMessage === 'function' && isSubAgentReportMessage(e.m))
+  );
+
+  // (a) delegatedRooms / delegated_rooms 명시적 매칭
+  const delList = _getDelegatedRoomsList(m);
+  if (delList.length > 0) {
+    const targetRoomIds = new Set();
+    const targetTaskIds = new Set();
+    delList.forEach(d => {
+      if (!d || typeof d !== 'object') return;
+      const rid = String(d.roomId || d.childRoomId || '').trim();
+      const tid = String(d.taskId || '').trim();
+      if (rid) targetRoomIds.add(rid);
+      if (tid) targetTaskIds.add(tid);
+    });
+    if (targetRoomIds.size > 0 || targetTaskIds.size > 0) {
+      for (let j = 0; j < activeEntries.length; j++) {
+        if (j === entryPos || !isSubAgentEntry(activeEntries[j])) continue;
+        const other = activeEntries[j].m;
+        const oRid = String(
+          other.bypassedFromRoomId ||
+          other.childRoomId ||
+          (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(other) : '') ||
+          ''
+        ).trim();
+        if (oRid && targetRoomIds.has(oRid)) return true;
+        const oTid = String(other.slotTaskId || other.taskId || '').trim();
+        if (oTid && targetTaskIds.has(oTid)) return true;
+        if (Array.isArray(other.steps) && other.steps.some(s => s && targetTaskIds.has(String(s.taskId || '').trim()))) {
+          return true;
+        }
+      }
+    }
+  }
+
+  // (b) 동일 턴 내 양방향 탐색 (사용자 메시지 경계에서 중단)
+  const getGid = (obj) => String((obj && (obj.groupId || obj.containerId || obj.group_id)) || '').trim();
+  const mGid = getGid(m);
+  const isCompatibleGid = (other) => {
+    const otherGid = getGid(other);
+    return !mGid || !otherGid || mGid === otherGid;
+  };
+
+  for (let i = entryPos + 1; i < activeEntries.length; i++) {
+    if (isUserEntry(activeEntries[i])) break;
+    if (isSubAgentEntry(activeEntries[i]) && isCompatibleGid(activeEntries[i].m)) {
+      return true;
+    }
+  }
+  for (let i = entryPos - 1; i >= 0; i--) {
+    if (isUserEntry(activeEntries[i])) break;
+    if (isSubAgentEntry(activeEntries[i]) && isCompatibleGid(activeEntries[i].m)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getFlatDelegationAckDisposition(m, entryPos, activeEntries) {
+  if (!m || typeof m !== 'object') return 'normal';
+  const sender = m.sender || m.role || 'assistant';
+  if (sender === 'user') return 'normal';
+  if (typeof isSubAgentSlotMessage === 'function' && isSubAgentSlotMessage(m)) return 'normal';
+  if (typeof isSubAgentReportMessage === 'function' && isSubAgentReportMessage(m)) return 'normal';
+
+  const meta = typeof extractSlotMetadata === 'function' ? extractSlotMetadata(m) : null;
+  if (!meta || typeof isDelegationAckCandidate !== 'function' || !isDelegationAckCandidate(m, meta)) {
+    return 'normal';
+  }
+  if (hasLinkedSubAgentInFlatEntries(m, entryPos, activeEntries)) {
+    return 'hide';
+  }
+  if (typeof isMasterDelegationAckMessage === 'function' && isMasterDelegationAckMessage(m, meta, false)) {
+    return 'compact_status';
+  }
+  return 'normal';
+}
+
+function buildCompactDelegationStatusDom(m, idx) {
+  const el = document.createElement('div');
+  el.className = 'msg assistant flat-delegation-status';
+  el.id = `msg-row-${idx}`;
+  el.setAttribute('data-msg-idx', String(idx));
+  if (m && m.id !== undefined && m.id !== null && m.id !== '') {
+    el.setAttribute('data-msg-id', String(m.id));
+  }
+  const isRunning = _getDelegatedRoomsList(m).some(d => d && (d.status === 'running' || d.status === 'queued'));
+  const text = String((m && m.text) || '').trim();
+  el.innerHTML = `<span class="flat-delegation-dot${isRunning ? ' is-running' : ''}" aria-hidden="true"></span><span class="flat-delegation-text">${escapeHtml(text)}</span>`;
+  return el;
+}
+
 function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded) {
   thread.classList.add('is-flat-timeline');
   const visibleLimit = Number(window._roomFlatVisibleCountMap[room.id]) || FLAT_TIMELINE_PAGE_SIZE;
@@ -858,7 +962,16 @@ function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, roo
     const m = entry.m;
     const idx = entry.idx;
     if (!m) continue;
+
+    const ackDisposition = getFlatDelegationAckDisposition(m, pos, activeEntries);
+    if (ackDisposition === 'hide') continue;
+
     appendDateDividerIfNeeded(m.createdAt);
+
+    if (ackDisposition === 'compact_status') {
+      thread.appendChild(buildCompactDelegationStatusDom(m, idx));
+      continue;
+    }
 
     const row = buildMessageRowDom(m, idx, 0);
     if (!row) continue;

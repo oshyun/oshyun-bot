@@ -900,6 +900,54 @@
   border-color: var(--border-strong);
 }
 
+.msg.assistant.flat-delegation-status {
+  align-self: flex-start;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: calc(12px * var(--ui-scale, 1));
+  line-height: 1.35;
+}
+
+.flat-delegation-status .flat-delegation-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex-shrink: 0;
+}
+
+.flat-delegation-status .flat-delegation-dot.is-running {
+  background: var(--accent);
+  animation: flatDelegationPulse 1.4s ease-in-out infinite;
+}
+
+.flat-delegation-status .flat-delegation-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@keyframes flatDelegationPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+}
+
 
 
 
