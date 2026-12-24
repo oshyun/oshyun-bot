@@ -89,6 +89,10 @@ class TestFlatTimelineFrontendContract(unittest.TestCase):
         self.assertIn("function hasLinkedSubAgentInFlatEntries(", turns_js)
         self.assertIn("function getFlatDelegationAckDisposition(", turns_js)
         self.assertIn("function buildCompactDelegationStatusDom(", turns_js)
+        self.assertIn("function stripLeadingInterimPreamble(", turns_js)
+        self.assertIn("function buildFlatTimelineRenderItems(", turns_js)
+        self.assertIn("function buildConsolidatedFlatBubbleDom(", turns_js)
+        self.assertIn("function openAllResponsesModal(", turns_js)
         self.assertIn("에 대한 응답", turns_js)
 
         with open(os.path.join(static_dir, "css", "chat-turns.css"), "r", encoding="utf-8") as fh:
@@ -97,12 +101,20 @@ class TestFlatTimelineFrontendContract(unittest.TestCase):
         self.assertIn(".msg-reply-quote", turns_css)
         self.assertIn(".flat-delegation-status", turns_css)
         self.assertIn(".flat-delegation-dot", turns_css)
+        self.assertIn(".btn-view-all-responses", turns_css)
+        self.assertIn(".is-consolidated-bubble", turns_css)
+        self.assertIn(".all-responses-modal-body", turns_css)
         self.assertIn("jumpHighlightPulse", turns_css)
         # 다크 테마 색상 하드코딩 금지 검증
         for forbidden in ("#18181b", "#09090b", "#121215", "#161B26"):
             self.assertNotIn(forbidden, turns_css)
 
-    def test_flat_timeline_hides_noisy_delegation_ack_preserves_quote_and_direct_answers(self) -> None:
+        with open(os.path.join(static_dir, "index.html"), "r", encoding="utf-8") as fh:
+            index_html = fh.read()
+        self.assertIn('id="modal-all-responses"', index_html)
+        self.assertIn('id="modal-all-responses-body"', index_html)
+
+    def test_single_bubble_per_question_and_view_all_modal(self) -> None:
         root = Path(__file__).resolve().parent.parent
         js_files = [
             root / "src" / "bot" / "web" / "static" / "js" / fname
@@ -221,6 +233,18 @@ class FakeElement {
 
 const msgContainer = new FakeElement('div');
 msgContainer.id = 'messages-container';
+const modalTitleEl = new FakeElement('div');
+modalTitleEl.id = 'modal-all-responses-title';
+const modalBodyEl = new FakeElement('div');
+modalBodyEl.id = 'modal-all-responses-body';
+const openedModals = [];
+
+const serializeText = (el) => {
+  if (!el) return '';
+  let out = el.innerHTML + ' ' + el.textContent;
+  el.children.forEach(c => { out += ' ' + serializeText(c); });
+  return out;
+};
 
 const ctx = {
   console, Date, Math, Number, String, Boolean, Array, Object, Set, Map, RegExp, JSON,
@@ -229,10 +253,17 @@ const ctx = {
   document: {
     activeElement: null,
     createElement: (tag) => new FakeElement(tag),
-    getElementById: (id) => id === 'messages-container' ? msgContainer : msgContainer.querySelector('#' + id),
+    getElementById: (id) => {
+      if (id === 'messages-container') return msgContainer;
+      if (id === 'modal-all-responses-title') return modalTitleEl;
+      if (id === 'modal-all-responses-body') return modalBodyEl;
+      return msgContainer.querySelector('#' + id);
+    },
     querySelectorAll: (sel) => msgContainer.querySelectorAll(sel),
     querySelector: (sel) => msgContainer.querySelector(sel),
   },
+  openModal: (id) => { openedModals.push(id); },
+  closeModal: () => {},
   ICONS: { spark: '<svg/>', tool: '<svg/>', brain: '<svg/>', chevRight: '>', chevDown: 'v', chevUp: '^', copy: '', volume: '', refresh: '', close: '', edit: '', trash: '', stop: '', share: '' },
   ORCHESTRATOR_ROOM_IDS: ['__core__', '__expert_coding__', '__expert_vault__', '__expert_general__'],
   CORE_ROOM_ID: '__core__',
@@ -240,7 +271,7 @@ const ctx = {
   EXPERT_CODING_ROOM_ID: '__expert_coding__',
   EXPERT_GENERAL_ROOM_ID: '__expert_general__',
   latestMasterTasks: [],
-  roomLiveStates: { 'r-skin': { isRunning: true, feed: '생각하는 중...' } },
+  roomLiveStates: { 'r-skin': { isRunning: true, feed: '생각하는 중...' }, 'r-live': { isRunning: true, feed: '실행 중...' } },
   serverStatus: { effort: 'medium', model: 'gemini-4-hydrogen', activeRuns: [] },
   escapeHtml: (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
   formatMarkdown: (s) => `<p>${String(s || '')}</p>`,
@@ -254,7 +285,7 @@ const ctx = {
     role: m && m.channel === 'thread_bypass' ? 'skincare' : 'master',
     avatarCls: '', avatarIcon: '<svg/>', roleBadgeHtml: ''
   }),
-  getRoomById: (id) => (id === '__core__' ? ctx.currentRoom : { id, title: '스킨케어' }),
+  getRoomById: (id) => (id === '__core__' ? ctx.currentRoom : { id, title: id }),
   getCurrentRoom: () => ctx.currentRoom,
   getCurrentLiveState: () => ctx.currentLiveState,
   ensureRoomLiveState: () => ctx.currentLiveState,
@@ -264,8 +295,8 @@ const ctx = {
   scrollToBottom: () => {},
   scrollToBottomIfNear: () => {},
   initMessagesScrollListeners: () => {},
-  getMessageDateKey: (ts) => ts >= 90000 ? '2026-12-26' : '2026-12-25',
-  formatDateDividerLabel: (ts) => ts >= 90000 ? '2026년 12월 26일' : '2026년 12월 25일',
+  getMessageDateKey: () => '2026-12-25',
+  formatDateDividerLabel: () => '2026년 12월 25일',
   isSubAgentReportMessage: () => false,
   handleSafeChildRoomNavigation: () => {},
   isAutoScrollPinned: true,
@@ -280,81 +311,148 @@ for (const fp of process.argv.slice(1)) {
   vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx);
 }
 
+// Scenario A: single delegation replace + preamble strip + parallel consolidated + interleaved A/B + direct + independent schedule + modal
 ctx.currentRoom = {
   id: '__core__',
   title: '마스터 오케스트레이션',
   messages: [
-    // 1. user -> master ack -> thread_bypass done (same groupId)
-    { id: 101, role: 'user', sender: 'user', text: '어제레티날안하고 그냥 러션만 바르고잤어', groupId: 'g1', createdAt: 1000 },
-    { id: 102, role: 'assistant', sender: 'assistant', text: '스킨케어 에이전트에서 12/23 이력을 정정하고 오늘 밤(12/24 PM) 루틴을 다시 추천 중입니다.', groupId: 'g1', createdAt: 2000 },
+    // 1. 단일 위임 대체 + 진행 중 서두 제거
+    { id: 101, role: 'user', sender: 'user', text: '오늘 피부 루틴 알려줘', groupId: 'g1', createdAt: 1000 },
+    { id: 102, role: 'assistant', sender: 'assistant', text: '스킨케어 에이전트에서 오늘 밤 루틴을 추천 중입니다.', groupId: 'g1', createdAt: 1100 },
     {
       id: 103, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
-      text: '결론: 오늘 밤 루틴 확정', bypassedFromRoomId: 'r-skin', subagentTitle: '스킨케어',
+      text: '`gemini-consult`로 오늘(12/24 목) 레티날 루틴을 검증 중입니다. 완료되는 대로 답변드리겠습니다.\n\n**결론: 오늘 밤은 넘버즈인 3번 + 레티날 300ppm 샌드위치를 추천합니다.**',
+      bypassedFromRoomId: 'r-skin', subagentTitle: '스킨케어',
       steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-skin', taskId: 't-1', title: '스킨케어', status: 'done' }],
-      groupId: 'g1', createdAt: 3000
+      groupId: 'g1', createdAt: 1200
     },
-    // 2. user -> running slot placeholder -> master ack (live WS reverse order)
-    { id: 201, role: 'user', sender: 'user', text: '아침 루틴 알려줘', groupId: 'g2', createdAt: 4000 },
+    // 2. 병렬 다중 하위 응답 통합
+    { id: 201, role: 'user', sender: 'user', text: '캘린더 자동 등록해줘', groupId: 'g2', createdAt: 2000 },
+    { id: 202, role: 'assistant', sender: 'assistant', text: '세컨브레인과 봇개발 에이전트에서 병렬로 진행 중입니다.', groupId: 'g2', createdAt: 2100 },
     {
-      id: 202, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
-      text: '', isSlotPlaceholder: true, bypassedFromRoomId: 'r-skin', subagentTitle: '스킨케어',
-      steps: [{ kind: 'subagent_bypass', tool: 'bypass', isSlotPlaceholder: true, roomId: 'r-skin', taskId: 't-2', title: '스킨케어', status: 'running' }],
-      groupId: 'g2', createdAt: 5000
+      id: 203, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '구글 캘린더 등록 및 볼트 동기화를 완료했습니다.',
+      bypassedFromRoomId: 'r-vault', subagentTitle: '세컨브레인',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-vault', taskId: 't-2a', title: '세컨브레인', status: 'done' }],
+      groupId: 'g2', createdAt: 2200
     },
-    { id: 203, role: 'assistant', sender: 'assistant', text: '스킨케어 에이전트에서 확인 중입니다.', groupId: 'g2', createdAt: 5500 },
-    // 3. direct short answer (no subagent)
-    { id: 301, role: 'user', sender: 'user', text: '상태 어때?', groupId: 'g3', createdAt: 6000 },
-    { id: 302, role: 'assistant', sender: 'assistant', text: '정상 동작 중입니다.', groupId: 'g3', createdAt: 6500 },
-    // 4. hybrid 3-line answer + subagent
-    { id: 401, role: 'user', sender: 'user', text: '복합 질문', groupId: 'g4', createdAt: 7000 },
-    { id: 402, role: 'assistant', sender: 'assistant', text: '첫 줄 설명입니다.\n두 번째 줄 설명입니다.\n세 번째 줄이므로 일반 버블 유지합니다.', groupId: 'g4', createdAt: 7500 },
     {
-      id: 403, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
-      text: '하위 완료 답변', bypassedFromRoomId: 'r-skin', subagentTitle: '스킨케어',
-      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-skin', taskId: 't-4', title: '스킨케어', status: 'done' }],
-      groupId: 'g4', createdAt: 8000
+      id: 204, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '단위 테스트 실행 결과를 기다리고 있습니다.\n3개 계층 지침에 자동 등록 규칙을 영구 반영했습니다.',
+      bypassedFromRoomId: 'r-code', subagentTitle: '봇개발',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-code', taskId: 't-2b', title: '봇개발', status: 'done' }],
+      groupId: 'g2', createdAt: 2300
     },
-    // 5. legacy same groupId across two user turns
-    { id: 501, role: 'user', sender: 'user', text: '첫 레거시 질문', groupId: 'g5', createdAt: 9000 },
-    { id: 502, role: 'assistant', sender: 'assistant', text: '하위 에이전트에서 처리 중입니다.', groupId: 'g5', createdAt: 9100 },
+    // 3. 동시 다중 질문 A, B (B가 먼저 완료, A가 나중에 완료)
+    { id: 301, role: 'user', sender: 'user', text: '질문 A 내용', groupId: 'gA', createdAt: 3000 },
+    { id: 302, role: 'assistant', sender: 'assistant', text: '에이전트에서 A를 처리 중입니다.', groupId: 'gA', createdAt: 3100 },
+    { id: 303, role: 'user', sender: 'user', text: '질문 B 내용', groupId: 'gB', createdAt: 3200 },
+    { id: 304, role: 'assistant', sender: 'assistant', text: '에이전트에서 B를 처리 중입니다.', groupId: 'gB', createdAt: 3300 },
     {
-      id: 503, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
-      text: '첫 레거시 완료', bypassedFromRoomId: 'r-skin', subagentTitle: '스킨케어',
-      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-skin', taskId: 't-5', title: '스킨케어', status: 'done' }],
-      groupId: 'g5', createdAt: 9200
+      id: 305, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: 'B에 대한 최종 답변입니다.',
+      bypassedFromRoomId: 'r-b', subagentTitle: '세컨브레인',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-b', taskId: 't-b', title: '세컨브레인', status: 'done' }],
+      groupId: 'gB', createdAt: 3400
     },
-    { id: 504, role: 'user', sender: 'user', text: '고마워', groupId: 'g5', createdAt: 9300 },
-    { id: 505, role: 'assistant', sender: 'assistant', text: '확인했습니다.', groupId: 'g5', createdAt: 9400 },
-    // 6. explicit delegation_ack without linked slot yet
-    { id: 601, role: 'user', sender: 'user', text: '일정 확인해줘', groupId: 'g6', createdAt: 10000 },
-    { id: 602, role: 'assistant', sender: 'assistant', text: '세컨브레인 에이전트에서 확인 중입니다.', turnType: 'delegation_ack', delegatedRooms: [{ roomId: 'r-pending', status: 'running' }], groupId: 'g6', createdAt: 10100 },
+    {
+      id: 306, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: 'A에 대한 최종 답변입니다.',
+      bypassedFromRoomId: 'r-a', subagentTitle: '봇개발',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-a', taskId: 't-a', title: '봇개발', status: 'done' }],
+      groupId: 'gA', createdAt: 3500
+    },
+    // 4. 직접 짧은 답변 (노이즈 없음)
+    { id: 401, role: 'user', sender: 'user', text: '상태 어때?', groupId: 'gDirect', createdAt: 4000 },
+    { id: 402, role: 'assistant', sender: 'assistant', text: '정상 동작 중입니다.', groupId: 'gDirect', createdAt: 4100 },
+    // 5. 독립 정기 스케줄 보고 (이전 user와 다른 groupId)
+    { id: 501, role: 'assistant', sender: 'assistant', channel: 'schedule_trigger', text: '스킨케어 에이전트에서 저녁 루틴을 작성 중입니다.', groupId: 'grp-sched', createdAt: 5000 },
+    {
+      id: 502, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '정기 스케줄 저녁 스킨케어 브리핑 결과입니다.',
+      bypassedFromRoomId: 'r-skin', subagentTitle: '스킨케어',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'r-skin', taskId: 't-sched', title: '스킨케어', status: 'done' }],
+      groupId: 'grp-sched', createdAt: 5100
+    },
   ]
 };
-
 ctx.renderMessagesForCurrentRoom(false);
-const byId = (id) => msgContainer.querySelector(`[data-msg-id="${id}"]`);
+
+const thread = msgContainer.querySelector('.thread');
+const rows = thread ? thread.children.filter(c => c.classList.contains('msg')) : [];
+const rowIds = rows.map(r => r.getAttribute('data-msg-id'));
+const byId = (id) => rows.find(r => r.getAttribute('data-msg-id') === String(id));
+
 const el103 = byId(103);
-const quote103 = el103 ? el103.querySelector('.msg-reply-quote') : null;
-const el602 = byId(602);
+const text103 = serializeText(el103);
+const btn103 = el103 ? el103.querySelector('.btn-view-all-responses') : null;
+
+const el204 = byId(204);
+const text204 = serializeText(el204);
+const btn204 = el204 ? el204.querySelector('.btn-view-all-responses') : null;
+
+const el306 = byId(306);
+const quote306 = el306 ? el306.querySelector('.msg-reply-quote') : null;
+
+const el402 = byId(402);
+const el502 = byId(502);
+
+// Modal check for bucket 1 (id 103)
+if (btn103) {
+  ctx.openAllResponsesModal(btn103.getAttribute('data-bucket-key'));
+}
+const modalTitle = modalTitleEl.textContent;
+const modalBodyHtml = modalBodyEl.innerHTML;
+
+// Scenario B: live running + existing pending slot -> no duplicate liveRow
+msgContainer.children = [];
+ctx.currentLiveState = { isRunning: true, asstMsgId: null, steps: [], streamText: '', feed: '실행 중…', startedAt: 6000 };
+ctx.currentRoom = {
+  id: '__core__',
+  title: '마스터 오케스트레이션',
+  messages: [
+    { id: 601, role: 'user', sender: 'user', text: '라이브 테스트 질문', groupId: 'gLive', createdAt: 6000 },
+    {
+      id: 602, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '', isSlotPlaceholder: true, bypassedFromRoomId: 'r-live', subagentTitle: '스킨케어',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', isSlotPlaceholder: true, roomId: 'r-live', taskId: 't-live', title: '스킨케어', status: 'running' }],
+      groupId: 'gLive', createdAt: 6100
+    },
+  ]
+};
+ctx.renderMessagesForCurrentRoom(false);
+const liveRowCount = msgContainer.querySelectorAll('.live-generating').length;
+const pendingSlotCount = msgContainer.querySelectorAll('[data-msg-id="602"]').length;
 
 console.log(JSON.stringify({
+  rowIds,
   has102: Boolean(byId(102)),
-  has103: Boolean(el103),
-  quote103Html: quote103 ? quote103.innerHTML : '',
+  text103HasConclusion: text103.includes('**결론: 오늘 밤은 넘버즈인 3번'),
+  text103HasPreamble: text103.includes('검증 중입니다'),
+  btn103Text: btn103 ? btn103.textContent : '',
+  quote103Text: el103 && el103.querySelector('.msg-reply-quote') ? el103.querySelector('.msg-reply-quote').innerHTML : '',
   has202: Boolean(byId(202)),
   has203: Boolean(byId(203)),
-  has302: Boolean(byId(302)),
-  is302Normal: Boolean(byId(302) && !byId(302).classList.contains('flat-delegation-status')),
-  has402: Boolean(byId(402)),
-  has403: Boolean(byId(403)),
-  has502: Boolean(byId(502)),
-  has505: Boolean(byId(505)),
-  is505Normal: Boolean(byId(505) && !byId(505).classList.contains('flat-delegation-status')),
-  has602: Boolean(el602),
-  is602Compact: Boolean(el602 && el602.classList.contains('flat-delegation-status')),
-  el602HasActions: Boolean(el602 && el602.querySelector('.msg-actions')),
-  el602HasModelTag: Boolean(el602 && el602.querySelector('.model-tag')),
-  el602HasRunningDot: Boolean(el602 && el602.innerHTML.includes('is-running')),
+  is204Consolidated: Boolean(el204 && el204.classList.contains('is-consolidated-bubble')),
+  text204HasVault: text204.includes('구글 캘린더 등록 및 볼트 동기화를 완료했습니다.'),
+  text204HasCode: text204.includes('3개 계층 지침에 자동 등록 규칙을 영구 반영했습니다.'),
+  text204HasPreamble: text204.includes('단위 테스트 실행 결과를 기다리고 있습니다'),
+  btn204Text: btn204 ? btn204.textContent : '',
+  interleavedOrderOk: rowIds.indexOf('301') < rowIds.indexOf('303') && rowIds.indexOf('303') < rowIds.indexOf('305') && rowIds.indexOf('305') < rowIds.indexOf('306'),
+  quote306HasA: Boolean(quote306 && quote306.innerHTML.includes('질문 A 내용')),
+  has402: Boolean(el402),
+  el402Text: serializeText(el402),
+  el402HasBtn: Boolean(el402 && el402.querySelector('.btn-view-all-responses')),
+  has501: Boolean(byId(501)),
+  has502: Boolean(el502),
+  el502HasQuote: Boolean(el502 && el502.querySelector('.msg-reply-quote')),
+  openedModals,
+  modalTitle,
+  modalHasQuestion: modalBodyHtml.includes('오늘 피부 루틴 알려줘'),
+  modalHasAck: modalBodyHtml.includes('스킨케어 에이전트에서 오늘 밤 루틴을 추천 중입니다.'),
+  modalHasRawPreamble: modalBodyHtml.includes('검증 중입니다. 완료되는 대로 답변드리겠습니다.'),
+  liveRowCount,
+  pendingSlotCount,
 }));
 """
         res = subprocess.run(
@@ -364,29 +462,40 @@ console.log(JSON.stringify({
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         data = json.loads(res.stdout.strip())
-        # Case 1: noisy master ack hidden, subagent result keeps quote bar pointing to original user question
+        # 1. 단일 위임 대체 + 서두 제거
         self.assertFalse(data["has102"])
-        self.assertTrue(data["has103"])
-        self.assertIn("어제레티날안하고 그냥 러션만 바르고잤어", data["quote103Html"])
-        # Case 2: reverse-order ack hidden, running slot kept
-        self.assertTrue(data["has202"])
+        self.assertTrue(data["text103HasConclusion"])
+        self.assertFalse(data["text103HasPreamble"])
+        self.assertEqual(data["btn103Text"], "모든 응답 보기 (2)")
+        self.assertIn("오늘 피부 루틴 알려줘", data["quote103Text"])
+        # 2. 병렬 다중 하위 응답 통합 (1말풍선)
+        self.assertFalse(data["has202"])
         self.assertFalse(data["has203"])
-        # Case 3: direct short answer kept as normal bubble
-        self.assertTrue(data["has302"])
-        self.assertTrue(data["is302Normal"])
-        # Case 4: long hybrid master reply kept alongside subagent response
+        self.assertTrue(data["is204Consolidated"])
+        self.assertTrue(data["text204HasVault"])
+        self.assertTrue(data["text204HasCode"])
+        self.assertFalse(data["text204HasPreamble"])
+        self.assertEqual(data["btn204Text"], "모든 응답 보기 (3)")
+        # 3. 동시 다중 질문 A, B 도착순 대체
+        self.assertTrue(data["interleavedOrderOk"], f"Unexpected order: {data['rowIds']}")
+        self.assertTrue(data["quote306HasA"])
+        # 4. 직접 짧은 답변 유지
         self.assertTrue(data["has402"])
-        self.assertTrue(data["has403"])
-        # Case 5: legacy shared groupId hides only Turn 1 ack, keeps Turn 2 direct answer
-        self.assertFalse(data["has502"])
-        self.assertTrue(data["has505"])
-        self.assertTrue(data["is505Normal"])
-        # Case 6: unlinked explicit delegation_ack renders as compact 1-line status without actions/model tag
-        self.assertTrue(data["has602"])
-        self.assertTrue(data["is602Compact"])
-        self.assertFalse(data["el602HasActions"])
-        self.assertFalse(data["el602HasModelTag"])
-        self.assertTrue(data["el602HasRunningDot"])
+        self.assertIn("정상 동작 중입니다.", data["el402Text"])
+        self.assertFalse(data["el402HasBtn"])
+        # 5. 독립 정기 스케줄 보고 분리
+        self.assertFalse(data["has501"])
+        self.assertTrue(data["has502"])
+        self.assertFalse(data["el502HasQuote"])
+        # 6. 모든 응답 보기 모달
+        self.assertEqual(data["openedModals"], ["modal-all-responses"])
+        self.assertEqual(data["modalTitle"], "모든 응답 보기 (2건)")
+        self.assertTrue(data["modalHasQuestion"])
+        self.assertTrue(data["modalHasAck"])
+        self.assertTrue(data["modalHasRawPreamble"])
+        # 7. 대기 중 liveRow 중복 제거
+        self.assertEqual(data["liveRowCount"], 0)
+        self.assertEqual(data["pendingSlotCount"], 1)
 
 
 if __name__ == "__main__":

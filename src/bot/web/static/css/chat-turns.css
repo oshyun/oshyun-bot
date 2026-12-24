@@ -948,6 +948,221 @@
   }
 }
 
+.btn-view-all-responses {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  margin-left: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-view-all-responses:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.flat-bucket-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.msg.assistant.is-consolidated-bubble > .md.consolidated-md {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px 16px 16px 16px;
+  padding: 12px 14px;
+}
+
+.consolidated-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.consolidated-section + .consolidated-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.consolidated-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.consolidated-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 600;
+}
+
+.consolidated-thread-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.consolidated-thread-link:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.flat-inline-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-3);
+  font-size: calc(12px * var(--ui-scale, 1));
+  align-self: flex-start;
+}
+
+.all-responses-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  max-height: 70vh;
+}
+
+.all-resp-question {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+}
+
+.all-resp-q-label {
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+.all-resp-q-text {
+  font-size: calc(13.5px * var(--ui-scale, 1));
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.all-resp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.all-resp-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.all-resp-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.all-resp-agent {
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--text);
+}
+
+.all-resp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.all-resp-badge.is-ack {
+  background: var(--bg-subtle);
+  color: var(--text-3);
+}
+
+.all-resp-badge.is-running,
+.all-resp-badge.is-sub {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.all-resp-badge.is-master {
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.all-resp-model {
+  font-size: calc(11px * var(--ui-scale, 1));
+  color: var(--text-3);
+}
+
+.all-resp-item-head .msg-time {
+  margin-left: auto;
+}
+
+.all-resp-item-body {
+  padding: 10px 12px;
+  font-size: calc(13.5px * var(--ui-scale, 1));
+  color: var(--text);
+  background: var(--bg);
+}
+
+.all-resp-empty {
+  color: var(--text-3);
+  font-size: calc(12.5px * var(--ui-scale, 1));
+}
+
 
 
 

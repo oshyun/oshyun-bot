@@ -86,7 +86,7 @@
   <link rel="stylesheet" href="/css/layout-topbar.css?v=2">
   <link rel="stylesheet" href="/css/chat.css?v=42">
   <link rel="stylesheet" href="/css/chat-composer.css?v=1">
-  <link rel="stylesheet" href="/css/chat-turns.css?v=3">
+  <link rel="stylesheet" href="/css/chat-turns.css?v=4">
   <link rel="stylesheet" href="/css/views-modals.css?v=28">
   <link rel="stylesheet" href="/css/responsive.css?v=25">
   <link rel="stylesheet" href="/css/master-inspector.css?v=25">
@@ -1418,6 +1418,20 @@
     </div>
   </div>
 
+  <!-- ═══ 질문별 모든 응답·진행 과정 보기 모달 ═══ -->
+  <div id="modal-all-responses" class="modal-overlay" onclick="onModalBackdropClick(event, 'modal-all-responses')">
+    <div class="modal-card lg all-responses-modal-card">
+      <div class="modal-header">
+        <div class="modal-title" id="modal-all-responses-title">모든 응답 보기</div>
+        <button type="button" class="icon-btn" onclick="closeModal('modal-all-responses')" aria-label="닫기"><svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="modal-body all-responses-modal-body" id="modal-all-responses-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" onclick="closeModal('modal-all-responses')">닫기</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══ 에이전트 레벨 설정 & 하위 채팅 프롬프트 투명 관리 / 신규 에이전트 생성 모달 ═══ -->
   <div id="modal-agent-config" class="modal-overlay" onclick="onModalBackdropClick(event, 'modal-agent-config')">
     <div class="modal-card lg agent-config-modal-card">
@@ -1805,7 +1819,7 @@
   <script src="/js/messages-subagents.js?v=2"></script>
   <script src="/js/messages-actions.js?v=2"></script>
   <script src="/js/messages.js?v=49"></script>
-  <script src="/js/messages-turns.js?v=4"></script>
+  <script src="/js/messages-turns.js?v=5"></script>
   <script src="/js/gestures.js?v=30"></script>
   <script src="/js/voice.js?v=28"></script>
   <script src="/js/vault.js?v=27"></script>
