@@ -78,6 +78,10 @@ function handleAbortButtonClick(event, targetRoomId = currentRoomId) {
 function tryStartVoice(silentFailure = false) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
+    if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.startNativeSpeechInput === 'function') {
+      try { window.OshyunAndroid.startNativeSpeechInput(); } catch (_) {}
+      return;
+    }
     if (!silentFailure) showToast('이 브라우저는 웹 음성 인식을 지원하지 않습니다. 키보드 받아쓰기를 이용해 주세요.');
     return;
   }
@@ -92,6 +96,10 @@ function toggleVoiceRecording() {
   // 음성 녹음 토글 시 가상 키보드가 강제로 올라오지 않도록 포커스 강제 호출 제거
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
+    if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.startNativeSpeechInput === 'function') {
+      try { window.OshyunAndroid.startNativeSpeechInput(); } catch (_) {}
+      return;
+    }
     showToast('키보드의 마이크(받아쓰기) 버튼을 눌러 말씀해 주세요.');
     return;
   }
@@ -125,6 +133,9 @@ function startVoiceRecording(SpeechCtor, silentFailure = false) {
       document.getElementById('btn-mic')?.classList.add('active');
       setChatInputPlaceholder('듣고 있습니다… 말씀해 주세요');
       setOrbState('listening', '듣고 있습니다…');
+      if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.setKeepScreenOn === 'function') {
+        try { window.OshyunAndroid.setKeepScreenOn(true); } catch (_) {}
+      }
     };
 
     recognition.onresult = (e) => {
@@ -177,6 +188,9 @@ function stopVoiceRecording(discardHandlers = false) {
   isVoiceRecording = false;
   document.getElementById('btn-mic')?.classList.remove('active');
   setChatInputPlaceholder('무엇이든 물어보세요');
+  if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.setKeepScreenOn === 'function') {
+    try { window.OshyunAndroid.setKeepScreenOn(false); } catch (_) {}
+  }
   if (recognition) {
     const rec = recognition;
     if (discardHandlers) {

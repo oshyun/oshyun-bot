@@ -236,5 +236,40 @@ class TestAppUpdateRoutes(AioHTTPTestCase):
         self.assertEqual(ok_send.await_count, 2)
 
 
+class TestAndroidNativeFrontendContract(unittest.TestCase):
+    def test_mobile_native_css_and_bridge_contracts(self) -> None:
+        static_dir = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "src", "bot", "web", "static",
+        )
+        with open(os.path.join(static_dir, "css", "mobile-native.css"), "r", encoding="utf-8") as fh:
+            css = fh.read()
+        self.assertIn("body.android-native", css)
+        self.assertIn("sheetSlideUp", css)
+        # 다크 테마 색상 하드코딩 금지 확인
+        for forbidden in ("#18181b", "#09090b", "#121215", "#161B26"):
+            self.assertNotIn(forbidden, css)
+
+        with open(os.path.join(static_dir, "js", "settings-notifications.js"), "r", encoding="utf-8") as fh:
+            notif_js = fh.read()
+        for symbol in (
+            "handleBackPress",
+            "receiveSharedText",
+            "receiveSharedFiles",
+            "onNativeSpeechResult",
+            "startVoiceShortcut",
+            "onImeChanged",
+        ):
+            self.assertIn(symbol, notif_js)
+
+        with open(os.path.join(static_dir, "js", "messages-actions.js"), "r", encoding="utf-8") as fh:
+            actions_js = fh.read()
+        self.assertIn("function shareMessageByIndex(", actions_js)
+
+        with open(os.path.join(static_dir, "index.html"), "r", encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertIn("/css/mobile-native.css", html)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">second-bot</string>
+    <string name="shortcut_master_short">마스터</string>
+    <string name="shortcut_master_long">마스터 에이전트 열기</string>
+    <string name="shortcut_vault_short">세컨브레인</string>
+    <string name="shortcut_vault_long">세컨브레인 볼트 열기</string>
+    <string name="shortcut_coding_short">봇개발</string>
+    <string name="shortcut_coding_long">봇개발 에이전트 열기</string>
+    <string name="shortcut_voice_short">음성 입력</string>
+    <string name="shortcut_voice_long">음성으로 바로 시작</string>
 </resources>

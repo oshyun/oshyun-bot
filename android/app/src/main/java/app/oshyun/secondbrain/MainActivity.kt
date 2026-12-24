@@ -2,36 +2,98 @@ package app.oshyun.secondbrain
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.speech.RecognizerIntent
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
+    private lateinit var splashOverlay: View
+    private lateinit var offlineOverlay: View
+
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraPhotoUri: Uri? = null
+    private var cameraPhotoFile: File? = null
     private var pendingPermissionRequest: PermissionRequest? = null
+
     private var pageLoadedOnce = false
     private var checkedUpdateOnLaunch = false
+    private var hasMainFrameError = false
+    private var lastImeVisible: Boolean? = null
+    private var lastBackPressedMs = 0L
+
+    private var pendingSharedPayload: SharedPayload? = null
+    private var pendingVoiceShortcut = false
+
+    private var networkCallbackRegistered = false
+    private val connectivityManager by lazy {
+        getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            runOnUiThread {
+                if (hasMainFrameError && !isFinishing && !isDestroyed) {
+                    hasMainFrameError = false
+                    offlineOverlay.visibility = View.GONE
+                    splashOverlay.alpha = 1f
+                    splashOverlay.visibility = View.VISIBLE
+                    webView.reload()
+                }
+            }
+        }
+    }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
@@ -56,19 +118,100 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val callback = filePathCallback ?: return@registerForActivityResult
             filePathCallback = null
-            val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            val capturedFile = cameraPhotoFile
+            val capturedUri = cameraPhotoUri
+            cameraPhotoFile = null
+            cameraPhotoUri = null
+
+            val uris = if (result.resultCode == Activity.RESULT_OK) {
+                val parsed = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+                if (!parsed.isNullOrEmpty()) {
+                    parsed
+                } else if (capturedFile != null && capturedFile.exists() && capturedFile.length() > 0L && capturedUri != null) {
+                    arrayOf(capturedUri)
+                } else {
+                    null
+                }
+            } else {
+                runCatching { capturedFile?.delete() }
+                null
+            }
             callback.onReceiveValue(uris)
+        }
+
+    private val speechLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty() && pageLoadedOnce) {
+                val quoted = JSONObject.quote(spoken)
+                webView.evaluateJavascript(
+                    "window.OshyunNativeBridge && window.OshyunNativeBridge.onNativeSpeechResult && window.OshyunNativeBridge.onNativeSpeechResult($quoted);",
+                    null
+                )
+            }
         }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Android 15 Edge-to-Edge 라이트 테마 설정
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+
         NotificationChannels.ensureAll(this)
         requestNotificationPermissionIfNeeded()
 
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.WHITE)
+        }
         webView = WebView(this)
-        setContentView(webView)
+        splashOverlay = buildSplashOverlay()
+        offlineOverlay = buildOfflineOverlay()
+
+        rootContainer.addView(
+            webView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        rootContainer.addView(
+            offlineOverlay,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        rootContainer.addView(
+            splashOverlay,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        setContentView(rootContainer)
+
+        // 시스템 바·노치(컷아웃)·키보드(IME) 인셋 자동 반영
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (lastImeVisible != imeVisible) {
+                lastImeVisible = imeVisible
+                if (pageLoadedOnce) {
+                    webView.evaluateJavascript(
+                        "window.OshyunNativeBridge && window.OshyunNativeBridge.onImeChanged && window.OshyunNativeBridge.onImeChanged($imeVisible);",
+                        null
+                    )
+                }
+            }
+            insets
+        }
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -87,8 +230,16 @@ class MainActivity : AppCompatActivity() {
             onRequestNotificationPermission = { runOnUiThread { requestNotificationPermissionIfNeeded(force = true) } },
             onSyncFcmToken = { syncFcmTokenWithServer() },
             onCheckForAppUpdate = { runOnUiThread { AppUpdater.checkForUpdate(this, silent = false) } },
+            onPerformHaptic = { style -> runOnUiThread { performNativeHaptic(style) } },
+            onShareText = { title, text -> runOnUiThread { launchShareSheet(title, text) } },
+            onStartNativeSpeechInput = { runOnUiThread { launchNativeSpeechInput() } },
+            onSetKeepScreenOn = { enabled -> runOnUiThread { updateKeepScreenOn(enabled) } },
         )
         webView.addJavascriptInterface(bridge, "OshyunAndroid")
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            enqueueNativeDownload(url, userAgent, contentDisposition, mimeType)
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -103,10 +254,21 @@ class MainActivity : AppCompatActivity() {
                 }.getOrDefault(false)
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (!hasMainFrameError) {
+                    hideSplashOverlay()
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 pageLoadedOnce = true
                 CookieManager.getInstance().flush()
+                if (!hasMainFrameError) {
+                    hideSplashOverlay()
+                    offlineOverlay.visibility = View.GONE
+                }
                 val loadedPath = url?.let { Uri.parse(it).path }.orEmpty()
                 if (!loadedPath.startsWith("/login")) {
                     syncFcmTokenWithServer()
@@ -114,6 +276,20 @@ class MainActivity : AppCompatActivity() {
                         checkedUpdateOnLaunch = true
                         AppUpdater.checkForUpdate(this@MainActivity, silent = true)
                     }
+                    deliverPendingActions()
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    hasMainFrameError = true
+                    splashOverlay.visibility = View.GONE
+                    offlineOverlay.visibility = View.VISIBLE
                 }
             }
         }
@@ -141,13 +317,31 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 this@MainActivity.filePathCallback?.onReceiveValue(null)
                 this@MainActivity.filePathCallback = filePathCallback
-                val intent = fileChooserParams?.createIntent()
+
+                val baseIntent = fileChooserParams?.createIntent()
                     ?: Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
                     }
+
+                val acceptTypes = fileChooserParams?.acceptTypes.orEmpty()
+                val wantsCamera = acceptTypes.isEmpty() || acceptTypes.any {
+                    it.isBlank() || it == "*/*" || it.startsWith("image/")
+                }
+
+                val extraIntents = mutableListOf<Intent>()
+                if (wantsCamera) {
+                    buildCameraCaptureIntent()?.let { extraIntents.add(it) }
+                }
+
+                val chooser = Intent.createChooser(baseIntent, "파일 선택 또는 사진 촬영").apply {
+                    if (extraIntents.isNotEmpty()) {
+                        putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toTypedArray())
+                    }
+                }
+
                 return try {
-                    fileChooserLauncher.launch(intent)
+                    fileChooserLauncher.launch(chooser)
                     true
                 } catch (_: Exception) {
                     this@MainActivity.filePathCallback = null
@@ -158,14 +352,22 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                if (!pageLoadedOnce) {
+                    handleFallbackBackPress()
+                    return
+                }
+                webView.evaluateJavascript(
+                    "Boolean(window.OshyunNativeBridge && window.OshyunNativeBridge.handleBackPress && window.OshyunNativeBridge.handleBackPress())"
+                ) { result ->
+                    if (result != "true") {
+                        handleFallbackBackPress()
+                    }
                 }
             }
         })
+
+        registerNetworkCallback()
+        captureIncomingActions(intent)
 
         val initialRoomId = intent?.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
         val baseUrl = AppPrefs.getServerUrl(this).trimEnd('/')
@@ -187,10 +389,17 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+
         if (intent.getBooleanExtra(NotificationHelper.EXTRA_ACTION_UPDATE, false)) {
             AppUpdater.checkForUpdate(this, silent = false)
             return
         }
+
+        captureIncomingActions(intent)
+        if (pageLoadedOnce) {
+            deliverPendingActions()
+        }
+
         val roomId = intent.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
         if (roomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, roomId)
@@ -225,7 +434,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         AppState.isForeground = false
-        // 포그라운드에서 질문 후 홈으로 나간 경우 즉시 진행 중 알림 표시
         if (AppPrefs.getNotificationMode(this) != "off") {
             AppState.runningRooms.values.forEach { info ->
                 NotificationHelper.showProgressNotification(
@@ -242,10 +450,271 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkCallback()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun buildSplashOverlay(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.WHITE)
+        }
+        val iconSize = dp(72)
+        val icon = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                bottomMargin = dp(14)
+            }
+        }
+        val title = TextView(this).apply {
+            text = getString(R.string.app_name)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.brand_text))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(20)
+            }
+        }
+        val spinner = ProgressBar(this).apply {
+            indeterminateTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.brand_accent)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        }
+        container.addView(icon)
+        container.addView(title)
+        container.addView(spinner)
+        return container
+    }
+
+    private fun buildOfflineOverlay(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            visibility = View.GONE
+        }
+        val title = TextView(this).apply {
+            text = "서버에 연결할 수 없습니다"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.brand_text))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        val desc = TextView(this).apply {
+            text = "네트워크 연결을 확인해 주세요.\n연결이 복구되면 자동으로 다시 시도합니다."
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.parseColor("#52525B"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(20)
+            }
+        }
+        val retryBtn = Button(this).apply {
+            text = "다시 시도"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
+            setPadding(dp(24), dp(10), dp(24), dp(10))
+            setOnClickListener {
+                hasMainFrameError = false
+                offlineOverlay.visibility = View.GONE
+                splashOverlay.alpha = 1f
+                splashOverlay.visibility = View.VISIBLE
+                webView.reload()
+            }
+        }
+        container.addView(title)
+        container.addView(desc)
+        container.addView(retryBtn)
+        return container
+    }
+
+    private fun hideSplashOverlay() {
+        if (splashOverlay.visibility != View.VISIBLE) return
+        splashOverlay.animate()
+            .alpha(0f)
+            .setDuration(220)
+            .withEndAction { splashOverlay.visibility = View.GONE }
+            .start()
+    }
+
+    private fun handleFallbackBackPress() {
+        if (webView.canGoBack()) {
+            webView.goBack()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressedMs < 2000L) {
+            finish()
+        } else {
+            lastBackPressedMs = now
+            Toast.makeText(this, "한 번 더 누르면 앱이 종료됩니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun buildCameraCaptureIntent(): Intent? {
+        return try {
+            val camDir = File(cacheDir, "camera").apply { mkdirs() }
+            val photoFile = File(camDir, "capture_${System.currentTimeMillis()}.jpg")
+            val photoUri = FileProvider.getUriForFile(
+                this,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                photoFile
+            )
+            cameraPhotoFile = photoFile
+            cameraPhotoUri = photoUri
+            Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } catch (_: Exception) {
+            cameraPhotoFile = null
+            cameraPhotoUri = null
+            null
+        }
+    }
+
+    private fun enqueueNativeDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+                val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+                if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
+                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                setTitle(fileName)
+                setDescription("second-bot 파일 다운로드 중…")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "다운로드를 시작했습니다: $fileName", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        }
+    }
+
+    private fun performNativeHaptic(style: String) {
+        val constant = when (style.lowercase()) {
+            "tick" -> HapticFeedbackConstants.CLOCK_TICK
+            "confirm" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            "reject" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.REJECT
+            } else {
+                HapticFeedbackConstants.LONG_PRESS
+            }
+            "medium" -> HapticFeedbackConstants.LONG_PRESS
+            else -> HapticFeedbackConstants.KEYBOARD_TAP
+        }
+        webView.performHapticFeedback(constant)
+    }
+
+    private fun launchShareSheet(title: String, text: String) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { startActivity(Intent.createChooser(sendIntent, "공유")) }
+    }
+
+    private fun launchNativeSpeechInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "말씀해 주세요…")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "이 기기에서 음성 인식을 사용할 수 없습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateKeepScreenOn(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun captureIncomingActions(intent: Intent?) {
+        if (intent == null) return
+        val voiceExtra = intent.getStringExtra("extra_action_voice")
+        if (voiceExtra == "true" || intent.getBooleanExtra("extra_action_voice", false)) {
+            pendingVoiceShortcut = true
+        }
+        val shared = SharePayloadHandler.extractFromIntent(this, intent)
+        if (shared != null) {
+            pendingSharedPayload = shared
+        }
+    }
+
+    private fun deliverPendingActions() {
+        val payload = pendingSharedPayload
+        if (payload != null) {
+            pendingSharedPayload = null
+            if (payload.text.isNotEmpty()) {
+                val quoted = JSONObject.quote(payload.text)
+                webView.evaluateJavascript(
+                    "window.OshyunNativeBridge && window.OshyunNativeBridge.receiveSharedText && window.OshyunNativeBridge.receiveSharedText($quoted);",
+                    null
+                )
+            }
+            if (payload.files.isNotEmpty()) {
+                val filesJsonQuoted = JSONObject.quote(SharePayloadHandler.toFilesJson(payload.files))
+                webView.evaluateJavascript(
+                    "window.OshyunNativeBridge && window.OshyunNativeBridge.receiveSharedFiles && window.OshyunNativeBridge.receiveSharedFiles($filesJsonQuoted);",
+                    null
+                )
+            }
+        }
+        if (pendingVoiceShortcut) {
+            pendingVoiceShortcut = false
+            webView.evaluateJavascript(
+                "window.OshyunNativeBridge && window.OshyunNativeBridge.startVoiceShortcut && window.OshyunNativeBridge.startVoiceShortcut();",
+                null
+            )
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        runCatching {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        networkCallbackRegistered = false
     }
 
     private fun requestNotificationPermissionIfNeeded(force: Boolean = false) {
@@ -275,4 +744,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 }

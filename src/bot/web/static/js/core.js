@@ -623,9 +623,27 @@ function formatRelativeTime(ts) {
   return formatMonthDay(new Date(ms));
 }
 
-function triggerHaptic(ms = 22) {
+function triggerHaptic(msOrStyle = 22) {
+  if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp()) {
+    try {
+      if (typeof window.OshyunAndroid.performHaptic === 'function') {
+        let style = 'light';
+        if (typeof msOrStyle === 'string') {
+          style = msOrStyle;
+        } else if (msOrStyle <= 12) {
+          style = 'tick';
+        } else if (msOrStyle <= 20) {
+          style = 'light';
+        } else {
+          style = 'medium';
+        }
+        window.OshyunAndroid.performHaptic(style);
+        return;
+      }
+    } catch (_) {}
+  }
   if (navigator.vibrate) {
-    try { navigator.vibrate(ms); } catch (_) {}
+    try { navigator.vibrate(typeof msOrStyle === 'number' ? msOrStyle : 18); } catch (_) {}
   }
 }
 

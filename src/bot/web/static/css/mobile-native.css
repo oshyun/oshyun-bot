@@ -1,0 +1,125 @@
+/* ═══ Android 네이티브 래퍼 & 모바일 UX 폴리싱 (모던 클린 라이트 토큰 SSOT 준수) ═══ */
+
+/* 네이티브 전용 액션 버튼 (일반 웹에서는 숨김) */
+.android-only-btn {
+  display: none;
+}
+
+body.android-native .android-only-btn {
+  display: inline-flex;
+}
+
+/* 네이티브 앱 내부에서는 웹 PWA 설치 안내 카드 제거 */
+body.android-native #pwa-install-card {
+  display: none !important;
+}
+
+/* 네이티브 터치 감각: 탭 하이라이트 제거 및 UI 크롬 텍스트 선택 방지 */
+body.android-native {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+
+body.android-native .topbar,
+body.android-native .sidebar,
+body.android-native .sb-nav,
+body.android-native .btn,
+body.android-native .icon-btn,
+body.android-native .room-item,
+body.android-native .tab-btn,
+body.android-native .nav-item {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 본문·코드·입력창은 텍스트 선택 정상 보존 */
+body.android-native .msg .bubble,
+body.android-native .md-body,
+body.android-native pre,
+body.android-native code,
+body.android-native textarea,
+body.android-native input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 버튼 터치 즉각 눌림 피드백 */
+body.android-native .btn:active,
+body.android-native .icon-btn:active,
+body.android-native .room-item:active {
+  transform: scale(0.96);
+  transition: transform 0.08s ease;
+}
+
+/* 입력창 포커스 에메랄드 강조 */
+body.android-native .composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.14);
+}
+
+/* ═══ 모바일 네이티브 바텀시트 모달 & 터치 타겟 최적화 ═══ */
+@keyframes sheetSlideUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (max-width: 768px) {
+  .modal-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal-card,
+  .modal-card.lg {
+    position: relative;
+    max-width: 100%;
+    width: 100%;
+    max-height: min(88vh, calc(var(--app-height, 100dvh) - 24px));
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+    border-left: none;
+    border-right: none;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    animation: sheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .modal-card::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 2px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    flex-shrink: 0;
+  }
+
+  /* 컴포저 아이콘 터치 영역 최소 40×40px 확보 */
+  .composer .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  /* 메시지 액션 버튼 터치 여유 확보 & 좁은 화면 줄바꿈 안전화 */
+  .msg-actions {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .msg-actions .icon-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  /* 모바일에서는 데스크톱 단축키 뱃지 숨김 */
+  .new-chat-btn kbd,
+  kbd {
+    display: none;
+  }
+}

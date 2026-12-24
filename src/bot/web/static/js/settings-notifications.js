@@ -14,6 +14,17 @@ function isAndroidNativeApp() {
   }
 }
 
+function _applyAndroidNativeBodyClass() {
+  if (isAndroidNativeApp() && document.body) {
+    document.body.classList.add('android-native');
+  }
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', _applyAndroidNativeBodyClass);
+} else {
+  _applyAndroidNativeBodyClass();
+}
+
 window.OshyunNativeBridge = {
   openRoom(roomId) {
     const cleanId = String(roomId || '').trim();
@@ -24,6 +35,131 @@ window.OshyunNativeBridge = {
   syncFcmStatus() {
     if (typeof updateNotificationUi === 'function') {
       updateNotificationUi();
+    }
+  },
+  handleBackPress() {
+    // 1. 이미지 라이트박스
+    if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
+      if (typeof closeImageLightbox === 'function') closeImageLightbox();
+      return true;
+    }
+    // 2. 열려 있는 모달
+    const promptsModal = document.getElementById('modal-prompts-center');
+    if (promptsModal && promptsModal.classList.contains('open')) {
+      if (typeof closePromptsCenterModal === 'function') closePromptsCenterModal();
+      else promptsModal.classList.remove('open');
+      return true;
+    }
+    const openModalOverlays = document.querySelectorAll('.modal-overlay');
+    for (const overlay of openModalOverlays) {
+      if (overlay.style.display === 'flex' || overlay.classList.contains('open')) {
+        overlay.classList.remove('open');
+        overlay.style.display = 'none';
+        return true;
+      }
+    }
+    const openBackdrop = document.querySelector('.modal-backdrop.open, .auto-modal-backdrop');
+    if (openBackdrop) {
+      openBackdrop.click();
+      return true;
+    }
+    // 3. 슬라이드 패널 및 드로어
+    const noteViewer = document.getElementById('note-viewer-panel');
+    if (noteViewer && noteViewer.classList.contains('open')) {
+      if (typeof closeNoteViewer === 'function') closeNoteViewer();
+      return true;
+    }
+    const threadPanel = document.getElementById('thread-slide-panel');
+    if (threadPanel && threadPanel.classList.contains('open')) {
+      if (typeof closeThreadPanel === 'function') closeThreadPanel();
+      return true;
+    }
+    const masterSidebar = document.getElementById('master-sidebar');
+    if (masterSidebar && masterSidebar.classList.contains('open')) {
+      if (typeof toggleMasterSidebar === 'function') toggleMasterSidebar(false);
+      return true;
+    }
+    const roomSidebar = document.getElementById('room-sidebar');
+    if (roomSidebar && roomSidebar.classList.contains('open')) {
+      if (typeof closeRoomDrawer === 'function') closeRoomDrawer();
+      return true;
+    }
+    // 4. 채팅 외 뷰(볼트/자동화/설정)에서 채팅으로 복귀
+    if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
+      switchView('chat');
+      return true;
+    }
+    return false;
+  },
+  receiveSharedText(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
+      switchView('chat');
+    }
+    const inputEl = document.getElementById('chat-input');
+    if (inputEl) {
+      const prev = String(inputEl.value || '').trim();
+      inputEl.value = prev ? `${prev}\n${clean}` : clean;
+      if (typeof onChatInput === 'function') onChatInput();
+      if (typeof focusChatInput === 'function') focusChatInput();
+    }
+    if (typeof showToast === 'function') showToast('공유된 텍스트를 입력창에 불러왔습니다.');
+  },
+  receiveSharedFiles(filesJson) {
+    try {
+      const list = typeof filesJson === 'string' ? JSON.parse(filesJson) : filesJson;
+      if (!Array.isArray(list) || list.length === 0) return;
+      const files = [];
+      for (const item of list) {
+        if (!item || !item.base64) continue;
+        const binStr = atob(item.base64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: item.mimeType || 'application/octet-stream' });
+        files.push(new File([blob], item.name || `shared_${Date.now()}`, { type: blob.type }));
+      }
+      if (files.length > 0) {
+        if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
+          switchView('chat');
+        }
+        if (typeof addAttachmentFiles === 'function') {
+          addAttachmentFiles(files);
+        }
+        if (typeof showToast === 'function') showToast(`공유된 파일 ${files.length}개를 첨부했습니다.`);
+      }
+    } catch (err) {
+      console.warn('[AndroidBridge] 공유 파일 처리 실패:', err);
+    }
+  },
+  onNativeSpeechResult(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    const inputEl = document.getElementById('chat-input');
+    if (inputEl) {
+      const prev = String(inputEl.value || '').trim();
+      inputEl.value = prev ? `${prev} ${clean}` : clean;
+      if (typeof onChatInput === 'function') onChatInput();
+    }
+    if (typeof triggerHaptic === 'function') triggerHaptic('confirm');
+    if (typeof showToast === 'function') showToast('음성 입력이 반영되었습니다.');
+  },
+  startVoiceShortcut() {
+    if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
+      switchView('chat');
+    }
+    setTimeout(() => {
+      if (typeof tryStartVoice === 'function') tryStartVoice(false);
+    }, 150);
+  },
+  onImeChanged(isOpen) {
+    if (document.body) {
+      document.body.classList.toggle('kb-open', Boolean(isOpen));
+    }
+    if (isOpen && typeof currentView !== 'undefined' && currentView === 'chat' && typeof scrollToBottomIfNear === 'function') {
+      setTimeout(() => scrollToBottomIfNear(true), 60);
     }
   }
 };

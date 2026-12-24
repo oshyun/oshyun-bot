@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_master"
+        android:shortcutLongLabel="@string/shortcut_master_long"
+        android:shortcutShortLabel="@string/shortcut_master_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="app.oshyun.secondbrain.MainActivity"
+            android:targetPackage="app.oshyun.secondbrain">
+            <extra
+                android:name="extra_room_id"
+                android:value="__core__" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_vault"
+        android:shortcutLongLabel="@string/shortcut_vault_long"
+        android:shortcutShortLabel="@string/shortcut_vault_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="app.oshyun.secondbrain.MainActivity"
+            android:targetPackage="app.oshyun.secondbrain">
+            <extra
+                android:name="extra_room_id"
+                android:value="__expert_vault__" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_coding"
+        android:shortcutLongLabel="@string/shortcut_coding_long"
+        android:shortcutShortLabel="@string/shortcut_coding_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="app.oshyun.secondbrain.MainActivity"
+            android:targetPackage="app.oshyun.secondbrain">
+            <extra
+                android:name="extra_room_id"
+                android:value="__expert_coding__" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shortcut_voice"
+        android:shortcutLongLabel="@string/shortcut_voice_long"
+        android:shortcutShortLabel="@string/shortcut_voice_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="app.oshyun.secondbrain.MainActivity"
+            android:targetPackage="app.oshyun.secondbrain">
+            <extra
+                android:name="extra_action_voice"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

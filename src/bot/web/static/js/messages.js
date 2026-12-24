@@ -444,6 +444,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     if (m.elapsedSeconds) metaParts.push(`${m.elapsedSeconds}s`);
     actions.innerHTML = `
       <button class="icon-btn" onclick="copyMessageByIndex(${idx})" title="답변 복사">${ICONS.copy}</button>
+      <button class="icon-btn android-only-btn" onclick="shareMessageByIndex(${idx})" title="공유" aria-label="공유"><svg class="i" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
       <button class="icon-btn" onclick="speakMessageByIndex(${idx})" title="음성으로 듣기">${ICONS.volume}</button>
       <button class="icon-btn" onclick="retryMessageByIndex(${idx})" title="다시 생성">${ICONS.refresh}</button>
       <button class="icon-btn" onclick="replyToMessageByIndex(${idx})" title="이 대화에 이어서 답장" aria-label="이어서 답장"><svg class="i" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg></button>

@@ -12,6 +12,10 @@ class AndroidJsBridge(
     private val onRequestNotificationPermission: () -> Unit,
     private val onSyncFcmToken: () -> Unit,
     private val onCheckForAppUpdate: () -> Unit,
+    private val onPerformHaptic: (style: String) -> Unit,
+    private val onShareText: (title: String, text: String) -> Unit,
+    private val onStartNativeSpeechInput: () -> Unit,
+    private val onSetKeepScreenOn: (enabled: Boolean) -> Unit,
 ) {
     @JavascriptInterface
     fun isNativeApp(): Boolean = true
@@ -33,6 +37,28 @@ class AndroidJsBridge(
     @JavascriptInterface
     fun checkForAppUpdate() {
         onCheckForAppUpdate()
+    }
+
+    @JavascriptInterface
+    fun performHaptic(style: String?) {
+        onPerformHaptic(style?.trim().orEmpty().ifEmpty { "light" })
+    }
+
+    @JavascriptInterface
+    fun shareText(title: String?, text: String?) {
+        val body = text.orEmpty()
+        if (body.isBlank()) return
+        onShareText(title.orEmpty().ifBlank { "second-bot 답변" }, body)
+    }
+
+    @JavascriptInterface
+    fun startNativeSpeechInput() {
+        onStartNativeSpeechInput()
+    }
+
+    @JavascriptInterface
+    fun setKeepScreenOn(enabled: Boolean) {
+        onSetKeepScreenOn(enabled)
     }
 
     @JavascriptInterface

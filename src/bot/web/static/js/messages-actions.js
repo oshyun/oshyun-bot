@@ -266,6 +266,27 @@ function copyMessageByIndex(idx) {
   if (m && m.text) copyMessageText(m.text);
 }
 
+function shareMessageByIndex(idx) {
+  const room = getCurrentRoom();
+  const m = room && room.messages && room.messages[idx];
+  if (!m || !m.text) return;
+  const title = (room && room.title) ? `${room.title} - second-bot` : 'second-bot 답변';
+  const cleanText = String(m.text).trim();
+  if (!cleanText) return;
+  if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.shareText === 'function') {
+    try {
+      window.OshyunAndroid.shareText(title, cleanText);
+      triggerHaptic('tick');
+      return;
+    } catch (_) {}
+  }
+  if (navigator.share) {
+    navigator.share({ title, text: cleanText }).catch(() => {});
+  } else {
+    copyMessageText(cleanText);
+  }
+}
+
 function speakMessageByIndex(idx) {
   const room = getCurrentRoom();
   const m = room && room.messages && room.messages[idx];
