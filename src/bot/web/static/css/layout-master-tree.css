@@ -797,3 +797,147 @@
   background: rgba(59, 130, 246, 0.12);
   border-color: rgba(59, 130, 246, 0.28);
 }
+
+/* ─── 마스터 단일 창구 허브: 전문가 프로필 진입 & 접이식 백그라운드 작업 이력 ─── */
+.sb-profile-hub-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  text-align: left;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.sb-profile-hub-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.sb-profile-hub-btn svg.i {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.sb-profile-hub-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-profile-hub-meta {
+  flex-shrink: 0;
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.sb-aux-history-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 2px 0 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s ease, color .14s ease;
+}
+.sb-aux-history-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-2);
+}
+.sb-aux-history-chev {
+  font-size: 10px;
+  width: 10px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.sb-aux-history-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-aux-history-count {
+  flex-shrink: 0;
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+.sb-aux-history-count.has-running {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  color: var(--accent-text);
+}
+
+.sb-aux-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sb-aux-history-body.is-collapsed {
+  display: none !important;
+}
+.sb-running-peek-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 6px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid var(--selection-border);
+}
+
+.expert-profile-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.expert-profile-action-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.expert-profile-action-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.expert-profile-action-btn svg.i {
+  width: 13px;
+  height: 13px;
+}

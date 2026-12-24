@@ -797,9 +797,16 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   );
   const isNew = Boolean(!room || (!hasPriorMessages && (room.isNewSession === true || !targetSessionId)));
   const replyCtx = (typeof window !== 'undefined' && window._replyContext) ? window._replyContext : null;
-  const isExplicitReply = Boolean(!isNew && replyCtx && (!replyCtx.roomId || replyCtx.roomId === targetRoomId) && (replyCtx.containerId || replyCtx.groupId));
-  // 지연 병합(Lazy Grouping): 명시적 답장(스와이프 등) 외에는 최초 인입 시 containerId/groupId 를 null 로 즉시 실행
-  const targetGroupId = isExplicitReply ? (replyCtx.containerId || replyCtx.groupId) : null;
+  const isExplicitReply = Boolean(
+    !isNew &&
+    replyCtx &&
+    (!replyCtx.roomId || replyCtx.roomId === targetRoomId) &&
+    (replyCtx.containerId || replyCtx.groupId || replyCtx.childRoomId)
+  );
+  // 지연 병합(Lazy Grouping): 명시적 답장(스와이프/후속 지시) 외에는 최초 인입 시 containerId/groupId 를 null 로 즉시 실행
+  const targetGroupId = isExplicitReply ? (replyCtx.containerId || replyCtx.groupId || '') : null;
+  const replyChildRoomId = isExplicitReply ? String(replyCtx.childRoomId || '').trim() : '';
+  const replyThreadTitle = isExplicitReply ? String(replyCtx.threadTitle || '').trim() : '';
   if (targetGroupId && room && typeof setTurnCollapsed === 'function') {
     setTurnCollapsed(room.id, (replyCtx && replyCtx.turnId) || `turn_g_${targetGroupId}`, false);
   }
@@ -882,7 +889,9 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       roomId: targetRoomId,
       sessionId: targetSessionId,
       groupId: targetGroupId || undefined,
-      replyToGroupId: isExplicitReply ? targetGroupId : undefined,
+      replyToGroupId: (isExplicitReply && targetGroupId) ? targetGroupId : undefined,
+      replyToChildRoomId: replyChildRoomId || undefined,
+      replyToThreadTitle: replyThreadTitle || undefined,
       newSession: isNew,
       attachments: uploadedFiles,
       attachedFiles: attachedPaths,
@@ -920,15 +929,38 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   }
 }
 
-function setReplyContext(groupId, previewText = '', turnId = '') {
+function setReplyContext(groupId, previewText = '', turnId = '', extra = {}) {
   const gid = String(groupId || '').trim();
-  if (!gid) return;
-  const cleanPreview = String(previewText || '').replace(/\s+/g, ' ').trim();
+  const childRoomId = extra && extra.childRoomId ? String(extra.childRoomId).trim() : '';
+  if (!gid && !childRoomId) return;
+  const threadTitle = extra && extra.threadTitle ? String(extra.threadTitle).trim() : '';
+  const taskId = extra && extra.taskId ? String(extra.taskId).trim() : '';
+  const cleanPreview = String(previewText || threadTitle || '').replace(/\s+/g, ' ').trim();
   const shortPreview = cleanPreview.length > 36 ? `${cleanPreview.slice(0, 36)}…` : (cleanPreview || '이전 대화');
-  window._replyContext = { groupId: gid, roomId: currentRoomId, previewText: shortPreview, turnId: String(turnId || '') };
+  window._replyContext = {
+    groupId: gid,
+    roomId: currentRoomId,
+    previewText: shortPreview,
+    turnId: String(turnId || ''),
+    childRoomId,
+    threadTitle,
+    taskId,
+  };
   const bar = document.getElementById('reply-context-bar');
   const txt = document.getElementById('reply-context-text');
-  if (txt) txt.textContent = `"${shortPreview}" 에 이어서 답장`;
+  if (txt) {
+    if (childRoomId) {
+      const label = threadTitle || shortPreview;
+      const isChildRunning = Boolean(
+        typeof roomLiveStates !== 'undefined' && roomLiveStates[childRoomId] && roomLiveStates[childRoomId].isRunning
+      );
+      txt.textContent = isChildRunning
+        ? `"${label}" 스레드에 후속 지시 · 실행 중 (완료 후 대기열 반영)`
+        : `"${label}" 스레드에 후속 지시`;
+    } else {
+      txt.textContent = `"${shortPreview}" 에 이어서 답장`;
+    }
+  }
   if (bar) bar.style.display = 'flex';
   const input = document.getElementById('chat-input');
   if (input && typeof input.focus === 'function' && !isTouchOrMobileDevice()) {

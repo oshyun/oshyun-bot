@@ -6,6 +6,9 @@ function applyStatusPayload(data) {
   if (Array.isArray(data.agents) && typeof syncAgentConfigsState === 'function') {
     syncAgentConfigsState(data.agents, data.orchestratorRoomIds);
   }
+  if (typeof renderExpertProfilesInSettings === 'function') {
+    renderExpertProfilesInSettings();
+  }
 
   const agentNameEl = document.getElementById('avatar-agent-name');
   if (agentNameEl) {
@@ -231,6 +234,55 @@ function renderTopbarSettingsManager() {
   });
 }
 
+function renderExpertProfilesInSettings() {
+  const grid = document.getElementById('settings-expert-profiles-grid');
+  if (!grid) return;
+  const coreId = typeof CORE_ROOM_ID !== 'undefined' ? CORE_ROOM_ID : '__core__';
+  const list = (typeof getAllSidebarAgents === 'function' ? getAllSidebarAgents() : (Array.isArray(agentConfigs) ? agentConfigs : []))
+    .filter(a => a && a.id && a.id !== coreId);
+  const delegationLabels = {
+    pure_orchestrator: '위임 전용',
+    hybrid: '병행 전문가',
+    direct: '직접 실행',
+  };
+  if (list.length === 0) {
+    grid.innerHTML = '<div class="sb-empty">등록된 전문가 프로필이 없습니다.</div>';
+    return;
+  }
+  grid.innerHTML = list.map(a => {
+    const safeId = escapeHtml(a.id);
+    const name = escapeHtml(a.name || a.id);
+    const desc = escapeHtml(a.roleDescription || '도메인별 지침·메모리·정기작업 프로필');
+    const modeLabel = delegationLabels[a.delegationMode] || '위임 전용';
+    const modelLabel = a.model ? (typeof formatShortModelName === 'function' ? formatShortModelName(a.model) : a.model) : '기본 모델';
+    const color = escapeHtml(a.color || '#10b981');
+    const iconHtml = typeof getAgentSlotIconHtml === 'function'
+      ? getAgentSlotIconHtml(a.id)
+      : (typeof getAgentMonolineIconSvg === 'function' ? getAgentMonolineIconSvg(a.id) : '');
+    return `
+      <div class="expert-profile-card" data-agent-id="${safeId}">
+        <div class="expert-profile-card-head">
+          <div class="expert-profile-card-icon" style="background:${color}1f;color:${color};">${iconHtml}</div>
+          <div class="expert-profile-card-title-wrap">
+            <div class="expert-profile-card-name">${name}</div>
+            <div class="expert-profile-card-badges">
+              <span class="expert-profile-badge">${escapeHtml(modeLabel)}</span>
+              <span class="expert-profile-badge">${escapeHtml(modelLabel)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="expert-profile-card-desc">${desc}</div>
+        <div class="expert-profile-card-actions">
+          <button type="button" class="btn sm" onclick="openAgentConfigModal('${safeId}')">지침 · 설정</button>
+          <button type="button" class="btn sm ghost" onclick="openExpertMemoryFromProfile(event, '${safeId}')">메모리</button>
+          <button type="button" class="btn sm ghost" onclick="openAutomationForAgent('${safeId}', event)">정기작업</button>
+          <button type="button" class="expert-profile-deep-link" onclick="openOriginalSubRoom('${safeId}')" title="심화 작업 전용: 원본 전문가 대화방으로 직접 진입">원본 방 ↗</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
 // ─── 설정 화면 탭 전환 ───
 const STORAGE_KEY_SETTINGS_TAB = 'oshyun_settings_tab';
 const SETTINGS_VALID_TABS = ['general', 'agent', 'integrations', 'system'];
@@ -246,6 +298,9 @@ function switchSettingsTab(tabName) {
     const active = panel.getAttribute('data-settings-tab') === target;
     panel.classList.toggle('active', active);
   });
+  if (target === 'agent' && typeof renderExpertProfilesInSettings === 'function') {
+    renderExpertProfilesInSettings();
+  }
   try {
     localStorage.setItem(STORAGE_KEY_SETTINGS_TAB, target);
   } catch (_) {}

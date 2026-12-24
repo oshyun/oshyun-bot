@@ -420,6 +420,10 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         extra_turn_kwargs["group_id"] = str(incoming["groupId"]).strip() or None
                     if incoming.get("replyToGroupId"):
                         extra_turn_kwargs["reply_to_group_id"] = str(incoming["replyToGroupId"]).strip() or None
+                    if incoming.get("replyToChildRoomId"):
+                        extra_turn_kwargs["reply_to_child_room_id"] = str(incoming["replyToChildRoomId"]).strip() or None
+                    if incoming.get("replyToThreadTitle"):
+                        extra_turn_kwargs["reply_to_thread_title"] = str(incoming["replyToThreadTitle"]).strip() or None
                     try:
                         await enqueue_turn_fn(
                             room_id=room_id,

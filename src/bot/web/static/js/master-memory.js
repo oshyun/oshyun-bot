@@ -373,7 +373,8 @@ async function rebalanceMasterMemory() {
       loadMasterGraphFromServer();
       loadMasterTasksFromServer();
       if (data.roomId) {
-        selectRoom(data.roomId);
+        if (typeof openThreadPanel === 'function') openThreadPanel(null, data.roomId, roomTitle);
+        else selectRoom(data.roomId);
       }
     } else {
       showToast('메모리 리밸런싱 스폰 실패: ' + ((data && data.error) || '알 수 없는 오류'));
@@ -900,7 +901,8 @@ async function submitSpawnSession() {
       loadMasterGraphFromServer();
       loadMasterTasksFromServer();
       if (data.roomId) {
-        selectRoom(data.roomId);
+        if (typeof openThreadPanel === 'function') openThreadPanel(null, data.roomId, data.title || title || '하위 작업');
+        else selectRoom(data.roomId);
       }
     } else {
       showToast('스폰 실패: ' + (data.error || '오류'));

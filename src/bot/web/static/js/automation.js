@@ -5,6 +5,7 @@
   let cachedSchedules = [];
   let cachedModels = [];
   let editingScheduleId = null;
+  let filterAgentId = '';
 
   const EFFORT_OPTIONS = [
     { value: '', label: '(기본 정책 따름)' },
@@ -151,21 +152,54 @@
     return options.join('');
   }
 
+  window.openAutomationForAgent = function (agentId, event) {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    filterAgentId = String(agentId || '').trim();
+    if (typeof closeRoomDrawer === 'function') closeRoomDrawer({ skipHistoryBack: true });
+    if (typeof switchView === 'function') switchView('automation');
+    window.loadAutomationData();
+  };
+
+  window.setAutomationAgentFilter = function (agentId) {
+    filterAgentId = String(agentId || '').trim();
+    renderSchedules(cachedSchedules);
+  };
+
+  function renderAgentFilterBar(items) {
+    const agents = getAvailableAgents();
+    const counts = new Map();
+    for (const s of items) {
+      const aid = String(s.targetAgent || '__core__').trim() || '__core__';
+      counts.set(aid, (counts.get(aid) || 0) + 1);
+    }
+    const allBtn = `<button type="button" class="auto-filter-chip ${!filterAgentId ? 'active' : ''}" onclick="setAutomationAgentFilter('')">전체 (${items.length})</button>`;
+    const agentBtns = agents.map(a => {
+      const cnt = counts.get(a.id) || 0;
+      const isAct = filterAgentId === a.id;
+      return `<button type="button" class="auto-filter-chip ${isAct ? 'active' : ''}" onclick="setAutomationAgentFilter('${esc(a.id)}')">${esc(a.name || a.id)} (${cnt})</button>`;
+    }).join('');
+    return `<div class="auto-agent-filter-bar" role="tablist" aria-label="에이전트별 스케줄 필터">${allBtn}${agentBtns}</div>`;
+  }
+
   function renderSchedules(items) {
     const body = document.getElementById('auto-body');
     if (!body) return;
     body.className = '';
+    const filtered = filterAgentId
+      ? items.filter(s => (String(s.targetAgent || '__core__').trim() || '__core__') === filterAgentId)
+      : items;
     body.innerHTML = `
       <div class="auto-header">
-        <span class="auto-title">등록된 스케줄 (${items.length}건)</span>
+        <span class="auto-title">등록된 스케줄 (${filtered.length}건${filterAgentId ? ` / 전체 ${items.length}건` : ''})</span>
         <span style="flex:1"></span>
         <button class="auto-btn" onclick="loadAutomationData()">새로고침</button>
         <button class="auto-btn primary" onclick="toggleScheduleForm()">${showScheduleForm ? '닫기' : '+ 새 스케줄'}</button>
       </div>
+      ${renderAgentFilterBar(items)}
       ${showScheduleForm ? renderScheduleForm() : ''}
-      ${items.length === 0
-        ? '<div class="auto-empty">등록된 스케줄이 없습니다.</div>'
-        : items.map(item => `
+      ${filtered.length === 0
+        ? `<div class="auto-empty">${filterAgentId ? `${esc(getAgentLabel(filterAgentId))}에 연결된 스케줄이 없습니다.` : '등록된 스케줄이 없습니다.'}</div>`
+        : filtered.map(item => `
           <div class="auto-card" style="margin-bottom: 10px;">
             <div class="auto-row">
               <span class="auto-badge ${item.enabled ? 'on' : ''}">${esc(item.statusLabel)}</span>
@@ -205,7 +239,7 @@
         `}
         <div class="auto-field-group">
           <label class="auto-field-label" for="auto-target-agent">권장 위임 에이전트 (마스터 경유)</label>
-          <select id="auto-target-agent" class="auto-select">${buildAgentOptionsHtml('__core__')}</select>
+          <select id="auto-target-agent" class="auto-select">${buildAgentOptionsHtml(filterAgentId || '__core__')}</select>
           <span class="auto-field-hint">모든 스케줄은 마스터(__core__)가 먼저 수신해 지정 에이전트에 위임하고 결과를 마스터 방에 보고합니다.</span>
         </div>
         <div class="auto-row" style="justify-content: flex-end;">

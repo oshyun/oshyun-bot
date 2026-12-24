@@ -226,6 +226,8 @@ async def execute_chat_turn(
     orchestrator: bool | None = None,
     group_id: str | None = None,
     reply_to_group_id: str | None = None,
+    reply_to_child_room_id: str | None = None,
+    reply_to_thread_title: str | None = None,
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
     user_created_at: float | None = None,
 ) -> dict[str, Any]:
@@ -314,6 +316,8 @@ async def execute_chat_turn(
         explicit_reply_gid=group_ctx["explicit_reply_gid"],
         client_group_id=group_ctx["client_group_id"],
         current_chat_db=current_chat_db,
+        reply_to_child_room_id=reply_to_child_room_id,
+        reply_to_thread_title=reply_to_thread_title,
     )
     attached_paths = prompt_ctx["attached_paths"]
     effective_prompt = prompt_ctx["effective_prompt"]

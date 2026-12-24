@@ -1059,19 +1059,39 @@ function onRoomItemClick(event, roomId) {
     return;
   }
 
-  // 하위 작업/서브세션 항목을 클릭하면 메인 뷰 전체를 이동시키는 대신
-  // 우측 스레드 패널을 열어 현재 맥락을 유지한다!
+  // 마스터 단일 창구 원칙:
+  // - __core__ 만 직접 진입
+  // - 전문가 에이전트 방은 프로필 설정 모달로 연결
+  // - 하위 작업/채팅방 클릭 시 우측 스레드 패널로 열어 현재 맥락 유지 (직접 진입은 '원본 방 열기' 전용)
   const clickedRoom = getRoomById(roomId);
-  const isChild = clickedRoom && clickedRoom.parentId;
-  if (isChild && typeof openThreadPanel === 'function') {
+  if (roomId === CORE_ROOM_ID) {
+    selectRoom(CORE_ROOM_ID);
+    return;
+  }
+  const isExpertAgent = typeof isOrchestratorAgentRoomId === 'function' && isOrchestratorAgentRoomId(roomId);
+  if (isExpertAgent && typeof openExpertProfileModal === 'function') {
+    openExpertProfileModal(event, roomId);
+    return;
+  }
+  if (typeof openThreadPanel === 'function') {
     if (event && typeof event.preventDefault === 'function') event.preventDefault();
     if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
     if (typeof closeRoomDrawer === 'function') closeRoomDrawer();
-    openThreadPanel(null, roomId, clickedRoom.title || '하위 작업');
+    openThreadPanel(null, roomId, (clickedRoom && clickedRoom.title) || '하위 작업');
     return;
   }
 
   selectRoom(roomId);
+}
+
+function openOriginalSubRoom(roomId) {
+  if (!roomId) return;
+  if (typeof closeThreadPanel === 'function') closeThreadPanel({ skipHistoryBack: true });
+  if (typeof closeAgentConfigModal === 'function') closeAgentConfigModal({ skipHistoryBack: true });
+  if (typeof closeModal === 'function') closeModal('modal-all-responses', { skipHistoryBack: true });
+  if (typeof selectRoom === 'function') {
+    selectRoom(roomId);
+  }
 }
 
 function isMasterSubtaskRoom(r) {
@@ -1294,6 +1314,23 @@ function renderMasterSubtaskTree(masterChildRooms) {
   }).join('');
 
   listEl.innerHTML = flatHtml + containersHtml;
+
+  const runningRooms = Array.isArray(masterChildRooms) ? masterChildRooms.filter(isRoomRunning) : [];
+  const totalCount = Array.isArray(masterChildRooms) ? masterChildRooms.length : 0;
+  if (typeof applySidebarAuxHistoryUi === 'function') {
+    applySidebarAuxHistoryUi(runningRooms.length, totalCount);
+  }
+  const peekEl = document.getElementById('sb-running-peek-list');
+  if (peekEl) {
+    const auxOpen = typeof isSidebarAuxHistoryOpen === 'function' ? isSidebarAuxHistoryOpen() : false;
+    if (!auxOpen && runningRooms.length > 0) {
+      peekEl.innerHTML = runningRooms.slice(0, 5).map(r => renderRoomItemHtml(r, '')).join('');
+      peekEl.style.display = 'flex';
+    } else {
+      peekEl.innerHTML = '';
+      peekEl.style.display = 'none';
+    }
+  }
 }
 
 function renderRoomList() {
@@ -1306,12 +1343,16 @@ function renderRoomList() {
   renderMasterSubtaskTree(masterChildRooms);
 
   const isSearching = Boolean(roomSearchQuery.trim());
-  const flatListEl = document.getElementById('sb-flat-room-list');
   const pinnedWrapEl = document.getElementById('sb-pinned-agent-wrap');
-  const chipBarEl = document.getElementById('sb-agent-chip-bar');
-  if (flatListEl) flatListEl.style.display = isSearching ? 'none' : 'flex';
+  const profileHubEl = document.getElementById('btn-sidebar-expert-profiles');
+  const auxToggleEl = document.getElementById('sb-aux-history-toggle');
+  const auxBodyEl = document.getElementById('sb-aux-history-body');
+  const peekEl = document.getElementById('sb-running-peek-list');
   if (pinnedWrapEl) pinnedWrapEl.style.display = isSearching ? 'none' : 'flex';
-  if (chipBarEl) chipBarEl.style.display = isSearching ? 'none' : 'flex';
+  if (profileHubEl) profileHubEl.style.display = isSearching ? 'none' : 'flex';
+  if (auxToggleEl) auxToggleEl.style.display = isSearching ? 'none' : 'flex';
+  if (auxBodyEl) auxBodyEl.style.display = isSearching ? 'none' : '';
+  if (peekEl && isSearching) peekEl.style.display = 'none';
 
   const listPc = document.getElementById('room-list-pc');
   if (listPc) {
@@ -1880,11 +1921,7 @@ function closeThreadPanel(options = {}) {
 
 function expandThreadToFullRoom() {
   if (!currentThreadRoomId) return;
-  const targetId = currentThreadRoomId;
-  closeThreadPanel({ skipHistoryBack: true });
-  if (typeof selectRoom === 'function') {
-    selectRoom(targetId);
-  }
+  openOriginalSubRoom(currentThreadRoomId);
 }
 
 function renderThreadPanelBody() {
@@ -2051,13 +2088,17 @@ function renderThreadPanelBody() {
       html.push('</div>');
     }
 
-    // 전체 화면으로 이동 버튼
+    // 마스터 후속 지시 & 심화 작업 전용 원본 방 열기 버튼
     if (currentThreadRoomId) {
       html.push(`
         <div class="thread-fullscreen-row">
-          <button type="button" class="btn sm ghost" onclick="selectRoom('${escapeHtml(currentThreadRoomId)}'); closeThreadPanel();">
+          <button type="button" class="btn sm accent" onclick="followupCurrentThreadInMaster()" title="마스터 입력창에 이 스레드 맥락을 연결해 후속 지시">
+            <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+            <span>마스터에서 후속 지시</span>
+          </button>
+          <button type="button" class="btn sm ghost" onclick="expandThreadToFullRoom()" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">
             <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-            <span>이 대화방 전체 화면으로 열기</span>
+            <span>원본 방 열기</span>
           </button>
         </div>
       `);

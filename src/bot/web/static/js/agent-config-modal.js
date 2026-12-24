@@ -27,6 +27,9 @@ function syncAgentConfigsState(agentsList, orchestratorIds = null) {
   if (typeof renderRoomList === 'function') {
     renderRoomList();
   }
+  if (typeof renderExpertProfilesInSettings === 'function') {
+    renderExpertProfilesInSettings();
+  }
   if (typeof updateSessionBar === 'function') {
     updateSessionBar({ skipMasterUi: true });
   }
@@ -205,8 +208,16 @@ function populateAgentConfigForm(targetAgentId = null) {
 
   if (titleEl) {
     titleEl.textContent = editingAgentId
-      ? `${formVals.name || editingAgentId} 설정 및 하위 프롬프트 관리`
-      : '새 에이전트 추가';
+      ? `${formVals.name || editingAgentId} 프로필 설정`
+      : '새 전문가 프로필 추가';
+  }
+  const profileBar = document.getElementById('agent-cfg-profile-bar');
+  const openRoomBtn = document.getElementById('btn-agent-cfg-open-room');
+  if (profileBar) {
+    profileBar.style.display = editingAgentId ? 'flex' : 'none';
+  }
+  if (openRoomBtn) {
+    openRoomBtn.style.display = (editingAgentId && editingAgentId !== CORE_ROOM_ID) ? 'inline-flex' : 'none';
   }
   if (subEl) {
     if (editingAgentId) {
@@ -367,6 +378,52 @@ function closeAgentConfigModal(options = {}) {
   if (modal) modal.style.display = 'none';
   if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
     OverlayHistoryManager.close('modal-agent-config', options);
+  }
+}
+
+function openExpertMemoryFromProfile(event, agentId) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  if (typeof closeRoomDrawer === 'function') closeRoomDrawer({ skipHistoryBack: true });
+  const targetId = agentId || CORE_ROOM_ID;
+  const scope = (typeof getMemoryScopeForAgentRoomId === 'function' ? getMemoryScopeForAgentRoomId(targetId) : null) || 'master';
+  if (typeof openMasterMemoryInspector === 'function') {
+    openMasterMemoryInspector(scope);
+  }
+}
+
+function openEditingAgentMemory() {
+  if (!editingAgentId) return;
+  const targetId = editingAgentId;
+  closeAgentConfigModal({ skipHistoryBack: true });
+  openExpertMemoryFromProfile(null, targetId);
+}
+
+function openEditingAgentSchedules() {
+  if (!editingAgentId) return;
+  const targetId = editingAgentId;
+  closeAgentConfigModal({ skipHistoryBack: true });
+  if (typeof openAutomationForAgent === 'function') {
+    openAutomationForAgent(targetId);
+  } else if (typeof switchView === 'function') {
+    switchView('automation');
+  }
+}
+
+function resetEditingAgentSession() {
+  if (!editingAgentId) return;
+  if (typeof resetCoreOrchestratorRoom === 'function') {
+    resetCoreOrchestratorRoom(null, editingAgentId);
+  }
+}
+
+function openEditingAgentOriginalRoom() {
+  if (!editingAgentId) return;
+  const targetId = editingAgentId;
+  if (typeof openOriginalSubRoom === 'function') {
+    openOriginalSubRoom(targetId);
+  } else {
+    closeAgentConfigModal({ skipHistoryBack: true });
+    if (typeof selectRoom === 'function') selectRoom(targetId);
   }
 }
 

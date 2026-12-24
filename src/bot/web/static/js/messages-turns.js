@@ -1307,6 +1307,14 @@ function _resolveAgentDisplayLabel(m, room) {
   return m.agentName || m.subagentTitle || '어시스턴트';
 }
 
+function _buildThreadAndOpenRoomActionsHtml(childRoomId, label, closeAllResponses = false) {
+  if (!childRoomId) return '';
+  const safeId = escapeHtml(childRoomId);
+  const safeLabel = escapeHtml(label || '하위 작업');
+  const closePrefix = closeAllResponses ? "closeModal('modal-all-responses'); " : '';
+  return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip('${safeId}', '${safeLabel}');">스레드 ↗</button><button type="button" class="consolidated-open-room-link" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom('${safeId}');" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button></span>`;
+}
+
 function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
   const latestSub = bucket.substantiveEntries[bucket.substantiveEntries.length - 1];
   const latestEntry = latestSub ? latestSub.entry : bucket.rawEntries[bucket.rawEntries.length - 1].entry;
@@ -1343,9 +1351,7 @@ function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
     const m = item.entry.m;
     const label = _resolveAgentDisplayLabel(m, room);
     const childRoomId = (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '') || m.bypassedFromRoomId || m.childRoomId || '';
-    const threadLinkHtml = childRoomId
-      ? `<button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); if (typeof openSubSessionChip === 'function') openSubSessionChip('${escapeHtml(childRoomId)}', '${escapeHtml(label)}');">스레드 ↗</button>`
-      : '';
+    const threadLinkHtml = _buildThreadAndOpenRoomActionsHtml(childRoomId, label, false);
     const bodyHtml = typeof formatMarkdown === 'function' ? formatMarkdown(item.cleanedText) : escapeHtml(item.cleanedText);
     section.innerHTML = `<div class="consolidated-section-head"><span class="consolidated-agent-pill">${escapeHtml(label)}</span>${threadLinkHtml}</div><div class="consolidated-section-body">${bodyHtml}</div>`;
     md.appendChild(section);
@@ -1366,6 +1372,7 @@ function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
   actions.innerHTML = `
     <button class="icon-btn" onclick="copyFlatBucketText('${escapeHtml(bucket.bucketKey)}')" title="통합 답변 복사">${ICONS.copy}</button>
     <button class="icon-btn" onclick="speakMessageByIndex(${latestEntry.idx})" title="음성으로 듣기">${ICONS.volume}</button>
+    <button type="button" class="thread-card-btn is-followup" onclick="event.stopPropagation(); if (typeof startMasterThreadFollowupFromBucket === 'function') startMasterThreadFollowupFromBucket('${escapeHtml(bucket.bucketKey)}');" title="마스터 입력창에서 이 스레드에 후속 지시하기">↩ 후속 지시</button>
   `;
   row.appendChild(actions);
 
@@ -1437,9 +1444,7 @@ function openAllResponsesModal(bucketKey) {
     const effortVal = m.effort || '';
     const modelLabel = m.model ? `${m.model}${effortVal ? ` (${effortVal})` : ''}` : '';
     const childRoomId = (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '') || m.bypassedFromRoomId || m.childRoomId || '';
-    const threadBtnHtml = childRoomId
-      ? `<button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); closeModal('modal-all-responses'); if (typeof openSubSessionChip === 'function') openSubSessionChip('${escapeHtml(childRoomId)}', '${escapeHtml(label)}');">스레드 ↗</button>`
-      : '';
+    const threadBtnHtml = _buildThreadAndOpenRoomActionsHtml(childRoomId, label, true);
     const rawText = String(m.text || '').trim();
     const slotReason = (Array.isArray(m.steps) && m.steps[0] && m.steps[0].reason) || '하위 에이전트에서 작업을 실행 중입니다…';
     const bodyHtml = rawText

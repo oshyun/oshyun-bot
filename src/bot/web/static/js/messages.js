@@ -214,12 +214,6 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     if (childRoomId) {
       row.setAttribute('data-child-room-id', childRoomId);
     }
-    if (isDelegationAckCandidate(m, meta)) {
-      row.setAttribute('data-can-delegation-ack', '1');
-      if (isMasterDelegationAckMessage(m, meta, false)) {
-        row.classList.add('is-delegation-ack');
-      }
-    }
     if (isQueued) {
       row.appendChild(buildQueueStatusTagDom(idx, qOrder || m.queuePos || 1));
     }
@@ -241,6 +235,19 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     md.className = 'md sub-agent-md';
     populateCollapsibleSubAgentMarkdownDom(md, m, parsed.bodyMarkdown);
     row.appendChild(md);
+
+    const isCoreNow = typeof currentRoomId !== 'undefined' && typeof CORE_ROOM_ID !== 'undefined' && currentRoomId === CORE_ROOM_ID;
+    if (isCoreNow && childRoomId && typeof buildThreadCardActionBarDom === 'function') {
+      row.appendChild(buildThreadCardActionBarDom({
+        childRoomId,
+        taskId: parsed.taskId || '',
+        title: displaySubTitle || parsed.roomTitle || '',
+        groupId: m.groupId || m.group_id || m.containerId || '',
+        msgIdx: idx,
+        previewText: parsed.roomTitle || parsed.bodyMarkdown || '',
+        showThreadBtn: true,
+      }));
+    }
 
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
@@ -430,6 +437,19 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     const bodyEl = buildSlotBodyDom(m, meta, false);
     if (bodyEl) {
       row.appendChild(bodyEl);
+    }
+
+    const isCoreNow = typeof currentRoomId !== 'undefined' && typeof CORE_ROOM_ID !== 'undefined' && currentRoomId === CORE_ROOM_ID;
+    if (isCoreNow && meta.isBypassOrSlot && meta.effectiveThreadRoomId && typeof buildThreadCardActionBarDom === 'function') {
+      row.appendChild(buildThreadCardActionBarDom({
+        childRoomId: meta.effectiveThreadRoomId,
+        taskId: meta.targetThreadTaskId || '',
+        title: meta.effectiveThreadTitle || '',
+        groupId: m.groupId || m.group_id || m.containerId || '',
+        msgIdx: idx,
+        previewText: meta.effectiveThreadTitle || meta.displayBody || '',
+        showThreadBtn: false,
+      }));
     }
 
     // 메시지 하단에 별도로 표시되던 하위 채팅 영역 제거 (본문 내 채팅 링크 칩으로 상태 통합)

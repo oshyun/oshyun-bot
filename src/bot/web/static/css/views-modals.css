@@ -956,3 +956,148 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   display: inline-block;
   color: var(--text);
 }
+
+/* ─── 전문가 설정 프로필 퀵 바 & 설정 탭 그리드 (라이트 테마 SSOT) ─── */
+.agent-cfg-profile-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 18px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.agent-cfg-profile-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.agent-cfg-profile-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.agent-cfg-profile-btn svg.i {
+  width: 13px;
+  height: 13px;
+}
+.agent-cfg-profile-btn.is-deep-dive {
+  margin-left: auto;
+  color: var(--accent-text);
+  border-color: var(--selection-border);
+  background: var(--accent-soft);
+}
+.agent-cfg-profile-btn.is-deep-dive:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.expert-profiles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.expert-profile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.expert-profile-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.expert-profile-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.expert-profile-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.expert-profile-card-icon svg.i {
+  width: 17px;
+  height: 17px;
+}
+.expert-profile-card-title-wrap {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.expert-profile-card-name {
+  font-size: calc(13.5px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.expert-profile-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.expert-profile-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  font-weight: 550;
+}
+.expert-profile-card-desc {
+  font-size: calc(12px * var(--ui-scale, 1));
+  color: var(--text-2);
+  line-height: 1.45;
+  flex: 1;
+}
+.expert-profile-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.expert-profile-deep-link {
+  margin-left: auto;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background .12s ease, color .12s ease;
+}
+.expert-profile-deep-link:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}

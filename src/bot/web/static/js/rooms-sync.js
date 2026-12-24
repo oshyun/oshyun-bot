@@ -143,6 +143,75 @@ function getSidebarAgentFilter() {
   return window._sidebarAgentFilter;
 }
 
+const SIDEBAR_AUX_HISTORY_OPEN_KEY = 'oshyun_sidebar_aux_history_open';
+
+function isSidebarAuxHistoryOpen() {
+  try {
+    return localStorage.getItem(SIDEBAR_AUX_HISTORY_OPEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function applySidebarAuxHistoryUi(runningCount = 0, totalCount = 0) {
+  const isOpen = isSidebarAuxHistoryOpen();
+  const bodyEl = document.getElementById('sb-aux-history-body');
+  const toggleEl = document.getElementById('sb-aux-history-toggle');
+  const chevEl = document.getElementById('sb-aux-history-chev');
+  const countEl = document.getElementById('sb-aux-history-count');
+  if (bodyEl) bodyEl.classList.toggle('is-collapsed', !isOpen);
+  if (toggleEl) {
+    toggleEl.classList.toggle('is-collapsed', !isOpen);
+    toggleEl.setAttribute('aria-expanded', String(isOpen));
+  }
+  if (chevEl) chevEl.textContent = isOpen ? '▾' : '▸';
+  if (countEl) {
+    if (runningCount > 0) {
+      countEl.textContent = `${runningCount} 실행 중`;
+      countEl.classList.add('has-running');
+    } else {
+      countEl.textContent = `${totalCount}건`;
+      countEl.classList.remove('has-running');
+    }
+  }
+}
+
+function toggleSidebarAuxHistory(event, forceState = null) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  const next = (forceState !== null) ? Boolean(forceState) : !isSidebarAuxHistoryOpen();
+  try {
+    localStorage.setItem(SIDEBAR_AUX_HISTORY_OPEN_KEY, String(next));
+  } catch {
+    // ignore storage errors
+  }
+  applySidebarAuxHistoryUi();
+  if (typeof renderRoomList === 'function') {
+    renderRoomList();
+  }
+}
+
+function openExpertProfileModal(event, agentId) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  if (event && typeof event.preventDefault === 'function') event.preventDefault();
+  if (typeof closeRoomDrawer === 'function') closeRoomDrawer({ skipHistoryBack: true });
+  if (typeof openAgentConfigModal === 'function') {
+    openAgentConfigModal(agentId);
+  }
+}
+
+function openExpertProfilesHub() {
+  if (typeof closeRoomDrawer === 'function') closeRoomDrawer({ skipHistoryBack: true });
+  if (typeof switchView === 'function') switchView('settings');
+  if (typeof switchSettingsTab === 'function') switchSettingsTab('agent');
+  if (typeof renderExpertProfilesInSettings === 'function') renderExpertProfilesInSettings();
+  setTimeout(() => {
+    const el = document.getElementById('settings-group-expert-profiles');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, 60);
+}
+
 function setSidebarAgentFilter(agentId) {
   const next = agentId || '__all__';
   window._sidebarAgentFilter = next;
@@ -222,27 +291,54 @@ function updateCoreAgentSlotUi() {
     const safeId = escapeHtml(pinnedAgent.id);
     const live = roomLiveStates[pinnedAgent.id];
     const isRunning = Boolean(live && live.isRunning);
+    const isCore = pinnedAgent.id === CORE_ROOM_ID;
     const isActive = (currentRoomId === pinnedAgent.id && currentView === 'chat');
-    const meta = _formatAgentSlotSubMeta(pinnedAgent.id, isRunning);
-    const colorStyle = pinnedAgent.id === CORE_ROOM_ID
-      ? ''
-      : `background:${escapeHtml(pinnedAgent.color || '#10b981')}26;color:${escapeHtml(pinnedAgent.color || '#10b981')};border-color:transparent;`;
-    pinnedWrap.innerHTML = `
-      <div class="core-agent-slot master-root-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="core-agent-slot" onclick="selectRoom('${safeId}')" title="${escapeHtml(pinnedAgent.roleDescription || pinnedAgent.name)}">
-        <div class="core-agent-icon" id="core-agent-icon" ${colorStyle ? `style="${colorStyle}"` : ''}>
-          ${getAgentSlotIconHtml(pinnedAgent.id)}
-        </div>
-        <div class="core-agent-body">
-          <div class="core-agent-top">
-            <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
+    if (isCore) {
+      const meta = _formatAgentSlotSubMeta(pinnedAgent.id, isRunning);
+      pinnedWrap.innerHTML = `
+        <div class="core-agent-slot master-root-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="core-agent-slot" onclick="selectRoom('${safeId}')" title="${escapeHtml(pinnedAgent.roleDescription || pinnedAgent.name)}">
+          <div class="core-agent-icon" id="core-agent-icon">
+            ${getAgentSlotIconHtml(pinnedAgent.id)}
           </div>
-          <div class="core-agent-sub" id="core-agent-sub"${meta.title ? ` title="${escapeHtml(meta.title)}"` : ''}>${escapeHtml(meta.text)}</div>
+          <div class="core-agent-body">
+            <div class="core-agent-top">
+              <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
+            </div>
+            <div class="core-agent-sub" id="core-agent-sub"${meta.title ? ` title="${escapeHtml(meta.title)}"` : ''}>${escapeHtml(meta.text)}</div>
+          </div>
         </div>
-      </div>
-      <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 대화 및 세션 초기화">
-        <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-      </button>
-    `;
+        <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 대화 및 세션 초기화">
+          <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      `;
+    } else {
+      const subText = isRunning ? '작업 중' : '전문가 프로필 · 지침/메모리/정기작업';
+      const colorStyle = `background:${escapeHtml(pinnedAgent.color || '#10b981')}26;color:${escapeHtml(pinnedAgent.color || '#10b981')};border-color:transparent;`;
+      pinnedWrap.innerHTML = `
+        <div class="core-agent-slot master-root-slot expert-profile-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="core-agent-slot" onclick="openExpertProfileModal(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 전문가 설정 프로필 열기">
+          <div class="core-agent-icon" id="core-agent-icon" style="${colorStyle}">
+            ${getAgentSlotIconHtml(pinnedAgent.id)}
+          </div>
+          <div class="core-agent-body">
+            <div class="core-agent-top">
+              <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
+            </div>
+            <div class="core-agent-sub" id="core-agent-sub">${escapeHtml(subText)}</div>
+          </div>
+        </div>
+        <div class="expert-profile-quick-actions">
+          <button type="button" class="expert-profile-action-btn" onclick="openExpertProfileModal(event, '${safeId}')" title="지침 · 설정">
+            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button type="button" class="expert-profile-action-btn" onclick="openExpertMemoryFromProfile(event, '${safeId}')" title="메모리">
+            <svg class="i" viewBox="0 0 24 24"><polygon points="12 2 2 6 12 10 22 6 12 2"/><polyline points="2 10 12 14 22 10"/><polyline points="2 14 12 18 22 14"/></svg>
+          </button>
+          <button type="button" class="expert-profile-action-btn" onclick="openAutomationForAgent('${safeId}', event)" title="정기작업">
+            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          </button>
+        </div>
+      `;
+    }
   }
 
   const chipBar = document.getElementById('sb-agent-chip-bar');

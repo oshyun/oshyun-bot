@@ -79,17 +79,17 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/automation.css?v=25">
+  <link rel="stylesheet" href="/css/automation.css?v=26">
   <link rel="stylesheet" href="/css/base.css?v=25">
   <link rel="stylesheet" href="/css/layout.css?v=31">
-  <link rel="stylesheet" href="/css/layout-master-tree.css?v=1">
+  <link rel="stylesheet" href="/css/layout-master-tree.css?v=2">
   <link rel="stylesheet" href="/css/layout-topbar.css?v=2">
   <link rel="stylesheet" href="/css/chat.css?v=43">
   <link rel="stylesheet" href="/css/chat-composer.css?v=1">
-  <link rel="stylesheet" href="/css/chat-turns.css?v=4">
-  <link rel="stylesheet" href="/css/views-modals.css?v=28">
+  <link rel="stylesheet" href="/css/chat-turns.css?v=5">
+  <link rel="stylesheet" href="/css/views-modals.css?v=29">
   <link rel="stylesheet" href="/css/responsive.css?v=25">
-  <link rel="stylesheet" href="/css/master-inspector.css?v=25">
+  <link rel="stylesheet" href="/css/master-inspector.css?v=26">
   <link rel="stylesheet" href="/css/prompts-center.css?v=24">
   <link rel="stylesheet" href="/css/mobile-native.css?v=5">
 </head>
@@ -128,7 +128,7 @@
       <div class="sb-rooms-toolbar">
         <div class="sb-search-box">
           <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="room-search-input" placeholder="대화 제목·내용 검색…" oninput="onRoomSearchInput()" autocomplete="off">
+          <input type="text" id="room-search-input" placeholder="작업 이력·대화 검색…" oninput="onRoomSearchInput()" autocomplete="off">
           <button type="button" class="sb-search-clear" id="btn-clear-room-search" onclick="clearRoomSearch()" title="검색 지우기">✕</button>
         </div>
         <button type="button" class="sb-select-btn" id="btn-sync-rooms" onclick="syncRoomsWithServer()" title="서버와 대화 목록 새로고침 및 동기화">
@@ -143,21 +143,18 @@
         <button type="button" onclick="exitRoomSelectionMode()">완료</button>
       </div>
 
-      <!-- 중간 독립 스크롤 영역: 에이전트 세그먼트 + 플랫 대화 목록 -->
+      <!-- 중간 독립 스크롤 영역: 마스터 허브 + 전문가 프로필 + 접이식 백그라운드 작업 이력 -->
       <div class="sb-scroll-area" id="sb-scroll-area">
       <div class="sb-core-section" id="sb-core-section">
         <div class="sb-core-header">
-          <span class="sb-core-header-title">에이전트</span>
-          <button type="button" class="new-agent-inline-btn" id="btn-add-custom-agent" onclick="openAgentConfigModal(null)" title="새 전문 에이전트 추가">
+          <span class="sb-core-header-title">마스터 허브</span>
+          <button type="button" class="new-agent-inline-btn" id="btn-add-custom-agent" onclick="openAgentConfigModal(null)" title="새 전문가 프로필 추가">
             <svg class="i" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            <span>새 에이전트</span>
+            <span>새 전문가</span>
           </button>
         </div>
 
-        <!-- 1-Level: 가로 스크롤 에이전트 필터 칩 바 -->
-        <div class="sb-agent-chip-bar" id="sb-agent-chip-bar" role="tablist" aria-label="에이전트 필터"></div>
-
-        <!-- 선택된 에이전트 메인 직속방 핀 고정 카드 -->
+        <!-- 선택된 에이전트 메인 핀 고정 카드 (기본: 마스터 단일 창구) -->
         <div class="sb-pinned-agent-wrap" id="sb-pinned-agent-wrap">
           <div class="core-agent-slot master-root-slot active" id="core-agent-slot" onclick="selectRoom('__core__')" title="모든 하위 에이전트 및 채팅방을 총괄 조율하는 마스터 에이전트">
             <div class="core-agent-icon" id="core-agent-icon">
@@ -175,16 +172,36 @@
           </button>
         </div>
 
-        <!-- 2-Level: 단일 깊이 플랫 대화 목록 (미분류 + AI 주제 컨테이너 카드) -->
-        <div class="sb-flat-room-list" id="sb-flat-room-list">
-          <div class="sb-skeleton-wrap" id="sb-initial-skeleton">
-            <div class="sb-skeleton-item">
-              <div class="skeleton-shimmer skeleton-sub-dot"></div>
-              <div class="skeleton-shimmer skeleton-line" style="width: 110px; height: 13px;"></div>
-            </div>
-            <div class="sb-skeleton-item">
-              <div class="skeleton-shimmer skeleton-sub-dot"></div>
-              <div class="skeleton-shimmer skeleton-line" style="width: 140px; height: 13px;"></div>
+        <!-- 전문가 설정 프로필 관리 진입 바 -->
+        <button type="button" class="sb-profile-hub-btn" id="btn-sidebar-expert-profiles" onclick="openExpertProfilesHub()" title="도메인별 지침 · 메모리 · 정기작업 전문가 프로필 관리">
+          <svg class="i" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span class="sb-profile-hub-label">전문가 프로필 관리</span>
+          <span class="sb-profile-hub-meta">지침 · 메모리 · 정기작업</span>
+        </button>
+
+        <!-- 백그라운드 작업 이력 보조 뷰 토글 바 (기본 접힘) -->
+        <button type="button" class="sb-aux-history-toggle is-collapsed" id="sb-aux-history-toggle" onclick="toggleSidebarAuxHistory(event)" aria-expanded="false" title="백그라운드 작업 이력 및 전문가 필터 펼치기/접기">
+          <span class="sb-aux-history-chev" id="sb-aux-history-chev">▸</span>
+          <span class="sb-aux-history-label">백그라운드 작업 이력</span>
+          <span class="sb-aux-history-count" id="sb-aux-history-count">0건</span>
+        </button>
+
+        <!-- 접힘 상태에서도 실행 중인 백그라운드 작업 자동 노출 스트립 -->
+        <div class="sb-running-peek-list" id="sb-running-peek-list" style="display:none;"></div>
+
+        <!-- 접이식 백그라운드 보조 뷰 (1-Level 필터 칩 바 + 2-Level 플랫 대화 목록) -->
+        <div class="sb-aux-history-body is-collapsed" id="sb-aux-history-body">
+          <div class="sb-agent-chip-bar" id="sb-agent-chip-bar" role="tablist" aria-label="에이전트 필터"></div>
+          <div class="sb-flat-room-list" id="sb-flat-room-list">
+            <div class="sb-skeleton-wrap" id="sb-initial-skeleton">
+              <div class="sb-skeleton-item">
+                <div class="skeleton-shimmer skeleton-sub-dot"></div>
+                <div class="skeleton-shimmer skeleton-line" style="width: 110px; height: 13px;"></div>
+              </div>
+              <div class="sb-skeleton-item">
+                <div class="skeleton-shimmer skeleton-sub-dot"></div>
+                <div class="skeleton-shimmer skeleton-line" style="width: 140px; height: 13px;"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -739,6 +756,15 @@
 
             <!-- 탭 2: 에이전트 · 음성 -->
             <div class="settings-tab-panel" data-settings-tab="agent">
+            <div class="settings-group" id="settings-group-expert-profiles">
+              <div class="settings-group-head">
+                <div class="settings-group-title">전문가 설정 프로필</div>
+                <button type="button" class="btn sm accent" onclick="openAgentConfigModal(null)">+ 새 전문가</button>
+              </div>
+              <div class="settings-desc" style="margin:-4px 0 10px;color:var(--text-3);font-size:12.5px;">하위 에이전트는 별도 대화방이 아니라 마스터가 위임할 도메인별 지침·메모리·정기작업 프로필입니다.</div>
+              <div class="expert-profiles-grid" id="settings-expert-profiles-grid"></div>
+            </div>
+
             <div class="settings-group">
               <div class="settings-group-title">에이전트 및 프롬프트 체계</div>
               <!-- 시스템 프롬프트 & 인스트럭션 센터 바로가기 배너 -->
@@ -1061,7 +1087,7 @@
                 <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
                 <span>중단</span>
               </button>
-              <button type="button" class="icon-btn" onclick="expandThreadToFullRoom()" title="전체 대화방으로 열기" aria-label="전체 대화방으로 열기" style="width:32px;height:32px;">
+              <button type="button" class="icon-btn" onclick="expandThreadToFullRoom()" title="원본 방 열기 (심화 작업)" aria-label="원본 방 열기 (심화 작업)" style="width:32px;height:32px;">
                 <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
               </button>
               <button class="drawer-close-btn" onclick="closeThreadPanel()" title="스레드 닫기" aria-label="닫기">
@@ -1356,7 +1382,7 @@
             <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </div>
           <div>
-            <div class="modal-title" id="agent-cfg-modal-title">에이전트 설정 및 하위 프롬프트 관리</div>
+            <div class="modal-title" id="agent-cfg-modal-title">전문가 프로필 관리</div>
             <div id="agent-cfg-modal-subtitle" class="agent-cfg-subtitle">
               <span class="agent-cfg-id-badge">__core__</span>
               <span class="agent-cfg-type-pill builtin">기본 에이전트</span>
@@ -1372,6 +1398,26 @@
 
       <!-- 상단 에이전트 선택 탭 바 (+ 새 에이전트 추가) -->
       <div class="agent-cfg-selector-bar" id="agent-cfg-selector-bar"></div>
+
+      <!-- 전문가 프로필 퀵 액션 바 (메모리 · 정기작업 · 세션 초기화 · 원본 방 심화 진입) -->
+      <div class="agent-cfg-profile-bar" id="agent-cfg-profile-bar" style="display:none;">
+        <button type="button" class="agent-cfg-profile-btn" id="btn-agent-cfg-open-memory" onclick="openEditingAgentMemory()">
+          <svg class="i" viewBox="0 0 24 24"><polygon points="12 2 2 6 12 10 22 6 12 2"/><polyline points="2 10 12 14 22 10"/><polyline points="2 14 12 18 22 14"/></svg>
+          <span>메모리 관리</span>
+        </button>
+        <button type="button" class="agent-cfg-profile-btn" id="btn-agent-cfg-open-schedules" onclick="openEditingAgentSchedules()">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          <span>정기작업 관리</span>
+        </button>
+        <button type="button" class="agent-cfg-profile-btn" id="btn-agent-cfg-reset-session" onclick="resetEditingAgentSession()">
+          <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <span>세션 초기화</span>
+        </button>
+        <button type="button" class="agent-cfg-profile-btn is-deep-dive" id="btn-agent-cfg-open-room" onclick="openEditingAgentOriginalRoom()" title="심화 작업 전용: 원본 전문가 대화방으로 직접 진입">
+          <svg class="i" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+          <span>원본 방 열기 (심화)</span>
+        </button>
+      </div>
 
       <!-- 내부 탭: 1) 기본 & 하위 프롬프트 설정 / 2) 하위 채팅 조립 프롬프트 미리보기(Preview) -->
       <div class="agent-cfg-view-tabs">
@@ -1724,26 +1770,26 @@
   <script src="/js/core-icons.js?v=1"></script>
   <script src="/js/core.js?v=35"></script>
   <script src="/js/core-preferences.js?v=1"></script>
-  <script src="/js/rooms-sync.js?v=44"></script>
-  <script src="/js/agent-config-modal.js?v=2"></script>
-  <script src="/js/master-memory.js?v=34"></script>
+  <script src="/js/rooms-sync.js?v=45"></script>
+  <script src="/js/agent-config-modal.js?v=3"></script>
+  <script src="/js/master-memory.js?v=35"></script>
   <script src="/js/ws.js?v=38"></script>
   <script src="/js/markdown.js?v=27"></script>
-  <script src="/js/composer.js?v=35"></script>
-  <script src="/js/rooms-ui.js?v=37"></script>
-  <script src="/js/messages-subagents.js?v=2"></script>
-  <script src="/js/messages-actions.js?v=2"></script>
-  <script src="/js/messages.js?v=49"></script>
-  <script src="/js/messages-turns.js?v=5"></script>
+  <script src="/js/composer.js?v=36"></script>
+  <script src="/js/rooms-ui.js?v=38"></script>
+  <script src="/js/messages-subagents.js?v=3"></script>
+  <script src="/js/messages-actions.js?v=3"></script>
+  <script src="/js/messages.js?v=50"></script>
+  <script src="/js/messages-turns.js?v=6"></script>
   <script src="/js/gestures.js?v=30"></script>
   <script src="/js/voice.js?v=28"></script>
   <script src="/js/vault.js?v=27"></script>
   <script src="/js/settings-notifications.js?v=5"></script>
   <script src="/js/settings-google.js?v=1"></script>
-  <script src="/js/settings.js?v=31"></script>
+  <script src="/js/settings.js?v=32"></script>
   <script src="/js/prompts-center.js?v=28"></script>
   <script src="/js/init.js?v=32"></script>
-  <script src="/js/automation.js?v=29"></script>
+  <script src="/js/automation.js?v=30"></script>
   <script src="/js/resizer.js?v=25"></script>
 </body>
 </html>

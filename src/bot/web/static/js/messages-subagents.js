@@ -1087,7 +1087,7 @@ function buildSlotBodyDom(m, meta, isNested = false) {
     if (childRoomId) {
       const subRoom = getRoomById(childRoomId);
       const subRoomTitle = (subRoom && subRoom.title) || (targetThreadTitle || childRoomId);
-      md.setAttribute('title', `클릭 시 [${subRoomTitle}] 채팅방으로 이동`);
+      md.setAttribute('title', `클릭 시 [${subRoomTitle}] 스레드 상세 보기`);
       if (isNested) {
         md.addEventListener('click', (ev) => handleSafeChildRoomNavigation(ev, childRoomId));
       }
@@ -1313,5 +1313,71 @@ function attachNestedSlotToRow(targetRow, slotCardEl) {
     }
   }
   dock.appendChild(slotCardEl);
+}
+
+function buildThreadCardActionBarDom({
+  childRoomId = '',
+  taskId = '',
+  title = '',
+  groupId = '',
+  msgIdx = null,
+  previewText = '',
+  showThreadBtn = true,
+} = {}) {
+  const bar = document.createElement('div');
+  bar.className = 'thread-card-action-bar';
+  const safeRoom = escapeHtml(childRoomId || '');
+  const safeTask = escapeHtml(taskId || '');
+  const safeTitle = escapeHtml(title || '하위 작업');
+
+  const followupBtn = document.createElement('button');
+  followupBtn.type = 'button';
+  followupBtn.className = 'thread-card-btn is-followup';
+  followupBtn.title = '마스터 입력창에서 이 스레드에 후속 지시하기';
+  followupBtn.textContent = '↩ 후속 지시';
+  followupBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (typeof startMasterThreadFollowup === 'function') {
+      startMasterThreadFollowup({ groupId, childRoomId, title, taskId, msgIdx, previewText });
+    }
+  });
+  bar.appendChild(followupBtn);
+
+  if (showThreadBtn && childRoomId) {
+    const threadBtn = document.createElement('button');
+    threadBtn.type = 'button';
+    threadBtn.className = 'thread-card-btn is-thread';
+    threadBtn.title = '우측 스레드 패널에서 상세 내용 보기';
+    threadBtn.textContent = '스레드 상세';
+    threadBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (typeof openThreadPanel === 'function') {
+        openThreadPanel(taskId || null, childRoomId, title || '하위 작업');
+      }
+    });
+    bar.appendChild(threadBtn);
+  }
+
+  if (childRoomId) {
+    const openRoomBtn = document.createElement('button');
+    openRoomBtn.type = 'button';
+    openRoomBtn.className = 'thread-card-btn is-open-room';
+    openRoomBtn.title = '심화 작업 전용: 원본 하위 대화방으로 직접 진입';
+    openRoomBtn.setAttribute('data-open-room-id', safeRoom);
+    if (safeTask) openRoomBtn.setAttribute('data-task-id', safeTask);
+    openRoomBtn.setAttribute('aria-label', `${safeTitle} 원본 방 열기`);
+    openRoomBtn.textContent = '원본 방 열기 ↗';
+    openRoomBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (typeof openOriginalSubRoom === 'function') {
+        openOriginalSubRoom(childRoomId);
+      } else if (typeof selectRoom === 'function') {
+        selectRoom(childRoomId);
+      }
+    });
+    bar.appendChild(openRoomBtn);
+  }
+
+  return bar;
 }
 

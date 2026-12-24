@@ -89,30 +89,72 @@ def is_simple_greeting_fast_path(text: str) -> bool:
     return cleaned in _SIMPLE_GREETINGS or cleaned_no_space in _SIMPLE_GREETINGS
 
 
-def _build_reply_group_context(chat_db_mod: Any, room_key: str, group_id: str) -> str:
-    """이어서 답장(Swipe-to-Reply) 대상 턴의 이전 발화 맥락을 프롬프트용 텍스트로 조립한다."""
-    if not chat_db_mod or not room_key or not group_id:
+def _build_reply_group_context(
+    chat_db_mod: Any,
+    room_key: str,
+    group_id: str | None,
+    *,
+    reply_child_room_id: str | None = None,
+    reply_thread_title: str | None = None,
+) -> str:
+    """이어서 답장(Swipe-to-Reply) 및 스레드 후속 지시 대상 맥락을 프롬프트용 텍스트로 조립한다."""
+    clean_gid = str(group_id or "").strip()
+    clean_child_id = str(reply_child_room_id or "").strip()
+    clean_child_title = str(reply_thread_title or "").strip()
+    if not chat_db_mod or (not clean_gid and not clean_child_id):
         return ""
-    all_msgs = chat_db_mod.get_messages(room_key) or []
-    matched = [m for m in all_msgs if (m.get("groupId") or m.get("group_id")) == group_id]
 
-    if not matched and group_id.startswith("turn_u_"):
-        try:
-            target_id = int(group_id.split("turn_u_", 1)[1])
-            collecting = False
-            for m in all_msgs:
-                if m.get("id") == target_id:
-                    collecting = True
-                    matched.append(m)
-                elif collecting:
-                    if (m.get("role") or m.get("sender")) == "user":
-                        break
-                    matched.append(m)
-        except (ValueError, IndexError):
-            pass
+    matched: list[dict[str, Any]] = []
+    if clean_gid and room_key:
+        all_msgs = chat_db_mod.get_messages(room_key) or []
+        matched = [m for m in all_msgs if (m.get("groupId") or m.get("group_id")) == clean_gid]
 
-    if not matched:
-        return ""
+        if not matched and clean_gid.startswith("turn_u_"):
+            try:
+                target_id = int(clean_gid.split("turn_u_", 1)[1])
+                collecting = False
+                for m in all_msgs:
+                    if m.get("id") == target_id:
+                        collecting = True
+                        matched.append(m)
+                    elif collecting:
+                        if (m.get("role") or m.get("sender")) == "user":
+                            break
+                        matched.append(m)
+            except (ValueError, IndexError):
+                pass
+
+    thread_refs: list[tuple[str, str]] = []
+    seen_rids: set[str] = set()
+
+    def _add_ref(rid: str, title: str) -> None:
+        r = str(rid or "").strip()
+        if not r or r in seen_rids:
+            return
+        seen_rids.add(r)
+        t = str(title or "").strip() or r
+        thread_refs.append((r, t))
+
+    if clean_child_id:
+        resolved_title = clean_child_title
+        if not resolved_title and hasattr(chat_db_mod, "get_room"):
+            try:
+                rec = chat_db_mod.get_room(clean_child_id)
+                if isinstance(rec, dict) and rec.get("title"):
+                    resolved_title = str(rec.get("title")).strip()
+            except Exception:
+                pass
+        _add_ref(clean_child_id, resolved_title or clean_child_id)
+
+    for m in matched:
+        steps = m.get("steps")
+        if isinstance(steps, list):
+            for s in steps:
+                if isinstance(s, dict) and (s.get("kind") == "subagent_bypass" or s.get("tool") == "bypass"):
+                    _add_ref(
+                        str(s.get("roomId") or s.get("bypassedFromRoomId") or ""),
+                        str(s.get("title") or s.get("agentName") or ""),
+                    )
 
     lines: list[str] = []
     for m in matched[-6:]:
@@ -124,13 +166,36 @@ def _build_reply_group_context(chat_db_mod: Any, room_key: str, group_id: str) -
         label = "사용자" if role == "user" else "어시스턴트"
         lines.append(f"- {label}: {snippet}")
 
-    if not lines:
+    if not lines and clean_child_id and hasattr(chat_db_mod, "get_messages"):
+        try:
+            child_msgs = chat_db_mod.get_messages(clean_child_id) or []
+            for cm in child_msgs[-4:]:
+                role = str(cm.get("role") or cm.get("sender") or "assistant").strip()
+                text = str(cm.get("text") or "").strip()
+                if not text:
+                    continue
+                snippet = " ".join(text.split())[:400]
+                label = "지시" if role == "user" else "하위 응답"
+                lines.append(f"- {label}: {snippet}")
+        except Exception:
+            pass
+
+    ref_lines = [
+        f"[참조 하위 스레드: {t} (Room ID: {rid}) — 후속 요청이 이 스레드의 연장선이면 session-ctl send로 이어서 지시하고, 다른 도메인/복합 작업이면 마스터가 직접 조율하세요.]"
+        for rid, t in thread_refs
+    ]
+    if not lines and not ref_lines:
         return ""
-    return (
-        "[이어서 답장하는 이전 대화 맥락]\n"
-        "사용자가 아래 특정 대화 턴을 지정하여 이어서 질문했습니다. 이 맥락을 기준으로 답변하세요:\n"
-        + "\n".join(lines)
-    )
+    blocks: list[str] = []
+    if lines:
+        blocks.append(
+            "[이어서 답장하는 이전 대화 맥락]\n"
+            "사용자가 아래 특정 대화 턴을 지정하여 이어서 질문했습니다. 이 맥락을 기준으로 답변하세요:\n"
+            + "\n".join(lines)
+        )
+    if ref_lines:
+        blocks.append("\n".join(ref_lines))
+    return "\n\n".join(blocks)
 
 
 def resolve_turn_group_context(
@@ -442,6 +507,8 @@ def assemble_effective_prompt(
     explicit_reply_gid: str | None,
     client_group_id: str | None,
     current_chat_db: Any,
+    reply_to_child_room_id: str | None = None,
+    reply_to_thread_title: str | None = None,
 ) -> dict[str, Any]:
     """첨부파일·음성모드·답장 맥락·메모리/메타데이터·순수위임 가드를 결합해 실행 프롬프트를 생성한다."""
     attached_paths: list[str] = list(attached_files or [])
@@ -467,9 +534,15 @@ def assemble_effective_prompt(
     reply_target_gid = explicit_reply_gid or (
         client_group_id if (client_group_id and client_group_id.startswith("turn_u_")) else None
     )
-    if reply_target_gid and not raw_prompt and current_chat_db:
+    if (reply_target_gid or reply_to_child_room_id) and not raw_prompt and current_chat_db:
         try:
-            reply_ctx = _build_reply_group_context(current_chat_db, room_key, reply_target_gid)
+            reply_ctx = _build_reply_group_context(
+                current_chat_db,
+                room_key,
+                reply_target_gid,
+                reply_child_room_id=reply_to_child_room_id,
+                reply_thread_title=reply_to_thread_title,
+            )
             if reply_ctx:
                 effective_prompt = f"{reply_ctx}\n\n[현재 후속 질문]\n{effective_prompt}"
         except Exception as rc_err:

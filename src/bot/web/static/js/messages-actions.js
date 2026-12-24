@@ -145,6 +145,122 @@ function initMessagesScrollListeners() {
 }
 
 
+function startMasterThreadFollowup({
+  groupId = '',
+  childRoomId = '',
+  title = '',
+  taskId = '',
+  msgIdx = null,
+  previewText = '',
+} = {}) {
+  const coreId = typeof CORE_ROOM_ID !== 'undefined' ? CORE_ROOM_ID : '__core__';
+  let resolvedGid = String(groupId || '').trim();
+  const resolvedChildId = String(childRoomId || '').trim();
+  let resolvedTitle = String(title || '').trim();
+  const resolvedTaskId = String(taskId || '').trim();
+
+  if (!resolvedTitle && resolvedChildId && typeof getRoomById === 'function') {
+    const subRoom = getRoomById(resolvedChildId);
+    if (subRoom && subRoom.title) resolvedTitle = String(subRoom.title).trim();
+  }
+
+  // groupId가 비어 있으면 마스터 방(__core__) 메시지에서 childRoomId/taskId와 연결된 최근 groupId를 탐색
+  if (!resolvedGid && (resolvedChildId || resolvedTaskId) && typeof getRoomById === 'function') {
+    const coreRoom = getRoomById(coreId);
+    const coreMsgs = (coreRoom && Array.isArray(coreRoom.messages)) ? coreRoom.messages : [];
+    for (let i = coreMsgs.length - 1; i >= 0; i--) {
+      const cm = coreMsgs[i];
+      if (!cm || typeof cm !== 'object') continue;
+      const cmChild = String(cm.bypassedFromRoomId || cm.childRoomId || '').trim();
+      const cmTask = String(cm.slotTaskId || cm.taskId || '').trim();
+      const stepMatch = Array.isArray(cm.steps) && cm.steps.some(s =>
+        s && (
+          (resolvedChildId && String(s.roomId || s.bypassedFromRoomId || '').trim() === resolvedChildId) ||
+          (resolvedTaskId && String(s.taskId || '').trim() === resolvedTaskId)
+        )
+      );
+      if ((resolvedChildId && cmChild === resolvedChildId) || (resolvedTaskId && cmTask === resolvedTaskId) || stepMatch) {
+        resolvedGid = String(cm.groupId || cm.group_id || cm.containerId || '').trim();
+        if (resolvedGid) break;
+      }
+    }
+  }
+
+  const displayPreview = String(previewText || resolvedTitle || '선택한 대화').trim();
+  const applyContext = () => {
+    if (typeof setReplyContext === 'function') {
+      setReplyContext(resolvedGid, displayPreview, '', {
+        childRoomId: resolvedChildId,
+        threadTitle: resolvedTitle || displayPreview,
+        taskId: resolvedTaskId,
+        msgIdx,
+      });
+    }
+  };
+
+  if (typeof currentRoomId !== 'undefined' && currentRoomId !== coreId && typeof selectRoom === 'function') {
+    const maybePromise = selectRoom(coreId);
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(applyContext).catch(applyContext);
+    } else {
+      applyContext();
+    }
+    return;
+  }
+  applyContext();
+}
+
+function startMasterThreadFollowupFromBucket(bucketKey) {
+  const bucket = (typeof window !== 'undefined' && window._flatResponseBucketMap) ? window._flatResponseBucketMap[bucketKey] : null;
+  if (!bucket) return;
+  const userText = bucket.userEntry && bucket.userEntry.m ? String(bucket.userEntry.m.text || '').trim() : '';
+  const entries = Array.isArray(bucket.substantiveEntries) && bucket.substantiveEntries.length > 0
+    ? bucket.substantiveEntries
+    : (Array.isArray(bucket.rawEntries) ? bucket.rawEntries : []);
+  let groupId = '';
+  let childRoomId = '';
+  let title = '';
+  let taskId = '';
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const m = entries[i] && entries[i].entry ? entries[i].entry.m : null;
+    if (!m) continue;
+    if (!groupId) groupId = String(m.groupId || m.group_id || m.containerId || '').trim();
+    if (!childRoomId) {
+      childRoomId = (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '') || m.bypassedFromRoomId || m.childRoomId || '';
+    }
+    if (!taskId) taskId = String(m.slotTaskId || m.taskId || '').trim();
+    if (!title && (m.subagentTitle || m.agentName)) title = String(m.subagentTitle || m.agentName).trim();
+  }
+  if (!groupId && bucket.userEntry && bucket.userEntry.m) {
+    groupId = String(bucket.userEntry.m.groupId || bucket.userEntry.m.group_id || bucket.userEntry.m.containerId || '').trim();
+  }
+  startMasterThreadFollowup({
+    groupId,
+    childRoomId,
+    title: title || (userText ? userText.slice(0, 32) : '하위 작업'),
+    taskId,
+    previewText: userText || title || '통합 응답',
+  });
+}
+
+function followupCurrentThreadInMaster() {
+  if (typeof currentThreadRoomId === 'undefined' || !currentThreadRoomId) return;
+  const targetRoomId = currentThreadRoomId;
+  const targetTaskId = (typeof currentThreadTaskId !== 'undefined' && currentThreadTaskId) ? currentThreadTaskId : '';
+  const subRoom = typeof getRoomById === 'function' ? getRoomById(targetRoomId) : null;
+  const titleEl = document.getElementById('thread-panel-title');
+  const title = (subRoom && subRoom.title) || (titleEl && titleEl.textContent) || '하위 작업';
+  if (typeof closeThreadPanel === 'function' && (typeof window === 'undefined' || window.innerWidth <= 1024)) {
+    closeThreadPanel({ skipHistoryBack: true });
+  }
+  startMasterThreadFollowup({
+    childRoomId: targetRoomId,
+    taskId: targetTaskId,
+    title,
+    previewText: title,
+  });
+}
+
 function replyToMessageByIndex(idx) {
   const room = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
   if (!room || !Array.isArray(room.messages)) return;
@@ -153,10 +269,14 @@ function replyToMessageByIndex(idx) {
   const msgEl = document.querySelector(`.msg[data-msg-idx="${idx}"]`);
   const turnEl = msgEl ? msgEl.closest('.chat-turn-container') : null;
   const turnId = turnEl ? turnEl.getAttribute('data-turn-id') : '';
-  const gid = (m.groupId || m.group_id) || (turnEl ? turnEl.getAttribute('data-group-id') : '') || turnId;
-  const preview = (turnEl ? turnEl.getAttribute('data-turn-preview') : '') || String(m.text || '').trim();
-  if (gid && typeof setReplyContext === 'function') {
-    setReplyContext(gid, preview, turnId);
+  const gid = (m.groupId || m.group_id || m.containerId) || (turnEl ? turnEl.getAttribute('data-group-id') : '') || turnId;
+  const childRoomId = (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '') || m.bypassedFromRoomId || m.childRoomId || '';
+  const subRoom = (childRoomId && typeof getRoomById === 'function') ? getRoomById(childRoomId) : null;
+  const threadTitle = (subRoom && subRoom.title) || m.subagentTitle || m.agentName || '';
+  const taskId = String(m.slotTaskId || m.taskId || '').trim();
+  const preview = (turnEl ? turnEl.getAttribute('data-turn-preview') : '') || threadTitle || String(m.text || '').trim();
+  if ((gid || childRoomId) && typeof setReplyContext === 'function') {
+    setReplyContext(gid || '', preview, turnId, { childRoomId, threadTitle, taskId, msgIdx: idx });
   }
 }
 

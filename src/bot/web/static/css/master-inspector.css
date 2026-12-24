@@ -895,7 +895,10 @@
   margin-top: auto;
   padding-top: 10px;
   display: flex;
+  align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .thread-empty {
   padding: 24px 12px;
