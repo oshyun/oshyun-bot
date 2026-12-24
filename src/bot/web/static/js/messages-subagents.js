@@ -1017,7 +1017,9 @@ function extractSlotMetadata(m) {
     if (isSlotPending) {
       const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !isChildLiveRunning;
       slotStatusText = isQ ? '대기 중' : '실행 중';
-      slotStatusPillHtml = `<span class="model-tag slot-status-pill ${isQ ? 'is-queued' : 'is-running'}"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
+      if (isQ) {
+        slotStatusPillHtml = `<span class="model-tag slot-status-pill is-queued"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
+      }
     } else if (isErr) {
       slotStatusText = '중단/오류';
       slotStatusPillHtml = `<span class="model-tag slot-status-pill is-error"><span class="slot-status-label">중단/오류</span></span>`;
