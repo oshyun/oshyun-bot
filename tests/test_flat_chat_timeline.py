@@ -424,6 +424,36 @@ ctx.renderMessagesForCurrentRoom(false);
 const liveRowCount = msgContainer.querySelectorAll('.live-generating').length;
 const pendingSlotCount = msgContainer.querySelectorAll('[data-msg-id="602"]').length;
 
+// Scenario C: consolidated bubble with substantive master reply + pending subagent slot shows actions and live preview
+msgContainer.children = [];
+ctx.roomLiveStates = {
+  'r-dev': {
+    isRunning: true,
+    feed: 'messages-turns.js 수정 중…',
+    steps: [{ kind: 'tool', tool: 'edit_file', title: 'edit_file(messages-turns.js)', status: 'running' }],
+    streamText: '하위 채팅 실시간 진행 내용을 마스터 타임라인에 표시합니다.',
+  }
+};
+ctx.currentLiveState = { isRunning: false, asstMsgId: null, steps: [], streamText: '', feed: '' };
+ctx.currentRoom = {
+  id: '__core__',
+  title: '마스터 오케스트레이션',
+  messages: [
+    { id: 701, role: 'user', sender: 'user', text: '하위 채팅 내용 왜 안 보여?', groupId: 'gConsPending', createdAt: 7000 },
+    { id: 702, role: 'assistant', sender: 'assistant', text: '제 판단 실수였습니다. 상단 헤더와 실행 중 배지 제거를 같은 작업으로 오인했습니다.\n- 완료됨: 상단 메시지 헤더 중복 배지 제거\n- 재시작함: 봇개발 에이전트에서 상단 헤더 2줄 개편 작업을 다시 진행 중입니다.', groupId: 'gConsPending', createdAt: 7100 },
+    {
+      id: 703, role: 'assistant', sender: 'assistant', channel: 'thread_bypass',
+      text: '', isSlotPlaceholder: true, bypassedFromRoomId: 'r-dev', subagentTitle: '봇개발',
+      steps: [{ kind: 'subagent_bypass', tool: 'bypass', isSlotPlaceholder: true, roomId: 'r-dev', taskId: 't-dev', title: '봇개발', status: 'running', instructionPreview: '원인 분석 후 수정' }],
+      groupId: 'gConsPending', createdAt: 7200
+    },
+  ]
+};
+ctx.renderMessagesForCurrentRoom(false);
+const el702 = msgContainer.querySelector('[data-msg-id="702"]');
+const pendingSec703 = el702 ? el702.querySelector('.consolidated-section.is-pending-section[data-child-room-id="r-dev"]') : null;
+const pendingSec703Text = serializeText(pendingSec703);
+
 console.log(JSON.stringify({
   rowIds,
   has102: Boolean(byId(102)),
@@ -453,6 +483,12 @@ console.log(JSON.stringify({
   modalHasRawPreamble: modalBodyHtml.includes('검증 중입니다. 완료되는 대로 답변드리겠습니다.'),
   liveRowCount,
   pendingSlotCount,
+  hasPendingSec703: Boolean(pendingSec703),
+  pendingSec703HasThreadBtn: pendingSec703Text.includes('consolidated-thread-link') && pendingSec703Text.includes('스레드 ↗'),
+  pendingSec703HasOpenRoomBtn: pendingSec703Text.includes('consolidated-open-room-link') && pendingSec703Text.includes('원본 방 열기'),
+  pendingSec703HasFeed: pendingSec703Text.includes('messages-turns.js 수정 중…'),
+  pendingSec703HasStep: pendingSec703Text.includes('edit_file(messages-turns.js)'),
+  pendingSec703HasStream: pendingSec703Text.includes('하위 채팅 실시간 진행 내용을 마스터 타임라인에 표시합니다.'),
 }));
 """
         res = subprocess.run(
@@ -496,6 +532,13 @@ console.log(JSON.stringify({
         # 7. 대기 중 liveRow 중복 제거
         self.assertEqual(data["liveRowCount"], 0)
         self.assertEqual(data["pendingSlotCount"], 1)
+        # 8. 통합 말풍선 내 대기 슬롯 스레드/원본방 버튼 및 실시간 진행 내용 표시
+        self.assertTrue(data["hasPendingSec703"])
+        self.assertTrue(data["pendingSec703HasThreadBtn"])
+        self.assertTrue(data["pendingSec703HasOpenRoomBtn"])
+        self.assertTrue(data["pendingSec703HasFeed"])
+        self.assertTrue(data["pendingSec703HasStep"])
+        self.assertTrue(data["pendingSec703HasStream"])
 
 
 if __name__ == "__main__":

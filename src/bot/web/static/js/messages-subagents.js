@@ -645,6 +645,22 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
 
   // 1-B. DOM Fast-Path: 패턴 E 사전 예약 슬롯 카드(.msg-slot-placeholder)의 실시간 피드 및 상태 태그 갱신
   if (roomId) {
+    const previewHtml = typeof _buildSlotLivePreviewHtml === 'function' ? _buildSlotLivePreviewHtml(roomId) : '';
+    document.querySelectorAll(`.slot-live-preview-body[data-child-room-id="${roomId}"]`).forEach(previewEl => {
+      if (previewHtml) previewEl.innerHTML = previewHtml;
+    });
+    document.querySelectorAll(`.consolidated-section.is-pending-section[data-child-room-id="${roomId}"]`).forEach(sec => {
+      const dotEl = sec.querySelector('.consolidated-agent-pill .flat-delegation-dot');
+      if (dotEl) {
+        dotEl.classList.remove('is-running', 'is-done', 'is-error');
+        dotEl.classList.add(`is-${normStatus}`);
+      }
+      const lblEl = sec.querySelector('.consolidated-pending-label');
+      if (lblEl && normStatus !== 'running') {
+        const baseName = lblEl.textContent.split(' · ')[0] || '하위 작업';
+        lblEl.textContent = `${baseName} · ${statusLabel}`;
+      }
+    });
     document.querySelectorAll(`.msg-slot-placeholder[data-child-room-id="${roomId}"]`).forEach(slotCard => {
       const feedEl = slotCard.querySelector('.slot-live-feed-text');
       if (feedEl && finalReason) {
@@ -1178,6 +1194,9 @@ function buildSlotBodyDom(m, meta, isNested = false) {
         handleSafeChildRoomNavigation(ev, childRoomId);
       });
     }
+    const livePreviewHtml = (childRoomId && typeof _buildSlotLivePreviewHtml === 'function')
+      ? _buildSlotLivePreviewHtml(childRoomId)
+      : '';
     slotCard.innerHTML = `
       <div class="slot-placeholder-top">
         <span class="spinner sm"></span>
@@ -1185,10 +1204,11 @@ function buildSlotBodyDom(m, meta, isNested = false) {
         ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 맥락 이어하기</span>` : ''}
       </div>
       ${instPreview ? `<div class="slot-instruction-preview">${escapeHtml(instPreview)}</div>` : ''}
-      <div class="slot-skeleton-bars" aria-hidden="true">
+      <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
+      ${livePreviewHtml ? '' : `<div class="slot-skeleton-bars" aria-hidden="true">
         <div class="skeleton-shimmer skeleton-line" style="width: 88%; height: 12px;"></div>
         <div class="skeleton-shimmer skeleton-line" style="width: 62%; height: 12px;"></div>
-      </div>
+      </div>`}
     `;
     return slotCard;
   }

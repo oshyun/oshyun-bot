@@ -1315,6 +1315,98 @@ function _buildThreadAndOpenRoomActionsHtml(childRoomId, label, closeAllResponse
   return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip('${safeId}', '${safeLabel}');">스레드 ↗</button><button type="button" class="consolidated-open-room-link" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom('${safeId}');" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button></span>`;
 }
 
+function _buildSlotLivePreviewHtml(childRoomId) {
+  if (!childRoomId) return '';
+  const childLive = typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
+  const subRoom = typeof getRoomById === 'function' ? getRoomById(childRoomId) : null;
+  const parts = [];
+
+  const steps = childLive && Array.isArray(childLive.steps) ? childLive.steps : [];
+  if (steps.length > 0) {
+    const recentSteps = steps.slice(-3).map(st => {
+      const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
+      const status = st && st.status ? String(st.status) : 'running';
+      const isDone = status === 'done' || status === 'completed';
+      const isErr = status === 'error' || status === 'failed';
+      const iconCls = isErr ? 'is-error' : (isDone ? 'is-done' : 'is-running');
+      return `<div class="slot-live-step-item"><span class="flat-delegation-dot ${iconCls}" aria-hidden="true"></span><span class="slot-live-step-text">${escapeHtml(title)}</span></div>`;
+    }).join('');
+    parts.push(`<div class="slot-live-steps-list">${recentSteps}</div>`);
+  }
+
+  let streamPreview = childLive && typeof childLive.streamText === 'string' ? childLive.streamText.trim() : '';
+  if (!streamPreview && subRoom && Array.isArray(subRoom.messages) && subRoom.messages.length > 0) {
+    for (let i = subRoom.messages.length - 1; i >= 0; i--) {
+      const sm = subRoom.messages[i];
+      if (sm && (sm.sender || sm.role) !== 'user' && typeof sm.text === 'string' && sm.text.trim()) {
+        streamPreview = sm.text.trim();
+        break;
+      }
+    }
+  }
+  if (streamPreview) {
+    const clipped = streamPreview.length > 220 ? `…${streamPreview.slice(-220)}` : streamPreview;
+    parts.push(`<div class="slot-live-stream-preview">${escapeHtml(clipped)}</div>`);
+  }
+  return parts.join('');
+}
+
+function _buildPendingSlotSectionDom(pendingItem, room) {
+  const m = pendingItem && pendingItem.entry ? pendingItem.entry.m : null;
+  if (!m) return null;
+  const meta = pendingItem.meta || (typeof extractSlotMetadata === 'function' ? extractSlotMetadata(m) : null);
+  const label = _resolveAgentDisplayLabel(m, room);
+  const childRoomId = (meta && (meta.effectiveThreadRoomId || meta.childRoomId))
+    || (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '')
+    || m.bypassedFromRoomId || m.childRoomId || '';
+  const taskId = (meta && meta.targetThreadTaskId) || m.slotTaskId || '';
+  const bypassStepObj = meta && meta.bypassStepObj;
+  const threadLinkHtml = _buildThreadAndOpenRoomActionsHtml(childRoomId, label, false);
+
+  const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
+  const liveFeed = (childLive && childLive.isRunning && childLive.feed)
+    ? childLive.feed
+    : ((bypassStepObj && bypassStepObj.reason) || '하위 에이전트가 작업을 실행하고 있습니다…');
+  const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
+  const livePreviewHtml = _buildSlotLivePreviewHtml(childRoomId);
+
+  const section = document.createElement('div');
+  section.className = 'consolidated-section is-pending-section';
+  if (childRoomId) section.setAttribute('data-child-room-id', childRoomId);
+  if (taskId) section.setAttribute('data-task-id', taskId);
+
+  const headEl = document.createElement('div');
+  headEl.className = 'consolidated-section-head';
+  headEl.innerHTML = `<span class="consolidated-agent-pill is-pending"><span class="flat-delegation-dot is-running" aria-hidden="true"></span><span class="consolidated-pending-label">${escapeHtml(label)} · 작업 중</span></span>${threadLinkHtml}`;
+  section.appendChild(headEl);
+
+  const slotCard = document.createElement('div');
+  slotCard.className = 'msg-slot-placeholder is-consolidated-slot' + (childRoomId ? ' is-child-clickable' : '');
+  if (childRoomId) {
+    slotCard.setAttribute('data-child-room-id', childRoomId);
+    if (taskId) slotCard.setAttribute('data-task-id', taskId);
+    slotCard.title = '클릭 시 하위 스레드 패널 열기';
+    slotCard.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (typeof handleSafeChildRoomNavigation === 'function') {
+        handleSafeChildRoomNavigation(ev, childRoomId);
+      } else if (typeof openSubSessionChip === 'function') {
+        openSubSessionChip(childRoomId, label);
+      }
+    });
+  }
+  slotCard.innerHTML = `
+    <div class="slot-placeholder-top">
+      <span class="spinner sm"></span>
+      <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
+    </div>
+    ${instPreview ? `<div class="slot-instruction-preview">${escapeHtml(instPreview)}</div>` : ''}
+    <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
+  `;
+  section.appendChild(slotCard);
+  return section;
+}
+
 function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
   const latestSub = bucket.substantiveEntries[bucket.substantiveEntries.length - 1];
   const latestEntry = latestSub ? latestSub.entry : bucket.rawEntries[bucket.rawEntries.length - 1].entry;
@@ -1358,12 +1450,10 @@ function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
   });
 
   if (bucket.pendingSlots.length > 0) {
-    const pendingNames = bucket.pendingSlots.map(p => _resolveAgentDisplayLabel(p.entry.m, room));
-    const uniquePending = Array.from(new Set(pendingNames)).join(', ');
-    const pendingEl = document.createElement('div');
-    pendingEl.className = 'flat-inline-pending';
-    pendingEl.innerHTML = `<span class="flat-delegation-dot is-running" aria-hidden="true"></span><span>${escapeHtml(uniquePending)} 작업 중…</span>`;
-    md.appendChild(pendingEl);
+    bucket.pendingSlots.forEach(p => {
+      const pendingSection = _buildPendingSlotSectionDom(p, room);
+      if (pendingSection) md.appendChild(pendingSection);
+    });
   }
   row.appendChild(md);
 
@@ -1566,13 +1656,10 @@ function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, roo
       row.setAttribute('data-bucket-key', bucket.bucketKey);
 
       if (bucket.pendingSlots.length > 1) {
-        const extraNames = bucket.pendingSlots
-          .slice(0, -1)
-          .map(p => _resolveAgentDisplayLabel(p.entry.m, room));
-        const extraEl = document.createElement('div');
-        extraEl.className = 'flat-inline-pending';
-        extraEl.innerHTML = `<span class="flat-delegation-dot is-running" aria-hidden="true"></span><span>외 ${escapeHtml(Array.from(new Set(extraNames)).join(', '))} 병렬 실행 중…</span>`;
-        row.appendChild(extraEl);
+        bucket.pendingSlots.slice(0, -1).forEach(p => {
+          const extraSection = _buildPendingSlotSectionDom(p, room);
+          if (extraSection) row.appendChild(extraSection);
+        });
       }
 
       _attachBucketQuoteBarIfNeeded(row, primarySlot.entry.m, primarySlot.pos, bucket, activeEntries, room);

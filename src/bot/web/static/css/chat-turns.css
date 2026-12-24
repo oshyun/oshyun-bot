@@ -1054,6 +1054,63 @@
   align-self: flex-start;
 }
 
+.consolidated-agent-pill.is-pending {
+  gap: 6px;
+}
+
+.msg-slot-placeholder.is-consolidated-slot {
+  min-height: 0;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+
+.slot-live-preview-body:empty {
+  display: none;
+}
+
+.slot-live-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.slot-live-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slot-live-step-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.slot-live-step-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot-live-stream-preview {
+  font-size: calc(12px * var(--ui-scale, 1));
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  max-height: 84px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .all-responses-modal-body {
   display: flex;
   flex-direction: column;
