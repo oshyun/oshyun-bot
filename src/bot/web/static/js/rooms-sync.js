@@ -564,7 +564,11 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
         }
         const serverMsgCount = typeof sRoom.messageCount === 'number' ? sRoom.messageCount : 0;
         const preservedHistoryLoaded = Boolean(
-          prevMeta && prevMeta.historyLoaded && msgs.length >= serverMsgCount
+          prevMeta && prevMeta.historyLoaded && (
+            msgs.length >= serverMsgCount ||
+            prevMeta.hasMoreHistory ||
+            (Array.isArray(prevMeta.lazyContainers) && prevMeta.lazyContainers.length > 0)
+          )
         );
 
         let title = sRoom.title || '새 대화';
@@ -604,6 +608,11 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
           containerTitle: sRoom.containerTitle || (prevMeta && prevMeta.containerTitle) || null,
           containerMeta: sRoom.containerMeta || (prevMeta && prevMeta.containerMeta) || null,
           historyLoaded: preservedHistoryLoaded,
+          hasMoreHistory: Boolean(prevMeta && prevMeta.hasMoreHistory),
+          oldestMsgId: (prevMeta && prevMeta.oldestMsgId) || null,
+          totalMessageCount: (prevMeta && typeof prevMeta.totalMessageCount === 'number') ? prevMeta.totalMessageCount : null,
+          lazyContainers: (prevMeta && prevMeta.lazyContainers) || null,
+          loadedContainerIds: (prevMeta && prevMeta.loadedContainerIds) || null,
           pinned: Boolean(sRoom.pinned),
           isArchived: Boolean(sRoom.isArchived),
           model: sRoom.model || null,
@@ -800,8 +809,10 @@ function resetLocalChatCacheAndSync() {
 }
 
 const _historyFetchSeq = {};
+const FLAT_HISTORY_PAGE_SIZE = 50;
 window._lazyContainerFetchingMap = window._lazyContainerFetchingMap || {};
 window._lazyContainerFailedMap = window._lazyContainerFailedMap || {};
+window._olderHistoryFetchingMap = window._olderHistoryFetchingMap || {};
 
 async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   const targetId = roomId || sessionId;
@@ -809,11 +820,14 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   const reqSeq = (_historyFetchSeq[targetId] = (_historyFetchSeq[targetId] || 0) + 1);
   const reqStartedAt = Date.now();
   const useLazyHistory = !(options && options.forceFull);
-  const effectiveLazy = useLazyHistory && !(typeof FLAT_CHAT_TIMELINE_MODE !== 'undefined' && FLAT_CHAT_TIMELINE_MODE);
+  const isFlatMode = typeof FLAT_CHAT_TIMELINE_MODE !== 'undefined' && FLAT_CHAT_TIMELINE_MODE;
+  const effectiveFlatPaged = useLazyHistory && isFlatMode;
+  const effectiveLazy = useLazyHistory && !isFlatMode;
   try {
     const url = '/api/chat/history?roomId=' + encodeURIComponent(roomId || '') +
                 '&sessionId=' + encodeURIComponent(sessionId || '') +
-                (effectiveLazy ? '&lazy=1' : '');
+                (effectiveLazy ? '&lazy=1' : '') +
+                (effectiveFlatPaged ? `&flat=1&limit=${FLAT_HISTORY_PAGE_SIZE}` : '');
     const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
     const res = await fetchFn(url, {}, 5000);
     const data = await res.json();
@@ -966,7 +980,9 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
 
         const prevLoadedIds = room.loadedContainerIds instanceof Set ? room.loadedContainerIds : new Set();
         const isLazyResp = Boolean(data.lazy && Array.isArray(data.containers));
+        const isFlatPagedResp = Boolean(typeof data.hasMore === 'boolean');
         let preservedLazyMsgs = [];
+        let preservedOlderMsgs = [];
         if (isLazyResp) {
           room.lazyContainers = data.containers;
           const nextLoadedSet = new Set();
@@ -990,7 +1006,30 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
           room.loadedContainerIds = null;
         }
 
-        const mergedMsgs = deduplicateMessagesList([...preservedLazyMsgs, ...serverMsgs, ...localExtra]);
+        if (isFlatPagedResp) {
+          let minServerId = Infinity;
+          for (const sid of serverIds) {
+            if (typeof sid === 'number' && sid < minServerId) minServerId = sid;
+          }
+          if (Array.isArray(room.messages) && minServerId < Infinity) {
+            preservedOlderMsgs = room.messages.filter(
+              m => m && typeof m.id === 'number' && m.id < minServerId && !serverIds.has(m.id)
+            );
+          }
+          if (preservedOlderMsgs.length > 0 && room.oldestMsgId && typeof room.oldestMsgId === 'number' && room.oldestMsgId < minServerId) {
+            room.hasMoreHistory = Boolean(room.hasMoreHistory);
+          } else {
+            room.hasMoreHistory = Boolean(data.hasMore);
+            room.oldestMsgId = data.nextBeforeId || (serverMsgs[0] && serverMsgs[0].id) || null;
+          }
+          room.totalMessageCount = typeof data.totalCount === 'number' ? data.totalCount : null;
+        } else if (!isLazyResp) {
+          room.hasMoreHistory = false;
+          room.oldestMsgId = null;
+          room.totalMessageCount = null;
+        }
+
+        const mergedMsgs = deduplicateMessagesList([...preservedOlderMsgs, ...preservedLazyMsgs, ...serverMsgs, ...localExtra]);
         mergedMsgs.sort((a, b) => {
           const aHasId = typeof a.id === 'number';
           const bHasId = typeof b.id === 'number';
@@ -1000,9 +1039,13 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
           return 0;
         });
         room.messages = mergedMsgs;
-        room.messageCount = isLazyResp
-          ? Math.max(room.messages.length, data.containers.reduce((acc, c) => acc + (Number(c.messageCount) || 0), 0))
-          : room.messages.length;
+        if (isLazyResp) {
+          room.messageCount = Math.max(room.messages.length, data.containers.reduce((acc, c) => acc + (Number(c.messageCount) || 0), 0));
+        } else if (isFlatPagedResp && typeof room.totalMessageCount === 'number') {
+          room.messageCount = Math.max(room.messages.length, room.totalMessageCount);
+        } else {
+          room.messageCount = room.messages.length;
+        }
         room.historyLoaded = true;
         if (room.messages.length > 0) {
           const lastM = room.messages[room.messages.length - 1];
@@ -1123,6 +1166,70 @@ async function loadContainerMessagesFromServer(roomId, containerId) {
     }
   })();
   window._lazyContainerFetchingMap[fetchKey] = promise;
+  return promise;
+}
+
+async function loadOlderFlatMessagesFromServer(roomId) {
+  const room = getRoomById(roomId);
+  if (!room || !room.hasMoreHistory || !room.oldestMsgId) return false;
+  const fetchKey = String(room.id || roomId);
+  if (window._olderHistoryFetchingMap[fetchKey]) {
+    return window._olderHistoryFetchingMap[fetchKey];
+  }
+  const beforeId = room.oldestMsgId;
+  room.isLoadingOlderHistory = true;
+  if (room.id === currentRoomId) {
+    const btn = document.querySelector('#messages-container .flat-load-more-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '이전 대화 불러오는 중…';
+    }
+  }
+  const promise = (async () => {
+    try {
+      const url = '/api/chat/history?roomId=' + encodeURIComponent(room.id) +
+                  '&sessionId=' + encodeURIComponent(room.sessionId || '') +
+                  `&flat=1&limit=${FLAT_HISTORY_PAGE_SIZE}&beforeId=${encodeURIComponent(String(beforeId))}`;
+      const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
+      const res = await fetchFn(url, {}, 5000);
+      if (!res || !res.ok) return false;
+      const data = await res.json();
+      if (!data || !data.ok || !Array.isArray(data.messages)) return false;
+
+      const olderMsgs = data.messages.filter(m => m && typeof m === 'object');
+      const existingMsgs = Array.isArray(room.messages) ? room.messages : [];
+      const merged = deduplicateMessagesList([...olderMsgs, ...existingMsgs]);
+      merged.sort((a, b) => {
+        const aHasId = typeof a.id === 'number';
+        const bHasId = typeof b.id === 'number';
+        if (aHasId && bHasId) return a.id - b.id;
+        if (aHasId) return -1;
+        if (bHasId) return 1;
+        return 0;
+      });
+      room.messages = merged;
+      room.hasMoreHistory = Boolean(data.hasMore);
+      room.oldestMsgId = data.nextBeforeId || (merged[0] && merged[0].id) || null;
+      if (typeof data.totalCount === 'number') {
+        room.totalMessageCount = data.totalCount;
+        room.messageCount = Math.max(room.messages.length, data.totalCount);
+      } else {
+        room.messageCount = Math.max(room.messageCount || 0, room.messages.length);
+      }
+      room.isLoadingOlderHistory = false;
+      saveChatRoomsToStorage(true);
+      if (room.id === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
+        renderMessagesForCurrentRoom(false, { preserveScrollForPrepend: true });
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      room.isLoadingOlderHistory = false;
+      delete window._olderHistoryFetchingMap[fetchKey];
+    }
+  })();
+  window._olderHistoryFetchingMap[fetchKey] = promise;
   return promise;
 }
 
