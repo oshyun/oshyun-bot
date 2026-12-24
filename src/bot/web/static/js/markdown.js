@@ -551,6 +551,7 @@ function renderInline(str) {
   // 7. 남은 일반 텍스트 HTML 이스케이프 및 인라인 서식 적용
   s = escapeHtml(s)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(?<!\*)\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?!\*)/g, '<em>$1</em>')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
   // 8. 토큰 복원
@@ -617,7 +618,20 @@ function formatMarkdown(text) {
   let i = 0;
 
   const isHeadingLine = l => /^\s*(#{1,6})(?:\s+(.*))?$/.test(l);
-  const isListLine = l => /^\s*([-*•]|\d+\.)\s+/.test(l);
+  const parseListLine = l => {
+    const m = l.match(/^([ \t]*)(?:([-*•])|(\d+)\.)\s+(.*)$/);
+    if (!m) return null;
+    const indent = m[1].replace(/\t/g, '    ').length;
+    const isOl = Boolean(m[3]);
+    const startNum = isOl ? Number(m[3]) : 1;
+    return {
+      indent,
+      type: isOl ? 'ol' : 'ul',
+      startNum,
+      content: m[4],
+    };
+  };
+  const isListLine = l => parseListLine(l) !== null;
   const isTableStart = idx => (
     idx + 1 < lines.length &&
     lines[idx].trim().startsWith('|') &&
@@ -672,21 +686,106 @@ function formatMarkdown(text) {
     }
 
     if (isListLine(line)) {
-      const isOl = /^\s*\d+\.\s+/.test(line);
-      const tag = isOl ? 'ol' : 'ul';
-      const items = [];
-      while (i < lines.length && isListLine(lines[i])) {
-        const rawItem = lines[i].replace(/^\s*([-*•]|\d+\.)\s+/, '');
+      const stack = [];
+      const listHtml = [];
+
+      const renderListItemBody = rawItem => {
         const taskMatch = rawItem.match(/^\[([ xX])\]\s+(.*)$/);
         if (taskMatch) {
           const done = taskMatch[1].toLowerCase() === 'x';
-          items.push(`<li class="task ${done ? 'done' : ''}"><span class="cb"></span>${renderInline(taskMatch[2])}</li>`);
-        } else {
-          items.push(`<li>${renderInline(rawItem)}</li>`);
+          return {
+            liOpen: `<li class="task ${done ? 'done' : ''}">`,
+            body: `<span class="cb"></span>${renderInline(taskMatch[2])}`,
+          };
         }
-        i++;
+        return { liOpen: '<li>', body: renderInline(rawItem) };
+      };
+
+      const openList = (type, indent, startNum) => {
+        const startAttr = (type === 'ol' && startNum && startNum !== 1) ? ` start="${startNum}"` : '';
+        listHtml.push(`<${type}${startAttr}>`);
+        stack.push({ type, indent, hasOpenLi: false });
+      };
+
+      const closeTopList = () => {
+        const top = stack.pop();
+        if (!top) return;
+        if (top.hasOpenLi) listHtml.push('</li>');
+        listHtml.push(`</${top.type}>`);
+      };
+
+      while (i < lines.length) {
+        const curLine = lines[i];
+        const curTrimmed = curLine.trim();
+
+        if (!curTrimmed) {
+          let lookahead = i + 1;
+          while (lookahead < lines.length && !lines[lookahead].trim()) lookahead++;
+          const nextNonEmpty = lookahead < lines.length ? lines[lookahead] : '';
+          const nextParsed = nextNonEmpty ? parseListLine(nextNonEmpty) : null;
+          // 단일 빈 줄 뒤에 리스트가 이어지면 같은 리스트 컨텍스트 유지 (단, 블록 2개 이상 또는 비리스트 전환 시 종료)
+          if (nextParsed && (lookahead - i) === 1 && stack.length > 0 && (nextParsed.indent > 0 || nextParsed.type === stack[0].type)) {
+            i = lookahead;
+            continue;
+          }
+          break;
+        }
+
+        const parsed = parseListLine(curLine);
+        if (parsed) {
+          if (stack.length === 0) {
+            openList(parsed.type, parsed.indent, parsed.startNum);
+          } else {
+            let top = stack[stack.length - 1];
+            if (parsed.indent > top.indent) {
+              openList(parsed.type, parsed.indent, parsed.startNum);
+            } else {
+              while (stack.length > 1 && stack[stack.length - 1].indent > parsed.indent) {
+                closeTopList();
+              }
+              top = stack[stack.length - 1];
+              if (parsed.indent > top.indent) {
+                openList(parsed.type, parsed.indent, parsed.startNum);
+              } else if (top.type !== parsed.type) {
+                closeTopList();
+                openList(parsed.type, parsed.indent, parsed.startNum);
+              } else {
+                if (top.hasOpenLi) {
+                  listHtml.push('</li>');
+                  top.hasOpenLi = false;
+                }
+              }
+            }
+          }
+
+          const { liOpen, body } = renderListItemBody(parsed.content);
+          listHtml.push(`${liOpen}${body}`);
+          stack[stack.length - 1].hasOpenLi = true;
+          i++;
+          continue;
+        }
+
+        // 리스트 항목 내 들여쓰기 이어쓰기 줄 처리 (제목/구분선/코드블록/테이블/인용문 제외)
+        const leadingSpaces = curLine.match(/^([ \t]*)/)[1].replace(/\t/g, '    ').length;
+        if (
+          stack.length > 0 &&
+          leadingSpaces > stack[0].indent &&
+          !/^\x00B\d+\x00$/.test(curTrimmed) &&
+          !isHeadingLine(curLine) &&
+          !/^([-*_])\1{2,}$/.test(curTrimmed) &&
+          !curTrimmed.startsWith('>') &&
+          !isTableStart(i)
+        ) {
+          listHtml.push(`<br>${renderInline(curTrimmed)}`);
+          i++;
+          continue;
+        }
+
+        break;
       }
-      out.push(`<${tag}>${items.join('')}</${tag}>`);
+
+      while (stack.length > 0) closeTopList();
+      out.push(listHtml.join(''));
       continue;
     }
 
