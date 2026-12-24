@@ -497,7 +497,7 @@ function renderMessagesSkeleton() {
   `;
 }
 
-function renderMessagesForCurrentRoom(forceScroll = false) {
+function renderMessagesForCurrentRoom(forceScroll = false, options = {}) {
   const container = document.getElementById('messages-container');
   let room = getCurrentRoom();
   if (!container) return;
@@ -596,6 +596,7 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
   }
 
   initMessagesScrollListeners();
+  const prevScrollHeight = container.scrollHeight;
   const prevScrollTop = container.scrollTop;
   const wasPinned = isAutoScrollPinned;
 
@@ -603,7 +604,19 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
   container.appendChild(thread);
   _applyPendingContainerMergeAnimation(container, room);
 
-  if (forceScroll || wasPinned) {
+  if (options && options.preserveScrollForPrepend) {
+    isProgrammaticScroll = true;
+    isAutoScrollPinned = false;
+    const heightDiff = container.scrollHeight - prevScrollHeight;
+    container.scrollTop = prevScrollTop + Math.max(0, heightDiff);
+    _lastScrollTop = container.scrollTop;
+    updateScrollBottomButton();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => { isProgrammaticScroll = false; });
+    } else {
+      isProgrammaticScroll = false;
+    }
+  } else if (forceScroll || wasPinned) {
     scrollToBottomIfNear(forceScroll);
   } else {
     isProgrammaticScroll = true;
@@ -1459,10 +1472,23 @@ function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, roo
   window._flatResponseBucketMap = {};
 
   const renderItems = buildFlatTimelineRenderItems(activeEntries, room);
+  const isServerPaged = typeof room.hasMoreHistory === 'boolean';
   const visibleLimit = Number(window._roomFlatVisibleCountMap[room.id]) || FLAT_TIMELINE_PAGE_SIZE;
-  const startItemIdx = Math.max(0, renderItems.length - visibleLimit);
+  const startItemIdx = isServerPaged ? 0 : Math.max(0, renderItems.length - visibleLimit);
 
-  if (startItemIdx > 0) {
+  if (isServerPaged && room.hasMoreHistory) {
+    const moreWrap = document.createElement('div');
+    moreWrap.className = 'flat-load-more-wrap';
+    if (room.isLoadingOlderHistory) {
+      moreWrap.innerHTML = '<button type="button" class="flat-load-more-btn" disabled>이전 대화 불러오는 중…</button>';
+    } else {
+      const remainingCount = (typeof room.totalMessageCount === 'number' && Array.isArray(room.messages) && room.totalMessageCount > room.messages.length)
+        ? ` (${room.totalMessageCount - room.messages.length}개 남음)`
+        : '';
+      moreWrap.innerHTML = `<button type="button" class="flat-load-more-btn" onclick="loadOlderFlatMessagesFromServer('${escapeHtml(room.id)}')">이전 대화 더 보기${escapeHtml(remainingCount)}</button>`;
+    }
+    thread.appendChild(moreWrap);
+  } else if (startItemIdx > 0) {
     const moreWrap = document.createElement('div');
     moreWrap.className = 'flat-load-more-wrap';
     moreWrap.innerHTML = `<button type="button" class="flat-load-more-btn" onclick="loadMoreFlatMessages('${escapeHtml(room.id)}')">이전 대화 ${startItemIdx}개 더 보기</button>`;

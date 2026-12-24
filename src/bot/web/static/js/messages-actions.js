@@ -44,6 +44,21 @@ function onMessagesScroll() {
     isAutoScrollPinned = true;
   }
 
+  // 상단 스크롤 도달 시 과거 메시지 커서 기반 자동 레이지 로딩
+  if (currentScrollTop <= 120 && (isScrollingUp || currentScrollTop <= 40)) {
+    const curRoom = typeof getCurrentRoom === 'function' ? getCurrentRoom() : null;
+    if (
+      curRoom &&
+      curRoom.historyLoaded &&
+      curRoom.hasMoreHistory &&
+      !curRoom.isLoadingOlderHistory &&
+      curRoom.oldestMsgId &&
+      typeof loadOlderFlatMessagesFromServer === 'function'
+    ) {
+      loadOlderFlatMessagesFromServer(curRoom.id);
+    }
+  }
+
   updateScrollBottomButton();
 }
 

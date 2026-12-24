@@ -353,13 +353,31 @@ def _resolve_history_workdir(resolved_room_id: str, room_id: str, room_rec: dict
 
 
 async def handle_chat_history(request: web.Request) -> web.Response:
-    """GET /api/chat/history?roomId=...&sessionId=...&lazy=1 — 대화방 내역 또는 지연 로딩용 컨테이너 요약을 반환한다."""
+    """GET /api/chat/history?roomId=...&sessionId=...&lazy=1|flat=1&limit=50&beforeId=... — 대화방 내역을 반환한다."""
     t0 = time.perf_counter()
     room_id = request.query.get("roomId", "").strip() or request.query.get("sessionId", "").strip()
     if not room_id:
         return web.json_response({"ok": False, "error": "roomId 또는 sessionId 파라미터가 필요합니다."}, status=400)
 
     is_lazy = request.query.get("lazy", "").strip().lower() in ("1", "true", "yes")
+    is_flat = request.query.get("flat", "").strip().lower() in ("1", "true", "yes")
+    raw_limit = request.query.get("limit", "").strip()
+    raw_before_id = request.query.get("beforeId", "").strip()
+    is_paged = bool(not is_lazy and (is_flat or raw_limit or raw_before_id))
+
+    page_limit = 50
+    if raw_limit:
+        try:
+            page_limit = min(max(int(raw_limit), 1), 200)
+        except ValueError:
+            page_limit = 50
+    before_id: int | None = None
+    if raw_before_id:
+        try:
+            before_id = int(raw_before_id)
+        except ValueError:
+            return web.json_response({"ok": False, "error": "유효하지 않은 beforeId 파라미터입니다."}, status=400)
+
     current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
     hidden = current_load_hidden()
     if room_id in hidden and room_id not in ORCHESTRATOR_ROOM_IDS:
@@ -367,6 +385,10 @@ async def handle_chat_history(request: web.Request) -> web.Response:
         if is_lazy:
             resp_data["lazy"] = True
             resp_data["containers"] = []
+        if is_paged:
+            resp_data["hasMore"] = False
+            resp_data["nextBeforeId"] = None
+            resp_data["totalCount"] = 0
         return web.json_response(resp_data)
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
@@ -380,6 +402,7 @@ async def handle_chat_history(request: web.Request) -> web.Response:
     live_run = get_live_run_fn(resolved_room_id) or get_live_run_fn(room_id)
 
     containers: list[dict] | None = None
+    page_meta: dict[str, Any] | None = None
     if is_lazy:
         active_gid = live_run.get("replyGroupId") if isinstance(live_run, dict) else None
         lazy_data = current_chat_db.get_room_lazy_history(
@@ -390,6 +413,20 @@ async def handle_chat_history(request: web.Request) -> web.Response:
         containers = lazy_data.get("containers", [])
         messages = _filter_active_live_messages(lazy_data.get("messages", []), live_run)
         _attach_delegated_subagents(resolved_room_id, messages, current_chat_db)
+    elif is_paged:
+        page_data = current_chat_db.get_messages_page(
+            resolved_room_id,
+            limit=page_limit,
+            before_id=before_id,
+        )
+        raw_msgs = page_data.get("messages", [])
+        messages = _filter_active_live_messages(raw_msgs, live_run) if before_id is None else list(raw_msgs)
+        _attach_delegated_subagents(resolved_room_id, messages, current_chat_db)
+        page_meta = {
+            "hasMore": bool(page_data.get("hasMore")),
+            "nextBeforeId": page_data.get("nextBeforeId"),
+            "totalCount": int(page_data.get("totalCount") or 0),
+        }
     else:
         current_load_msgs = _get_mod_attr("_load_room_messages", _load_room_messages)
         messages = current_load_msgs(room_id)
@@ -414,10 +451,11 @@ async def handle_chat_history(request: web.Request) -> web.Response:
     elapsed = time.perf_counter() - t0
     if elapsed >= SLOW_API_THRESHOLD_SECONDS:
         logger.warning(
-            "[slow_api] /api/chat/history 응답 지연: %.2fs (roomId=%s, lazy=%s, 메시지 %d건)",
+            "[slow_api] /api/chat/history 응답 지연: %.2fs (roomId=%s, lazy=%s, paged=%s, 메시지 %d건)",
             elapsed,
             resolved_room_id,
             is_lazy,
+            is_paged,
             len(messages) if messages else 0,
         )
 
@@ -426,13 +464,15 @@ async def handle_chat_history(request: web.Request) -> web.Response:
         "roomId": resolved_room_id,
         "workdir": resolved_workdir,
         "messages": messages,
-        "liveRun": live_run,
+        "liveRun": live_run if before_id is None else None,
         "model": (room_rec.get("model") if room_rec else None),
         "effort": (room_rec.get("effort") if room_rec else None),
     }
     if is_lazy:
         payload["lazy"] = True
         payload["containers"] = containers or []
+    if page_meta is not None:
+        payload.update(page_meta)
     return web.json_response(payload)
 
 

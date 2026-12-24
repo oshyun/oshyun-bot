@@ -338,6 +338,108 @@ def get_messages(
         return [_row_to_message_dict(row, turn_titles_map) for row in rows]
 
 
+def get_messages_page(
+    room_id_or_session_id: str,
+    limit: int = 50,
+    before_id: int | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """커서(before_id) 기반으로 최근 메시지부터 페이지 단위로 시간순(ASC) 반환한다."""
+    target = str(room_id_or_session_id).strip()
+    if not target:
+        return {"messages": [], "hasMore": False, "nextBeforeId": None, "totalCount": 0}
+
+    room = get_room(target, db_path=db_path)
+    if not room or room.get("isHidden") == 1:
+        return {"messages": [], "hasMore": False, "nextBeforeId": None, "totalCount": 0}
+    actual_room_id = room["id"]
+
+    clean_limit = min(max(int(limit or 50), 1), 200)
+    clean_before: int | None = None
+    if before_id is not None:
+        try:
+            clean_before = int(before_id)
+        except (TypeError, ValueError):
+            clean_before = None
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        count_row = cur.execute(
+            "SELECT COUNT(*) AS cnt FROM messages WHERE room_id = ?;",
+            (actual_room_id,),
+        ).fetchone()
+        total_count = int(count_row["cnt"]) if count_row else 0
+
+        if clean_before is not None:
+            cur.execute(
+                f"""
+                SELECT {_MESSAGE_SELECT_COLS}
+                FROM messages
+                WHERE room_id = ? AND id < ?
+                ORDER BY id DESC
+                LIMIT ?;
+                """,
+                (actual_room_id, clean_before, clean_limit + 1),
+            )
+        else:
+            cur.execute(
+                f"""
+                SELECT {_MESSAGE_SELECT_COLS}
+                FROM messages
+                WHERE room_id = ?
+                ORDER BY id DESC
+                LIMIT ?;
+                """,
+                (actual_room_id, clean_limit + 1),
+            )
+        rows = cur.fetchall()
+        has_more = len(rows) > clean_limit
+        page_rows = list(rows[:clean_limit])
+
+        # 플랫 타임라인 버킷 경계 보정: 가장 오래된 메시지가 user가 아니면 직전 user 질문까지 포함(최대 20건)
+        if page_rows and has_more and page_rows[-1]["role"] != "user":
+            oldest_id = int(page_rows[-1]["id"])
+            anchor_row = cur.execute(
+                """
+                SELECT id FROM messages
+                WHERE room_id = ? AND id < ? AND role = 'user'
+                ORDER BY id DESC
+                LIMIT 1;
+                """,
+                (actual_room_id, oldest_id),
+            ).fetchone()
+            if anchor_row:
+                anchor_id = int(anchor_row["id"])
+                extra_rows = cur.execute(
+                    f"""
+                    SELECT {_MESSAGE_SELECT_COLS}
+                    FROM messages
+                    WHERE room_id = ? AND id >= ? AND id < ?
+                    ORDER BY id DESC
+                    LIMIT 20;
+                    """,
+                    (actual_room_id, anchor_id, oldest_id),
+                ).fetchall()
+                if extra_rows:
+                    page_rows.extend(extra_rows)
+                    new_oldest_id = int(page_rows[-1]["id"])
+                    more_row = cur.execute(
+                        "SELECT 1 FROM messages WHERE room_id = ? AND id < ? LIMIT 1;",
+                        (actual_room_id, new_oldest_id),
+                    ).fetchone()
+                    has_more = more_row is not None
+
+        turn_titles_map = _load_turn_titles_map(cur, actual_room_id)
+        msgs = [_row_to_message_dict(row, turn_titles_map) for row in reversed(page_rows)]
+        next_before_id = msgs[0]["id"] if (msgs and has_more) else None
+        return {
+            "messages": msgs,
+            "hasMore": has_more,
+            "nextBeforeId": next_before_id,
+            "totalCount": total_count,
+        }
+
+
 def get_container_messages(
     room_id: str,
     container_id: str,
