@@ -1110,7 +1110,7 @@ function switchView(viewName) {
   }
 }
 
-function formatRoomTitleDisplay(title, limit = 10) {
+function formatRoomTitleDisplay(title, limit = 28) {
   if (!title) return '새 대화';
   const chars = Array.from(String(title));
   if (chars.length > limit) {
@@ -1125,7 +1125,7 @@ function updateTopbarTitle() {
   if (currentView === 'chat') {
     const cur = getCurrentRoom();
     const rawTitle = (cur && cur.title) ? cur.title : '새 대화';
-    titleEl.innerText = formatRoomTitleDisplay(rawTitle, 10);
+    titleEl.innerText = formatRoomTitleDisplay(rawTitle, 28);
     const titleBtn = document.getElementById('topbar-title-btn');
     if (titleBtn) {
       titleBtn.title = `클릭하여 대화 이름 변경: ${rawTitle}`;
@@ -1136,7 +1136,7 @@ function updateTopbarTitle() {
     }
   } else {
     const viewTitle = VIEW_TITLES[currentView] || 'second-bot';
-    titleEl.innerText = formatRoomTitleDisplay(viewTitle, 10);
+    titleEl.innerText = formatRoomTitleDisplay(viewTitle, 28);
     const titleBtn = document.getElementById('topbar-title-btn');
     if (titleBtn) {
       titleBtn.title = viewTitle;

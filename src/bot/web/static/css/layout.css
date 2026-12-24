@@ -601,9 +601,9 @@
 /* ─── 메인 영역 ─── */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bg); }
 .topbar {
-  height: 56px; flex-shrink: 0;
-  display: flex; align-items: center; gap: 8px;
-  padding: 0 14px 0 22px;
+  min-height: 76px; height: auto; flex-shrink: 0;
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 4px;
+  padding: 6px 14px 6px 22px;
   border-bottom: 1px solid var(--border-subtle);
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(14px);
@@ -611,10 +611,19 @@
   z-index: 20;
   touch-action: pan-x;
 }
-.topbar.bordered { border-bottom-color: var(--border); }
+.topbar-row-primary {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 36px; width: 100%; min-width: 0;
+}
+.topbar-row-secondary {
+  display: flex; align-items: center;
+  min-height: 30px; width: 100%; min-width: 0;
+}
+.topbar.bordered { border-bottom-color: var(--border); min-height: 52px; }
+.topbar.bordered .topbar-row-secondary { display: none; }
 .menu-btn { display: none; position: relative; }
 .topbar-title {
-  flex-shrink: 0; min-width: 0;
+  flex: 1 1 auto; min-width: 0;
   display: inline-flex; align-items: center; gap: 6px;
   font-size: calc(15px * var(--ui-scale, 1)); font-weight: 650;
 }
@@ -628,7 +637,7 @@
 .topbar-title-btn:hover { background: var(--bg-hover); }
 .topbar-title-btn span.t {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  max-width: 28ch;
+  max-width: 100%;
 }
 .topbar-title-btn .edit-hint { width: 13px; height: 13px; color: var(--text-3); opacity: 0; transition: opacity .14s; flex-shrink: 0; }
 .topbar-title-btn:hover .edit-hint { opacity: 1; }

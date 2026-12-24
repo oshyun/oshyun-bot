@@ -18,10 +18,11 @@
   .drawer-backdrop { display: block; position: fixed; inset: 0; background: var(--drawer-scrim); backdrop-filter: none !important; -webkit-backdrop-filter: none !important; z-index: 40; opacity: 0; pointer-events: none; transition: opacity .2s; }
   .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
   .menu-btn { display: inline-flex; }
-  .topbar { padding: 0 6px; padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); gap: 6px; }
-  .topbar-title { justify-content: flex-start; font-size: calc(14.5px * var(--ui-scale, 1)); min-width: 0; flex-shrink: 0; }
+  .topbar { padding: calc(6px + env(safe-area-inset-top)) 8px 6px; height: auto; min-height: calc(74px + env(safe-area-inset-top)); gap: 4px; }
+  .topbar.bordered { min-height: calc(52px + env(safe-area-inset-top)); }
+  .topbar-title { justify-content: flex-start; font-size: calc(14.5px * var(--ui-scale, 1)); min-width: 0; flex: 1 1 auto; }
   .topbar-title-btn { margin-left: 0; max-width: 100%; min-width: 0; padding: 4px 6px; }
-  .topbar-title-btn span.t { max-width: 24ch; }
+  .topbar-title-btn span.t { max-width: 100%; }
   .mobile-only { display: inline-flex !important; }
   .desktop-only { display: none !important; }
   .thread { padding: 16px 12px 24px; gap: 18px; }
@@ -385,14 +386,21 @@ body.is-pinching-font {
 
 @media (max-width: 480px) {
   .topbar {
-    padding: 0 6px;
+    padding: calc(5px + env(safe-area-inset-top)) 6px 5px;
+    gap: 3px;
+  }
+  .topbar-row-primary {
     gap: 4px;
+    min-height: 34px;
+  }
+  .topbar-row-secondary {
+    min-height: 28px;
   }
   .topbar-title-btn {
     padding: 4px;
   }
   .topbar-title-btn span.t {
-    max-width: 10.5ch;
+    max-width: 100%;
   }
   .topbar-actions {
     gap: 4px;
@@ -407,15 +415,14 @@ body.is-pinching-font {
   .topbar-usage-badge .quota-pill { gap: 2px; }
   .topbar-usage-badge .quota-tag { font-size: calc(8.5px * var(--ui-scale, 1)); }
   .topbar-workdir-pill {
-    width: 28px;
-    max-width: 28px;
+    max-width: 110px;
     height: 28px;
-    padding: 0;
+    padding: 0 7px;
   }
   .topbar-model-pill {
     height: 28px;
-    padding: 0 5px;
-    gap: 2.5px;
+    padding: 0 7px;
+    gap: 3px;
   }
   .topbar-model-pill .pill-spark {
     width: 12px;

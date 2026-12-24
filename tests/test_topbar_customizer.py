@@ -88,21 +88,27 @@ class TestTopbarCustomizer(unittest.TestCase):
         self.assertIn("toggleTopbarCustomizer", self.js)
         self.assertIn("initTopbarSwipeAndScroll", self.js)
 
-    def test_title_included_inside_scroll_track(self):
-        """방 이름(data-action-id='title')이 topbar-actions-scroll 내부 chat-actions 트랙에 포함되어 있는지 확인."""
-        scroll_idx = self.html.find('id="topbar-actions-scroll"')
+    def test_topbar_two_row_layout_structure(self):
+        """상단 헤더가 1행(제목/뒤로가기/커스터마이저)과 2행(스크롤 액션 트랙) 2줄 구조인지 확인."""
+        row1_idx = self.html.find('class="topbar-row-primary"')
+        title_idx = self.html.find('data-action-id="title"', row1_idx)
+        customizer_idx = self.html.find('id="topbar-customizer"', title_idx)
+        row2_idx = self.html.find('class="topbar-row-secondary"', customizer_idx)
+        scroll_idx = self.html.find('id="topbar-actions-scroll"', row2_idx)
         actions_idx = self.html.find('id="chat-actions"', scroll_idx)
-        title_idx = self.html.find('data-action-id="title"', actions_idx)
+        self.assertNotEqual(row1_idx, -1)
+        self.assertNotEqual(title_idx, -1)
+        self.assertNotEqual(customizer_idx, -1)
+        self.assertNotEqual(row2_idx, -1)
         self.assertNotEqual(scroll_idx, -1)
         self.assertNotEqual(actions_idx, -1)
-        self.assertNotEqual(title_idx, -1)
-        self.assertTrue(scroll_idx < actions_idx < title_idx)
+        self.assertTrue(row1_idx < title_idx < customizer_idx < row2_idx < scroll_idx < actions_idx)
 
     def test_master_memory_title_truncation_logic(self):
-        """방 이름 10자 초과 시 말줄임 로직(formatRoomTitleDisplay) 검증."""
+        """방 이름 28자 초과 시 말줄임 로직(formatRoomTitleDisplay) 검증."""
         self.assertIn("formatRoomTitleDisplay", self.memory_js)
         self.assertIn("Array.from", self.memory_js)
-        self.assertIn("formatRoomTitleDisplay(rawTitle, 10)", self.memory_js)
+        self.assertIn("formatRoomTitleDisplay(rawTitle, 28)", self.memory_js)
 
     def test_gestures_js_blocks_topbar_horizontal_swipe(self):
         """헤더 영역에서 가로 슬라이드 시 좌우 사이드패널 스와이프 제스처 간섭이 차단되는지 확인."""

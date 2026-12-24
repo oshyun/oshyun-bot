@@ -426,7 +426,7 @@
 
 .conn-banner {
   position: absolute;
-  top: calc(52px + env(safe-area-inset-top, 0px));
+  top: calc(78px + env(safe-area-inset-top, 0px));
   left: 0;
   right: 0;
   z-index: 30;
@@ -805,38 +805,20 @@
 
 @media (max-width: 640px) {
   .topbar-workdir-pill {
-    max-width: 110px;
+    max-width: 120px;
     padding: 0 7px;
   }
   .topbar-workdir-pill .pill-workdir-name {
-    max-width: 75px;
+    max-width: 85px;
   }
   .topbar-model-pill {
-    max-width: 170px;
+    max-width: 190px;
     padding: 0 8px;
   }
   .pill-model-name {
-    max-width: 100px;
+    max-width: 120px;
   }
   .room-config-popover {
     width: 280px;
-  }
-}
-@media (max-width: 440px) {
-  .topbar-workdir-pill .pill-workdir-name {
-    display: none;
-  }
-  .topbar-workdir-pill {
-    padding: 0 8px;
-    max-width: 32px;
-    justify-content: center;
-  }
-}
-@media (max-width: 400px) {
-  .pill-model-name, .pill-divider {
-    display: none;
-  }
-  .topbar-model-pill {
-    padding: 0 6px;
   }
 }
