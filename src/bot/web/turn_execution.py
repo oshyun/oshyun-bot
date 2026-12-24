@@ -125,7 +125,7 @@ def _schedule_background_classifiers(
         explicit_reply_gid = group_ctx["explicit_reply_gid"]
         is_new_session = group_ctx["is_new_session"]
         is_prev_scheduled = group_ctx["is_prev_scheduled"]
-        if not explicit_reply_gid:
+        if not explicit_reply_gid and os.getenv("WEB_TURN_CONTAINER_CLASSIFY", "0").strip() == "1":
             skip_ai = should_skip_turn_classification(
                 user_text,
                 is_new_session=is_new_session,

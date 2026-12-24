@@ -1,4 +1,9 @@
-// ─── 턴 아코디언 컨테이너 상태 관리 ───
+// ─── 플랫 카톡방 타임라인 모드 (컨테이너 분배 없이 도착 순서대로 표시 + 원본 질문 인용바) ───
+const FLAT_CHAT_TIMELINE_MODE = true;
+const FLAT_TIMELINE_PAGE_SIZE = 80;
+window._roomFlatVisibleCountMap = window._roomFlatVisibleCountMap || {};
+
+// ─── 턴 아코디언 컨테이너 상태 관리 (레거시 호환 유지) ───
 window._roomTurnCollapsedMap = window._roomTurnCollapsedMap || {};
 window._roomTurnLastSeenAtMap = window._roomTurnLastSeenAtMap || {};
 
@@ -561,18 +566,23 @@ function renderMessagesForCurrentRoom(forceScroll = false) {
 
   const turns = groupEntriesIntoTurns(activeEntries);
   _mergeLazyContainersIntoTurns(turns, room);
-  if (turns.length >= 2) {
-    thread.appendChild(_buildTurnsGlobalBar(turns.length));
-  }
 
-  turns.forEach((turn, turnIdx) => {
-    appendDateDividerIfNeeded(turn.createdAt);
-    thread.appendChild(_buildTurnContainerDom(turn, turnIdx, turns.length, room, liveState, queuedEntries));
-  });
+  if (FLAT_CHAT_TIMELINE_MODE) {
+    renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded);
+  } else {
+    if (turns.length >= 2) {
+      thread.appendChild(_buildTurnsGlobalBar(turns.length));
+    }
 
-  if (turns.length === 0 && liveState.isRunning) {
-    appendDateDividerIfNeeded(liveState.startedAt || Date.now());
-    thread.appendChild(_buildInitialLiveTurnDom(liveState, room, queuedEntries));
+    turns.forEach((turn, turnIdx) => {
+      appendDateDividerIfNeeded(turn.createdAt);
+      thread.appendChild(_buildTurnContainerDom(turn, turnIdx, turns.length, room, liveState, queuedEntries));
+    });
+
+    if (turns.length === 0 && liveState.isRunning) {
+      appendDateDividerIfNeeded(liveState.startedAt || Date.now());
+      thread.appendChild(_buildInitialLiveTurnDom(liveState, room, queuedEntries));
+    }
   }
 
   if (queuedEntries.length > 0) {
@@ -645,6 +655,241 @@ function _renderEmptyRoomView(container, room) {
     </div>
   `;
   updateScrollBottomButton();
+}
+
+function summarizeReplyTargetText(rawText, maxLen = 46) {
+  let text = String(rawText || '');
+  text = text.replace(/```[\s\S]*?```/g, ' [코드] ');
+  text = text.replace(/`([^`]+)`/g, '$1');
+  text = text.replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1');
+  text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  text = text.replace(/^[#>\-*+]\s+/gm, '');
+  text = text.replace(/[*_~]{1,3}([^*_~]+)[*_~]{1,3}/g, '$1');
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return text.length > maxLen ? text.slice(0, maxLen - 1) + '…' : text;
+}
+
+function resolveReplyTargetForFlatEntry(m, entryPos, activeEntries, room) {
+  if (!m || typeof m !== 'object') return null;
+  const sender = m.sender || m.role || 'assistant';
+  if (sender === 'user') return null;
+
+  const isUserEntry = (e) => e && e.m && (e.m.sender || e.m.role || 'assistant') === 'user';
+  const makeTarget = (targetPos, fallbackLabel = '') => {
+    if (targetPos >= 0 && targetPos < activeEntries.length) {
+      const targetEntry = activeEntries[targetPos];
+      const rawTxt = targetEntry.m.text || (Array.isArray(targetEntry.m.attachments) && targetEntry.m.attachments.length > 0 ? '[첨부 이미지/파일]' : '');
+      const summary = summarizeReplyTargetText(rawTxt) || fallbackLabel;
+      if (!summary) return null;
+      return {
+        targetPos,
+        targetIdx: targetEntry.idx,
+        summary,
+        isStatic: false,
+      };
+    }
+    const cleanFallback = summarizeReplyTargetText(fallbackLabel);
+    return cleanFallback ? { targetPos: -1, targetIdx: null, summary: cleanFallback, isStatic: true } : null;
+  };
+
+  // 1. 명시적 메시지 ID 매칭 (replyToMsgId / userMsgId)
+  const targetMsgId = m.replyToMsgId || m.userMsgId || null;
+  if (targetMsgId !== null && targetMsgId !== undefined && targetMsgId !== '') {
+    for (let i = entryPos - 1; i >= 0; i--) {
+      if (isUserEntry(activeEntries[i]) && String(activeEntries[i].m.id) === String(targetMsgId)) {
+        return makeTarget(i);
+      }
+    }
+  }
+
+  // 2. groupId / containerId / replyToGroupId 일치하는 가장 가까운 이전 사용자 질문
+  const targetGid = String(m.replyToGroupId || m.groupId || m.containerId || m.group_id || '').trim();
+  if (targetGid) {
+    for (let i = entryPos - 1; i >= 0; i--) {
+      if (!isUserEntry(activeEntries[i])) continue;
+      const uGid = String(activeEntries[i].m.groupId || activeEntries[i].m.containerId || activeEntries[i].m.group_id || '').trim();
+      if (uGid && uGid === targetGid) {
+        return makeTarget(i);
+      }
+    }
+  }
+
+  // 3. 하위 에이전트 보고(bypassedFromRoomId / childRoomId / taskId) -> delegatedRooms 보유 assistant의 groupId 추적
+  const childRoomId = String(m.bypassedFromRoomId || m.childRoomId || '').trim();
+  const taskId = String(m.taskId || '').trim();
+  if (childRoomId || taskId) {
+    for (let i = entryPos - 1; i >= 0; i--) {
+      const am = activeEntries[i].m;
+      if (!am || (am.sender || am.role) === 'user') continue;
+      const delegated = Array.isArray(am.delegatedRooms) ? am.delegatedRooms : [];
+      const matched = delegated.some(d =>
+        d && (
+          (childRoomId && (String(d.roomId || '') === childRoomId || String(d.childRoomId || '') === childRoomId)) ||
+          (taskId && String(d.taskId || '') === taskId)
+        )
+      );
+      if (matched) {
+        const aGid = String(am.groupId || am.containerId || am.group_id || '').trim();
+        if (aGid) {
+          for (let j = i - 1; j >= 0; j--) {
+            if (!isUserEntry(activeEntries[j])) continue;
+            const uGid = String(activeEntries[j].m.groupId || activeEntries[j].m.containerId || activeEntries[j].m.group_id || '').trim();
+            if (uGid && uGid === aGid) return makeTarget(j);
+          }
+        }
+        for (let j = i - 1; j >= 0; j--) {
+          if (isUserEntry(activeEntries[j])) return makeTarget(j);
+        }
+      }
+    }
+    const hint = m.taskTitle || m.instruction || m.agentName || '';
+    if (hint) return makeTarget(-1, hint);
+  }
+
+  // 4. 폴백: 직전의 가장 가까운 사용자 질문
+  for (let i = entryPos - 1; i >= 0; i--) {
+    if (isUserEntry(activeEntries[i])) {
+      return makeTarget(i);
+    }
+  }
+  return null;
+}
+
+function shouldShowReplyQuote(m, entryPos, activeEntries, room, replyTarget) {
+  if (!replyTarget || !replyTarget.summary) return false;
+  if (replyTarget.targetPos >= 0 && replyTarget.targetPos < entryPos - 1) return true;
+  if (
+    m.turnType === 'delegation_result' ||
+    Boolean(m.bypassedFromRoomId) ||
+    Boolean(m.replyToGroupId) ||
+    (typeof isSubAgentSlotMessage === 'function' && isSubAgentSlotMessage(m)) ||
+    (typeof isSubAgentReportMessage === 'function' && isSubAgentReportMessage(m))
+  ) {
+    return true;
+  }
+  // 마스터 방에서 최근 15분 내 사용자 질문이 2건 이상이면 동시 주제 구분을 위해 인용바 표시
+  const isCore = room && typeof CORE_ROOM_ID !== 'undefined' && room.id === CORE_ROOM_ID;
+  if (isCore) {
+    const refMs = (typeof parseTimestampMs === 'function' ? parseTimestampMs(m.createdAt) : Number(m.createdAt)) || 0;
+    const windowMs = 15 * 60 * 1000;
+    let recentUsers = 0;
+    for (let i = entryPos - 1; i >= 0; i--) {
+      const em = activeEntries[i].m;
+      if (!em || (em.sender || em.role) !== 'user') continue;
+      const uMs = (typeof parseTimestampMs === 'function' ? parseTimestampMs(em.createdAt) : Number(em.createdAt)) || 0;
+      if (refMs > 0 && uMs > 0 && (refMs - uMs) > windowMs) break;
+      recentUsers += 1;
+      if (recentUsers >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function buildReplyQuoteBarDom(replyTarget) {
+  const isStatic = replyTarget.isStatic || replyTarget.targetIdx === null || replyTarget.targetIdx === undefined;
+  const el = document.createElement(isStatic ? 'div' : 'button');
+  el.className = 'msg-reply-quote' + (isStatic ? ' is-static' : '');
+  if (!isStatic) {
+    el.type = 'button';
+    el.title = '원본 질문으로 이동';
+    el.onclick = (ev) => {
+      ev.stopPropagation();
+      jumpToMessageByIndex(replyTarget.targetIdx);
+    };
+  }
+  el.innerHTML = `<span class="reply-quote-icon">↩</span><span class="reply-quote-text">"${escapeHtml(replyTarget.summary)}" 에 대한 응답</span>`;
+  return el;
+}
+
+function jumpToMessageByIndex(targetIdx) {
+  const performScroll = () => {
+    const targetEl = document.getElementById(`msg-row-${targetIdx}`);
+    if (!targetEl) return false;
+    isAutoScrollPinned = false;
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    targetEl.classList.remove('is-jump-highlight');
+    // 강제 리플로우로 연속 탭 시에도 애니메이션 재실행
+    void targetEl.offsetWidth;
+    targetEl.classList.add('is-jump-highlight');
+    setTimeout(() => targetEl.classList.remove('is-jump-highlight'), 1400);
+    return true;
+  };
+  if (performScroll()) return;
+  const room = getCurrentRoom();
+  if (!room) return;
+  const total = Array.isArray(room.messages) ? room.messages.length : 0;
+  window._roomFlatVisibleCountMap[room.id] = Math.max(total, FLAT_TIMELINE_PAGE_SIZE);
+  renderMessagesForCurrentRoom(false);
+  setTimeout(performScroll, 60);
+}
+
+function loadMoreFlatMessages(roomId) {
+  if (!roomId) return;
+  const curr = Number(window._roomFlatVisibleCountMap[roomId]) || FLAT_TIMELINE_PAGE_SIZE;
+  window._roomFlatVisibleCountMap[roomId] = curr + FLAT_TIMELINE_PAGE_SIZE;
+  const container = document.getElementById('messages-container');
+  const prevHeight = container ? container.scrollHeight : 0;
+  const prevTop = container ? container.scrollTop : 0;
+  isAutoScrollPinned = false;
+  renderMessagesForCurrentRoom(false);
+  if (container) {
+    const nextHeight = container.scrollHeight;
+    isProgrammaticScroll = true;
+    container.scrollTop = prevTop + Math.max(0, nextHeight - prevHeight);
+    _lastScrollTop = container.scrollTop;
+  }
+}
+
+function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded) {
+  thread.classList.add('is-flat-timeline');
+  const visibleLimit = Number(window._roomFlatVisibleCountMap[room.id]) || FLAT_TIMELINE_PAGE_SIZE;
+  const startPos = Math.max(0, activeEntries.length - visibleLimit);
+
+  if (startPos > 0) {
+    const moreWrap = document.createElement('div');
+    moreWrap.className = 'flat-load-more-wrap';
+    moreWrap.innerHTML = `<button type="button" class="flat-load-more-btn" onclick="loadMoreFlatMessages('${escapeHtml(room.id)}')">이전 대화 ${startPos}개 더 보기</button>`;
+    thread.appendChild(moreWrap);
+  }
+
+  for (let pos = startPos; pos < activeEntries.length; pos++) {
+    const entry = activeEntries[pos];
+    const m = entry.m;
+    const idx = entry.idx;
+    if (!m) continue;
+    appendDateDividerIfNeeded(m.createdAt);
+
+    const row = buildMessageRowDom(m, idx, 0);
+    if (!row) continue;
+    row.id = `msg-row-${idx}`;
+    row.setAttribute('data-msg-idx', String(idx));
+
+    const sender = m.sender || m.role || 'assistant';
+    if (sender !== 'user') {
+      const replyTarget = resolveReplyTargetForFlatEntry(m, pos, activeEntries, room);
+      if (shouldShowReplyQuote(m, pos, activeEntries, room, replyTarget)) {
+        const quoteBar = buildReplyQuoteBarDom(replyTarget);
+        const head = row.querySelector('.assistant-head');
+        if (head && head.nextSibling) {
+          row.insertBefore(quoteBar, head.nextSibling);
+        } else if (head) {
+          row.appendChild(quoteBar);
+        } else {
+          row.insertBefore(quoteBar, row.firstChild);
+        }
+      }
+    }
+    thread.appendChild(row);
+  }
+
+  if (liveState && liveState.isRunning) {
+    appendDateDividerIfNeeded(liveState.startedAt || Date.now());
+    const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
+    if (liveRow) {
+      thread.appendChild(liveRow);
+    }
+  }
 }
 
 function _collectActiveAndQueuedEntries(msgs, liveState) {

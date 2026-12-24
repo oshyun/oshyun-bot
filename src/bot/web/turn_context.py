@@ -208,7 +208,8 @@ def resolve_turn_group_context(
         is_new_session or (last_turn_ts > 0 and inactivity_gap > 1200.0) or is_prev_scheduled
     )
 
-    is_locked_group = bool(explicit_reply_gid)
+    enable_turn_container_classify = os.getenv("WEB_TURN_CONTAINER_CLASSIFY", "0").strip() == "1"
+    is_locked_group = bool(explicit_reply_gid) or (not enable_turn_container_classify)
     was_merged_into_latest = False
     latest_existing_gid = str(last_db_gid or latest_non_sched_gid or "").strip() or None
     if not latest_existing_gid and room_key in _room_group_ids and _room_group_ids[room_key] and not is_prev_scheduled:
@@ -218,6 +219,10 @@ def resolve_turn_group_context(
         active_group_id: str | None = explicit_reply_gid
         _room_group_ids[room_key] = active_group_id
         was_merged_into_latest = True
+    elif not enable_turn_container_classify:
+        # 플랫 타임라인 기본 모드: 질문마다 고유 group_id를 즉시 고정해 비순차/위임 응답을 정확히 1:1 매칭
+        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
+        _room_group_ids[room_key] = active_group_id
     elif len(prior_msgs) == 0:
         active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id

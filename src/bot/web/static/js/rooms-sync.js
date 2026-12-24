@@ -887,10 +887,11 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   const reqSeq = (_historyFetchSeq[targetId] = (_historyFetchSeq[targetId] || 0) + 1);
   const reqStartedAt = Date.now();
   const useLazyHistory = !(options && options.forceFull);
+  const effectiveLazy = useLazyHistory && !(typeof FLAT_CHAT_TIMELINE_MODE !== 'undefined' && FLAT_CHAT_TIMELINE_MODE);
   try {
     const url = '/api/chat/history?roomId=' + encodeURIComponent(roomId || '') +
                 '&sessionId=' + encodeURIComponent(sessionId || '') +
-                (useLazyHistory ? '&lazy=1' : '');
+                (effectiveLazy ? '&lazy=1' : '');
     const fetchFn = typeof fetchWithTimeout === 'function' ? fetchWithTimeout : fetch;
     const res = await fetchFn(url, {}, 5000);
     const data = await res.json();

@@ -159,4 +159,19 @@ body.android-native .composer:focus-within {
   kbd {
     display: none;
   }
+
+  /* 모바일 상단바 심플화: 부가 배지 간격·패딩을 줄여 방 제목 가독성 확보 */
+  .topbar {
+    gap: 4px;
+  }
+  .topbar-title-btn {
+    padding: 4px 5px;
+  }
+  .topbar-actions-scroll {
+    gap: 4px;
+  }
+  .thread.is-flat-timeline {
+    padding: 10px 8px 20px;
+    gap: 12px;
+  }
 }

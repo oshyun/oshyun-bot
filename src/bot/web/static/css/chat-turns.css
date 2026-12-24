@@ -773,5 +773,133 @@
   text-align: center;
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   플랫 카톡방 타임라인 & 원본 질문 인용바
+   (모던 클린 라이트 테마 토큰 SSOT 준수 — 다크 하드코딩 금지)
+   ═══════════════════════════════════════════════════════════════ */
+.thread.is-flat-timeline {
+  gap: 14px;
+  padding: 14px 12px 24px;
+}
+
+.thread.is-flat-timeline .msg.user .bubble {
+  border-radius: 16px 16px 4px 16px;
+}
+
+.thread.is-flat-timeline .msg.assistant > .md,
+.thread.is-flat-timeline .msg.assistant > .sub-agent-md,
+.thread.is-flat-timeline .msg.assistant > .sub-agent-slot-body {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px 16px 16px 16px;
+  padding: 11px 14px;
+}
+
+.thread.is-flat-timeline .msg.assistant.is-delegation-ack > .md,
+.thread.is-flat-timeline .msg.assistant.is-delegation-ack > .sub-agent-md {
+  opacity: 0.85;
+  padding: 7px 12px;
+  font-size: calc(13px * var(--ui-scale, 1));
+}
+
+.thread.is-flat-timeline .msg-actions {
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+}
+
+.thread.is-flat-timeline .msg:hover .msg-actions,
+.thread.is-flat-timeline .msg:focus-within .msg-actions {
+  opacity: 1;
+}
+
+.msg-reply-quote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 2px 0 6px;
+  padding: 5px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.msg-reply-quote:hover:not(.is-static) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  border-left-color: var(--accent);
+}
+
+.msg-reply-quote.is-static {
+  cursor: default;
+}
+
+.msg-reply-quote .reply-quote-icon {
+  color: var(--accent);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.msg-reply-quote .reply-quote-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@keyframes jumpHighlightPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+    background-color: var(--accent-soft);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+    background-color: var(--accent-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+.msg.is-jump-highlight .bubble,
+.msg.is-jump-highlight > .md {
+  animation: jumpHighlightPulse 1.35s ease;
+}
+
+.flat-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 4px;
+}
+
+.flat-load-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.flat-load-more-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+
 
 

@@ -405,6 +405,7 @@ async def handle_chat_history(request: web.Request) -> web.Response:
                 if not messages and matched.get("messages"):
                     messages = matched.get("messages")
         messages = _filter_active_live_messages(messages, live_run)
+        _attach_delegated_subagents(resolved_room_id, messages, current_chat_db)
         if not room_rec:
             room_rec = current_chat_db.get_room(resolved_room_id) or current_chat_db.get_room(room_id)
 
