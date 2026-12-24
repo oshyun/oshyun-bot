@@ -270,6 +270,21 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
             html = fh.read()
         self.assertIn("/css/mobile-native.css", html)
 
+        with open(os.path.join(static_dir, "js", "init.js"), "r", encoding="utf-8") as fh:
+            init_js = fh.read()
+        self.assertIn("pasteClipboardImage", init_js)
+        self.assertIn("setChatInputText", notif_js)
+
+        android_dir = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "android", "app", "src", "main", "java", "app", "oshyun", "secondbrain",
+        )
+        with open(os.path.join(android_dir, "RichContentWebView.kt"), "r", encoding="utf-8") as fh:
+            rich_kt = fh.read()
+        self.assertIn("EditorInfoCompat.setContentMimeTypes", rich_kt)
+        self.assertIn("InputConnectionCompat.createWrapper", rich_kt)
+        self.assertIn("ViewCompat.setOnReceiveContentListener", rich_kt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -232,6 +232,15 @@ function setupDragAndDropAndPaste() {
         insertPlainTextAtCursor(normalized);
         onChatInput();
       } else {
+        // Android 네이티브 앱: clipboardData 없이 이미지 URI가 클립보드에 있는 경우 네이티브 폴백 호출
+        if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.pasteClipboardImage === 'function') {
+          try {
+            if (window.OshyunAndroid.pasteClipboardImage()) {
+              e.preventDefault();
+              return;
+            }
+          } catch (_) {}
+        }
         // iOS Safari 등에서 clipboardData 없이 <img> 노드를 직접 삽입하는 경우 대비
         setTimeout(() => onChatInput(), 0);
       }

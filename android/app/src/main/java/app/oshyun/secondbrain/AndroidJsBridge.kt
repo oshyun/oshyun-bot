@@ -16,6 +16,7 @@ class AndroidJsBridge(
     private val onShareText: (title: String, text: String) -> Unit,
     private val onStartNativeSpeechInput: () -> Unit,
     private val onSetKeepScreenOn: (enabled: Boolean) -> Unit,
+    private val onPasteClipboardImage: () -> Unit,
 ) {
     @JavascriptInterface
     fun isNativeApp(): Boolean = true
@@ -59,6 +60,18 @@ class AndroidJsBridge(
     @JavascriptInterface
     fun setKeepScreenOn(enabled: Boolean) {
         onSetKeepScreenOn(enabled)
+    }
+
+    @JavascriptInterface
+    fun hasClipboardImage(): Boolean = runCatching {
+        SharePayloadHandler.hasClipboardImage(context)
+    }.getOrDefault(false)
+
+    @JavascriptInterface
+    fun pasteClipboardImage(): Boolean {
+        if (!hasClipboardImage()) return false
+        onPasteClipboardImage()
+        return true
     }
 
     @JavascriptInterface

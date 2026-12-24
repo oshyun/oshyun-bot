@@ -52,14 +52,16 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: FrameLayout
-    private lateinit var webView: WebView
+    private lateinit var webView: RichContentWebView
     private lateinit var splashOverlay: View
     private lateinit var offlineOverlay: View
 
@@ -173,7 +175,11 @@ class MainActivity : AppCompatActivity() {
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
         }
-        webView = WebView(this)
+        webView = RichContentWebView(this).apply {
+            onImageStreamsReceived = { openedStreams ->
+                handleOpenedImageStreams(openedStreams)
+            }
+        }
         splashOverlay = buildSplashOverlay()
         offlineOverlay = buildOfflineOverlay()
 
@@ -234,6 +240,7 @@ class MainActivity : AppCompatActivity() {
             onShareText = { title, text -> runOnUiThread { launchShareSheet(title, text) } },
             onStartNativeSpeechInput = { runOnUiThread { launchNativeSpeechInput() } },
             onSetKeepScreenOn = { enabled -> runOnUiThread { updateKeepScreenOn(enabled) } },
+            onPasteClipboardImage = { runOnUiThread { pasteClipboardImagesAsync() } },
         )
         webView.addJavascriptInterface(bridge, "OshyunAndroid")
 
@@ -673,6 +680,46 @@ class MainActivity : AppCompatActivity() {
         if (shared != null) {
             pendingSharedPayload = shared
         }
+    }
+
+    private fun handleOpenedImageStreams(streams: List<OpenedSharedStream>) {
+        if (streams.isEmpty()) return
+        lifecycleScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                streams.mapNotNull { SharePayloadHandler.readOpenedStream(it) }
+            }
+            if (files.isEmpty()) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "이미지를 불러오지 못했습니다. (12MB 초과 또는 읽기 실패)",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+            deliverFilesToWeb(files, source = "clipboard")
+        }
+    }
+
+    private fun pasteClipboardImagesAsync() {
+        lifecycleScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                SharePayloadHandler.readClipboardImages(applicationContext)
+            }
+            if (files.isNotEmpty()) {
+                deliverFilesToWeb(files, source = "clipboard")
+            }
+        }
+    }
+
+    private fun deliverFilesToWeb(files: List<SharedFile>, source: String) {
+        if (files.isEmpty() || !pageLoadedOnce) return
+        val filesJsonQuoted = JSONObject.quote(SharePayloadHandler.toFilesJson(files))
+        val sourceQuoted = JSONObject.quote(source)
+        webView.evaluateJavascript(
+            "window.OshyunNativeBridge && window.OshyunNativeBridge.receiveSharedFiles && window.OshyunNativeBridge.receiveSharedFiles($filesJsonQuoted, $sourceQuoted);",
+            null
+        )
+        performNativeHaptic("confirm")
     }
 
     private fun deliverPendingActions() {

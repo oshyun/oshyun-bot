@@ -97,16 +97,21 @@ window.OshyunNativeBridge = {
     if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
       switchView('chat');
     }
-    const inputEl = document.getElementById('chat-input');
-    if (inputEl) {
-      const prev = String(inputEl.value || '').trim();
-      inputEl.value = prev ? `${prev}\n${clean}` : clean;
-      if (typeof onChatInput === 'function') onChatInput();
-      if (typeof focusChatInput === 'function') focusChatInput();
+    const prev = (typeof getChatInputText === 'function')
+      ? String(getChatInputText() || '').trim()
+      : String((document.getElementById('chat-input')?.value || document.getElementById('chat-input')?.textContent || '')).trim();
+    const next = prev ? `${prev}\n${clean}` : clean;
+    if (typeof setChatInputText === 'function') {
+      setChatInputText(next);
+    } else {
+      const inputEl = document.getElementById('chat-input');
+      if (inputEl) inputEl.textContent = next;
     }
+    if (typeof onChatInput === 'function') onChatInput();
+    if (typeof focusChatInput === 'function') focusChatInput();
     if (typeof showToast === 'function') showToast('공유된 텍스트를 입력창에 불러왔습니다.');
   },
-  receiveSharedFiles(filesJson) {
+  receiveSharedFiles(filesJson, source = 'share') {
     try {
       const list = typeof filesJson === 'string' ? JSON.parse(filesJson) : filesJson;
       if (!Array.isArray(list) || list.length === 0) return;
@@ -128,7 +133,13 @@ window.OshyunNativeBridge = {
         if (typeof addAttachmentFiles === 'function') {
           addAttachmentFiles(files);
         }
-        if (typeof showToast === 'function') showToast(`공유된 파일 ${files.length}개를 첨부했습니다.`);
+        if (typeof triggerHaptic === 'function') triggerHaptic('confirm');
+        if (typeof showToast === 'function') {
+          const msg = source === 'clipboard'
+            ? `클립보드 이미지 ${files.length}개를 첨부했습니다.`
+            : `공유된 파일 ${files.length}개를 첨부했습니다.`;
+          showToast(msg);
+        }
       }
     } catch (err) {
       console.warn('[AndroidBridge] 공유 파일 처리 실패:', err);
@@ -137,12 +148,17 @@ window.OshyunNativeBridge = {
   onNativeSpeechResult(text) {
     const clean = String(text || '').trim();
     if (!clean) return;
-    const inputEl = document.getElementById('chat-input');
-    if (inputEl) {
-      const prev = String(inputEl.value || '').trim();
-      inputEl.value = prev ? `${prev} ${clean}` : clean;
-      if (typeof onChatInput === 'function') onChatInput();
+    const prev = (typeof getChatInputText === 'function')
+      ? String(getChatInputText() || '').trim()
+      : String((document.getElementById('chat-input')?.value || document.getElementById('chat-input')?.textContent || '')).trim();
+    const next = prev ? `${prev} ${clean}` : clean;
+    if (typeof setChatInputText === 'function') {
+      setChatInputText(next);
+    } else {
+      const inputEl = document.getElementById('chat-input');
+      if (inputEl) inputEl.textContent = next;
     }
+    if (typeof onChatInput === 'function') onChatInput();
     if (typeof triggerHaptic === 'function') triggerHaptic('confirm');
     if (typeof showToast === 'function') showToast('음성 입력이 반영되었습니다.');
   },
