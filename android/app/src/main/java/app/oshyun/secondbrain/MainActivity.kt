@@ -216,7 +216,8 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
-            insets
+            // 소비한 systemBars/displayCutout/ime 인셋이 하위 WebView env(safe-area-inset-*)로 중복 전달되지 않도록 차단
+            WindowInsetsCompat.CONSUMED
         }
 
         val cookieManager = CookieManager.getInstance()

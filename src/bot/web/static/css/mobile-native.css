@@ -14,6 +14,39 @@ body.android-native #pwa-install-card {
   display: none !important;
 }
 
+/* 네이티브 컨테이너(rootContainer)가 이미 systemBars/displayCutout/IME 패딩을 적용하므로
+   WebView 내부 env(safe-area-inset-*) 중복 여백을 차단한다. (v1.3.0 즉시 치유 포함) */
+body.android-native .topbar {
+  padding-top: 0 !important;
+  height: 52px !important;
+}
+
+body.android-native .sidebar {
+  padding-top: 14px !important;
+  padding-bottom: 12px !important;
+}
+
+body.android-native .master-sidebar {
+  padding-top: 8px !important;
+  padding-bottom: 16px !important;
+}
+
+body.android-native .composer-wrap {
+  padding-bottom: 10px !important;
+}
+
+body.android-native .ptr-indicator {
+  top: 54px !important;
+}
+
+body.android-native .pinch-font-hud {
+  top: 58px !important;
+}
+
+body.android-native #toast {
+  bottom: 84px !important;
+}
+
 /* 네이티브 터치 감각: 탭 하이라이트 제거 및 UI 크롬 텍스트 선택 방지 */
 body.android-native {
   -webkit-tap-highlight-color: transparent;

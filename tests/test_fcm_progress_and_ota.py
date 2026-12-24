@@ -285,6 +285,10 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
         self.assertIn("InputConnectionCompat.createWrapper", rich_kt)
         self.assertIn("ViewCompat.setOnReceiveContentListener", rich_kt)
 
+        with open(os.path.join(android_dir, "MainActivity.kt"), "r", encoding="utf-8") as fh:
+            main_kt = fh.read()
+        self.assertIn("WindowInsetsCompat.CONSUMED", main_kt)
+
 
 if __name__ == "__main__":
     unittest.main()
