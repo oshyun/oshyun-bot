@@ -246,6 +246,7 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
             css = fh.read()
         self.assertIn("body.android-native", css)
         self.assertIn("sheetSlideUp", css)
+        self.assertIn(".ptr-indicator:not(.from-bottom)", css)
         # 다크 테마 색상 하드코딩 금지 확인
         for forbidden in ("#18181b", "#09090b", "#121215", "#161B26"):
             self.assertNotIn(forbidden, css)

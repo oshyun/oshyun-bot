@@ -31,19 +31,19 @@ body.android-native .master-sidebar {
   padding-bottom: 16px !important;
 }
 
-body.android-native .composer-wrap {
+body.android-native:not(.kb-open) .composer-wrap {
   padding-bottom: 10px !important;
 }
 
-body.android-native .ptr-indicator {
-  top: 54px !important;
+body.android-native .ptr-indicator:not(.from-bottom) {
+  top: 54px;
 }
 
 body.android-native .pinch-font-hud {
   top: 58px !important;
 }
 
-body.android-native #toast {
+body.android-native:not(.kb-open) #toast {
   bottom: 84px !important;
 }
 
