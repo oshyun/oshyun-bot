@@ -74,6 +74,9 @@
   #toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); max-width: min(94vw, 440px); }
   .msg.user .bubble { max-width: 88%; }
   .room-item { min-height: 42px; padding: 7px 10px; }
+  .sb-tree-item, .sb-topic-header { min-height: 44px; padding: 8px 10px; }
+  .sb-agent-chip { height: 36px; padding: 0 12px; }
+  .core-agent-reset-btn { opacity: 0.25; }
 
   /* 모바일 반응형: 가로 2단 분할 방지 및 세로 단일 흐름 */
   #view-chat.active {

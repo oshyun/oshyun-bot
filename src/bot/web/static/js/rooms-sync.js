@@ -130,89 +130,27 @@ function _formatAgentSlotSubMeta(roomId, isRunning) {
 
 const AGENT_NODE_COLLAPSE_STORAGE_KEY = 'oshyun_sidebar_collapsed_agents';
 
-function _loadAgentNodeCollapsedMap() {
+const SIDEBAR_AGENT_FILTER_STORAGE_KEY = 'oshyun_sidebar_agent_filter';
+
+function getSidebarAgentFilter() {
+  if (window._sidebarAgentFilter) return window._sidebarAgentFilter;
   try {
-    const raw = localStorage.getItem(AGENT_NODE_COLLAPSE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    const saved = localStorage.getItem(SIDEBAR_AGENT_FILTER_STORAGE_KEY);
+    window._sidebarAgentFilter = saved || '__all__';
   } catch {
-    return {};
+    window._sidebarAgentFilter = '__all__';
   }
+  return window._sidebarAgentFilter;
 }
 
-function _saveAgentNodeCollapsedMap() {
+function setSidebarAgentFilter(agentId) {
+  const next = agentId || '__all__';
+  window._sidebarAgentFilter = next;
   try {
-    localStorage.setItem(AGENT_NODE_COLLAPSE_STORAGE_KEY, JSON.stringify(window._agentNodeCollapsedMap || {}));
+    localStorage.setItem(SIDEBAR_AGENT_FILTER_STORAGE_KEY, next);
   } catch {
     // ignore storage errors
   }
-}
-
-window._agentNodeCollapsedMap = window._agentNodeCollapsedMap || _loadAgentNodeCollapsedMap();
-window._agentNodeCollapseSnapshot = window._agentNodeCollapseSnapshot || {};
-
-function isAgentNodeCollapsed(agentId) {
-  if (!agentId) return false;
-  if (window._agentNodeCollapsedMap && Object.prototype.hasOwnProperty.call(window._agentNodeCollapsedMap, agentId)) {
-    return Boolean(window._agentNodeCollapsedMap[agentId]);
-  }
-  return true;
-}
-
-function applyAgentNodeCollapseUi(agentId, hasChildren, isCollapsed, hasRunningDescendant = false, hiddenByParent = false) {
-  if (!agentId) return;
-  const userCollapsed = Boolean(hasChildren && isCollapsed);
-  const showRunningOnly = Boolean(userCollapsed && hasRunningDescendant);
-  const branchCollapsed = Boolean(userCollapsed && !hasRunningDescendant);
-  window._agentNodeCollapseSnapshot[agentId] = {
-    hasChildren: Boolean(hasChildren),
-    isCollapsed: userCollapsed,
-    branchCollapsed,
-    showRunningOnly,
-    hiddenByParent: Boolean(hiddenByParent),
-  };
-  const toggleBtn = document.getElementById(`btn-toggle-${agentId}`);
-  if (toggleBtn) {
-    toggleBtn.classList.toggle('is-leaf', !hasChildren);
-    toggleBtn.classList.toggle('is-collapsed', userCollapsed);
-    toggleBtn.setAttribute('aria-expanded', String(!userCollapsed));
-    const chev = toggleBtn.querySelector('.sb-node-chev');
-    if (chev) chev.textContent = userCollapsed ? '▸' : '▾';
-  }
-  const branchId = (agentId === CORE_ROOM_ID) ? 'sb-master-branch' : `branch-${agentId}`;
-  const branchEl = document.getElementById(branchId);
-  if (branchEl) {
-    branchEl.classList.toggle('is-collapsed', branchCollapsed);
-    branchEl.classList.toggle('is-running-only', showRunningOnly);
-  }
-  if (agentId === CORE_ROOM_ID) {
-    const expandBar = document.getElementById('sb-sub-expand-bar');
-    if (expandBar) {
-      expandBar.classList.toggle('is-collapsed', userCollapsed);
-      expandBar.classList.toggle('is-running-only', showRunningOnly);
-      expandBar.setAttribute('aria-expanded', String(!userCollapsed));
-      const chevEl = document.getElementById('sb-sub-expand-chev');
-      if (chevEl) chevEl.textContent = userCollapsed ? '▸' : '▾';
-    }
-  } else {
-    const nodeEl = document.getElementById(`expert-node-${agentId}`);
-    if (nodeEl) {
-      nodeEl.classList.toggle('is-collapsed', userCollapsed);
-      nodeEl.classList.toggle('is-running-only', showRunningOnly);
-      nodeEl.classList.toggle('is-hidden-by-parent-collapse', Boolean(hiddenByParent));
-    }
-  }
-}
-
-function toggleAgentNodeCollapsed(event, agentId) {
-  if (event) event.stopPropagation();
-  if (!agentId) return;
-  if (!window._agentNodeCollapsedMap) {
-    window._agentNodeCollapsedMap = _loadAgentNodeCollapsedMap();
-  }
-  window._agentNodeCollapsedMap[agentId] = !isAgentNodeCollapsed(agentId);
-  _saveAgentNodeCollapsedMap();
   if (typeof renderRoomList === 'function') {
     renderRoomList();
   } else {
@@ -220,158 +158,142 @@ function toggleAgentNodeCollapsed(event, agentId) {
   }
 }
 
+function getAllSidebarAgents() {
+  const defaults = [
+    { id: CORE_ROOM_ID, name: '마스터 오케스트레이터', shortName: '마스터', roleDescription: '모든 하위 에이전트 및 채팅방을 총괄 조율하는 마스터 에이전트', color: '#10b981', builtin: true },
+    { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화', shortName: '일반 대화', roleDescription: '사전 제약 없이 자유롭게 대화하는 순수 범용 비서', color: '#64748b', parentAgentId: CORE_ROOM_ID, builtin: true },
+    { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', shortName: '세컨브레인', roleDescription: 'Obsidian 볼트 지식·5대 도메인 동기화 전문 에이전트', color: '#d97706', parentAgentId: CORE_ROOM_ID, builtin: true },
+    { id: EXPERT_CODING_ROOM_ID, name: '봇개발', shortName: '봇개발', roleDescription: 'oshyun-bot 소스코드 개발·테스트·토큰버닝 전문 에이전트', color: '#3b82f6', parentAgentId: CORE_ROOM_ID, builtin: true },
+  ];
+  const configured = Array.isArray(agentConfigs) ? agentConfigs.filter(a => a && a.id) : [];
+  const byId = new Map();
+  for (const d of defaults) byId.set(d.id, d);
+  for (const c of configured) {
+    const prev = byId.get(c.id) || {};
+    byId.set(c.id, { ...prev, ...c, shortName: c.name || prev.shortName || c.id });
+  }
+  return Array.from(byId.values());
+}
+
+function resolveRoomOwnerAgentId(r, agentIdSet) {
+  if (!r) return EXPERT_GENERAL_ROOM_ID;
+  const p = String(r.parentAgentId || '').trim();
+  if (p && agentIdSet && agentIdSet.has(p)) return p;
+  if (r.isOrchestratorChild) return CORE_ROOM_ID;
+  return EXPERT_GENERAL_ROOM_ID;
+}
+
+function getAgentSlotIconHtml(agentId) {
+  if (agentId === CORE_ROOM_ID) {
+    return `<svg class="i" viewBox="0 0 16 16" stroke-width="1.5"><circle cx="8" cy="2" r="0.8"/><line x1="8" y1="2.9" x2="8" y2="5"/><rect x="2.5" y="5" width="11" height="8.5" rx="1.5"/><circle cx="6" cy="9" r="0.8"/><circle cx="10" cy="9" r="0.8"/><line x1="5.5" y1="13.5" x2="5.5" y2="15"/><line x1="10.5" y1="13.5" x2="10.5" y2="15"/></svg>`;
+  }
+  if (agentId === EXPERT_GENERAL_ROOM_ID) {
+    return `<svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  }
+  if (agentId === EXPERT_VAULT_ROOM_ID) {
+    return `<svg class="i" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>`;
+  }
+  if (agentId === EXPERT_CODING_ROOM_ID) {
+    return `<svg class="i" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
+  }
+  return typeof getAgentMonolineIconSvg === 'function'
+    ? getAgentMonolineIconSvg(agentId)
+    : `<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>`;
+}
+
+function toggleAgentNodeCollapsed(event, agentId) {
+  if (event) event.stopPropagation();
+  if (agentId) setSidebarAgentFilter(agentId);
+}
+
 function updateCoreAgentSlotUi() {
   ensureCoreRoom();
-  const updateSlot = (slotId, subId, roomId, titleId = null) => {
-    const slot = document.getElementById(slotId);
-    const subEl = document.getElementById(subId);
-    if (!slot) return;
-    const cfg = getAgentConfigById(roomId);
-    if (cfg && titleId) {
-      const tEl = document.getElementById(titleId);
-      if (tEl && cfg.name) tEl.textContent = cfg.name;
-    }
-    if (cfg && cfg.roleDescription) {
-      slot.title = cfg.roleDescription;
-    }
-    const live = roomLiveStates[roomId];
+  const agents = getAllSidebarAgents();
+  let activeFilter = getSidebarAgentFilter();
+  if (activeFilter !== '__all__' && !agents.some(a => a.id === activeFilter)) {
+    activeFilter = '__all__';
+    window._sidebarAgentFilter = '__all__';
+  }
+  const pinnedAgentId = activeFilter === '__all__' ? CORE_ROOM_ID : activeFilter;
+  const pinnedAgent = agents.find(a => a.id === pinnedAgentId) || agents[0];
+
+  const pinnedWrap = document.getElementById('sb-pinned-agent-wrap');
+  if (pinnedWrap && pinnedAgent) {
+    const safeId = escapeHtml(pinnedAgent.id);
+    const live = roomLiveStates[pinnedAgent.id];
     const isRunning = Boolean(live && live.isRunning);
-    slot.classList.toggle('active', currentRoomId === roomId && currentView === 'chat');
-    slot.classList.toggle('running', isRunning);
-    if (subEl) {
-      const meta = _formatAgentSlotSubMeta(roomId, isRunning);
-      subEl.textContent = meta.text;
-      if (meta.title) subEl.title = meta.title;
-      else subEl.removeAttribute('title');
-    }
-  };
-
-  updateSlot('core-agent-slot', 'core-agent-sub', CORE_ROOM_ID, 'core-agent-title');
-
-  // 전체 에이전트 목록을 바탕으로 parentAgentId 계층 트리 구성
-  let allAgents = Array.isArray(agentConfigs) && agentConfigs.length > 0
-    ? agentConfigs.filter(a => a && a.id && a.id !== CORE_ROOM_ID)
-    : [];
-
-  const defaultAgents = [
-    { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화', roleDescription: '사전 제약 없이 자유롭게 대화하는 순수 범용 비서', emoji: '', color: '#64748b', parentAgentId: CORE_ROOM_ID, builtin: true },
-    { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', roleDescription: 'Obsidian 볼트 지식·5대 도메인 동기화 전문 에이전트', emoji: '', color: '#d97706', parentAgentId: CORE_ROOM_ID, builtin: true },
-    { id: EXPERT_CODING_ROOM_ID, name: '봇개발', roleDescription: 'oshyun-bot 소스코드 개발·테스트·토큰버닝 전문 에이전트', emoji: '', color: '#3b82f6', parentAgentId: CORE_ROOM_ID, builtin: true },
-  ];
-  for (const def of defaultAgents) {
-    if (!allAgents.some(a => a && a.id === def.id)) {
-      allAgents.push(def);
-    }
-  }
-
-  const agentIdSet = new Set(allAgents.map(a => a.id));
-  const childrenByParent = new Map();
-  for (const a of allAgents) {
-    let p = String(a.parentAgentId || '').trim();
-    if (!p || p === CORE_ROOM_ID || !agentIdSet.has(p) || p === a.id) {
-      p = CORE_ROOM_ID;
-    }
-    if (!childrenByParent.has(p)) childrenByParent.set(p, []);
-    childrenByParent.get(p).push(a);
-  }
-
-  // 재귀적 계층 트리 렌더링 함수
-  const renderAgentBranch = (parentId) => {
-    const children = childrenByParent.get(parentId) || [];
-    if (children.length === 0) return '';
-
-    return children.map(agent => {
-      const safeId = escapeHtml(agent.id);
-      const live = roomLiveStates[agent.id];
-      const isRunning = Boolean(live && live.isRunning);
-      const isActive = (currentRoomId === agent.id && currentView === 'chat');
-      const name = escapeHtml(agent.name || agent.id);
-      const desc = escapeHtml(agent.roleDescription || '전문 에이전트');
-
-      const isGeneral = (agent.id === EXPERT_GENERAL_ROOM_ID);
-      const isVault = (agent.id === EXPERT_VAULT_ROOM_ID);
-      const isCoding = (agent.id === EXPERT_CODING_ROOM_ID);
-
-      const slotId = isGeneral ? 'expert-general-slot' : (isVault ? 'expert-vault-slot' : (isCoding ? 'expert-coding-slot' : `custom-slot-${safeId}`));
-      const titleId = isGeneral ? 'expert-general-title' : (isVault ? 'expert-vault-title' : (isCoding ? 'expert-coding-title' : ''));
-      const subId = isGeneral ? 'expert-general-sub' : (isVault ? 'expert-vault-sub' : (isCoding ? 'expert-coding-sub' : `custom-sub-${safeId}`));
-      const cfgBtnId = isGeneral ? 'btn-expert-general-cfg' : (isVault ? 'btn-expert-vault-cfg' : (isCoding ? 'btn-expert-coding-cfg' : `btn-agent-cfg-${safeId}`));
-      const resetBtnId = isGeneral ? 'btn-expert-general-reset' : (isVault ? 'btn-expert-vault-reset' : (isCoding ? 'btn-expert-coding-reset' : `btn-agent-reset-${safeId}`));
-      const treeId = isGeneral ? 'expert-general-subtask-tree' : (isVault ? 'expert-vault-subtask-tree' : (isCoding ? 'expert-coding-subtask-tree' : `custom-subtask-tree-${safeId}`));
-
-      const colorStyle = agent.color
-        ? `background:${escapeHtml(agent.color)}26;color:${escapeHtml(agent.color)};`
-        : (isGeneral ? 'background:rgba(100,116,139,0.15);color:#64748b;' : (isVault ? 'background:rgba(217,119,6,0.15);color:#d97706;' : (isCoding ? 'background:rgba(59,130,246,0.15);color:#3b82f6;' : 'background:rgba(16,185,129,0.15);color:#10b981;')));
-
-      let iconHtml;
-      if (isGeneral) {
-        iconHtml = `<svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
-      } else if (isVault) {
-        iconHtml = `<svg class="i" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>`;
-      } else if (isCoding) {
-        iconHtml = `<svg class="i" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
-      } else {
-        iconHtml = getAgentMonolineIconSvg(agent.id);
-      }
-
-      // 하위 에이전트 재귀 중첩 렌더링
-      const subAgentsHtml = renderAgentBranch(agent.id);
-      const subMeta = _formatAgentSlotSubMeta(agent.id, isRunning);
-      const snap = window._agentNodeCollapseSnapshot && window._agentNodeCollapseSnapshot[agent.id];
-      const initHasChildren = snap ? Boolean(snap.hasChildren) : Boolean(subAgentsHtml);
-      const initCollapsed = snap ? Boolean(snap.isCollapsed) : true;
-      const initBranchCollapsed = snap ? Boolean(snap.branchCollapsed) : true;
-      const initShowRunningOnly = snap ? Boolean(snap.showRunningOnly) : false;
-      const initHiddenByParent = snap ? Boolean(snap.hiddenByParent) : false;
-
-      return `
-        <div class="expert-agent-node ${initCollapsed ? 'is-collapsed' : ''} ${initShowRunningOnly ? 'is-running-only' : ''} ${initHiddenByParent ? 'is-hidden-by-parent-collapse' : ''}" id="expert-node-${safeId}">
-          <div class="sb-expert-row">
-            <button type="button" class="sb-node-toggle-btn ${initHasChildren ? '' : 'is-leaf'} ${initCollapsed ? 'is-collapsed' : ''}" id="btn-toggle-${safeId}" onclick="toggleAgentNodeCollapsed(event, '${safeId}')" title="${name} 하위 트리 접기/펼치기" aria-label="${name} 하위 트리 접기/펼치기" aria-expanded="${!initCollapsed}">
-              <span class="sb-node-chev">${initCollapsed ? '▸' : '▾'}</span>
-            </button>
-            <div class="core-agent-slot expert-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="${slotId}" onclick="selectRoom('${safeId}')" title="${desc}">
-              <div class="core-agent-icon" style="${colorStyle}">
-                ${iconHtml}
-              </div>
-              <div class="core-agent-body">
-                <div class="core-agent-top">
-                  <span class="core-agent-title" ${titleId ? `id="${titleId}"` : ''}>${name}</span>
-                </div>
-                <div class="core-agent-sub" id="${subId}"${subMeta.title ? ` title="${escapeHtml(subMeta.title)}"` : ''}>${escapeHtml(subMeta.text)}</div>
-              </div>
-            </div>
-            <button type="button" class="core-agent-reset-btn expert-reset-btn" id="${resetBtnId}" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${name} 에이전트 세션 초기화">
-              <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            </button>
-          </div>
-          <!-- 📂 하위 브랜치 (직속 채팅 + 산하 에이전트 통합) -->
-          <div class="sb-agent-branch ${initBranchCollapsed ? 'is-collapsed' : ''} ${initShowRunningOnly ? 'is-running-only' : ''}" id="branch-${safeId}">
-            <!-- 직속 하위 채팅 트리 -->
-            <div class="sb-core-tree sb-subtask-tree" id="${treeId}"></div>
-            <!-- 산하 하위 에이전트 브랜치 (중첩 트리) -->
-            <div class="sb-subagents-container" id="subagents-${safeId}">${subAgentsHtml}</div>
-          </div>
+    const isActive = (currentRoomId === pinnedAgent.id && currentView === 'chat');
+    const meta = _formatAgentSlotSubMeta(pinnedAgent.id, isRunning);
+    const colorStyle = pinnedAgent.id === CORE_ROOM_ID
+      ? ''
+      : `background:${escapeHtml(pinnedAgent.color || '#10b981')}26;color:${escapeHtml(pinnedAgent.color || '#10b981')};border-color:transparent;`;
+    pinnedWrap.innerHTML = `
+      <div class="core-agent-slot master-root-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="core-agent-slot" onclick="selectRoom('${safeId}')" title="${escapeHtml(pinnedAgent.roleDescription || pinnedAgent.name)}">
+        <div class="core-agent-icon" id="core-agent-icon" ${colorStyle ? `style="${colorStyle}"` : ''}>
+          ${getAgentSlotIconHtml(pinnedAgent.id)}
         </div>
+        <div class="core-agent-body">
+          <div class="core-agent-top">
+            <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
+          </div>
+          <div class="core-agent-sub" id="core-agent-sub"${meta.title ? ` title="${escapeHtml(meta.title)}"` : ''}>${escapeHtml(meta.text)}</div>
+        </div>
+      </div>
+      <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 대화 및 세션 초기화">
+        <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      </button>
+    `;
+  }
+
+  const chipBar = document.getElementById('sb-agent-chip-bar');
+  if (chipBar) {
+    const allRooms = Array.isArray(chatRooms) ? chatRooms.filter(r => r && !r.isArchived) : [];
+    const agentIdSet = new Set(agents.map(a => a.id));
+
+    const statsByAgent = new Map();
+    for (const a of agents) {
+      statsByAgent.set(a.id, { running: Boolean(roomLiveStates[a.id] && roomLiveStates[a.id].isRunning), unread: 0 });
+    }
+    let totalRunning = 0;
+    let totalUnread = 0;
+    for (const a of agents) {
+      if (roomLiveStates[a.id] && roomLiveStates[a.id].isRunning) totalRunning += 1;
+    }
+    for (const r of allRooms) {
+      if (!r || agentIdSet.has(r.id)) continue;
+      const owner = resolveRoomOwnerAgentId(r, agentIdSet);
+      const st = statsByAgent.get(owner);
+      const rRunning = Boolean(roomLiveStates[r.id] && roomLiveStates[r.id].isRunning);
+      const rUnread = (r.id !== currentRoomId) && Boolean(r.unread);
+      if (rRunning) {
+        totalRunning += 1;
+        if (st) st.running = true;
+      }
+      if (rUnread) {
+        totalUnread += 1;
+        if (st) st.unread += 1;
+      }
+    }
+
+    const chipItems = [
+      { id: '__all__', label: '전체', running: totalRunning > 0, unread: totalUnread },
+      ...agents.map(a => {
+        const st = statsByAgent.get(a.id) || { running: false, unread: 0 };
+        return { id: a.id, label: a.shortName || a.name || a.id, running: st.running, unread: st.unread };
+      }),
+    ];
+
+    chipBar.innerHTML = chipItems.map(item => {
+      const safeId = escapeHtml(item.id);
+      const isSelected = activeFilter === item.id;
+      return `
+        <button type="button" role="tab" aria-selected="${isSelected}" class="sb-agent-chip ${isSelected ? 'active' : ''} ${item.running ? 'has-running' : ''}" data-agent-filter="${safeId}" onclick="setSidebarAgentFilter('${safeId}')">
+          ${item.running ? '<span class="sb-chip-running-dot" aria-label="실행 중"></span>' : ''}
+          <span class="sb-chip-label">${escapeHtml(item.label)}</span>
+          ${item.unread > 0 ? `<span class="sb-chip-unread">${item.unread > 99 ? '99+' : item.unread}</span>` : ''}
+        </button>
       `;
     }).join('');
-  };
-
-  const treeContainer = document.getElementById('sb-agent-tree-container');
-  if (treeContainer) {
-    treeContainer.innerHTML = renderAgentBranch(CORE_ROOM_ID);
-  } else {
-    // 폴백: custom-agents-branch가 있는 구버전 DOM 지원
-    const customBranch = document.getElementById('custom-agents-branch');
-    if (customBranch) {
-      customBranch.innerHTML = renderAgentBranch(CORE_ROOM_ID);
-    }
-  }
-
-  // 폴백용 custom-agents-branch 클리어
-  const legacyBranch = document.getElementById('custom-agents-branch');
-  if (legacyBranch && treeContainer) {
-    legacyBranch.innerHTML = '';
   }
 }
 

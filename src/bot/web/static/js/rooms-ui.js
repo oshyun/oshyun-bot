@@ -1079,7 +1079,28 @@ function isMasterSubtaskRoom(r) {
   return true; // 모든 대화방이 에이전트 계층 트리(일반대화/세컨브레인/봇개발/마스터/커스텀)에 일원화 렌더링됨
 }
 
-window._topicContainerCollapsedMap = window._topicContainerCollapsedMap || {};
+const TOPIC_COLLAPSE_STORAGE_KEY = 'oshyun_sidebar_collapsed_topics';
+
+function _loadTopicContainerCollapsedMap() {
+  try {
+    const raw = localStorage.getItem(TOPIC_COLLAPSE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function _saveTopicContainerCollapsedMap() {
+  try {
+    localStorage.setItem(TOPIC_COLLAPSE_STORAGE_KEY, JSON.stringify(window._topicContainerCollapsedMap || {}));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+window._topicContainerCollapsedMap = window._topicContainerCollapsedMap || _loadTopicContainerCollapsedMap();
 window._isSidebarTreeHovered = false;
 window._deferredSidebarRenderTimer = null;
 
@@ -1112,33 +1133,72 @@ if (typeof document !== 'undefined') {
   });
 }
 
-function toggleTopicContainerCollapsed(containerKey) {
+function toggleTopicContainerCollapsed(containerKey, defaultCollapsed = true) {
   if (!containerKey) return;
-  const currentlyCollapsed = window._topicContainerCollapsedMap[containerKey] !== false;
+  const hasExplicit = Object.prototype.hasOwnProperty.call(window._topicContainerCollapsedMap, containerKey);
+  const currentlyCollapsed = hasExplicit ? Boolean(window._topicContainerCollapsedMap[containerKey]) : Boolean(defaultCollapsed);
   window._topicContainerCollapsedMap[containerKey] = !currentlyCollapsed;
+  _saveTopicContainerCollapsedMap();
   renderRoomList();
 }
 
 function renderMasterSubtaskTree(masterChildRooms) {
-  const renderRoomItemHtml = (r, fallbackLabel) => {
+  const listEl = document.getElementById('sb-flat-room-list');
+  if (!listEl) return;
+
+  const agents = typeof getAllSidebarAgents === 'function' ? getAllSidebarAgents() : [];
+  const agentMap = new Map(agents.map(a => [a.id, a]));
+  const activeFilter = typeof getSidebarAgentFilter === 'function' ? getSidebarAgentFilter() : '__all__';
+
+  const resolveOwnerId = (r) => (
+    typeof resolveRoomOwnerAgentId === 'function'
+      ? resolveRoomOwnerAgentId(r, agentMap)
+      : EXPERT_GENERAL_ROOM_ID
+  );
+
+  const filteredRooms = (activeFilter === '__all__')
+    ? masterChildRooms
+    : masterChildRooms.filter(r => resolveOwnerId(r) === activeFilter);
+
+  if (!filteredRooms || filteredRooms.length === 0) {
+    listEl.innerHTML = `<div class="sb-empty">대화가 없습니다.</div>`;
+    return;
+  }
+
+  const isRoomRunning = (r) => Boolean(r && roomLiveStates[r.id] && roomLiveStates[r.id].isRunning);
+  const isRoomUnread = (r) => {
+    if (!r || r.id === currentRoomId) return false;
+    const hasPendingTask = Array.isArray(latestMasterTasks) && latestMasterTasks.some(t => t && t.roomId === r.id && isPendingMasterTask(t));
+    return Boolean(r.unread || hasPendingTask);
+  };
+
+  const justMerged = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
+    ? window._justMergedSidebarRoom
+    : null;
+
+  const renderRoomItemHtml = (r, inlineTopicTitle = '') => {
     const safeId = escapeHtml(r.id);
-    const live = roomLiveStates[r.id];
-    const isRunning = Boolean(live && live.isRunning);
+    const isRunning = isRoomRunning(r);
+    const isUnread = isRoomUnread(r);
     const relTime = formatRelativeTime(r.updatedAt || r.createdAt);
-    const isCur = (r.id === currentRoomId);
-    const hasPendingTask = !isCur && Array.isArray(latestMasterTasks) && latestMasterTasks.some(t => t && t.roomId === r.id && isPendingMasterTask(t));
-    const isUnread = !isCur && Boolean(r.unread || hasPendingTask);
     const cls = [
       'sb-tree-item',
       r.id === currentRoomId ? 'active' : '',
       isRunning ? 'running' : '',
       isUnread ? 'unread' : '',
     ].filter(Boolean).join(' ');
-    const justMerged = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
-      ? window._justMergedSidebarRoom
-      : null;
     const isMergingRoom = Boolean(justMerged && justMerged.roomId === r.id);
     const wrapCls = ['room-item-wrap', 'sb-tree-item-wrap', isMergingRoom ? 'is-merging-room' : ''].filter(Boolean).join(' ');
+    const owner = agentMap.get(resolveOwnerId(r));
+    const showOwnerTag = activeFilter === '__all__' && owner && owner.id !== CORE_ROOM_ID;
+    const ownerLabel = showOwnerTag ? (owner.shortName || owner.name || '') : '';
+    const topicBadge = inlineTopicTitle
+      ? `<span class="sb-inline-topic-tag" title="${escapeHtml(inlineTopicTitle)}">${escapeHtml(inlineTopicTitle)}</span>`
+      : '';
+    const agentBadge = ownerLabel
+      ? `<span class="sb-inline-agent-tag" style="color:${escapeHtml(owner.color || '#64748b')};">${escapeHtml(ownerLabel)}</span>`
+      : '';
+
     return `
       <div class="${wrapCls}" data-room-id="${safeId}">
         <div class="room-swipe-actions">
@@ -1146,201 +1206,94 @@ function renderMasterSubtaskTree(masterChildRooms) {
             ${ICONS.trash}
           </button>
         </div>
-        <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || fallbackLabel)}">
-          <svg class="i sb-tree-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span class="sb-tree-title">${escapeHtml(r.title || fallbackLabel)}</span>
+        <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || '대화')}">
+          <span class="sb-tree-title">${escapeHtml(r.title || '대화')}</span>
+          ${topicBadge}
+          ${agentBadge}
           ${relTime ? `<span class="sb-tree-time">${escapeHtml(relTime)}</span>` : ''}
-          ${isRunning ? '<span class="run-label">실행 중</span><span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
+          ${isRunning ? '<span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
           <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
         </div>
       </div>
     `;
   };
 
-  const isRoomRunning = (r) => Boolean(r && roomLiveStates[r.id] && roomLiveStates[r.id].isRunning);
+  // 미분류/단일건은 플랫 우선, 2건 이상 AI 주제 컨테이너는 최신 활동순 아코디언 카드로 그룹핑
+  const visibleRooms = filteredRooms.slice(0, 80);
+  const containerBlocks = new Map();
+  const rawBlocks = [];
 
-  const renderTree = (containerId, rooms, fallbackLabel = '직속 채팅', isParentCollapsed = false) => {
-    const treeEl = document.getElementById(containerId);
-    if (!treeEl) return;
-    if (!rooms || rooms.length === 0) {
-      treeEl.innerHTML = '';
-      return;
+  for (const r of visibleRooms) {
+    const cid = r && r.containerId ? String(r.containerId).trim() : '';
+    const ctitle = r && r.containerTitle ? String(r.containerTitle).trim() : '';
+    const ts = Number(r.updatedAt || r.createdAt || 0);
+    if (cid && ctitle) {
+      if (!containerBlocks.has(cid)) {
+        const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [], latestTs: ts };
+        containerBlocks.set(cid, blk);
+        rawBlocks.push(blk);
+      }
+      const blk = containerBlocks.get(cid);
+      blk.rooms.push(r);
+      if (ts > blk.latestTs) blk.latestTs = ts;
+    } else {
+      rawBlocks.push({ type: 'room', room: r, latestTs: ts });
     }
-    const visibleRooms = rooms.slice(0, 50);
-    const hasContainers = visibleRooms.some(r => r && r.containerId && r.containerTitle);
-    if (!hasContainers) {
-      const targetRooms = isParentCollapsed ? visibleRooms.filter(isRoomRunning) : visibleRooms;
-      treeEl.innerHTML = targetRooms.map(r => renderRoomItemHtml(r, fallbackLabel)).join('');
-      return;
+  }
+
+  const multiContainers = [];
+  const flatItems = [];
+  for (const blk of rawBlocks) {
+    if (blk.type === 'room') {
+      flatItems.push({ room: blk.room, inlineTopicTitle: '' });
+    } else if (blk.rooms.length === 1) {
+      flatItems.push({ room: blk.rooms[0], inlineTopicTitle: blk.containerTitle });
+    } else {
+      multiContainers.push(blk);
+    }
+  }
+
+  // 최신 활동 컨테이너가 위로 오도록 정렬
+  multiContainers.sort((a, b) => b.latestTs - a.latestTs);
+
+  const flatHtml = flatItems.map(item => renderRoomItemHtml(item.room, item.inlineTopicTitle)).join('');
+
+  const containersHtml = multiContainers.map((blk, idx) => {
+    const cKey = `flat__${activeFilter}__${blk.containerId}`;
+    const legacyKeyMatch = Object.keys(window._topicContainerCollapsedMap).find(k => k.endsWith(`__${blk.containerId}`));
+    const defaultCollapsed = idx >= 3; // 최신 3개 컨테이너 기본 펼침, 나머지는 기본 접힘
+    let isCollapsed = defaultCollapsed;
+    if (Object.prototype.hasOwnProperty.call(window._topicContainerCollapsedMap, cKey)) {
+      isCollapsed = Boolean(window._topicContainerCollapsedMap[cKey]);
+    } else if (legacyKeyMatch) {
+      isCollapsed = Boolean(window._topicContainerCollapsedMap[legacyKeyMatch]);
     }
 
-    // AI 주제 컨테이너별 그룹핑 + 기존 시간순 정렬(최신 활동 블록 우선) 하이브리드 유지
-    const containerBlocks = new Map();
-    const orderedBlocks = [];
-    for (const r of visibleRooms) {
-      const cid = r && r.containerId ? String(r.containerId).trim() : '';
-      const ctitle = r && r.containerTitle ? String(r.containerTitle).trim() : '';
-      if (cid && ctitle) {
-        if (!containerBlocks.has(cid)) {
-          const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [] };
-          containerBlocks.set(cid, blk);
-          orderedBlocks.push(blk);
-        }
-        containerBlocks.get(cid).rooms.push(r);
-      } else {
-        orderedBlocks.push({ type: 'room', room: r });
-      }
-    }
+    const safeKey = escapeHtml(cKey);
+    const safeCid = escapeHtml(blk.containerId);
+    const hasRunning = blk.rooms.some(isRoomRunning);
+    const unreadCount = blk.rooms.filter(isRoomUnread).length;
+    const latestRelTime = formatRelativeTime(blk.latestTs);
+    const isMergingCtr = Boolean(justMerged && justMerged.containerId === blk.containerId);
 
-    treeEl.innerHTML = orderedBlocks.map(blk => {
-      if (blk.type === 'room') {
-        if (isParentCollapsed && !isRoomRunning(blk.room)) return '';
-        return renderRoomItemHtml(blk.room, fallbackLabel);
-      }
-      if (blk.rooms.length === 1) {
-        if (isParentCollapsed && !isRoomRunning(blk.rooms[0])) return '';
-        return renderRoomItemHtml(blk.rooms[0], fallbackLabel);
-      }
-      const cKey = `${containerId}__${blk.containerId}`;
-      const isCollapsed = window._topicContainerCollapsedMap[cKey] !== false;
-      const safeKey = escapeHtml(cKey);
-      const safeCid = escapeHtml(blk.containerId);
-      const runningRooms = blk.rooms.filter(isRoomRunning);
-      if (isParentCollapsed && runningRooms.length === 0) {
-        return '';
-      }
-      const showRunningOnly = isCollapsed && runningRooms.length > 0;
-      const roomsToRender = (isParentCollapsed || isCollapsed) ? runningRooms : blk.rooms;
-      const justMergedSb = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
-        ? window._justMergedSidebarRoom
-        : null;
-      const isMergingCtr = Boolean(justMergedSb && justMergedSb.containerId === blk.containerId);
-      return `
-        <div class="sb-topic-container ${isCollapsed ? 'is-collapsed' : ''} ${showRunningOnly ? 'is-running-only' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
-          <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}')" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건)">
-            <span class="sb-topic-chev">${isCollapsed ? '▸' : '▾'}</span>
-            <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
-            <span class="sb-topic-count">${blk.rooms.length}</span>
-          </div>
-          <div class="sb-topic-items" style="${roomsToRender.length === 0 ? 'display:none;' : ''}">
-            ${roomsToRender.map(r => renderRoomItemHtml(r, fallbackLabel)).join('')}
-          </div>
+    return `
+      <div class="sb-topic-container ${isCollapsed ? 'is-collapsed' : ''} ${hasRunning ? 'has-running' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
+        <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}', ${defaultCollapsed})" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건)" role="button" aria-expanded="${!isCollapsed}">
+          <span class="sb-topic-chev">${isCollapsed ? '▸' : '▾'}</span>
+          <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
+          ${hasRunning ? '<span class="sb-topic-running-dot" title="실행 중"></span>' : ''}
+          ${unreadCount > 0 ? `<span class="sb-topic-unread-badge">${unreadCount}</span>` : ''}
+          ${latestRelTime ? `<span class="sb-topic-time">${escapeHtml(latestRelTime)}</span>` : ''}
+          <span class="sb-topic-count">${blk.rooms.length}</span>
         </div>
-      `;
-    }).join('');
-  };
+        <div class="sb-topic-items" style="${isCollapsed ? 'display:none;' : ''}">
+          ${blk.rooms.map(r => renderRoomItemHtml(r, '')).join('')}
+        </div>
+      </div>
+    `;
+  }).join('');
 
-  // 마스터 직속: parentAgentId 가 명시적으로 '__core__'이거나, 오케스트레이터 방이면서 다른 부모가 지정되지 않은 방
-  const masterCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(CORE_ROOM_ID) : true;
-  const masterRooms = masterChildRooms.filter(r => r.parentAgentId === CORE_ROOM_ID || (r.isOrchestratorChild && (!r.parentAgentId || r.parentAgentId === CORE_ROOM_ID)));
-  renderTree('master-subtask-tree', masterRooms, '마스터 직속 채팅', masterCollapsed);
-
-  // 전체 하위 에이전트 목록 (기본 3대 전문가 보장)
-  let allAgents = Array.isArray(agentConfigs) && agentConfigs.length > 0
-    ? agentConfigs.filter(a => a && a.id && a.id !== CORE_ROOM_ID)
-    : [];
-
-  const defaultAgents = [
-    { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화' },
-    { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인' },
-    { id: EXPERT_CODING_ROOM_ID, name: '봇개발' },
-  ];
-  for (const def of defaultAgents) {
-    if (!allAgents.some(a => a && a.id === def.id)) {
-      allAgents.push(def);
-    }
-  }
-
-  const allAgentIdSet = new Set(allAgents.map(a => a.id));
-  const directRoomsByAgentId = new Map([[CORE_ROOM_ID, masterRooms]]);
-  const childAgentsByParentId = new Map();
-
-  const parentIdByAgentId = new Map();
-
-  for (const agent of allAgents) {
-    let parentId = String(agent.parentAgentId || '').trim();
-    if (!parentId || parentId === CORE_ROOM_ID || !allAgentIdSet.has(parentId) || parentId === agent.id) {
-      parentId = CORE_ROOM_ID;
-    }
-    parentIdByAgentId.set(agent.id, parentId);
-    if (!childAgentsByParentId.has(parentId)) childAgentsByParentId.set(parentId, []);
-    childAgentsByParentId.get(parentId).push(agent);
-
-    const isGeneral = (agent.id === EXPERT_GENERAL_ROOM_ID);
-    const isVault = (agent.id === EXPERT_VAULT_ROOM_ID);
-    const isCoding = (agent.id === EXPERT_CODING_ROOM_ID);
-    const containerId = isGeneral
-      ? 'expert-general-subtask-tree'
-      : (isVault
-        ? 'expert-vault-subtask-tree'
-        : (isCoding ? 'expert-coding-subtask-tree' : `custom-subtask-tree-${agent.id}`));
-
-    // 일반 대화의 경우:
-    // 1) parentAgentId === EXPERT_GENERAL_ROOM_ID
-    // 2) 부모가 없거나(!parentAgentId)
-    // 3) 부모 ID가 유효한 에이전트 목록에 없는 고아 방들까지 100% 흡수
-    const agentRooms = isGeneral
-      ? masterChildRooms.filter(r => (
-          r.parentAgentId === agent.id ||
-          (!r.parentAgentId && !r.isOrchestratorChild) ||
-          (r.parentAgentId && r.parentAgentId !== CORE_ROOM_ID && !allAgentIdSet.has(r.parentAgentId))
-        ))
-      : masterChildRooms.filter(r => r.parentAgentId === agent.id);
-
-    directRoomsByAgentId.set(agent.id, agentRooms);
-    const agentCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(agent.id) : true;
-    renderTree(containerId, agentRooms, `${agent.name || agent.id} 직속 채팅`, agentCollapsed);
-  }
-
-  // 마스터 및 모든 전문가 노드 접기/펼치기 상태 동기화 (사용자 접힘 상태 존중 + 접힌 상태에서는 실행 중 항목만 노출)
-  const isAgentRunning = (aid) => Boolean(aid && roomLiveStates[aid] && roomLiveStates[aid].isRunning);
-  const nodeStateCache = new Map();
-  const computeNodeCollapseState = (nodeId, visiting = new Set()) => {
-    if (nodeStateCache.has(nodeId)) return nodeStateCache.get(nodeId);
-    if (visiting.has(nodeId)) return { hasChildren: false, hasRunningDescendant: false };
-    visiting.add(nodeId);
-    const dRooms = directRoomsByAgentId.get(nodeId) || [];
-    const cAgents = childAgentsByParentId.get(nodeId) || [];
-    const hasChildren = dRooms.length > 0 || cAgents.length > 0;
-    let hasRunningDescendant = dRooms.some(isRoomRunning);
-    if (!hasRunningDescendant) {
-      for (const child of cAgents) {
-        const childState = computeNodeCollapseState(child.id, visiting);
-        if (isAgentRunning(child.id) || childState.hasRunningDescendant) {
-          hasRunningDescendant = true;
-          break;
-        }
-      }
-    }
-    visiting.delete(nodeId);
-    const res = { hasChildren, hasRunningDescendant };
-    nodeStateCache.set(nodeId, res);
-    return res;
-  };
-
-  const nodeIdsToSync = [CORE_ROOM_ID, ...allAgents.map(a => a.id)];
-  for (const nodeId of nodeIdsToSync) {
-    const { hasChildren, hasRunningDescendant } = computeNodeCollapseState(nodeId);
-    const isCollapsed = typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(nodeId) : true;
-    const parentId = parentIdByAgentId.get(nodeId);
-    const isParentCollapsed = parentId
-      ? (typeof isAgentNodeCollapsed === 'function' ? isAgentNodeCollapsed(parentId) : true)
-      : false;
-    const hiddenByParent = Boolean(parentId && isParentCollapsed && !isAgentRunning(nodeId) && !hasRunningDescendant);
-    if (typeof applyAgentNodeCollapseUi === 'function') {
-      applyAgentNodeCollapseUi(nodeId, hasChildren, isCollapsed, hasRunningDescendant, hiddenByParent);
-    }
-  }
-
-  const expandCountEl = document.getElementById('sb-sub-expand-count');
-  if (expandCountEl) {
-    const runningSubCount = masterChildRooms.filter(r => r && roomLiveStates[r.id] && roomLiveStates[r.id].isRunning).length
-      + allAgents.filter(a => a && roomLiveStates[a.id] && roomLiveStates[a.id].isRunning).length;
-    expandCountEl.textContent = runningSubCount > 0
-      ? `${allAgents.length} 에이전트 · ${runningSubCount} 실행 중`
-      : `${allAgents.length} 에이전트 · ${masterChildRooms.length} 대화`;
-    expandCountEl.classList.toggle('has-running', runningSubCount > 0);
-  }
+  listEl.innerHTML = flatHtml + containersHtml;
 }
 
 function renderRoomList() {
@@ -1352,10 +1305,18 @@ function renderRoomList() {
   const masterChildRooms = activeRooms.filter(isMasterSubtaskRoom);
   renderMasterSubtaskTree(masterChildRooms);
 
+  const isSearching = Boolean(roomSearchQuery.trim());
+  const flatListEl = document.getElementById('sb-flat-room-list');
+  const pinnedWrapEl = document.getElementById('sb-pinned-agent-wrap');
+  const chipBarEl = document.getElementById('sb-agent-chip-bar');
+  if (flatListEl) flatListEl.style.display = isSearching ? 'none' : 'flex';
+  if (pinnedWrapEl) pinnedWrapEl.style.display = isSearching ? 'none' : 'flex';
+  if (chipBarEl) chipBarEl.style.display = isSearching ? 'none' : 'flex';
+
   const listPc = document.getElementById('room-list-pc');
   if (listPc) {
-    // 검색어가 있을 때만 통합 검색 결과 리스트로 보여주고, 평소에는 에이전트 트리로 100% 일원화
-    if (roomSearchQuery.trim()) {
+    // 검색어가 있을 때만 통합 검색 결과 리스트로 보여주고, 평소에는 세그먼트 플랫 리스트로 일원화
+    if (isSearching) {
       if (activeRooms.length === 0) {
         listPc.innerHTML = `<div class="sb-empty">검색 결과가 없습니다.</div>`;
       } else {

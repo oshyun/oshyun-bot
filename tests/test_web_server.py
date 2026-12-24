@@ -2677,13 +2677,11 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         )
         self.assertNotIn("--sandbox", inv_coding["cmd"])
 
-        # 4. index.html의 계층형 트리 UI 요소 검증
+        # 4. index.html의 2-Level 세그먼트 플랫 사이드바 UI 요소 검증
         html = _read_static_bundle(web_server.INTERNAL_STATIC_DIR)
-        self.assertIn("sb-master-branch", html)
-        self.assertIn("expert-agent-node", html)
-        self.assertIn('id="expert-vault-subtask-tree"', html)
-        self.assertIn('id="expert-coding-subtask-tree"', html)
-        self.assertIn('id="master-subtask-tree"', html)
+        self.assertIn('id="sb-agent-chip-bar"', html)
+        self.assertIn('id="sb-pinned-agent-wrap"', html)
+        self.assertIn('id="sb-flat-room-list"', html)
         self.assertIn("ORCHESTRATOR_ROOM_IDS.includes(rid)", html)
         self.assertIn("parentAgentId: sRoom.parentAgentId", html)
         self.assertIn("isOrchRoom", html)

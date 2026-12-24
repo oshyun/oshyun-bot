@@ -360,29 +360,158 @@
   display: none !important;
 }
 
-/* AI 주제 컨테이너 그룹 (전문가 산하 하위 채팅 트리) */
+/* ─── 2-Level 세그먼트 플랫 리스트 (에이전트 칩 바 + 핀 고정 카드 + 플랫 목록) ─── */
+.sb-agent-chip-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 8px;
+}
+.sb-agent-chip-bar::-webkit-scrollbar {
+  display: none;
+}
+.sb-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.sb-agent-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.sb-agent-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.sb-chip-running-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.sb-chip-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.sb-pinned-agent-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.sb-flat-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sb-inline-topic-tag {
+  flex-shrink: 0;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(10px * var(--ui-scale, 1));
+  font-weight: 550;
+  color: var(--text-3);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+.sb-inline-agent-tag {
+  flex-shrink: 0;
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  opacity: 0.85;
+}
+.sb-topic-running-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.sb-topic-unread-badge {
+  flex-shrink: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #3b82f6;
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sb-topic-time {
+  flex-shrink: 0;
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  color: var(--text-3);
+}
+
+/* AI 주제 컨테이너 그룹 (단일 깊이 카드 래퍼) */
 .sb-topic-container {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin: 1px 0;
-  padding: 0;
+  gap: 2px;
+  margin: 2px 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
 }
 .sb-topic-header {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  font-size: calc(11.5px * var(--ui-scale, 1));
+  gap: 6px;
+  min-height: 38px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: calc(12px * var(--ui-scale, 1));
   font-weight: 600;
   color: var(--text-2);
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
   user-select: none;
+  touch-action: manipulation;
   transition: background .12s, border-color .12s, color .12s;
 }
 .sb-topic-header:hover {
@@ -403,19 +532,20 @@
 }
 .sb-topic-count {
   flex-shrink: 0;
-  padding: 0 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
   font-size: calc(10.5px * var(--ui-scale, 1));
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text-3);
-  background: transparent;
-  border: none;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
 }
 .sb-topic-items {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding-left: 10px;
+  gap: 2px;
+  padding-left: 6px;
 }
 .sb-topic-items > .sb-tree-item-wrap::before {
   left: -9px;
@@ -469,7 +599,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
+  min-height: 40px;
+  padding: 7px 10px;
   border-radius: 8px;
   cursor: pointer;
   font-size: calc(12.5px * var(--ui-scale, 1));
@@ -517,8 +648,8 @@
   color: var(--text);
 }
 .sb-tree-time {
-  display: none;
-  font-size: calc(11px * var(--ui-scale, 1));
+  display: inline-block;
+  font-size: calc(10.5px * var(--ui-scale, 1));
   color: var(--text-3);
   flex-shrink: 0;
 }
