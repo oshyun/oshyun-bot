@@ -130,22 +130,119 @@ def remove_subscription(endpoint: str) -> bool:
     return True
 
 
-def clean_push_body(raw: str | None, max_len: int = 120) -> str:
-    """마크다운·HTML 태그를 제거하고 알림 본문용 단문 텍스트로 정제한다."""
+_A2UI_BLOCK_RE = re.compile(r"```a2ui\s*([\s\S]*?)```", re.IGNORECASE)
+_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
+_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+_HR_RE = re.compile(r"^\s*[-*_]{3,}\s*$")
+_ERR_HEADER_RE = re.compile(
+    r"^⚠️\s*(?:\*\*)?\[[^\]]+\](?:\*\*)?\s*하위 작업이 중단되었거나 오류가 발생했습니다\.?$"
+)
+_ERR_FOOTER_RE = re.compile(r"^👉\s*상단 칩을 클릭하여.*$")
+
+
+def _format_a2ui_item(block: dict[str, Any]) -> list[str]:
+    """단일 a2ui 컴포넌트를 알림용 읽기 쉬운 텍스트 줄 목록으로 변환한다."""
+    comp = str(block.get("c") or "").strip().lower()
+    data = block.get("d")
+    if not isinstance(data, dict) or comp == "actions":
+        return []
+
+    lines: list[str] = []
+    title = str(data.get("title") or "").strip()
+    if title:
+        lines.append(title)
+
+    if comp == "callout":
+        msg = str(data.get("m") or "").strip()
+        if msg:
+            lines.append(msg)
+    elif comp == "accordion":
+        content = str(data.get("content") or "").strip()
+        if content:
+            lines.append(content)
+    elif comp in ("kv", "metrics", "steps"):
+        items = data.get("items")
+        if isinstance(items, list):
+            for item in items[:5]:
+                if not isinstance(item, dict):
+                    continue
+                k = str(item.get("k") or "").strip()
+                v = str(item.get("v") or "").strip()
+                badge = str(item.get("badge") or "").strip()
+                if k and v:
+                    head = f"{k} ({badge})" if badge else k
+                    lines.append(f"• {head}: {v}")
+                elif k:
+                    lines.append(f"• {k}" + (f" ({badge})" if badge else ""))
+                elif v:
+                    lines.append(f"• {v}")
+    return lines
+
+
+def _extract_a2ui_text(raw_json: str) -> str:
+    """a2ui JSON 블록에서 사람이 읽을 수 있는 요약 텍스트를 추출한다."""
+    try:
+        parsed = json.loads(raw_json.strip())
+    except Exception:
+        return ""
+    blocks = parsed if isinstance(parsed, list) else [parsed]
+    lines: list[str] = []
+    for block in blocks:
+        if isinstance(block, dict):
+            lines.extend(_format_a2ui_item(block))
+    return "\n".join(lines)
+
+
+def _clean_markdown_table_line(line: str) -> str | None:
+    """마크다운 표 행을 정리하고 구분선 행은 제거한다."""
+    if _TABLE_SEP_RE.match(line):
+        return None
+    stripped = line.strip()
+    if "|" in stripped and (stripped.startswith("|") or stripped.endswith("|")):
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        cells = [c for c in cells if c]
+        if not cells:
+            return None
+        if len(cells) == 2:
+            return f"• {cells[0]}: {cells[1]}"
+        return "• " + " · ".join(cells)
+    return line
+
+
+def clean_push_body(raw: str | None, max_len: int = 180) -> str:
+    """마크다운·a2ui·HTML 태그를 정제하고 줄 구조를 유지한 알림 본문을 생성한다."""
     if not raw:
         return "답변이 완료되었습니다."
-    text = str(raw)
-    text = re.sub(r"```[\s\S]*?```", " [코드] ", text)
+    text = str(raw).replace("\r\n", "\n").replace("\r", "\n")
+    text = _A2UI_BLOCK_RE.sub(lambda m: "\n" + _extract_a2ui_text(m.group(1)) + "\n", text)
+    text = _CODE_BLOCK_RE.sub(" [코드] ", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
     text = re.sub(r"\[(?:link:)?([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", text)
-    text = re.sub(r"^[#>\-*+]+\s+", "", text, flags=re.MULTILINE)
-    text = re.sub(r"[*_~]{1,3}([^*_~]+)[*_~]{1,3}", r"\1", text)
     text = re.sub(r"<[^>]+>", "", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text:
+
+    cleaned_lines: list[str] = []
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line or _HR_RE.match(line) or _ERR_HEADER_RE.match(line) or _ERR_FOOTER_RE.match(line):
+            continue
+        table_cleaned = _clean_markdown_table_line(line)
+        if table_cleaned is None:
+            continue
+        line = table_cleaned
+        line = re.sub(r"^(?:#{1,6}|>)\s+", "", line)
+        line = re.sub(r"^[-*+]\s+", "• ", line)
+        line = re.sub(r"[*_~]{1,3}([^*_~]+)[*_~]{1,3}", r"\1", line)
+        line = re.sub(r"[ \t]+", " ", line).strip()
+        if line:
+            cleaned_lines.append(line)
+
+    result = "\n".join(cleaned_lines[:5])
+    if not result:
         return "답변이 완료되었습니다."
-    return (text[: max_len - 1] + "…") if len(text) > max_len else text
+    if len(result) > max_len:
+        return result[: max_len - 1].rstrip() + "…"
+    return result
 
 
 def _resolve_room_info(room_id: str) -> tuple[str, bool]:
@@ -216,6 +313,26 @@ def _extract_clean_agent_name(raw_name: Any) -> str:
     return name
 
 
+def _format_notification_title(
+    base_title: str,
+    *,
+    is_bypass: bool,
+    is_error: bool,
+    agent_name: Any,
+) -> str:
+    """알림 제목을 '발신처 · 세부 맥락' 형식으로 간결하게 조합한다."""
+    if is_bypass:
+        agent_label = _extract_clean_agent_name(agent_name)
+        if agent_label and agent_label != "하위 에이전트":
+            if agent_label == base_title:
+                return f"{base_title} · 오류" if is_error else base_title
+            return f"{base_title} · {agent_label} 오류" if is_error else f"{base_title} · {agent_label}"
+        return f"{base_title} · 오류" if is_error else f"{base_title} · 작업 완료"
+    if is_error:
+        return f"{base_title} · 오류"
+    return base_title
+
+
 def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
     """WS result/error 페이로드로부터 Service Worker용 Web Push JSON을 생성한다."""
     room_id = str(payload.get("roomId") or "").strip()
@@ -227,18 +344,16 @@ def build_push_notification(payload: dict[str, Any]) -> dict[str, Any]:
         room_title = _extract_clean_agent_name(payload.get("agentName")) or str(payload.get("agentName"))
 
     is_bypass = bool(payload.get("bypassedFromRoomId") or turn_type == "delegation_result")
-    title = "마스터" if _is_master_room(room_id, room_title) else (_extract_clean_agent_name(room_title) or room_title or "알림")
+    base_title = "마스터" if _is_master_room(room_id, room_title) else (_extract_clean_agent_name(room_title) or room_title or "알림")
+    title = _format_notification_title(
+        base_title,
+        is_bypass=is_bypass,
+        is_error=is_error,
+        agent_name=payload.get("agentName"),
+    )
 
     raw_text = payload.get("message") or payload.get("error") or payload.get("text") or payload.get("result") or ""
-    clean_body = clean_push_body(str(raw_text))
-    if is_bypass:
-        agent_label = _extract_clean_agent_name(payload.get("agentName")) or "하위 에이전트"
-        prefix = f"[{agent_label} · 오류]" if is_error else f"[{agent_label}]"
-        body = f"{prefix} {clean_body}"
-    elif is_error:
-        body = f"[오류] {clean_body}"
-    else:
-        body = clean_body
+    body = clean_push_body(str(raw_text))
 
     tag = f"msg-{msg_id}" if msg_id else f"room-{room_id or 'general'}"
     url = f"/?room={quote(room_id)}" if room_id else "/"

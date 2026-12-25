@@ -2065,9 +2065,12 @@ function handleWsEvent(data) {
       updateSessionBar();
       updateSendButtonState();
     } else if (!isSilent && (!isChildRoom || isDelegationResult)) {
+      const cleanTitle = typeof _extractCleanNotificationName === 'function'
+        ? (_extractCleanNotificationName(targetRoom.title) || targetRoom.title)
+        : targetRoom.title;
       const toastTitle = isDelegationResult
-        ? `[${targetRoom.title}] 하위 작업이 완료되었습니다.`
-        : `[${targetRoom.title}] 답변이 도착했습니다.`;
+        ? `${cleanTitle} · 하위 작업 완료`
+        : `${cleanTitle} · 답변 도착`;
       showToast(toastTitle, { roomId: targetRoom.id });
     }
 
@@ -2130,7 +2133,10 @@ function handleWsEvent(data) {
       renderMessagesForCurrentRoom();
       updateSendButtonState();
     } else if (!isSilent && (!isChildRoom || isDelegationResult)) {
-      showToast(`[${targetRoom.title}] 실행 오류가 발생했습니다.`, { roomId: targetRoom.id });
+      const cleanTitle = typeof _extractCleanNotificationName === 'function'
+        ? (_extractCleanNotificationName(targetRoom.title) || targetRoom.title)
+        : targetRoom.title;
+      showToast(`${cleanTitle} · 실행 오류`, { roomId: targetRoom.id, isError: true });
     }
     if (!isSilent && (!isChildRoom || isDelegationResult) && typeof handleAgentResponseNotification === 'function') {
       handleAgentResponseNotification(targetRoom, errMsg, {

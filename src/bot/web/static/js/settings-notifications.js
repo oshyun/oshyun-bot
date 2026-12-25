@@ -288,9 +288,69 @@ function isNotificationSoundEnabled() {
   return true;
 }
 
-function cleanNotificationText(raw) {
+function _extractCleanNotificationName(rawName) {
+  let name = String(rawName || '').trim();
+  if (!name) return '';
+  const parenIdx = name.indexOf(' (');
+  if (parenIdx > 0 && name.endsWith(')')) {
+    name = name.slice(0, parenIdx).trim();
+  }
+  return name;
+}
+
+function _formatA2uiBlockForNotification(block) {
+  if (!block || typeof block !== 'object') return [];
+  const comp = String(block.c || '').trim().toLowerCase();
+  const data = block.d;
+  if (!data || typeof data !== 'object' || comp === 'actions') return [];
+  const lines = [];
+  const title = String(data.title || '').trim();
+  if (title) lines.push(title);
+
+  if (comp === 'callout') {
+    const msg = String(data.m || '').trim();
+    if (msg) lines.push(msg);
+  } else if (comp === 'accordion') {
+    const content = String(data.content || '').trim();
+    if (content) lines.push(content);
+  } else if (comp === 'kv' || comp === 'metrics' || comp === 'steps') {
+    if (Array.isArray(data.items)) {
+      for (const item of data.items.slice(0, 5)) {
+        if (!item || typeof item !== 'object') continue;
+        const k = String(item.k || '').trim();
+        const v = String(item.v || '').trim();
+        const badge = String(item.badge || '').trim();
+        if (k && v) {
+          lines.push(`• ${badge ? `${k} (${badge})` : k}: ${v}`);
+        } else if (k) {
+          lines.push(`• ${k}${badge ? ` (${badge})` : ''}`);
+        } else if (v) {
+          lines.push(`• ${v}`);
+        }
+      }
+    }
+  }
+  return lines;
+}
+
+function _extractA2uiTextForNotification(rawJson) {
+  try {
+    const parsed = JSON.parse(String(rawJson || '').trim());
+    const blocks = Array.isArray(parsed) ? parsed : [parsed];
+    const lines = [];
+    for (const block of blocks) {
+      lines.push(..._formatA2uiBlockForNotification(block));
+    }
+    return lines.join('\n');
+  } catch (_) {
+    return '';
+  }
+}
+
+function cleanNotificationText(raw, maxLen = 180) {
   if (!raw) return '답변이 완료되었습니다.';
-  let text = String(raw);
+  let text = String(raw).replace(/\r\n?/g, '\n');
+  text = text.replace(/```a2ui\s*([\s\S]*?)```/gi, (_, jsonBody) => `\n${_extractA2uiTextForNotification(jsonBody)}\n`);
   text = text.replace(/```[\s\S]*?```/g, ' [코드] ');
   text = text.replace(/`([^`]+)`/g, '$1');
   // 마크다운 링크 [label](url) 제거 (괄호 균형 지원)
@@ -343,12 +403,34 @@ function cleanNotificationText(raw) {
     text = out;
   }
   text = text.replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1');
-  text = text.replace(/^[#>\-*+]\s+/gm, '');
-  text = text.replace(/[*_~]{1,3}([^*_~]+)[*_~]{1,3}/g, '$1');
   text = text.replace(/<[^>]+>/g, '');
-  text = text.replace(/\s+/g, ' ').trim();
-  if (!text) return '답변이 완료되었습니다.';
-  return text.length > 120 ? text.slice(0, 117) + '…' : text;
+
+  const tableSepRe = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/;
+  const hrRe = /^\s*[-*_]{3,}\s*$/;
+  const errHeaderRe = /^⚠️\s*(?:\*\*)?\[[^\]]+\](?:\*\*)?\s*하위 작업이 중단되었거나 오류가 발생했습니다\.?$/;
+  const errFooterRe = /^👉\s*상단 칩을 클릭하여.*$/;
+
+  const cleanedLines = [];
+  for (const rawLine of text.split('\n')) {
+    let line = rawLine.trim();
+    if (!line || hrRe.test(line) || tableSepRe.test(line) || errHeaderRe.test(line) || errFooterRe.test(line)) {
+      continue;
+    }
+    if (line.includes('|') && (line.startsWith('|') || line.endsWith('|'))) {
+      const cells = line.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()).filter(Boolean);
+      if (cells.length === 0) continue;
+      line = cells.length === 2 ? `• ${cells[0]}: ${cells[1]}` : `• ${cells.join(' · ')}`;
+    }
+    line = line.replace(/^(?:#{1,6}|>)\s+/, '');
+    line = line.replace(/^[-*+]\s+/, '• ');
+    line = line.replace(/[*_~]{1,3}([^*_~]+)[*_~]{1,3}/g, '$1');
+    line = line.replace(/[ \t]+/g, ' ').trim();
+    if (line) cleanedLines.push(line);
+  }
+
+  const result = cleanedLines.slice(0, 5).join('\n');
+  if (!result) return '답변이 완료되었습니다.';
+  return result.length > maxLen ? result.slice(0, maxLen - 1).trimEnd() + '…' : result;
 }
 
 function playNotificationChime() {
@@ -466,17 +548,23 @@ function handleAgentResponseNotification(targetRoom, replyText, opts = {}) {
   const cleanBody = cleanNotificationText(replyText);
   const isError = Boolean(opts && opts.isError);
 
-  const title = isMaster ? '마스터' : rawRoomTitle;
-  let body = isError ? `[오류] ${cleanBody}` : cleanBody;
+  const baseTitle = isMaster ? '마스터' : (_extractCleanNotificationName(rawRoomTitle) || rawRoomTitle);
+  let title = baseTitle;
   if (isBypass || (opts && opts.turnType === 'delegation_result')) {
-    let agentLabel = String((opts && opts.agentName) || '').trim();
-    const parenIdx = agentLabel.indexOf(' (');
-    if (parenIdx > 0 && agentLabel.endsWith(')')) {
-      agentLabel = agentLabel.slice(0, parenIdx).trim();
+    const agentLabel = _extractCleanNotificationName(opts && opts.agentName);
+    if (agentLabel && agentLabel !== '하위 에이전트') {
+      if (agentLabel === baseTitle) {
+        title = isError ? `${baseTitle} · 오류` : baseTitle;
+      } else {
+        title = isError ? `${baseTitle} · ${agentLabel} 오류` : `${baseTitle} · ${agentLabel}`;
+      }
+    } else {
+      title = isError ? `${baseTitle} · 오류` : `${baseTitle} · 작업 완료`;
     }
-    if (!agentLabel) agentLabel = '하위 에이전트';
-    body = `${isError ? `[${agentLabel} · 오류]` : `[${agentLabel}]`} ${cleanBody}`;
+  } else if (isError) {
+    title = `${baseTitle} · 오류`;
   }
+  const body = cleanBody;
 
   // 브라우저/기기 알림 발송
   triggerSystemNotification({
