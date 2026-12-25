@@ -171,8 +171,8 @@ function toggleMasterSidebar(forceState = null, options = {}) {
     }
   }
 
-  if (!willOpen && typeof cleanupMsbMemoryTouchDrag === 'function') {
-    cleanupMsbMemoryTouchDrag();
+  if (!willOpen && typeof cleanupMsbMemoryDrag === 'function') {
+    cleanupMsbMemoryDrag();
   }
 
   sidebar.classList.toggle('open', willOpen);
@@ -287,6 +287,9 @@ function updateMasterTopbarBadge() {
 let currentMsbAgent = 'master';
 
 function switchMsbMemoryAgent(agentId) {
+  if (typeof cleanupMsbMemoryDrag === 'function') {
+    cleanupMsbMemoryDrag();
+  }
   currentMsbAgent = agentId || 'master';
   const tabs = document.querySelectorAll('#msb-agent-tabs button');
   tabs.forEach(btn => {
@@ -308,6 +311,9 @@ async function loadMasterMemoryFromServer() {
 }
 
 function selectMsbMemoryTier(tier) {
+  if (typeof cleanupMsbMemoryDrag === 'function') {
+    cleanupMsbMemoryDrag();
+  }
   const normalized = ['hot', 'warm', 'cold', 'freeze'].includes(tier) ? tier : 'hot';
   currentMsbMemoryTier = normalized;
   const nodes = document.querySelectorAll('#msb-mem-pipeline .msb-mem-node');
@@ -579,8 +585,8 @@ function renderMsbMemory(memory = latestMasterMemory) {
       </div>`
     : '';
 
-  if (typeof cleanupMsbMemoryTouchDrag === 'function') {
-    cleanupMsbMemoryTouchDrag();
+  if (typeof cleanupMsbMemoryDrag === 'function') {
+    cleanupMsbMemoryDrag();
   }
   if (items.length === 0) {
     listEl.innerHTML = `${interestsHtml}<div class="msb-empty">${currentMsbMemoryTier.toUpperCase()} 계층이 비어 있습니다.</div>`;
@@ -638,10 +644,24 @@ function renderMsbMemory(memory = latestMasterMemory) {
 }
 
 let msbMemoryDndInitialized = false;
-let _cleanupMsbTouchDragFn = null;
-function cleanupMsbMemoryTouchDrag() {
-  if (_cleanupMsbTouchDragFn) _cleanupMsbTouchDragFn();
+let _cleanupMsbMemoryDragFn = null;
+function cleanupMsbMemoryDrag() {
+  if (_cleanupMsbMemoryDragFn) {
+    _cleanupMsbMemoryDragFn();
+    return;
+  }
   document.querySelectorAll('.msb-mem-drag-ghost').forEach(el => el.remove());
+  document.querySelectorAll('.msb-mem-card.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+  const pipelineEl = document.getElementById('msb-mem-pipeline');
+  if (pipelineEl) {
+    pipelineEl.classList.remove('is-drag-active');
+    pipelineEl.querySelectorAll('.msb-mem-node').forEach(node => {
+      node.classList.remove('is-source-tier', 'drag-over');
+    });
+  }
+}
+function cleanupMsbMemoryTouchDrag() {
+  cleanupMsbMemoryDrag();
 }
 
 function initMsbMemoryDragAndDrop() {
@@ -651,8 +671,15 @@ function initMsbMemoryDragAndDrop() {
   if (!listEl || !pipelineEl) return;
   msbMemoryDndInitialized = true;
 
+  const sidebarEl = document.getElementById('master-sidebar');
   let activeDrag = null; // { itemId, fromTier, cardEl }
   let touchState = null; // { timer, active, itemId, fromTier, cardEl, startX, startY, ghostEl, hoveredNode }
+
+  function isMsbSidebarOpen() {
+    if (document.hidden) return false;
+    if (!sidebarEl) return true;
+    return sidebarEl.isConnected && sidebarEl.classList.contains('open');
+  }
 
   function setPipelineDragState(isActive, sourceTier = '') {
     pipelineEl.classList.toggle('is-drag-active', isActive);
@@ -670,14 +697,35 @@ function initMsbMemoryDragAndDrop() {
     return ghost;
   }
 
+  function cleanupAllDragState() {
+    if (touchState) {
+      if (touchState.timer) clearTimeout(touchState.timer);
+      if (touchState.hoveredNode) touchState.hoveredNode.classList.remove('drag-over');
+      if (touchState.ghostEl && touchState.ghostEl.parentNode) {
+        touchState.ghostEl.parentNode.removeChild(touchState.ghostEl);
+      }
+      if (touchState.cardEl) touchState.cardEl.classList.remove('is-dragging');
+      touchState = null;
+    }
+    if (activeDrag) {
+      if (activeDrag.cardEl) activeDrag.cardEl.classList.remove('is-dragging');
+      activeDrag = null;
+    }
+    setPipelineDragState(false);
+    listEl.querySelectorAll('.msb-mem-card.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+    document.querySelectorAll('.msb-mem-drag-ghost').forEach(el => el.remove());
+  }
+  _cleanupMsbMemoryDragFn = cleanupAllDragState;
+
   // 데스크톱 HTML5 Drag & Drop (카드 리스트 위임)
   listEl.addEventListener('dragstart', e => {
     const card = e.target.closest('.msb-mem-card[draggable="true"]');
-    if (!card) return;
+    if (!card || !isMsbSidebarOpen()) return;
     const itemId = card.dataset.itemId;
     const fromTier = card.dataset.tier;
     if (!itemId || !fromTier) return;
 
+    cleanupAllDragState();
     activeDrag = { itemId, fromTier, cardEl: card };
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = 'move';
@@ -693,18 +741,16 @@ function initMsbMemoryDragAndDrop() {
       }
     }
     requestAnimationFrame(() => {
+      if (!activeDrag || activeDrag.cardEl !== card || !isMsbSidebarOpen()) {
+        cleanupAllDragState();
+        return;
+      }
       card.classList.add('is-dragging');
       setPipelineDragState(true, fromTier);
     });
   });
 
-  listEl.addEventListener('dragend', () => {
-    if (activeDrag && activeDrag.cardEl) {
-      activeDrag.cardEl.classList.remove('is-dragging');
-    }
-    activeDrag = null;
-    setPipelineDragState(false);
-  });
+  listEl.addEventListener('dragend', cleanupAllDragState);
 
   // 상단 계층 슬롯 Drop Target
   const canDropOnNode = node => Boolean(activeDrag && node.dataset.tier && node.dataset.tier !== activeDrag.fromTier);
@@ -733,11 +779,7 @@ function initMsbMemoryDragAndDrop() {
       const toTier = node.dataset.tier;
       const itemId = (activeDrag && activeDrag.itemId) || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
       const fromTier = activeDrag && activeDrag.fromTier;
-      if (activeDrag && activeDrag.cardEl) {
-        activeDrag.cardEl.classList.remove('is-dragging');
-      }
-      activeDrag = null;
-      setPipelineDragState(false);
+      cleanupAllDragState();
       if (itemId && toTier && toTier !== fromTier) {
         moveMasterMemoryItem(itemId, toTier);
       }
@@ -745,22 +787,12 @@ function initMsbMemoryDragAndDrop() {
   });
 
   // 모바일 터치 드래그 지원 (핸들 즉시 드래그 / 카드 220ms 롱프레스 드래그)
-  function cleanupTouchDrag() {
-    if (touchState) {
-      if (touchState.timer) clearTimeout(touchState.timer);
-      if (touchState.ghostEl && touchState.ghostEl.parentNode) {
-        touchState.ghostEl.parentNode.removeChild(touchState.ghostEl);
-      }
-      if (touchState.cardEl) touchState.cardEl.classList.remove('is-dragging');
-      setPipelineDragState(false);
-      touchState = null;
-    }
-    document.querySelectorAll('.msb-mem-drag-ghost').forEach(el => el.remove());
-  }
-  _cleanupMsbTouchDragFn = cleanupTouchDrag;
-
   function activateTouchDrag(touch) {
     if (!touchState || touchState.active) return;
+    if (!isMsbSidebarOpen() || !touchState.cardEl || !touchState.cardEl.isConnected) {
+      cleanupAllDragState();
+      return;
+    }
     touchState.active = true;
     touchState.cardEl.classList.add('is-dragging');
     setPipelineDragState(true, touchState.fromTier);
@@ -775,7 +807,8 @@ function initMsbMemoryDragAndDrop() {
   }
 
   listEl.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1) return;
+    cleanupAllDragState();
+    if (e.touches.length !== 1 || !isMsbSidebarOpen()) return;
     if (e.target.closest('button')) return;
     const card = e.target.closest('.msb-mem-card[data-item-id]');
     if (!card) return;
@@ -800,13 +833,17 @@ function initMsbMemoryDragAndDrop() {
   }, { passive: true });
 
   listEl.addEventListener('touchmove', e => {
-    if (!touchState || e.touches.length !== 1) return;
+    if (!touchState) return;
+    if (e.touches.length !== 1 || !isMsbSidebarOpen() || !touchState.cardEl || !touchState.cardEl.isConnected) {
+      cleanupAllDragState();
+      return;
+    }
     const touch = e.touches[0];
     if (!touchState.active) {
       const dx = Math.abs(touch.clientX - touchState.startX);
       const dy = Math.abs(touch.clientY - touchState.startY);
       if (dx > 8 || dy > 8) {
-        cleanupTouchDrag();
+        cleanupAllDragState();
       }
       return;
     }
@@ -833,18 +870,45 @@ function initMsbMemoryDragAndDrop() {
     const targetTier = touchState.active && touchState.hoveredNode ? touchState.hoveredNode.dataset.tier : null;
     const itemId = touchState.itemId;
     const fromTier = touchState.fromTier;
-    cleanupTouchDrag();
+    cleanupAllDragState();
     if (targetTier && targetTier !== fromTier && itemId) {
       moveMasterMemoryItem(itemId, targetTier);
     }
   };
 
   window.addEventListener('touchend', finishTouchDrag, { passive: true });
-  window.addEventListener('touchcancel', cleanupTouchDrag, { passive: true });
-  window.addEventListener('blur', cleanupTouchDrag);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cleanupTouchDrag();
+  window.addEventListener('touchcancel', cleanupAllDragState, { passive: true });
+  window.addEventListener('pointercancel', cleanupAllDragState, { passive: true });
+  window.addEventListener('blur', cleanupAllDragState);
+  window.addEventListener('pagehide', cleanupAllDragState);
+  window.addEventListener('resize', () => {
+    if (!isMsbSidebarOpen()) cleanupAllDragState();
   });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cleanupAllDragState();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && (activeDrag || touchState)) {
+      cleanupAllDragState();
+    }
+  });
+
+  if (sidebarEl && typeof MutationObserver === 'function') {
+    const classObserver = new MutationObserver(() => {
+      if (!isMsbSidebarOpen()) cleanupAllDragState();
+    });
+    classObserver.observe(sidebarEl, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    if (sidebarEl.parentNode) {
+      const unmountObserver = new MutationObserver(() => {
+        if (!sidebarEl.isConnected) {
+          cleanupAllDragState();
+          classObserver.disconnect();
+          unmountObserver.disconnect();
+        }
+      });
+      unmountObserver.observe(sidebarEl.parentNode, { childList: true });
+    }
+  }
 }
 
 // 마스터 우측 인스펙터 내용 렌더링
