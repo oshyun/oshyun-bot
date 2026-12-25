@@ -387,6 +387,24 @@ async def _finalize_orchestrator_completion(
             room_id,
             task_id,
         )
+        if task_id:
+            try:
+                t_aborted = master_tasks.get_task(task_id) or {}
+                b_id = str(t_aborted.get("batchId") or "").strip()
+                if b_id:
+                    from bot.web.fanout_coordinator import on_batch_child_completed
+                    await on_batch_child_completed(
+                        batch_id=b_id,
+                        task_id=task_id,
+                        room_id=room_id,
+                        room_title=str(t_aborted.get("title") or room_id),
+                        status=final_hook_status,
+                        is_success=False,
+                        result_text="",
+                        error_text=error_text or result_text or final_hook_status,
+                    )
+            except Exception as batch_err:
+                logger.debug("[agent_reporting] 중단 배치 동기화 경고 (task=%s): %s", task_id, batch_err)
         return
 
     # 비동기 위임(--async)은 마스터가 응답을 기다리지 않으므로 서버 내장 완료 훅이 직접 보고 턴을 건다.
@@ -856,11 +874,16 @@ async def _notify_master_agent(
     msg_id = None
     in_place_hydrated = False
     bypass_group_id: str | None = None
-    try:
-        from bot.web.runtime_state import _room_group_ids
-        bypass_group_id = _room_group_ids.get(target_ui_room_id)
-    except Exception:
-        bypass_group_id = None
+    if isinstance(task_rec, dict):
+        raw_grp = task_rec.get("groupId") or task_rec.get("batchId")
+        if isinstance(raw_grp, str) and raw_grp.strip():
+            bypass_group_id = raw_grp.strip()
+    if not bypass_group_id:
+        try:
+            from bot.web.runtime_state import _room_group_ids
+            bypass_group_id = _room_group_ids.get(target_ui_room_id)
+        except Exception:
+            bypass_group_id = None
 
     completed_at = time.time()
     if current_chat_db:
@@ -955,10 +978,30 @@ async def _notify_master_agent(
     except Exception as exc:
         logger.debug("[web_jobs] 바이패스 백그라운드 요약 스케줄 실패: %s", exc)
 
+    # 3-2. Fan-out 배치 소속 작업이면 완료 결과 수집 및(aggregate=True 시) 전원 완료 후 마스터 집계 Wake-up
+    batch_id = str((task_rec or {}).get("batchId") or "").strip()
+    batch_aggregates = bool((task_rec or {}).get("aggregateOnComplete"))
+    if task_id and batch_id and not already_reported:
+        try:
+            from bot.web.fanout_coordinator import on_batch_child_completed
+            await on_batch_child_completed(
+                batch_id=batch_id,
+                task_id=task_id,
+                room_id=room_id,
+                room_title=room_title,
+                status="done" if is_success else "failed",
+                is_success=is_success,
+                result_text=clean_res,
+                error_text="" if is_success else clean_res,
+            )
+        except Exception as exc:
+            logger.debug("[web_jobs] Fan-out 배치 완료 수집 오류 (batch=%s, task=%s): %s", batch_id, task_id, exc)
+
     # 4. 완료 보고 vs 오류 보고 분기:
     # 정상 완료(is_success=True) 시: 마스터가 다시 정리해서 보고하지 않고 사용자에게 100% 바이패스 (2차 턴 차단)
     # 오류 발생(is_success=False) 시: 부모 에이전트(또는 마스터)에게 오류 보고를 전달하여 후속 조치/알림
-    if not is_success and not already_reported:
+    # (단, aggregateOnComplete 배치는 전원 완료 시 통합 Wake-up으로 보고되므로 단건 오류 중복 보고를 생략)
+    if not is_success and not already_reported and not (batch_id and batch_aggregates):
         try:
             if not (model or effort) and room_record:
                 raw_m = room_record.get("model")

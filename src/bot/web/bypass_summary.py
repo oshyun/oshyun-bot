@@ -6,6 +6,8 @@ import asyncio
 import copy
 import json
 import logging
+import os
+import re
 import time
 import urllib.request
 from typing import Any, Awaitable, Callable
@@ -19,6 +21,10 @@ _MIN_LINES_TO_SUMMARIZE = 8
 _MIN_CHARS_TO_SUMMARIZE = 450
 _MAX_INPUT_CHARS = 18000
 _MAX_OUTPUT_TOKENS = 1280
+
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_FENCE_OR_A2UI_RE = re.compile(r"```")
+_TABLE_SEP_RE = re.compile(r"(?m)^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$")
 
 _SYSTEM_PROMPT = (
     "당신은 하위 에이전트의 작업 결과를 마스터/사용자에게 보고하는 시니어 테크니컬 리드입니다. "
@@ -38,12 +44,37 @@ _SYSTEM_PROMPT = (
 )
 
 
+def is_bypass_summary_enabled() -> bool:
+    """바이패스 백그라운드 요약 기능의 opt-in 활성화 여부를 반환한다(기본 비활성)."""
+    for key in ("BYPASS_SUMMARY_ENABLED", "WEB__BYPASS_SUMMARY_ENABLED"):
+        raw = os.getenv(key)
+        if raw is not None and raw.strip() != "":
+            return raw.strip().lower() in _TRUTHY_VALUES
+    return False
+
+
+def has_structured_formatting(text: str | None) -> bool:
+    """원문에 마크다운 표, 코드 블록, A2UI 카드 블록 등 구조화 서식이 포함되었는지 판별한다."""
+    clean = (text or "").strip()
+    if not clean:
+        return False
+    if _FENCE_OR_A2UI_RE.search(clean):
+        return True
+    if _TABLE_SEP_RE.search(clean):
+        return True
+    return False
+
+
 def should_summarize_bypass_text(text: str | None, *, is_success: bool = True) -> bool:
-    """원문이 백그라운드 요약이 필요한 길이/줄 수인지 판별한다."""
+    """원문이 백그라운드 요약 대상인지 판별한다(기본 비활성 opt-in 및 구조화 서식 가드)."""
+    if not is_bypass_summary_enabled():
+        return False
     if not is_success:
         return False
     clean = (text or "").strip()
     if not clean:
+        return False
+    if has_structured_formatting(clean):
         return False
     non_empty_lines = [line for line in clean.splitlines() if line.strip()]
     return len(non_empty_lines) > _MIN_LINES_TO_SUMMARIZE or len(clean) > _MIN_CHARS_TO_SUMMARIZE

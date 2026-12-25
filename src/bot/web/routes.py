@@ -78,6 +78,7 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
     r.add_get("/api/orchestrator/session/read", h.handle_orchestrator_read)
     r.add_post("/api/orchestrator/session/summary", h.handle_orchestrator_summary_update)
     r.add_post("/api/orchestrator/dispatch", h.handle_orchestrator_dispatch)
+    r.add_post("/api/orchestrator/fanout", h.handle_orchestrator_fanout)
     r.add_post("/api/orchestrator/notify", h.handle_orchestrator_notify)
     r.add_get("/api/orchestrator/graph", h.handle_orchestrator_graph)
     r.add_get("/api/orchestrator/memory", h.handle_orchestrator_memory_get)

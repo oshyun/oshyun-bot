@@ -249,6 +249,14 @@ def cmd_send(args: argparse.Namespace) -> int:
     caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
     if caller_origin:
         payload["originRoomId"] = caller_origin
+    if getattr(args, "batch_id", None):
+        payload["batchId"] = args.batch_id.strip()
+    if getattr(args, "group_id", None):
+        payload["groupId"] = args.group_id.strip()
+    if getattr(args, "aggregate", False):
+        payload["aggregate"] = True
+    if getattr(args, "aggregate_prompt", None):
+        payload["aggregatePrompt"] = args.aggregate_prompt.strip()
 
     timeout = 30 if args.async_mode else 620
     res = _api_request("POST", "/api/orchestrator/dispatch", payload=payload, timeout=timeout)
@@ -302,6 +310,14 @@ def cmd_spawn(args: argparse.Namespace) -> int:
     caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
     if caller_origin:
         payload["originRoomId"] = caller_origin
+    if getattr(args, "batch_id", None):
+        payload["batchId"] = args.batch_id.strip()
+    if getattr(args, "group_id", None):
+        payload["groupId"] = args.group_id.strip()
+    if getattr(args, "aggregate", False):
+        payload["aggregate"] = True
+    if getattr(args, "aggregate_prompt", None):
+        payload["aggregatePrompt"] = args.aggregate_prompt.strip()
 
     timeout = 30 if args.async_mode else 620
     res = _api_request("POST", "/api/orchestrator/dispatch", payload=payload, timeout=timeout)
@@ -341,6 +357,48 @@ def cmd_spawn(args: argparse.Namespace) -> int:
         print(f"🚀 새 채팅방(AGY 세션) [{room_title}] (AGY Session: {session_id or room_id}) 생성 및 실행 완료 ({res.get('elapsedSeconds', 0)}초){effort_info}:")
         print("--- 🤖 새 세션 응답 결과 ---")
     print(res.get("reply") or "(응답 없음)")
+    return 0
+
+
+def cmd_fanout(args: argparse.Namespace) -> int:
+    raw_tasks = (getattr(args, "tasks_json", None) or "").strip()
+    try:
+        tasks = json.loads(raw_tasks) if raw_tasks else []
+    except json.JSONDecodeError as exc:
+        print(f"⚠️ tasks JSON 파싱 실패: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(tasks, list) or not tasks:
+        print("⚠️ --tasks-json 에 1건 이상의 작업 배열이 필요합니다.", file=sys.stderr)
+        return 1
+
+    payload: dict[str, Any] = {"tasks": tasks}
+    if getattr(args, "batch_id", None):
+        payload["batchId"] = args.batch_id.strip()
+    if getattr(args, "group_id", None):
+        payload["groupId"] = args.group_id.strip()
+    parent_val = getattr(args, "parent", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")
+    if parent_val:
+        payload["parentAgentId"] = parent_val.strip()
+    caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
+    if caller_origin:
+        payload["originRoomId"] = caller_origin
+    if getattr(args, "aggregate", False):
+        payload["aggregate"] = True
+    if getattr(args, "aggregate_prompt", None):
+        payload["aggregatePrompt"] = args.aggregate_prompt.strip()
+
+    res = _api_request("POST", "/api/orchestrator/fanout", payload=payload, timeout=30)
+    if not res.get("ok"):
+        print(f"⚠️ Fan-out 병렬 발주 실패: {res.get('error')}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    mode_txt = "집계 Wake-up 활성" if res.get("aggregateOnComplete") else "원문 무손실 바이패스"
+    print(f"🚀 Fan-out 병렬 발주 완료: batch={res.get('batchId')} ({res.get('count', 0)}건, {mode_txt})")
+    for t in res.get("tasks") or []:
+        if isinstance(t, dict):
+            print(f"  • [{t.get('title') or t.get('roomId')}] room={t.get('roomId')} task={t.get('taskId')}")
     return 0
 
 
@@ -1396,8 +1454,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_spawn.add_argument("--wait", dest="async_mode", action="store_false", help="새 세션이 첫 답변을 완료할 때까지 대기 후 결과 반환 (명시적 동기 대기)")
     p_spawn.add_argument("--notify", "-n", action="store_true", help="작업 완료 시 마스터 에이전트에게 자동으로 결과 보고를 전송하여 후속 작업 트리거")
     p_spawn.add_argument("--origin", help="지시를 발주한 상위 채팅방 ID (지정하지 않으면 OSHYUN_AGENT_ROOM_ID 사용)")
+    p_spawn.add_argument("--batch-id", help="Fan-out 병렬 배치 식별자 (동일 배치로 그룹화)")
+    p_spawn.add_argument("--group-id", help="타임라인 그룹 식별자")
+    p_spawn.add_argument("--aggregate", action="store_true", help="배치 전원 완료 시 마스터 후속 집계 턴 Wake-up 활성화")
+    p_spawn.add_argument("--aggregate-prompt", help="배치 전원 완료 시 마스터 집계 지시문")
     p_spawn.add_argument("--json", action="store_true", help="JSON 형식으로 출력")
     p_spawn.set_defaults(func=cmd_spawn, async_mode=True)
+
+    # fanout
+    p_fanout = sub.add_parser("fanout", help="여러 하위 세션을 단일 batchId/groupId로 병렬 발주")
+    p_fanout.add_argument("--tasks-json", required=True, help="JSON 배열 문자열 ([{\"title\":..., \"prompt\":..., \"parentAgentId\":...}])")
+    p_fanout.add_argument("--batch-id", help="배치 ID (생략 시 자동 발급)")
+    p_fanout.add_argument("--group-id", help="타임라인 그룹 ID (생략 시 batchId 사용)")
+    p_fanout.add_argument("--parent", help="기본 부모 에이전트 ID")
+    p_fanout.add_argument("--origin", help="발주처 방 ID")
+    p_fanout.add_argument("--aggregate", action="store_true", help="전원 완료 시 마스터 후속 집계 Wake-up 활성화 (기본: 원문 무손실 바이패스)")
+    p_fanout.add_argument("--aggregate-prompt", help="후속 집계 턴 지시문")
+    p_fanout.add_argument("--json", action="store_true", help="JSON 형식으로 출력")
+    p_fanout.set_defaults(func=cmd_fanout)
 
     # watch
     p_watch = sub.add_parser("watch", help="특정 채팅방(AGY 세션)의 응답 종료를 감시하고 완료 시 결과 출력 또는 마스터 보고")

@@ -93,6 +93,7 @@ from bot.web.orchestrator_dispatch import (  # noqa: F401
     _merge_room_titles,
     _resolve_spawn_room_and_container,
     handle_orchestrator_dispatch,
+    handle_orchestrator_fanout,
 )
 from bot.web.orchestrator_agents import (  # noqa: F401
     handle_orchestrator_agent_delete,
