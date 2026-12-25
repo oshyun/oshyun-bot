@@ -600,6 +600,9 @@ function onChatInput() {
       input.style.height = Math.min(Math.max(input.scrollHeight, 36), 200) + 'px';
     }
   }
+  if (typeof isVoiceRecording !== 'undefined' && isVoiceRecording && typeof syncVoiceBufferFromManualEdit === 'function') {
+    syncVoiceBufferFromManualEdit();
+  }
   updateSendButtonState();
   updateSlashCommandMenu();
 }

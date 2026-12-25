@@ -90,8 +90,34 @@ function tryStartVoice(silentFailure = false) {
 
 let sttSilenceTimer = null;
 let sttRestartTimer = null;
+let sttRestartAttempt = 0;
+let isUpdatingChatInputFromVoice = false;
+let _syncVoiceSessionOffset = null;
 
+const STT_RETRY_BACKOFF_MS = [200, 500, 1000, 2000, 3000];
 const VOICE_SEND_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:전송해\s*줘요?|전송해\s*주세요|전송합니다|전송할게(?:요)?|전송해|전송요|전송)[.!?~。…\s]*$/;
+const VOICE_UNDO_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:방금\s*(?:거|말|문장)\s*(?:지워\s*줘요?|삭제해?\s*줘요?|취소해?\s*줘요?|삭제|취소)|마지막\s*문장\s*(?:지워\s*줘요?|삭제|취소))[.!?~。…\s]*$/;
+const VOICE_CLEAR_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:다\s*지워\s*줘요?|전체\s*삭제|처음부터\s*다시|다시\s*말할게(?:요)?|비워\s*줘요?|초기화해?\s*줘요?|초기화|음성\s*취소|취소해\s*줘요?|취소)[.!?~。…\s]*$/;
+
+function applyVoiceInputText(text) {
+  isUpdatingChatInputFromVoice = true;
+  try {
+    setChatInputText(text);
+    onChatInput();
+  } finally {
+    isUpdatingChatInputFromVoice = false;
+  }
+}
+
+function syncVoiceBufferFromManualEdit() {
+  if (isUpdatingChatInputFromVoice || !isVoiceRecording) return;
+  const edited = getChatInputText().trim();
+  voiceCommittedBuffer = edited;
+  currentSpeechTranscript = edited;
+  if (typeof _syncVoiceSessionOffset === 'function') {
+    _syncVoiceSessionOffset();
+  }
+}
 
 function resetVoiceBuffers() {
   currentSpeechTranscript = '';
@@ -178,6 +204,34 @@ function stripVoiceSendTrigger(text) {
   return { text: body, triggered: true };
 }
 
+function detectVoiceEditCommand(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return { action: null, text: '' };
+  const undoMatch = raw.match(VOICE_UNDO_TRIGGER_RE);
+  if (undoMatch) {
+    return {
+      action: 'undo',
+      text: raw.slice(0, undoMatch.index).replace(/[\s,.;:!?]+$/, '').trim(),
+    };
+  }
+  const clearMatch = raw.match(VOICE_CLEAR_TRIGGER_RE);
+  if (clearMatch) {
+    return {
+      action: 'clear',
+      text: raw.slice(0, clearMatch.index).replace(/[\s,.;:!?]+$/, '').trim(),
+    };
+  }
+  return { action: null, text: raw };
+}
+
+function removeLastVoiceSegment(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  const parts = raw.split(/(?<=[.!?。…])\s+/).filter(Boolean);
+  if (parts.length > 1) return parts.slice(0, -1).join(' ').trim();
+  return '';
+}
+
 function isManualVoiceMode() {
   return (typeof getVoiceSendMode === 'function') ? getVoiceSendMode() === 'manual' : true;
 }
@@ -188,8 +242,7 @@ function dispatchCurrentVoiceTranscript() {
   hasDispatchedSpeech = true;
   resetVoiceBuffers();
   stopVoiceRecording(true);
-  setChatInputText('');
-  onChatInput();
+  applyVoiceInputText('');
   if (parsed.text) {
     sendUserMessage(parsed.text, true);
   } else {
@@ -231,12 +284,22 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       voiceCommittedBuffer = existing;
       currentSpeechTranscript = existing;
       hasDispatchedSpeech = false;
+      sttRestartAttempt = 0;
     }
 
     const manualMode = isManualVoiceMode();
     let sessionFinalText = '';
     let sessionLatestText = '';
     let fatalSpeechError = false;
+    let retryableErrorCode = '';
+    let sessionResultOffset = 0;
+    let lastResultLength = 0;
+
+    _syncVoiceSessionOffset = () => {
+      sessionResultOffset = lastResultLength;
+      sessionFinalText = '';
+      sessionLatestText = '';
+    };
 
     const rec = new SpeechCtor();
     recognition = rec;
@@ -263,10 +326,14 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
 
     rec.onresult = (e) => {
       if (recognition !== rec || hasDispatchedSpeech || !isVoiceRecording) return;
+      lastResultLength = e.results.length;
+      if (sessionResultOffset > e.results.length) {
+        sessionResultOffset = 0;
+      }
       let finalText = '';
       let interimText = '';
       let lastIsFinal = false;
-      for (let i = 0; i < e.results.length; ++i) {
+      for (let i = sessionResultOffset; i < e.results.length; ++i) {
         const piece = e.results[i][0].transcript;
         if (e.results[i].isFinal) {
           finalText += piece;
@@ -281,28 +348,47 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       const combined = joinVoiceSegments(voiceCommittedBuffer, sessionLatestText);
 
       if (combined) {
+        sttRestartAttempt = 0;
         currentSpeechTranscript = combined;
-        setChatInputText(combined);
-        onChatInput();
+        applyVoiceInputText(combined);
       }
 
       if (manualMode) {
         if (lastIsFinal && combined) {
+          const editCmd = detectVoiceEditCommand(combined);
+          if (editCmd.action === 'clear') {
+            resetVoiceBuffers();
+            _syncVoiceSessionOffset();
+            applyVoiceInputText('');
+            showToast('누적 내용을 비웠습니다. 다시 말씀해 주세요.');
+            return;
+          }
+          if (editCmd.action === 'undo') {
+            const sessionCmd = detectVoiceEditCommand(sessionFinalText);
+            const nextBuffer = sessionCmd.action === 'undo' && !sessionCmd.text
+              ? removeLastVoiceSegment(voiceCommittedBuffer)
+              : voiceCommittedBuffer;
+            voiceCommittedBuffer = nextBuffer;
+            currentSpeechTranscript = nextBuffer;
+            _syncVoiceSessionOffset();
+            applyVoiceInputText(nextBuffer);
+            showToast('방금 말한 내용을 지웠습니다.');
+            return;
+          }
           const parsed = stripVoiceSendTrigger(combined);
           if (parsed.triggered) {
             if (parsed.text) {
               hasDispatchedSpeech = true;
               resetVoiceBuffers();
               stopVoiceRecording(true);
-              setChatInputText('');
-              onChatInput();
+              applyVoiceInputText('');
               sendUserMessage(parsed.text, true);
               return;
             }
             // 본문 없이 '전송'만 말한 경우 트리거 단어만 비우고 계속 대기
             resetVoiceBuffers();
-            setChatInputText('');
-            onChatInput();
+            _syncVoiceSessionOffset();
+            applyVoiceInputText('');
             showToast('전송할 내용이 없습니다. 계속 말씀해 주세요.');
           }
         }
@@ -319,6 +405,7 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
     rec.onend = () => {
       if (recognition !== rec) return;
       recognition = null;
+      _syncVoiceSessionOffset = null;
       if (hasDispatchedSpeech || !isVoiceRecording || fatalSpeechError) {
         return;
       }
@@ -327,15 +414,24 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       voiceCommittedBuffer = committed;
       currentSpeechTranscript = committed;
       if (committed) {
-        setChatInputText(committed);
-        onChatInput();
+        applyVoiceInputText(committed);
+      }
+      let delayMs = 250;
+      if (retryableErrorCode) {
+        const idx = Math.min(sttRestartAttempt, STT_RETRY_BACKOFF_MS.length - 1);
+        delayMs = STT_RETRY_BACKOFF_MS[idx];
+        sttRestartAttempt += 1;
+        setOrbState('listening', '재연결 중…');
+        if (typeof updateComposerStatusBar === 'function') {
+          updateComposerStatusBar('listening', '음성 인식 재연결 중…');
+        }
       }
       sttRestartTimer = setTimeout(() => {
         sttRestartTimer = null;
         if (isVoiceRecording && !hasDispatchedSpeech) {
           startVoiceRecording(SpeechCtor, true, true);
         }
-      }, 120);
+      }, delayMs);
     };
 
     rec.onerror = (e) => {
@@ -347,8 +443,10 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
         if (errCode === 'not-allowed') {
           showToast('마이크 접근 권한이 필요합니다.');
         }
+      } else if (errCode === 'network' || errCode === 'aborted') {
+        retryableErrorCode = errCode;
       }
-      // 'no-speech' / 'aborted' / 'network' 등은 onend에서 버퍼 유지 후 재시작
+      // 'no-speech'는 일반 침묵이므로 백오프 없이 onend에서 버퍼 유지 후 재시작
     };
 
     rec.start();
@@ -360,6 +458,8 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
 
 function stopVoiceRecording(discardHandlers = false) {
   clearVoiceTimers();
+  sttRestartAttempt = 0;
+  _syncVoiceSessionOffset = null;
   isVoiceRecording = false;
   document.getElementById('btn-mic')?.classList.remove('active');
   setChatInputPlaceholder('무엇이든 물어보세요');
