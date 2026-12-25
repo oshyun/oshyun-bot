@@ -29,6 +29,7 @@ class TestMarkdownRendering(unittest.TestCase):
             "  buildChatRoomChipHtml: () => '',\n"
             "  decodeSafeUrlPart: s => s,\n"
             "  vaultTreeCache: [],\n"
+            "  URL,\n"
             "};\n"
             "vm.createContext(sandbox);\n"
             "vm.runInContext(code, sandbox);\n"
@@ -82,6 +83,13 @@ class TestMarkdownRendering(unittest.TestCase):
         html = self._render_markdown(md)
         self.assertIn("<strong>클렌징폼 (<code>완두콩 1~2알</code>)</strong>", html)
         self.assertIn("<em>(선크림 시 <code>2~3펌프</code> 선행)</em>", html)
+
+    def test_apk_download_link_renders_clickable_chip_even_in_backticks(self):
+        md = "- 웹 OTA 다운로드: `https://oshyun.duckdns.org:58392/api/app/download`"
+        html = self._render_markdown(md)
+        self.assertIn('href="https://oshyun.duckdns.org:58392/api/app/download"', html)
+        self.assertIn("앱 APK 설치/다운로드", html)
+        self.assertNotIn("<code>https://oshyun.duckdns.org:58392/api/app/download</code>", html)
 
     def test_css_nested_list_and_code_wrap_rules(self):
         with open(self.chat_css, "r", encoding="utf-8") as f:

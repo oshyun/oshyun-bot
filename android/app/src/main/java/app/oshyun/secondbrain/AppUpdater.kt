@@ -35,6 +35,9 @@ object AppUpdater {
     @Volatile
     private var isChecking = false
 
+    @Volatile
+    private var isDownloading = false
+
     fun checkForUpdate(activity: AppCompatActivity, silent: Boolean) {
         if (isChecking || activity.isFinishing || activity.isDestroyed) return
         isChecking = true
@@ -97,6 +100,48 @@ object AppUpdater {
     }
 
     private fun downloadAndInstall(activity: AppCompatActivity, info: AppReleaseInfo) {
+        val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
+        val targetFile = File(updatesDir, "second-bot-v${info.versionName}-c${info.versionCode}.apk")
+        downloadAndLaunchApk(
+            activity = activity,
+            dialogTitle = "v${info.versionName} 다운로드 중…",
+            downloadUrl = info.downloadUrl,
+            targetFile = targetFile,
+            expectedSha256 = info.sha256,
+        )
+    }
+
+    fun installFromUrl(
+        activity: AppCompatActivity,
+        url: String,
+        suggestedFilename: String = "second-bot-update.apk",
+    ) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty() || activity.isFinishing || activity.isDestroyed) return
+        val safeName = suggestedFilename.trim().ifEmpty { "second-bot-update.apk" }
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+        val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
+        val targetFile = File(updatesDir, safeName)
+        downloadAndLaunchApk(
+            activity = activity,
+            dialogTitle = "APK 다운로드 중…",
+            downloadUrl = cleanUrl,
+            targetFile = targetFile,
+            expectedSha256 = "",
+        )
+    }
+
+    private fun downloadAndLaunchApk(
+        activity: AppCompatActivity,
+        dialogTitle: String,
+        downloadUrl: String,
+        targetFile: File,
+        expectedSha256: String,
+    ) {
+        if (isDownloading || activity.isFinishing || activity.isDestroyed) return
+        isDownloading = true
+
         val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             max = 100
@@ -104,53 +149,73 @@ object AppUpdater {
             setPadding(pad, pad / 2, pad, pad / 2)
         }
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("v${info.versionName} 다운로드 중…")
+            .setTitle(dialogTitle)
             .setMessage("잠시만 기다려 주세요.")
             .setView(progressBar)
             .setCancelable(false)
             .create()
         dialog.show()
 
-        val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
         // 이전 임시 APK 정리
-        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
-        val targetFile = File(updatesDir, "second-bot-v${info.versionName}-c${info.versionCode}.apk")
+        targetFile.parentFile?.listFiles()?.forEach { runCatching { it.delete() } }
         val serverUrl = AppPrefs.getServerUrl(activity)
 
         activity.lifecycleScope.launch {
-            var lastPct = -1
-            val ok = ServerApiClient.downloadFile(serverUrl, info.downloadUrl, targetFile) { done, total ->
-                if (total > 0L) {
-                    val pct = ((done * 100L) / total).toInt().coerceIn(0, 100)
-                    if (pct != lastPct) {
-                        lastPct = pct
-                        activity.runOnUiThread {
-                            progressBar.isIndeterminate = false
-                            progressBar.progress = pct
-                            dialog.setMessage("$pct% 다운로드 완료")
+            try {
+                var lastPct = -1
+                val ok = ServerApiClient.downloadFile(serverUrl, downloadUrl, targetFile) { done, total ->
+                    if (total > 0L) {
+                        val pct = ((done * 100L) / total).toInt().coerceIn(0, 100)
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            activity.runOnUiThread {
+                                progressBar.isIndeterminate = false
+                                progressBar.progress = pct
+                                dialog.setMessage("$pct% 다운로드 완료")
+                            }
                         }
                     }
                 }
-            }
-            if (!ok || !targetFile.exists()) {
-                runCatching { dialog.dismiss() }
-                toast(activity, "APK 다운로드에 실패했습니다.")
-                return@launch
-            }
-
-            if (info.sha256.isNotBlank()) {
-                val actualHash = withContext(Dispatchers.IO) { sha256Hex(targetFile) }
-                if (!actualHash.equals(info.sha256, ignoreCase = true)) {
-                    runCatching { targetFile.delete() }
+                if (!ok || !targetFile.exists()) {
                     runCatching { dialog.dismiss() }
-                    toast(activity, "파일 무결성 검증(SHA-256)에 실패했습니다.")
+                    toast(activity, "APK 다운로드에 실패했습니다.")
                     return@launch
                 }
-            }
 
-            runCatching { dialog.dismiss() }
-            launchInstaller(activity, targetFile)
+                val isValidApk = withContext(Dispatchers.IO) { isLikelyApkFile(targetFile) }
+                if (!isValidApk) {
+                    runCatching { targetFile.delete() }
+                    runCatching { dialog.dismiss() }
+                    toast(activity, "유효한 APK 파일이 아닙니다. 로그인 상태를 확인해 주세요.")
+                    return@launch
+                }
+
+                if (expectedSha256.isNotBlank()) {
+                    val actualHash = withContext(Dispatchers.IO) { sha256Hex(targetFile) }
+                    if (!actualHash.equals(expectedSha256, ignoreCase = true)) {
+                        runCatching { targetFile.delete() }
+                        runCatching { dialog.dismiss() }
+                        toast(activity, "파일 무결성 검증(SHA-256)에 실패했습니다.")
+                        return@launch
+                    }
+                }
+
+                runCatching { dialog.dismiss() }
+                launchInstaller(activity, targetFile)
+            } finally {
+                isDownloading = false
+            }
         }
+    }
+
+    private fun isLikelyApkFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 4L) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(2)
+                input.read(header) == 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+            }
+        }.getOrDefault(false)
     }
 
     private fun launchInstaller(activity: AppCompatActivity, apkFile: File) {

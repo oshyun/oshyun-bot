@@ -252,13 +252,27 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(bridge, "OshyunAndroid")
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            enqueueNativeDownload(url, userAgent, contentDisposition, mimeType)
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val uri = runCatching { Uri.parse(url) }.getOrNull()
+            val serverHost = Uri.parse(AppPrefs.getServerUrl(this)).host
+            val isApk = mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+                (uri != null && isApkDownloadUri(uri, serverHost)) ||
+                fileName.endsWith(".apk", ignoreCase = true)
+            if (isApk) {
+                AppUpdater.installFromUrl(this, url, fileName)
+            } else {
+                enqueueNativeDownload(url, userAgent, contentDisposition, mimeType)
+            }
         }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val serverHost = Uri.parse(AppPrefs.getServerUrl(this@MainActivity)).host
+                if (isApkDownloadUri(uri, serverHost)) {
+                    AppUpdater.installFromUrl(this@MainActivity, uri.toString())
+                    return true
+                }
                 if (uri.host == serverHost) {
                     return false
                 }
@@ -645,6 +659,13 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }
+    }
+
+    private fun isApkDownloadUri(uri: Uri, serverHost: String?): Boolean {
+        val path = uri.path.orEmpty().lowercase()
+        if (path.endsWith(".apk")) return true
+        val sameHost = !serverHost.isNullOrBlank() && uri.host == serverHost
+        return sameHost && (path == "/api/app/download" || path.startsWith("/api/app/download/"))
     }
 
     private fun performNativeHaptic(style: String) {

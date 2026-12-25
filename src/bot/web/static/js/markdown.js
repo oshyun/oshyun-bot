@@ -346,6 +346,7 @@ function buildPrettyLinkHtml(rawUrl, explicitLabel = '') {
   }
 
   const host = parsedUrl.hostname.replace(/^www\./i, '');
+  const isApkLink = isApkDownloadUrl(cleanUrl);
   const isBareOrUrlLabel = !cleanExplicit || /^https?:\/\//i.test(cleanExplicit);
   let displayLabel = cleanExplicit;
   let metaText = '';
@@ -353,6 +354,9 @@ function buildPrettyLinkHtml(rawUrl, explicitLabel = '') {
     if (host && !displayLabel.toLowerCase().includes(host.toLowerCase())) {
       metaText = host;
     }
+  } else if (isApkLink) {
+    displayLabel = '앱 APK 설치/다운로드';
+    metaText = host;
   } else {
     displayLabel = host || cleanUrl;
     const decodedPath = decodeSafeUrlPart(parsedUrl.pathname).replace(/\/+$/, '');
@@ -361,6 +365,10 @@ function buildPrettyLinkHtml(rawUrl, explicitLabel = '') {
     }
   }
   return renderChip(ICONS.globe, displayLabel, metaText, cleanUrl);
+}
+
+function isApkDownloadUrl(url) {
+  return /\/api\/app\/download(?:\/[^/?#]+)?(?:\?|$)|\.apk(?:\?|$)/i.test(String(url || '').trim());
 }
 
 function sanitizeSpanOpenTag(attrStr) {
@@ -459,8 +467,14 @@ function renderInline(str) {
     s = out;
   }
 
-  // 3. 남은 인라인 코드 보호
-  s = s.replace(/`([^`\n]+)`/g, (_, c) => stashToken(`<code>${escapeHtml(c)}</code>`));
+  // 3. 남은 인라인 코드 보호 (APK 다운로드 URL 단독 표기는 클릭 가능한 설치 칩으로 승격)
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => {
+    const trimmed = String(c || '').trim();
+    if (/^https?:\/\/[^\s<>]+$/i.test(trimmed) && isApkDownloadUrl(trimmed)) {
+      return stashToken(buildPrettyLinkHtml(trimmed, ''));
+    }
+    return stashToken(`<code>${escapeHtml(c)}</code>`);
+  });
 
   // 4. 꺾쇠 자동 링크 (<https://...>, <file:///...>)
   s = s.replace(/<((?:https?|file|obsidian):\/\/[^\s<>]+)>/g, (_, url) => stashToken(buildPrettyLinkHtml(url, '')));
