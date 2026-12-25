@@ -2132,7 +2132,8 @@ function handleWsEvent(data) {
     const ttsMode = getTtsMode();
     const wasVoiceTurn = Boolean(data.voiceMode);
     const shouldPlayTts = !isSilent && (ttsMode === 'always' || (ttsMode === 'voice_only' && wasVoiceTurn));
-    if (isCurrentRoom && data.speechText && shouldPlayTts) {
+    // STT가 활성화된 상태에서는 하울링/에코로 입력 버퍼가 오염되지 않도록 자동 TTS 낭독을 건너뜀
+    if (isCurrentRoom && data.speechText && shouldPlayTts && !isVoiceRecording) {
       playTts(data.speechText);
     }
   }

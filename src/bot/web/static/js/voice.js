@@ -85,10 +85,6 @@ function tryStartVoice(silentFailure = false) {
     if (!silentFailure) showToast('이 브라우저는 웹 음성 인식을 지원하지 않습니다. 키보드 받아쓰기를 이용해 주세요.');
     return;
   }
-  if (currentAudio) {
-    try { currentAudio.pause(); } catch (_) {}
-    currentAudio = null;
-  }
   startVoiceRecording(SpeechRecognition, silentFailure);
 }
 
@@ -184,10 +180,10 @@ function toggleVoiceRecording() {
 
 function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = false) {
   try {
-    const liveState = ensureRoomLiveState(currentRoomId);
-    if (liveState && liveState.isRunning) {
-      if (!silentFailure) showToast('답변 생성 중입니다. 잠시 후 말씀해 주세요.');
-      return;
+    // 마이크를 새로 켤 때 재생 중인 TTS가 있으면 중지하여 하울링·에코 방지
+    if (!isRestart && currentAudio) {
+      try { currentAudio.pause(); } catch (_) {}
+      currentAudio = null;
     }
     clearVoiceTimers();
     releaseRecognition(true);
@@ -349,6 +345,10 @@ async function playTts(text, overrideVoice) {
     try { currentAudio.pause(); } catch (_) {}
   }
   const restoreOrbAfterTts = () => {
+    if (isVoiceRecording) {
+      setOrbState('listening', isManualVoiceMode() ? '음성 누적 중…' : '듣고 있습니다…');
+      return;
+    }
     const curRoom = getCurrentRoom();
     const curLive = curRoom ? roomLiveStates[curRoom.id] : null;
     if (curLive && curLive.isRunning) {
