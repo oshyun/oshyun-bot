@@ -689,8 +689,317 @@ function deleteTurnContainer(roomId, turnId, groupId = '') {
   });
 }
 
-// ─── 메시지 말풍선 롱프레스 (브라우저 기본 텍스트 선택 및 개별 복사 버튼 사용) ───
+// ─── 메시지 말풍선 롱프레스 & 우클릭 액션 메뉴 ───
+let _activeMsgContextMenu = null;
+let _activeMsgContextBackdrop = null;
+let _activeMsgContextTarget = null;
+
+function closeMessageContextMenu() {
+  if (_activeMsgContextMenu) {
+    _activeMsgContextMenu.remove();
+    _activeMsgContextMenu = null;
+  }
+  if (_activeMsgContextBackdrop) {
+    _activeMsgContextBackdrop.remove();
+    _activeMsgContextBackdrop = null;
+  }
+  if (_activeMsgContextTarget) {
+    _activeMsgContextTarget.classList.remove('is-context-active');
+    _activeMsgContextTarget = null;
+  }
+}
+
+function _collectMessageActionButtons(msgEl) {
+  if (!msgEl) return { buttons: [], metaText: '' };
+  const isAndroidNative = document.body.classList.contains('android-native');
+  const actionsContainers = Array.from(msgEl.querySelectorAll('.msg-actions'))
+    .filter(el => el.closest('.msg') === msgEl);
+
+  const buttons = [];
+  let metaText = '';
+  for (const container of actionsContainers) {
+    const btns = container.querySelectorAll('button');
+    for (const btn of btns) {
+      if (btn.classList.contains('android-only-btn') && !isAndroidNative) continue;
+      buttons.push(btn);
+    }
+    if (!metaText) {
+      const metaEl = container.querySelector('.msg-meta');
+      if (metaEl && metaEl.textContent) {
+        metaText = metaEl.textContent.trim();
+      }
+    }
+  }
+  return { buttons, metaText };
+}
+
+function openMessageContextMenu(msgEl, clientX, clientY) {
+  if (!msgEl) return;
+  const { buttons, metaText } = _collectMessageActionButtons(msgEl);
+  if (!buttons.length && !metaText) return;
+
+  closeMessageContextMenu();
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'msg-context-backdrop';
+  backdrop.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMessageContextMenu();
+  });
+  backdrop.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMessageContextMenu();
+  });
+
+  const menu = document.createElement('div');
+  menu.className = 'msg-context-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '메시지 작업 메뉴');
+
+  buttons.forEach((srcBtn) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'msg-context-item' + (srcBtn.classList.contains('danger') ? ' danger' : '');
+    item.setAttribute('role', 'menuitem');
+
+    const labelText = (
+      srcBtn.getAttribute('title') ||
+      srcBtn.getAttribute('aria-label') ||
+      srcBtn.textContent ||
+      ''
+    ).trim();
+
+    const svgEl = srcBtn.querySelector('svg');
+    if (svgEl) {
+      const iconClone = svgEl.cloneNode(true);
+      item.appendChild(iconClone);
+    }
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'msg-context-item-label';
+    labelSpan.textContent = labelText || '작업';
+    item.appendChild(labelSpan);
+
+    item.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMessageContextMenu();
+      srcBtn.click();
+    });
+    menu.appendChild(item);
+  });
+
+  if (metaText) {
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'msg-context-meta';
+    metaDiv.textContent = metaText;
+    metaDiv.title = metaText;
+    menu.appendChild(metaDiv);
+  }
+
+  document.body.appendChild(backdrop);
+  document.body.appendChild(menu);
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rect = menu.getBoundingClientRect();
+  const pad = 12;
+
+  let left = clientX - rect.width / 2;
+  left = Math.max(pad, Math.min(left, vw - rect.width - pad));
+
+  let top = clientY - rect.height - 14;
+  if (top < pad) {
+    top = Math.min(vh - rect.height - pad, clientY + 14);
+    menu.style.transformOrigin = 'center top';
+  } else {
+    menu.style.transformOrigin = 'center bottom';
+  }
+
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+
+  msgEl.classList.add('is-context-active');
+  _activeMsgContextBackdrop = backdrop;
+  _activeMsgContextMenu = menu;
+  _activeMsgContextTarget = msgEl;
+
+  requestAnimationFrame(() => {
+    if (_activeMsgContextMenu === menu) {
+      menu.classList.add('open');
+    }
+  });
+}
+
 function bindMessageLongPressEvents() {
-  // 브라우저 기본 텍스트 선택(Native Text Selection) 동작을 보존하고
-  // 메시지 카드별 복사 버튼이 별도로 제공되므로 롱프레스 가로채기 동작은 수행하지 않음.
+  if (window._msgLongPressBound) return;
+  window._msgLongPressBound = true;
+
+  const LONG_PRESS_MS = 440;
+  const PRESS_VISUAL_MS = 110;
+  const TOUCH_MOVE_TOLERANCE = 10;
+  const MOUSE_MOVE_TOLERANCE = 8;
+
+  let pressTimer = null;
+  let visualTimer = null;
+  let activeMsgEl = null;
+  let startX = 0;
+  let startY = 0;
+  let isMouseDown = false;
+  let lastTouchTime = 0;
+  let suppressNextClickUntil = 0;
+  let suppressNextContextMenuUntil = 0;
+
+  const clearPressTimers = () => {
+    if (pressTimer) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    if (visualTimer) {
+      clearTimeout(visualTimer);
+      visualTimer = null;
+    }
+    if (activeMsgEl) {
+      activeMsgEl.classList.remove('is-pressing');
+      activeMsgEl = null;
+    }
+    isMouseDown = false;
+  };
+
+  const isIgnoredPressTarget = (target) => {
+    if (!target || !target.closest) return true;
+    return Boolean(target.closest(
+      '.msg-context-menu, .msg-context-backdrop, button, a, input, textarea, select, summary, .bubble-expand-btn, .thread-card-action-bar'
+    ));
+  };
+
+  const startLongPress = (msgEl, x, y, fromMouse) => {
+    clearPressTimers();
+    const { buttons, metaText } = _collectMessageActionButtons(msgEl);
+    if (!buttons.length && !metaText) return;
+
+    activeMsgEl = msgEl;
+    startX = x;
+    startY = y;
+    isMouseDown = fromMouse;
+
+    visualTimer = setTimeout(() => {
+      if (activeMsgEl) activeMsgEl.classList.add('is-pressing');
+    }, PRESS_VISUAL_MS);
+
+    pressTimer = setTimeout(() => {
+      const targetMsg = activeMsgEl;
+      clearPressTimers();
+      if (!targetMsg) return;
+
+      suppressNextClickUntil = Date.now() + 700;
+      if (!fromMouse) {
+        suppressNextContextMenuUntil = Date.now() + 900;
+      }
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch (_) {}
+      if (!fromMouse && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try { navigator.vibrate(12); } catch (_) {}
+      }
+      openMessageContextMenu(targetMsg, x, y);
+    }, LONG_PRESS_MS);
+  };
+
+  document.addEventListener('touchstart', (e) => {
+    lastTouchTime = Date.now();
+    if (!e.touches || e.touches.length !== 1) {
+      clearPressTimers();
+      return;
+    }
+    if (isIgnoredPressTarget(e.target)) return;
+    const msgEl = e.target.closest('.msg');
+    if (!msgEl) return;
+    startLongPress(msgEl, e.touches[0].clientX, e.touches[0].clientY, false);
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!activeMsgEl || !e.touches || !e.touches[0]) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (Math.hypot(dx, dy) > TOUCH_MOVE_TOLERANCE) {
+      clearPressTimers();
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchend', () => {
+    lastTouchTime = Date.now();
+    clearPressTimers();
+  }, { passive: true });
+
+  document.addEventListener('touchcancel', () => {
+    lastTouchTime = Date.now();
+    clearPressTimers();
+  }, { passive: true });
+
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (Date.now() - lastTouchTime < 700) return;
+    if (isIgnoredPressTarget(e.target)) return;
+    const msgEl = e.target.closest('.msg');
+    if (!msgEl) return;
+    startLongPress(msgEl, e.clientX, e.clientY, true);
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!isMouseDown || !activeMsgEl) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.hypot(dx, dy) > MOUSE_MOVE_TOLERANCE) {
+      clearPressTimers();
+    }
+  }, { passive: true });
+
+  document.addEventListener('mouseup', () => {
+    if (isMouseDown) clearPressTimers();
+  });
+
+  document.addEventListener('contextmenu', (e) => {
+    if (Date.now() < suppressNextContextMenuUntil) {
+      e.preventDefault();
+      return;
+    }
+    const msgEl = e.target && e.target.closest ? e.target.closest('.msg') : null;
+    if (!msgEl) return;
+    if (e.target.closest('a, input, textarea, select')) return;
+
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel && sel.toString().trim().length > 0) return;
+
+    const { buttons, metaText } = _collectMessageActionButtons(msgEl);
+    if (!buttons.length && !metaText) return;
+
+    e.preventDefault();
+    clearPressTimers();
+    openMessageContextMenu(msgEl, e.clientX, e.clientY);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (Date.now() < suppressNextClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressNextClickUntil = 0;
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && _activeMsgContextMenu) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMessageContextMenu();
+    }
+  }, true);
+
+  window.addEventListener('resize', closeMessageContextMenu, { passive: true });
+  document.addEventListener('scroll', (e) => {
+    if (_activeMsgContextMenu && e.target && !e.target.closest?.('.msg-context-menu')) {
+      closeMessageContextMenu();
+    }
+  }, { passive: true, capture: true });
 }

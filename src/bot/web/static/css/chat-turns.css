@@ -802,16 +802,6 @@
   font-size: calc(13px * var(--ui-scale, 1));
 }
 
-.thread.is-flat-timeline .msg-actions {
-  opacity: 0.65;
-  transition: opacity 0.15s ease;
-}
-
-.thread.is-flat-timeline .msg:hover .msg-actions,
-.thread.is-flat-timeline .msg:focus-within .msg-actions {
-  opacity: 1;
-}
-
 .msg-reply-quote {
   display: inline-flex;
   align-items: center;

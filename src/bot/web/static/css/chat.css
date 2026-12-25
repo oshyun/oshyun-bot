@@ -119,11 +119,7 @@
   border-top: none;
 }
 .msg.assistant.is-delegation-ack > .msg-actions {
-  opacity: 0.55;
   margin-top: 2px;
-}
-.msg.assistant.is-delegation-ack:hover > .msg-actions {
-  opacity: 1;
 }
 
 .reply-context-bar {
@@ -722,12 +718,109 @@
 .msg.assistant.sub-agent .queue-status-tag {
   align-self: flex-start;
 }
-.msg-actions { display: flex; align-items: center; gap: 2px; margin-top: 6px; margin-left: -6px; opacity: 0; transition: opacity .15s; }
-.msg:hover .msg-actions, .msg:last-child .msg-actions { opacity: 1; }
-@media (hover: none) { .msg-actions { opacity: 0.92; } }
+/* 기본 상태에서 말풍선 하단/주변 액션 버튼 숨김 (롱프레스/우클릭 컨텍스트 메뉴로 노출) */
+.msg-actions { display: none; align-items: center; gap: 2px; margin-top: 6px; margin-left: -6px; }
 .msg-actions .icon-btn { width: 30px; height: 30px; }
 .msg-actions .icon-btn.danger:hover { color: var(--danger); background: var(--danger-soft); }
 .msg-actions svg.i { width: 15px; height: 15px; }
+
+/* 롱프레스/우클릭 활성 피드백 및 플로팅 컨텍스트 메뉴 */
+.msg {
+  transition: transform 0.14s ease;
+}
+.msg.is-pressing {
+  transform: scale(0.985);
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.msg.is-context-active > .bubble,
+.msg.is-context-active > .md {
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(16, 185, 129, 0.28));
+  border-radius: 14px;
+}
+.msg-context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1199;
+  background: rgba(0, 0, 0, 0.04);
+}
+.msg-context-menu {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 184px;
+  max-width: min(260px, calc(100vw - 24px));
+  padding: 6px;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
+  opacity: 0;
+  transform: scale(0.94);
+  transform-origin: center bottom;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.msg-context-menu.open {
+  opacity: 1;
+  transform: scale(1);
+}
+.msg-context-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(13.5px * var(--ui-scale, 1));
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.msg-context-item:hover,
+.msg-context-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+.msg-context-item:active {
+  background: var(--bg-subtle);
+}
+.msg-context-item.danger {
+  color: var(--danger);
+}
+.msg-context-item.danger:hover,
+.msg-context-item.danger:focus-visible {
+  background: var(--danger-soft);
+}
+.msg-context-item svg.i {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.msg-context-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-context-meta {
+  padding: 6px 12px 4px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
 .msg-meta { font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-3); margin-left: 6px; }
 .msg-time {
   font-size: calc(11px * var(--ui-scale, 1));
