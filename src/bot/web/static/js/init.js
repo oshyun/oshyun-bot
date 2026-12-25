@@ -530,6 +530,9 @@ window.addEventListener('DOMContentLoaded', () => {
       const isVoiceParam = urlParams.has('voice') && urlParams.get('voice') !== '0' && urlParams.get('voice') !== 'false';
       const isAutoParam = urlParams.get('auto') === '1' || urlParams.get('auto') === 'true';
       if (isVoicePath || isVoiceParam || isAutoParam) {
+        if (typeof currentRoomId !== 'undefined' && currentRoomId !== '__core__' && typeof selectRoom === 'function') {
+          selectRoom('__core__', { historyMode: 'replace' });
+        }
         const cleanUrl = new URL(window.location.href);
         if (isVoicePath) cleanUrl.pathname = '/';
         cleanUrl.searchParams.delete('voice');
@@ -588,6 +591,9 @@ function triggerVoiceFromUrlIfRequested(urlObj) {
   const isVoiceParam = urlObj.searchParams.has('voice') && voiceVal !== '0' && voiceVal !== 'false';
   const isAutoParam = urlObj.searchParams.get('auto') === '1' || urlObj.searchParams.get('auto') === 'true';
   if (!isVoicePath && !isVoiceParam && !isAutoParam) return false;
+  if (typeof currentRoomId !== 'undefined' && currentRoomId !== '__core__' && typeof selectRoom === 'function') {
+    selectRoom('__core__', { historyMode: 'replace' });
+  }
   if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
     switchView('chat');
   }
