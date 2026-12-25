@@ -697,6 +697,7 @@ let _msgContextOpenedAt = 0;
 let _msgContextOpenVw = 0;
 let _msgContextOpenVh = 0;
 let _suppressMsgContextMenuUntil = 0;
+let _suppressMsgClickUntil = 0;
 
 function closeMessageContextMenu() {
   if (_activeMsgContextMenu) {
@@ -711,6 +712,8 @@ function closeMessageContextMenu() {
     _activeMsgContextTarget.classList.remove('is-context-active');
     _activeMsgContextTarget = null;
   }
+  document.querySelectorAll('.msg-context-menu, .msg-context-backdrop').forEach(el => el.remove());
+  document.querySelectorAll('.msg.is-context-active').forEach(el => el.classList.remove('is-context-active'));
 }
 
 function _collectMessageActionButtons(msgEl) {
@@ -809,6 +812,14 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
   });
   backdrop.addEventListener('pointercancel', () => {
     backdropPressed = false;
+  });
+  backdrop.addEventListener('pointerup', (e) => {
+    if (!backdropPressed) return;
+    e.preventDefault();
+    e.stopPropagation();
+    backdropPressed = false;
+    _suppressMsgClickUntil = Date.now() + 350;
+    closeMessageContextMenu();
   });
   backdrop.addEventListener('click', (e) => {
     e.preventDefault();
@@ -921,7 +932,6 @@ function bindMessageLongPressEvents() {
   let isMouseDown = false;
   let longPressMenuOpenedThisPress = false;
   let lastTouchTime = 0;
-  let suppressNextClickUntil = 0;
 
   const clearPressTimers = () => {
     if (pressTimer) {
@@ -967,7 +977,7 @@ function bindMessageLongPressEvents() {
       if (!targetMsg) return;
 
       longPressMenuOpenedThisPress = true;
-      suppressNextClickUntil = Date.now() + 800;
+      _suppressMsgClickUntil = Date.now() + 800;
       if (!fromMouse) {
         _suppressMsgContextMenuUntil = Date.now() + 1200;
       }
@@ -986,7 +996,7 @@ function bindMessageLongPressEvents() {
 
   document.addEventListener('touchstart', (e) => {
     lastTouchTime = Date.now();
-    suppressNextClickUntil = 0;
+    _suppressMsgClickUntil = 0;
     longPressMenuOpenedThisPress = false;
     if (!e.touches || e.touches.length !== 1) {
       clearPressTimers();
@@ -1010,7 +1020,7 @@ function bindMessageLongPressEvents() {
   document.addEventListener('touchend', () => {
     lastTouchTime = Date.now();
     if (longPressMenuOpenedThisPress) {
-      suppressNextClickUntil = Date.now() + 350;
+      _suppressMsgClickUntil = Date.now() + 350;
       _suppressMsgContextMenuUntil = Date.now() + 500;
       longPressMenuOpenedThisPress = false;
       try { window.getSelection()?.removeAllRanges(); } catch (_) {}
@@ -1021,7 +1031,7 @@ function bindMessageLongPressEvents() {
   document.addEventListener('touchcancel', () => {
     lastTouchTime = Date.now();
     if (longPressMenuOpenedThisPress) {
-      suppressNextClickUntil = Date.now() + 350;
+      _suppressMsgClickUntil = Date.now() + 350;
       _suppressMsgContextMenuUntil = Date.now() + 500;
       longPressMenuOpenedThisPress = false;
       try { window.getSelection()?.removeAllRanges(); } catch (_) {}
@@ -1032,7 +1042,7 @@ function bindMessageLongPressEvents() {
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     if (Date.now() - lastTouchTime < 700) return;
-    suppressNextClickUntil = 0;
+    _suppressMsgClickUntil = 0;
     longPressMenuOpenedThisPress = false;
     if (isIgnoredPressTarget(e.target)) return;
     const msgEl = e.target.closest('.msg');
@@ -1051,7 +1061,7 @@ function bindMessageLongPressEvents() {
 
   document.addEventListener('mouseup', () => {
     if (longPressMenuOpenedThisPress) {
-      suppressNextClickUntil = Date.now() + 350;
+      _suppressMsgClickUntil = Date.now() + 350;
       longPressMenuOpenedThisPress = false;
       try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
@@ -1060,7 +1070,7 @@ function bindMessageLongPressEvents() {
 
   document.addEventListener('selectstart', (e) => {
     if (e.target && e.target.closest && e.target.closest('input, textarea, [contenteditable="true"]')) return;
-    if ((!isMouseDown && activeMsgEl) || _activeMsgContextMenu || Date.now() < suppressNextClickUntil) {
+    if ((!isMouseDown && activeMsgEl) || _activeMsgContextMenu || Date.now() < _suppressMsgClickUntil) {
       e.preventDefault();
     }
   });
@@ -1090,10 +1100,10 @@ function bindMessageLongPressEvents() {
   }, true);
 
   document.addEventListener('click', (e) => {
-    if (Date.now() < suppressNextClickUntil) {
+    if (Date.now() < _suppressMsgClickUntil) {
       e.preventDefault();
       e.stopPropagation();
-      suppressNextClickUntil = 0;
+      _suppressMsgClickUntil = 0;
     }
   }, true);
 
@@ -1118,4 +1128,8 @@ function bindMessageLongPressEvents() {
       closeMessageContextMenu();
     }
   }, { passive: true, capture: true });
+  window.addEventListener('blur', closeMessageContextMenu);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) closeMessageContextMenu();
+  });
 }
