@@ -155,6 +155,37 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(strip_voice_send_trigger(raw), ("", False))
 
+    def test_manual_edit_buffer_resolution_never_overwrites_user_edit(self):
+        import json
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        voice_js = (root / "src/bot/web/static/js/voice.js").read_text(encoding="utf-8")
+        self.assertIn("function resolveVoiceBaseBuffer", voice_js)
+        self.assertIn("lastVoiceAppliedText", voice_js)
+        self.assertIn("if (!sessionLatestText) return;", voice_js)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node 미설치로 JS 동작 검증 생략")
+
+        script = (
+            "const fs = require('fs');\n"
+            f"const code = fs.readFileSync({json.dumps(str(root / 'src/bot/web/static/js/voice.js'))}, 'utf8');\n"
+            "eval(code);\n"
+            "const c1 = resolveVoiceBaseBuffer('오늘 회의', '내일 오전 회의', '오늘 회의');\n"
+            "if (c1.base !== '내일 오전 회의' || !c1.edited) { console.error(c1); process.exit(1); }\n"
+            "const c2 = resolveVoiceBaseBuffer('오늘 회의', '', '오늘 회의');\n"
+            "if (c2.base !== '' || !c2.edited) { console.error(c2); process.exit(1); }\n"
+            "const c3 = resolveVoiceBaseBuffer('오늘 회의', '오늘 회의', '오늘 회의');\n"
+            "if (c3.base !== '오늘 회의' || c3.edited) { console.error(c3); process.exit(1); }\n"
+            "const merged = joinVoiceSegments(c1.base, '정리해줘');\n"
+            "if (merged !== '내일 오전 회의 정리해줘') { console.error(merged); process.exit(1); }\n"
+        )
+        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
