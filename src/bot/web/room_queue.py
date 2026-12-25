@@ -280,6 +280,29 @@ async def execute_cancel_request(
     }
 
 
+def build_superseded_slot_fields(superseded_task_id: str | None) -> dict[str, Any]:
+    """steer로 대체된 이전 태스크의 슬롯 메타데이터(supersededSlotMsgId/UiRoomId/Title)를 조립한다."""
+    if not superseded_task_id:
+        return {}
+    fields: dict[str, Any] = {}
+    try:
+        rec = master_tasks.get_task(superseded_task_id)
+    except Exception:
+        rec = None
+    if not isinstance(rec, dict):
+        return fields
+    s_slot_id = rec.get("slotMsgId")
+    if isinstance(s_slot_id, int) and s_slot_id > 0:
+        fields["supersededSlotMsgId"] = s_slot_id
+    s_ui_room = rec.get("originRoomId") or rec.get("parentAgentId")
+    if isinstance(s_ui_room, str) and s_ui_room.strip():
+        fields["supersededUiRoomId"] = s_ui_room.strip()
+    s_title = rec.get("title")
+    if isinstance(s_title, str) and s_title.strip():
+        fields["supersededTitle"] = s_title.strip()
+    return fields
+
+
 def interrupt_active_run_for_steer(
     target_room_id: str,
     *,
@@ -540,19 +563,19 @@ async def enqueue_room_turn(
             for p_item in preserved_items:
                 await q.put(p_item)
 
-            await current_broadcast(
-                {
-                    "type": "steered",
-                    "roomId": room_id,
-                    "supersededTaskId": superseded_task_id,
-                    "taskId": task_id,
-                    "text": user_text,
-                    "channel": channel,
-                    "clientMsgId": resolved_client_msg_id,
-                    "userMsgId": user_msg_id,
-                    "createdAt": queue_item["queued_at"],
-                }
-            )
+            steered_payload: dict[str, Any] = {
+                "type": "steered",
+                "roomId": room_id,
+                "supersededTaskId": superseded_task_id,
+                "taskId": task_id,
+                "text": user_text,
+                "channel": channel,
+                "clientMsgId": resolved_client_msg_id,
+                "userMsgId": user_msg_id,
+                "createdAt": queue_item["queued_at"],
+                **build_superseded_slot_fields(superseded_task_id),
+            }
+            await current_broadcast(steered_payload)
         else:
             await q.put(queue_item)
             if is_already_running:

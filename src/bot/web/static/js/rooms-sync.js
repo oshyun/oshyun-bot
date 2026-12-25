@@ -964,7 +964,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
         for (const sid of serverIds) {
           if (typeof sid === 'number' && sid > maxServerId) maxServerId = sid;
         }
-        const serverRecentTail = serverMsgs.slice(-4);
+        const serverRecentTail = serverMsgs.slice(-12);
         const liveRunUserId = data.liveRun ? data.liveRun.userMsgId : null;
         const liveRunClientId = data.liveRun ? data.liveRun.clientMsgId : null;
         const liveQueuedClientIds = new Set(

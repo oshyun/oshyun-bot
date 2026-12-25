@@ -567,8 +567,27 @@ function renderMessagesForCurrentRoom(forceScroll = false, options = {}) {
   const turns = groupEntriesIntoTurns(activeEntries);
   _mergeLazyContainersIntoTurns(turns, room);
 
+  const lastActiveEntry = activeEntries.length > 0 ? activeEntries[activeEntries.length - 1] : null;
+  const lastActiveRole = lastActiveEntry && lastActiveEntry.m
+    ? (lastActiveEntry.m.sender || lastActiveEntry.m.role || 'assistant')
+    : '';
+  const isAdvancingToFirstQueued = Boolean(
+    liveState &&
+    liveState.isRunning &&
+    queuedEntries.length > 0 &&
+    (liveState.isAdvancingQueue || (!liveState.jobId && lastActiveRole && lastActiveRole !== 'user'))
+  );
+
   if (FLAT_CHAT_TIMELINE_MODE) {
-    renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded);
+    renderFlatChronologicalThread(
+      thread,
+      activeEntries,
+      queuedEntries,
+      room,
+      liveState,
+      appendDateDividerIfNeeded,
+      { deferLiveRowToFirstQueued: isAdvancingToFirstQueued }
+    );
   } else {
     if (turns.length >= 2) {
       thread.appendChild(_buildTurnsGlobalBar(turns.length));
@@ -592,6 +611,10 @@ function renderMessagesForCurrentRoom(forceScroll = false, options = {}) {
     queuedEntries.forEach(({ m, idx }, qIdx) => {
       const row = buildMessageRowDom(m, idx, qIdx + 1);
       if (row) thread.appendChild(row);
+      if (qIdx === 0 && FLAT_CHAT_TIMELINE_MODE && isAdvancingToFirstQueued) {
+        const handoverLiveRow = buildLiveRowDom(liveState, room, queuedEntries);
+        if (handoverLiveRow) thread.appendChild(handoverLiveRow);
+      }
     });
   }
 
@@ -1217,13 +1240,17 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
     bucket.substantiveEntries.sort(_compareFlatBucketItems);
     bucket.orderedEntries.sort(_compareFlatBucketItems);
 
+    // 단일 고정 앵커 규칙: 버킷의 타임라인 위치(anchorPos)는 최초 가시 항목(또는 슬롯)의 생성 위치로 영구 고정한다.
+    // 후속 질문이 들어온 뒤 이전 질문 버킷에 추가 보고/슬롯이 합류해도 버킷이 후속 질문 아래로 순간이동하지 않는다.
     const anchorSource = bucket.orderedEntries.length > 0 ? bucket.orderedEntries : bucket.rawEntries;
-    let maxPos = bucket.anchorPos;
+    let firstAnchorPos = (anchorSource[0] && typeof anchorSource[0].pos === 'number')
+      ? anchorSource[0].pos
+      : bucket.anchorPos;
     let maxCreatedRaw = bucket.lastCreatedAt;
     let maxCreatedMs = toMs(maxCreatedRaw);
     anchorSource.forEach(item => {
-      if (typeof item.pos === 'number' && item.pos > maxPos) {
-        maxPos = item.pos;
+      if (typeof item.pos === 'number' && item.pos < firstAnchorPos) {
+        firstAnchorPos = item.pos;
       }
       const ts = item && item.entry && item.entry.m ? item.entry.m.createdAt : 0;
       const ms = toMs(ts);
@@ -1232,7 +1259,7 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
         maxCreatedRaw = ts;
       }
     });
-    bucket.anchorPos = maxPos;
+    bucket.anchorPos = firstAnchorPos;
     bucket.lastCreatedAt = maxCreatedRaw;
 
     bucket.hasHiddenDetails = Boolean(
@@ -1342,9 +1369,13 @@ function _buildThreadAndOpenRoomActionsHtml(childRoomId, label, closeAllResponse
   return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip('${safeId}', '${safeLabel}');">스레드 ↗</button><button type="button" class="consolidated-open-room-link" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom('${safeId}');" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button></span>`;
 }
 
-function _buildSlotLivePreviewHtml(childRoomId) {
+function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj = null) {
   if (!childRoomId) return '';
   const childLive = typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
+  const ownsLive = typeof isLiveStateOwnedBySlot === 'function'
+    ? isLiveStateOwnedBySlot(childLive, slotTaskId, bypassStepObj)
+    : Boolean(childLive && childLive.isRunning);
+  if (!ownsLive) return '';
   const subRoom = typeof getRoomById === 'function' ? getRoomById(childRoomId) : null;
   const parts = [];
 
@@ -1428,20 +1459,26 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
   const bypassStepObj = meta && meta.bypassStepObj;
 
   const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
-  const liveFeed = (childLive && childLive.isRunning && childLive.feed)
+  const isLiveOwned = typeof isLiveStateOwnedBySlot === 'function'
+    ? isLiveStateOwnedBySlot(childLive, taskId, bypassStepObj)
+    : Boolean(childLive && childLive.isRunning);
+  const isQueuedSlot = Boolean(bypassStepObj && bypassStepObj.status === 'queued' && !isLiveOwned);
+  const liveFeed = (isLiveOwned && childLive && childLive.feed)
     ? childLive.feed
-    : ((bypassStepObj && bypassStepObj.reason) || '하위 에이전트가 작업을 실행하고 있습니다…');
+    : ((bypassStepObj && bypassStepObj.reason) || (isQueuedSlot ? '대기열 대기 중…' : '하위 에이전트가 작업을 실행하고 있습니다…'));
   const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
-  const livePreviewHtml = _buildSlotLivePreviewHtml(childRoomId);
+  const livePreviewHtml = isLiveOwned ? _buildSlotLivePreviewHtml(childRoomId, taskId, bypassStepObj) : '';
 
   const section = _createConsolidatedSectionEl(info, 'is-pending-section');
   const headEl = document.createElement('div');
   headEl.className = 'consolidated-section-head';
-  headEl.innerHTML = `<span class="consolidated-section-identity"><span class="consolidated-agent-pill is-pending"><span class="flat-delegation-dot is-running" aria-hidden="true"></span><span class="consolidated-pending-label">${escapeHtml(label)} · 작업 중</span></span>${subTitleHtml}</span>${threadLinkHtml}`;
+  const stateLabelText = isQueuedSlot ? '대기 중' : '작업 중';
+  headEl.innerHTML = `<span class="consolidated-section-identity"><span class="consolidated-agent-pill is-pending"><span class="flat-delegation-dot is-running" aria-hidden="true"></span><span class="consolidated-pending-label">${escapeHtml(label)} · ${stateLabelText}</span></span>${subTitleHtml}</span>${threadLinkHtml}`;
   section.appendChild(headEl);
 
   const slotCard = document.createElement('div');
   slotCard.className = 'msg-slot-placeholder is-consolidated-slot' + (childRoomId ? ' is-child-clickable' : '');
+  slotCard.setAttribute('data-slot-status', isQueuedSlot ? 'queued' : 'running');
   if (childRoomId) {
     slotCard.setAttribute('data-child-room-id', childRoomId);
     if (taskId) slotCard.setAttribute('data-task-id', taskId);
@@ -1630,7 +1667,7 @@ function openAllResponsesModal(bucketKey) {
   }
 }
 
-function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded) {
+function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded, options = {}) {
   thread.classList.add('is-flat-timeline');
   window._flatResponseBucketMap = {};
 
@@ -1744,7 +1781,8 @@ function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, roo
     }
   }
 
-  if (liveState && liveState.isRunning && !latestUserHasPendingSlot) {
+  const deferLiveRowToFirstQueued = Boolean(options && options.deferLiveRowToFirstQueued);
+  if (liveState && liveState.isRunning && !latestUserHasPendingSlot && !deferLiveRowToFirstQueued) {
     appendDateDividerIfNeeded(liveState.startedAt || Date.now());
     const liveRow = buildLiveRowDom(liveState, room, queuedEntries);
     if (liveRow) {

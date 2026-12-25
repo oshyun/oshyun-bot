@@ -299,6 +299,8 @@ async def finalize_cancelled_watch_turn(
             "createdAt": cancel_ts,
             "steered": is_steer_interrupt,
         }
+        if task_id:
+            payload["taskId"] = task_id
         try:
             await bcast(payload)
             build_status_fn = _get_mod_attr("build_status_payload", None)

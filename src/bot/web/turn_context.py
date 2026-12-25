@@ -280,14 +280,16 @@ def resolve_turn_group_context(
     if not latest_existing_gid and room_key in _room_group_ids and _room_group_ids[room_key] and not is_prev_scheduled:
         latest_existing_gid = _room_group_ids[room_key]
 
-    if explicit_reply_gid:
-        active_group_id: str | None = explicit_reply_gid
+    if not enable_turn_container_classify:
+        # 플랫 타임라인 기본 모드: 후속 지시(replyToGroupId)를 포함해 모든 질문 턴마다 고유 group_id를
+        # 발급·고정해 이전 질문 슬롯과 새 후속 질문 슬롯이 서로 버킷을 침범하거나 점프하지 않게 차단한다.
+        # (이전 대화/스레드 맥락 주입은 반환되는 explicit_reply_gid 로 별도 수행된다.)
+        active_group_id: str | None = f"grp-{uuid.uuid4().hex[:12]}"
+        _room_group_ids[room_key] = active_group_id
+    elif explicit_reply_gid:
+        active_group_id = explicit_reply_gid
         _room_group_ids[room_key] = active_group_id
         was_merged_into_latest = True
-    elif not enable_turn_container_classify:
-        # 플랫 타임라인 기본 모드: 질문마다 고유 group_id를 즉시 고정해 비순차/위임 응답을 정확히 1:1 매칭
-        active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
-        _room_group_ids[room_key] = active_group_id
     elif len(prior_msgs) == 0:
         active_group_id = f"grp-{uuid.uuid4().hex[:12]}"
         _room_group_ids[room_key] = active_group_id

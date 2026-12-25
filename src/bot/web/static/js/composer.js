@@ -826,6 +826,9 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
     room.activeGroupId = null;
   }
 
+  const isFlatTimeline = typeof FLAT_CHAT_TIMELINE_MODE !== 'undefined' && FLAT_CHAT_TIMELINE_MODE;
+  const optimisticGroupId = (isExplicitReply && !isFlatTimeline) ? (targetGroupId || null) : null;
+
   if (room) {
     const liveState = ensureRoomLiveState(room.id);
     const existingQueuedCount = getQueuedMessagesCount(room);
@@ -836,8 +839,9 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       role: 'user',
       text: text,
       attachments: uploadedFiles,
-      groupId: targetGroupId || null,
-      containerId: targetGroupId || null,
+      groupId: optimisticGroupId,
+      containerId: optimisticGroupId,
+      replyToGroupId: (isExplicitReply && targetGroupId) ? targetGroupId : undefined,
       createdAt: now
     };
     if (isQueuedSend) {

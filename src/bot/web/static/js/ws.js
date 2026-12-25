@@ -132,8 +132,14 @@ function findOrderedInsertIndex(messages, msgObj) {
   const newId = getNumericMessageId(msgObj);
   if (newId !== null) {
     for (let i = 0; i < limit; i++) {
-      const existingId = getNumericMessageId(messages[i]);
+      const m = messages[i];
+      const existingId = getNumericMessageId(m);
       if (existingId !== null && existingId > newId) {
+        return i;
+      }
+      // 아직 서버 ID를 부여받지 못한 낙관적(in-flight) 전송 메시지는
+      // 이미 DB ID가 확정된 이전 턴의 메시지들보다 항상 뒤에 머물러야 점프가 발생하지 않는다.
+      if (existingId === null && m && !m.queued && m.clientMsgId && m !== msgObj) {
         return i;
       }
     }
@@ -732,13 +738,13 @@ function buildChatRoomChipHtml(room, explicitLabel = '') {
 function _clearLiveStateSafe(roomId, opts) {
   if (typeof clearRoomLiveState === 'function') return clearRoomLiveState(roomId, opts);
   const st = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[roomId] : null;
-  if (st) Object.assign(st, { isRunning: false, jobId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0 });
+  if (st) Object.assign(st, { isRunning: false, jobId: '', taskId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0, isAdvancingQueue: false });
   return st || null;
 }
 
 function ensureRoomLiveState(roomId) {
   if (!roomLiveStates[roomId]) {
-    roomLiveStates[roomId] = { isRunning: false, jobId: '', feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0 };
+    roomLiveStates[roomId] = { isRunning: false, jobId: '', taskId: '', feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, isAdvancingQueue: false };
   }
   return roomLiveStates[roomId];
 }
@@ -878,6 +884,12 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true, options = {}
     if (run.jobId) {
       liveState.jobId = run.jobId;
       liveState.optimisticPendingAt = 0;
+      liveState.isAdvancingQueue = false;
+    }
+    if (run.taskId) {
+      liveState.taskId = run.taskId;
+    } else if (!sameJob) {
+      liveState.taskId = '';
     }
     if (run.asstMsgId && (!sameJob || !liveState.asstMsgId)) {
       liveState.asstMsgId = run.asstMsgId;
@@ -922,7 +934,7 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true, options = {}
     if (room.id === currentRoomId) {
       currentRoomAffected = true;
     } else if (liveState.isRunning) {
-      activeChildSyncEntries.push({ roomId: room.id, feed: liveState.feed || '실행 중…', title: room.title || '' });
+      activeChildSyncEntries.push({ roomId: room.id, feed: liveState.feed || '실행 중…', title: room.title || '', taskId: liveState.taskId || run.taskId || '' });
     }
     if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId && (room.id === currentThreadRoomId || room.sessionId === currentThreadRoomId)) {
       threadRoomAffected = true;
@@ -1001,7 +1013,7 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true, options = {}
       updateSendButtonState();
     } else if (activeChildSyncEntries.length > 0 && typeof updateSubAgentChipsStatus === 'function') {
       activeChildSyncEntries.forEach(entry => {
-        updateSubAgentChipsStatus(entry.roomId, 'running', entry.feed, entry.title);
+        updateSubAgentChipsStatus(entry.roomId, 'running', entry.feed, entry.title, entry.taskId || '');
       });
     }
   }
@@ -1085,16 +1097,51 @@ function handleWsEvent(data) {
   const _clearLiveInEvent = (roomId, opts) => {
     if (typeof clearRoomLiveState === 'function') return clearRoomLiveState(roomId, opts);
     const st = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[roomId] : null;
-    if (st) Object.assign(st, { isRunning: false, jobId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0 });
+    if (st) Object.assign(st, { isRunning: false, jobId: '', taskId: '', asstMsgId: null, replyGroupId: null, feed: '', steps: [], streamText: '', startedAt: 0, queueCount: 0, optimisticPendingAt: 0, isAdvancingQueue: false });
     return st || null;
   };
   const _finishLiveInEvent = (roomId, remainingQueued) => {
     if (typeof finishOrAdvanceRoomLiveState === 'function') return finishOrAdvanceRoomLiveState(roomId, remainingQueued);
     if (remainingQueued > 0) {
       const st = roomLiveStates[roomId] || (roomLiveStates[roomId] = {});
-      return Object.assign(st, { isRunning: true, jobId: '', asstMsgId: null, replyGroupId: null, feed: '다음 대기열 질문 실행 준비 중…', steps: [], streamText: '', startedAt: Date.now(), queueCount: remainingQueued, optimisticPendingAt: Date.now() });
+      return Object.assign(st, { isRunning: true, jobId: '', taskId: '', asstMsgId: null, replyGroupId: null, feed: '다음 대기열 질문 실행 준비 중…', steps: [], streamText: '', startedAt: Date.now(), queueCount: remainingQueued, optimisticPendingAt: Date.now(), isAdvancingQueue: true });
     }
     return _clearLiveInEvent(roomId, { markTerminal: true });
+  };
+  const _markSupersededSlotInRooms = (supersededTaskId, supersededSlotMsgId, childRoomId, supersededTitle) => {
+    const cleanSupTid = String(supersededTaskId || '').trim();
+    const numSupSlotId = (typeof supersededSlotMsgId === 'number' && supersededSlotMsgId > 0) ? supersededSlotMsgId : null;
+    if (!cleanSupTid && !numSupSlotId) return false;
+    let currentRoomChanged = false;
+    if (typeof chatRooms !== 'undefined' && Array.isArray(chatRooms)) {
+      chatRooms.forEach(rm => {
+        if (!rm || !Array.isArray(rm.messages)) return;
+        let rmChanged = false;
+        rm.messages.forEach(m => {
+          if (!m || typeof m !== 'object') return;
+          const matchesSlot = Boolean(
+            (numSupSlotId && m.id === numSupSlotId) ||
+            (cleanSupTid && m.slotTaskId === cleanSupTid) ||
+            (cleanSupTid && Array.isArray(m.steps) && m.steps.some(s => s && String(s.taskId || '') === cleanSupTid))
+          );
+          if (!matchesSlot) return;
+          const titleLabel = supersededTitle || m.subagentTitle || childRoomId || '하위 작업';
+          m.isSlotPlaceholder = false;
+          if (!String(m.text || '').trim()) {
+            m.text = `🔄 **[${titleLabel}]** 후속 지시(steer)로 방향 전환되었습니다.`;
+          }
+          if (Array.isArray(m.steps)) {
+            m.steps = m.steps.map(s => (s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'))
+              ? { ...s, isSlotPlaceholder: false, status: 'superseded', reason: '후속 지시(steer)로 방향 전환되었습니다.' }
+              : s);
+          }
+          rmChanged = true;
+        });
+        if (rmChanged && rm.id === currentRoomId) currentRoomChanged = true;
+      });
+    }
+    if (currentRoomChanged) saveChatRoomsToStorage();
+    return currentRoomChanged;
   };
   if (_handleWsGlobalEvent(data)) return;
   if (_handleWsRoomMetaEvent(data)) return;
@@ -1423,6 +1470,16 @@ function handleWsEvent(data) {
       }
     }
 
+    // steer 로 이전 슬롯이 방향 전환된 경우 새 슬롯 마운트 직전에 기존 슬롯 상태를 즉시 superseded 로 확정해 위아래 중복 갱신을 차단
+    if (data.supersededTaskId || data.supersededSlotMsgId) {
+      _markSupersededSlotInRooms(
+        data.supersededTaskId,
+        data.supersededSlotMsgId,
+        targetId,
+        data.supersededTitle || data.title || targetId
+      );
+    }
+
     // 발주처(마스터/전문가) 방 타임라인 하단에 사전 예약 슬롯(slotMsgId)을 즉시 마운트 (패턴 E: 발주 순서 고정 및 기존 방 재사용 시 묻힘 방지)
     const uiRoomId = String(data.targetUiRoomId || data.originRoomId || dispatchParent || '').trim();
     const slotMsgId = (typeof data.slotMsgId === 'number' && data.slotMsgId > 0) ? data.slotMsgId : null;
@@ -1550,12 +1607,14 @@ function handleWsEvent(data) {
     }
     liveState.isRunning = true;
     liveState.optimisticPendingAt = 0;
+    liveState.isAdvancingQueue = false;
     targetRoom.status = 'running';
     if (typeof updateInlineChatChipsStatus === 'function') updateInlineChatChipsStatus(targetRoom.id, 'running');
     if (data.jobId) liveState.jobId = data.jobId;
+    liveState.taskId = data.taskId || '';
     if (data.asstMsgId) liveState.asstMsgId = data.asstMsgId;
     if (typeof upsertServerActiveRun === 'function') {
-      upsertServerActiveRun({ roomId: targetRoom.id, id: targetRoom.id, jobId: data.jobId || '', isRunning: true });
+      upsertServerActiveRun({ roomId: targetRoom.id, id: targetRoom.id, jobId: data.jobId || '', taskId: data.taskId || undefined, isRunning: true });
     }
     liveState.feed = '생각하는 중…';
     liveState.steps = [];
@@ -1573,7 +1632,7 @@ function handleWsEvent(data) {
       updateSendButtonState();
     }
     if (typeof updateSubAgentChipsStatus === 'function') {
-      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed || '생각하는 중…', targetRoom.title);
+      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed || '생각하는 중…', targetRoom.title, liveState.taskId || '');
     }
   }
 
@@ -1625,6 +1684,8 @@ function handleWsEvent(data) {
   function _handleWsTurnSteered(data, targetRoom, liveState, isCurrentRoom, isThreadRoom) {
     if (typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer();
     liveState.isRunning = true;
+    liveState.isAdvancingQueue = false;
+    liveState.taskId = data.taskId || '';
     liveState.feed = '방향 전환(steer) 실행 중…';
     liveState.steps = [];
     liveState.streamText = '';
@@ -1641,10 +1702,16 @@ function handleWsEvent(data) {
         channel: data.channel || 'web',
         queued: false,
         createdAt: data.createdAt || Date.now()
-      }, { beforeQueued: true });
+      }, { clearQueued: true, beforeQueued: true });
       liveState.queueCount = renumberQueuedMessages(targetRoom);
       saveChatRoomsToStorage();
     }
+    const supersededAffectedCurrent = _markSupersededSlotInRooms(
+      data.supersededTaskId,
+      data.supersededSlotMsgId,
+      targetRoom ? targetRoom.id : '',
+      data.supersededTitle || (targetRoom ? targetRoom.title : '')
+    );
     if (data.supersededTaskId) {
       document.querySelectorAll(`.msg-slot-placeholder[data-task-id="${data.supersededTaskId}"]`).forEach(slotCard => {
         const feedEl = slotCard.querySelector('.slot-live-feed-text');
@@ -1654,21 +1721,24 @@ function handleWsEvent(data) {
       });
     }
     renderRoomList();
-    if (isCurrentRoom) {
-      setOrbState('thinking', liveState.feed);
-      renderMessagesForCurrentRoom(true);
-      updateSendButtonState();
+    if (isCurrentRoom || supersededAffectedCurrent) {
+      if (isCurrentRoom) {
+        setOrbState('thinking', liveState.feed);
+        updateSendButtonState();
+      }
+      renderMessagesForCurrentRoom(isCurrentRoom);
     }
     if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();
   }
 
-  function _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, nextText) {
+  function _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, nextText, activeTaskId = '') {
     liveState.isRunning = true;
+    if (activeTaskId) liveState.taskId = activeTaskId;
     liveState.streamText = nextText;
     liveState.feed = '답변 작성 중…';
     setAgentAvatarStatus('working', liveState.feed);
     if (typeof updateSubAgentChipsStatus === 'function') {
-      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title);
+      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, activeTaskId || liveState.taskId || '');
     }
     if (isCurrentRoom) {
       setOrbState('thinking', liveState.feed);
@@ -1685,6 +1755,8 @@ function handleWsEvent(data) {
     if (data.jobId && liveState.jobId && data.jobId !== liveState.jobId) {
       return true;
     }
+    const activeTaskId = String(data.taskId || liveState.taskId || '').trim();
+    if (activeTaskId) liveState.taskId = activeTaskId;
     const isDevTask = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(targetRoom) : false;
     const toDisplayFeed = (raw, streaming = false) => (
       isDevTask
@@ -1702,7 +1774,7 @@ function handleWsEvent(data) {
       liveState.feed = toDisplayFeed(rawFeed, Boolean(liveState.streamText));
       setAgentAvatarStatus(isThinking ? 'thinking' : 'working', liveState.feed);
       if (typeof updateSubAgentChipsStatus === 'function') {
-        updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title);
+        updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, activeTaskId);
       }
       if (isCurrentRoom) {
         setOrbState('thinking', liveState.feed);
@@ -1721,7 +1793,7 @@ function handleWsEvent(data) {
       }
       setAgentAvatarStatus('working', liveState.feed);
       if (typeof updateSubAgentChipsStatus === 'function') {
-        updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title);
+        updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, activeTaskId);
       }
       if (isCurrentRoom) {
         setOrbState('thinking', liveState.feed);
@@ -1733,12 +1805,12 @@ function handleWsEvent(data) {
     }
     if (data.type === 'stream_delta') {
       const delta = data.delta || '';
-      if (delta) _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, (liveState.streamText || '') + delta);
+      if (delta) _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, (liveState.streamText || '') + delta, activeTaskId);
       return true;
     }
     if (data.type === 'stream_chunk') {
       const chunkText = data.text || '';
-      if (chunkText) _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, chunkText);
+      if (chunkText) _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, chunkText, activeTaskId);
       return true;
     }
     if (data.type === 'progress') {
@@ -1750,7 +1822,7 @@ function handleWsEvent(data) {
       const activeFeed = liveState.feed || '답변을 준비하고 있어요…';
       setAgentAvatarStatus('working', activeFeed);
       if (typeof updateSubAgentChipsStatus === 'function') {
-        updateSubAgentChipsStatus(targetRoom.id, 'running', activeFeed, targetRoom.title);
+        updateSubAgentChipsStatus(targetRoom.id, 'running', activeFeed, targetRoom.title, activeTaskId);
       }
       if (isCurrentRoom) {
         setOrbState('thinking', activeFeed);
@@ -1812,8 +1884,9 @@ function handleWsEvent(data) {
       renderMessagesForCurrentRoom();
       updateSendButtonState();
     }
+    const cancelTaskId = String(data.taskId || liveState.taskId || '').trim();
     if (typeof updateSubAgentChipsStatus === 'function') {
-      updateSubAgentChipsStatus(targetRoom.id, 'error', '작업 취소됨', targetRoom.title);
+      updateSubAgentChipsStatus(targetRoom.id, 'error', '작업 취소됨', targetRoom.title, cancelTaskId);
     }
     if (typeof updateInlineChatChipsStatus === 'function') {
       updateInlineChatChipsStatus(targetRoom.id, 'failed', targetRoom.title);
@@ -1821,6 +1894,8 @@ function handleWsEvent(data) {
     }
     if (targetRoom && targetRoom.id) {
       document.querySelectorAll(`.msg-slot-placeholder[data-child-room-id="${targetRoom.id}"]`).forEach(slotCard => {
+        const cardTid = String(slotCard.getAttribute('data-task-id') || '').trim();
+        if (cancelTaskId && cardTid && cardTid !== cancelTaskId) return;
         const feedEl = slotCard.querySelector('.slot-live-feed-text');
         if (feedEl) feedEl.textContent = '🛑 사용자에 의해 실행이 중단되었습니다.';
         const spinner = slotCard.querySelector('.spinner');
@@ -1839,10 +1914,21 @@ function handleWsEvent(data) {
         chatRooms.forEach(rm => {
           if (rm && Array.isArray(rm.messages)) {
             rm.messages.forEach(m => {
-              if (m && (m.bypassedFromRoomId === targetRoom.id || (Array.isArray(m.steps) && m.steps.some(s => s && (s.roomId === targetRoom.id || s.bypassedFromRoomId === targetRoom.id))))) {
+              if (!m || (!m.isSlotPlaceholder && String(m.text || '').trim())) return;
+              const mTid = _getSlotMessageTaskId(m);
+              if (cancelTaskId && mTid && mTid !== cancelTaskId) return;
+              const matchesTarget = m.bypassedFromRoomId === targetRoom.id ||
+                (Array.isArray(m.steps) && m.steps.some(s => s && (s.roomId === targetRoom.id || s.bypassedFromRoomId === targetRoom.id)));
+              if (matchesTarget) {
+                m.isSlotPlaceholder = false;
                 m.isError = true;
                 if (!String(m.text || '').trim()) {
                   m.text = `🛑 **[${targetRoom.title || targetRoom.id}]** 하위 작업이 취소되었습니다.`;
+                }
+                if (Array.isArray(m.steps)) {
+                  m.steps = m.steps.map(s => (s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'))
+                    ? { ...s, isSlotPlaceholder: false, status: 'cancelled', reason: '작업 취소됨' }
+                    : s);
                 }
                 anySlotUpdated = true;
               }
@@ -1857,8 +1943,19 @@ function handleWsEvent(data) {
     }
   }
 
+  function _getSlotMessageTaskId(m) {
+    if (!m || typeof m !== 'object') return '';
+    if (m.slotTaskId) return String(m.slotTaskId).trim();
+    if (Array.isArray(m.steps)) {
+      const bStep = m.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass') && s.taskId);
+      if (bStep && bStep.taskId) return String(bStep.taskId).trim();
+    }
+    return '';
+  }
+
   function _reconcileParentSlotsForChild(childRoomId, taskId, replyText, isErr) {
     if (!childRoomId || typeof chatRooms === 'undefined' || !Array.isArray(chatRooms)) return;
+    const cleanTaskId = String(taskId || '').trim();
     const fallbackSlotText = replyText || (isErr ? '⚠️ 작업이 중단되었습니다.' : '작업이 정상적으로 완료되었습니다.');
     let hydratedCurrentRoom = false;
     chatRooms.forEach(rm => {
@@ -1866,9 +1963,17 @@ function handleWsEvent(data) {
       let rmChanged = false;
       rm.messages.forEach(m => {
         if (!m) return;
-        const matchesChild = m.bypassedFromRoomId === childRoomId ||
-          (taskId && m.slotTaskId === taskId) ||
-          (Array.isArray(m.steps) && m.steps.some(s => s && (s.roomId === childRoomId || s.bypassedFromRoomId === childRoomId || (taskId && s.taskId === taskId))));
+        const mTaskId = _getSlotMessageTaskId(m);
+        // 동일 하위 방을 재사용하는 다중 슬롯(후속 지시/대기열/steer)에서 taskId가 다르면 절대 다른 슬롯을 덮어쓰지 않는다.
+        if (cleanTaskId && mTaskId && mTaskId !== cleanTaskId) return;
+        const bypassStep = Array.isArray(m.steps)
+          ? m.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'))
+          : null;
+        if (bypassStep && (bypassStep.status === 'superseded' || bypassStep.status === 'cancelled')) return;
+        if (bypassStep && bypassStep.status === 'queued' && !cleanTaskId) return;
+        const matchesChild = (cleanTaskId && mTaskId === cleanTaskId) ||
+          m.bypassedFromRoomId === childRoomId ||
+          (Array.isArray(m.steps) && m.steps.some(s => s && (s.roomId === childRoomId || s.bypassedFromRoomId === childRoomId)));
         if (matchesChild && (m.isSlotPlaceholder || !String(m.text || '').trim())) {
           m.isSlotPlaceholder = false;
           m.isError = Boolean(isErr);
@@ -1920,17 +2025,19 @@ function handleWsEvent(data) {
 
     if (typeof updateSubAgentChipsStatus === 'function') {
       const isErr = Boolean(data.error || (replyText && (replyText.startsWith('⚠️ 오류') || replyText.includes('도구 실행 실패'))));
+      const resTaskId = String(data.taskId || liveState.taskId || '').trim();
       if (!isDelegationResult) {
         const resStatus = isErr ? 'error' : (remainingQueued > 0 ? 'running' : 'done');
         const resReason = isErr ? (data.error || '오류 발생') : (remainingQueued > 0 ? '다음 질문 실행 중...' : '정상 완료');
-        updateSubAgentChipsStatus(targetRoom.id, resStatus, resReason, targetRoom.title);
+        updateSubAgentChipsStatus(targetRoom.id, resStatus, resReason, targetRoom.title, resTaskId);
       }
       if (data.bypassedFromRoomId) {
         updateSubAgentChipsStatus(
           data.bypassedFromRoomId,
           data.isSuccess === false ? 'error' : 'done',
           data.isSuccess === false ? (data.error || '오류 발생') : '정상 완료',
-          data.subagentTitle || ''
+          data.subagentTitle || '',
+          resTaskId
         );
       }
       if (Array.isArray(data.delegatedRooms)) {

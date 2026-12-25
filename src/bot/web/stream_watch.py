@@ -266,6 +266,12 @@ async def _run_stream_tail_loop(
     last_stream_len = len(live_snapshot.get("streamText") or "")
     last_activity_ts = time.time()
     last_progress_heartbeat_ts = time.time()
+    active_task_id = live_snapshot.get("taskId") or None
+
+    async def _bcast_live(payload: dict[str, Any]) -> None:
+        if active_task_id and "taskId" not in payload:
+            payload["taskId"] = active_task_id
+        await current_broadcast(payload)
 
     while not tail_stop_event.is_set():
         had_data = False
@@ -295,7 +301,7 @@ async def _run_stream_tail_loop(
                                         feed_txt = step_item.get("title") or "도구 실행 중…"
                                         _room_live_feeds[room_key] = feed_txt
                                         live_snapshot["feed"] = feed_txt
-                                        await current_broadcast({
+                                        await _bcast_live({
                                             "type": "agent_step",
                                             "jobId": job_id,
                                             "roomId": room_id,
@@ -310,7 +316,7 @@ async def _run_stream_tail_loop(
                                         if collected_steps[-1].get("detail") == detail_txt:
                                             continue
                                         collected_steps[-1]["detail"] = detail_txt
-                                        await current_broadcast({
+                                        await _bcast_live({
                                             "type": "agent_step_update",
                                             "jobId": job_id,
                                             "roomId": room_id,
@@ -324,7 +330,7 @@ async def _run_stream_tail_loop(
                                     feed_txt = step_item.get("title") or "thinking"
                                     _room_live_feeds[room_key] = feed_txt
                                     live_snapshot["feed"] = feed_txt
-                                    await current_broadcast({
+                                    await _bcast_live({
                                         "type": "agent_step",
                                         "jobId": job_id,
                                         "roomId": room_id,
@@ -341,7 +347,7 @@ async def _run_stream_tail_loop(
                                             (last_step.get("detail") or "") + f"\n결과: {res_detail[:300]}"
                                         ).strip()
                                     if dev_task:
-                                        await current_broadcast({
+                                        await _bcast_live({
                                             "type": "agent_step_update",
                                             "jobId": job_id,
                                             "roomId": room_id,
@@ -403,7 +409,7 @@ async def _run_stream_tail_loop(
                                             (target_step.get("detail") or "") + f"\n결과 ({line_c}줄): {p_view}"
                                         ).strip()
                                     if dev_task:
-                                        await current_broadcast({
+                                        await _bcast_live({
                                             "type": "agent_step_update",
                                             "jobId": job_id,
                                             "roomId": room_id,
@@ -418,7 +424,7 @@ async def _run_stream_tail_loop(
                                         _room_live_feeds[room_key] = "답변 작성 중…"
                                         live_snapshot["feed"] = "답변 작성 중…"
                                         live_snapshot["streamText"] = (live_snapshot.get("streamText") or "") + delta
-                                        await current_broadcast({
+                                        await _bcast_live({
                                             "type": "stream_delta",
                                             "jobId": job_id,
                                             "roomId": room_id,
@@ -481,7 +487,7 @@ async def _run_stream_tail_loop(
                                     _room_live_feeds[room_key] = "답변 작성 중…"
                                     # out_file의 text_delta 스트리밍이 전혀 없었던 경우(비동기 지연 등)에만 transcript 최종 텍스트로 보완 브로드캐스트
                                     if not prev_stream:
-                                        await current_broadcast({
+                                        await _bcast_live({
                                             "type": "stream_chunk",
                                             "jobId": job_id,
                                             "roomId": room_id,
@@ -503,7 +509,7 @@ async def _run_stream_tail_loop(
                                     feed_txt = "thinking"
                                     _room_live_feeds[room_key] = feed_txt
                                     live_snapshot["feed"] = feed_txt
-                                    await current_broadcast({
+                                    await _bcast_live({
                                         "type": "agent_step",
                                         "jobId": job_id,
                                         "roomId": room_id,
@@ -524,7 +530,7 @@ async def _run_stream_tail_loop(
                     _room_live_feeds[room_key] = feed_txt
                     live_snapshot["feed"] = feed_txt
                     try:
-                        await current_broadcast({
+                        await _bcast_live({
                             "type": "progress",
                             "jobId": job_id,
                             "roomId": room_id,

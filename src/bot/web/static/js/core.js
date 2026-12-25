@@ -714,6 +714,7 @@ function clearRoomLiveState(roomId, options = {}) {
     }
     st.isRunning = false;
     st.jobId = '';
+    st.taskId = '';
     st.asstMsgId = null;
     st.replyGroupId = null;
     st.feed = '';
@@ -722,6 +723,7 @@ function clearRoomLiveState(roomId, options = {}) {
     st.startedAt = 0;
     st.queueCount = 0;
     st.optimisticPendingAt = 0;
+    st.isAdvancingQueue = false;
   }
   if (!opts.keepServerActive) {
     removeServerActiveRun(rid);
@@ -736,6 +738,7 @@ function finishOrAdvanceRoomLiveState(roomId, remainingQueued) {
     const st = roomLiveStates[rid] || (roomLiveStates[rid] = {});
     st.isRunning = true;
     st.jobId = '';
+    st.taskId = '';
     st.asstMsgId = null;
     st.replyGroupId = null;
     st.feed = '다음 대기열 질문 실행 준비 중…';
@@ -744,6 +747,7 @@ function finishOrAdvanceRoomLiveState(roomId, remainingQueued) {
     st.startedAt = Date.now();
     st.queueCount = remainingQueued;
     st.optimisticPendingAt = Date.now();
+    st.isAdvancingQueue = true;
     return st;
   }
   return clearRoomLiveState(rid, { markTerminal: true });

@@ -595,6 +595,17 @@ function renderSubAgentChipBadgeHtml(status, reasonText = '') {
   }
 }
 
+function isLiveStateOwnedBySlot(childLive, slotTaskId = '', bypassStepObj = null) {
+  if (!childLive || !childLive.isRunning) return false;
+  const sTid = String(slotTaskId || (bypassStepObj && bypassStepObj.taskId) || '').trim();
+  const lTid = String(childLive.taskId || '').trim();
+  if (sTid && lTid && sTid !== lTid) return false;
+  if (bypassStepObj && bypassStepObj.status === 'queued') {
+    return Boolean(sTid && lTid && sTid === lTid);
+  }
+  return true;
+}
+
 function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle = '', taskId = '') {
   if (!roomId && !roomTitle && !taskId) return;
   const normStatus = (newStatus === 'running' || newStatus === 'error' || newStatus === 'cancelled')
@@ -645,12 +656,19 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
 
   // 1-B. DOM Fast-Path: 패턴 E 사전 예약 슬롯 카드(.msg-slot-placeholder)의 실시간 피드 및 상태 태그 갱신
   if (roomId) {
-    const previewHtml = typeof _buildSlotLivePreviewHtml === 'function' ? _buildSlotLivePreviewHtml(roomId) : '';
+    const cleanTaskId = String(taskId || '').trim();
     const matchesTaskAttr = (el) => {
-      if (!taskId || !el || typeof el.getAttribute !== 'function') return true;
-      const elTask = el.getAttribute('data-task-id');
-      return !elTask || elTask === taskId;
+      if (!el || typeof el.getAttribute !== 'function') return true;
+      const elTask = String(el.getAttribute('data-task-id') || '').trim();
+      const elSlotStatus = String(el.getAttribute('data-slot-status') || '').trim();
+      if (cleanTaskId && elTask && elTask !== cleanTaskId) return false;
+      // 대기열(queued) 상태 슬롯은 자기 자신의 taskId가 명시적으로 일치할 때만 실시간 갱신한다.
+      if (elSlotStatus === 'queued') {
+        return Boolean(cleanTaskId && elTask && elTask === cleanTaskId);
+      }
+      return true;
     };
+    const previewHtml = typeof _buildSlotLivePreviewHtml === 'function' ? _buildSlotLivePreviewHtml(roomId, cleanTaskId) : '';
     document.querySelectorAll(`.slot-live-preview-body[data-child-room-id="${roomId}"]`).forEach(previewEl => {
       const slotCard = typeof previewEl.closest === 'function' ? previewEl.closest('.msg-slot-placeholder') : null;
       if (slotCard && slotCard.classList && slotCard.classList.contains('is-completed')) return;
@@ -666,22 +684,26 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
       }
     });
     document.querySelectorAll(`.consolidated-section.is-pending-section[data-child-room-id="${roomId}"]`).forEach(sec => {
-      if (!matchesTaskAttr(sec)) return;
+      const slotCard = sec.querySelector('.msg-slot-placeholder');
+      if (!matchesTaskAttr(slotCard || sec)) return;
       const dotEl = sec.querySelector('.consolidated-agent-pill .flat-delegation-dot');
       if (dotEl) {
         dotEl.classList.remove('is-running', 'is-done', 'is-error');
         dotEl.classList.add(`is-${normStatus}`);
       }
       const lblEl = sec.querySelector('.consolidated-pending-label');
-      if (lblEl && normStatus !== 'running') {
+      if (lblEl) {
         const baseName = lblEl.textContent.split(' · ')[0] || '하위 작업';
-        const nextLabel = `${baseName} · ${statusLabel}`;
+        const nextLabel = normStatus === 'running' ? `${baseName} · 작업 중` : `${baseName} · ${statusLabel}`;
         if (lblEl.textContent !== nextLabel) lblEl.textContent = nextLabel;
       }
     });
     document.querySelectorAll(`.msg-slot-placeholder[data-child-room-id="${roomId}"]`).forEach(slotCard => {
       if (slotCard.classList && slotCard.classList.contains('is-completed')) return;
       if (!matchesTaskAttr(slotCard)) return;
+      if (normStatus === 'running' && slotCard.getAttribute('data-slot-status') === 'queued') {
+        slotCard.setAttribute('data-slot-status', 'running');
+      }
       const feedEl = slotCard.querySelector('.slot-live-feed-text');
       if (feedEl && finalReason && feedEl.textContent !== finalReason) {
         feedEl.textContent = finalReason;
@@ -980,7 +1002,11 @@ function extractSlotMetadata(m) {
   if (isBypassOrSlot) {
     let childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
     const hasServerActive = Boolean(typeof serverStatus !== 'undefined' && serverStatus && Array.isArray(serverStatus.activeRuns));
-    const isChildServerRunning = hasServerActive && Boolean(childRoomId) && serverStatus.activeRuns.some(r => r && (r.roomId === childRoomId || r.id === childRoomId));
+    const isChildServerRunning = hasServerActive && Boolean(childRoomId) && serverStatus.activeRuns.some(r => {
+      if (!r || (r.roomId !== childRoomId && r.id !== childRoomId)) return false;
+      if (targetThreadTaskId && r.taskId && String(r.taskId) !== String(targetThreadTaskId)) return false;
+      return true;
+    });
     let matchedTask = null;
     if (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks)) {
       if (targetThreadTaskId) {
@@ -997,21 +1023,23 @@ function extractSlotMetadata(m) {
       }
     }
     const taskSt = matchedTask ? String(matchedTask.status || '').toLowerCase() : '';
+    const stepSt = bypassStepObj ? String(bypassStepObj.status || '').toLowerCase() : '';
     const subRoomSt = subRoom ? String(subRoom.status || '').toLowerCase() : '';
-    const isTaskTerminal = ['done', 'completed', 'failed', 'error', 'cancelled', 'stalled', 'superseded'].includes(taskSt);
+    const isTaskTerminal = ['done', 'completed', 'failed', 'error', 'cancelled', 'stalled', 'superseded'].includes(taskSt)
+      || ['done', 'completed', 'failed', 'error', 'cancelled', 'superseded', 'lost'].includes(stepSt);
     const isRoomTerminal = ['completed', 'failed', 'error', 'cancelled'].includes(subRoomSt);
     const rawCreated = Number(m.createdAt || 0);
     const createdMs = rawCreated > 0 ? (rawCreated < 1e12 ? rawCreated * 1000 : rawCreated) : 0;
     const isSlotAgedOut = hasServerActive && Boolean(childRoomId) && (!bypassStepObj || bypassStepObj.status !== 'queued') && createdMs > 0 && (Date.now() - createdMs > 10000);
-    if (childLive && childLive.isRunning && !isChildServerRunning && (isTaskTerminal || isRoomTerminal)) {
+    if (childLive && childLive.isRunning && !isChildServerRunning && !isTaskTerminal && isRoomTerminal) {
       const keepOpt = typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(childLive);
       if (!keepOpt) {
         if (typeof clearRoomLiveState === 'function') clearRoomLiveState(childRoomId, { markTerminal: true });
         else childLive.isRunning = false;
       }
     }
-    const isChildLiveRunning = Boolean(childLive && childLive.isRunning);
-    const isAuthoritativelyFinished = !isChildLiveRunning && !isChildServerRunning && (isTaskTerminal || isRoomTerminal || isSlotAgedOut);
+    const isChildLiveRunning = isLiveStateOwnedBySlot(childLive, targetThreadTaskId, bypassStepObj);
+    const isAuthoritativelyFinished = isTaskTerminal || (!isChildLiveRunning && !isChildServerRunning && (isRoomTerminal || isSlotAgedOut));
 
     isSlotPending = !String(m.text || '').trim() && !isAuthoritativelyFinished && (
       Boolean(m.isSlotPlaceholder) ||
@@ -1026,7 +1054,7 @@ function extractSlotMetadata(m) {
       (typeof m.text === 'string' && (m.text.startsWith('⚠️') || m.text.startsWith('🛑')))
     );
     if (isSlotPending) {
-      const isQ = bypassStepObj && bypassStepObj.status === 'queued' && !isChildLiveRunning;
+      const isQ = Boolean(bypassStepObj && bypassStepObj.status === 'queued' && !isChildLiveRunning);
       slotStatusText = isQ ? '대기 중' : '실행 중';
       if (isQ) {
         slotStatusPillHtml = `<span class="model-tag slot-status-pill is-queued"><span class="slot-spin-dot"></span><span class="slot-status-label">${slotStatusText}</span></span>`;
@@ -1175,25 +1203,29 @@ function buildSlotBodyDom(m, meta, isNested = false) {
       `;
       return doneCard;
     }
-    const liveFeed = (childLive && childLive.isRunning && childLive.feed)
+    const slotTaskId = (meta && meta.targetThreadTaskId) || m.slotTaskId || '';
+    const isLiveOwned = isLiveStateOwnedBySlot(childLive, slotTaskId, bypassStepObj);
+    const isQueuedSlot = Boolean(bypassStepObj && bypassStepObj.status === 'queued' && !isLiveOwned);
+    const liveFeed = (isLiveOwned && childLive && childLive.feed)
       ? childLive.feed
-      : ((bypassStepObj && bypassStepObj.reason) || '하위 에이전트가 작업을 실행하고 있습니다…');
+      : ((bypassStepObj && bypassStepObj.reason) || (isQueuedSlot ? '대기열 대기 중…' : '하위 에이전트가 작업을 실행하고 있습니다…'));
     const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
     const isReusedSlot = Boolean(bypassStepObj && bypassStepObj.reused);
     const slotCard = document.createElement('div');
     slotCard.className = 'msg-slot-placeholder' + (childRoomId ? ' is-child-clickable' : '');
+    slotCard.setAttribute('data-slot-status', isQueuedSlot ? 'queued' : 'running');
     if (childRoomId) {
       slotCard.setAttribute('data-child-room-id', childRoomId);
-      if (meta && meta.targetThreadTaskId) {
-        slotCard.setAttribute('data-task-id', String(meta.targetThreadTaskId));
+      if (slotTaskId) {
+        slotCard.setAttribute('data-task-id', String(slotTaskId));
       }
       slotCard.addEventListener('click', (ev) => {
         ev.stopPropagation();
         handleSafeChildRoomNavigation(ev, childRoomId);
       });
     }
-    const livePreviewHtml = (childRoomId && typeof _buildSlotLivePreviewHtml === 'function')
-      ? _buildSlotLivePreviewHtml(childRoomId)
+    const livePreviewHtml = (childRoomId && isLiveOwned && typeof _buildSlotLivePreviewHtml === 'function')
+      ? _buildSlotLivePreviewHtml(childRoomId, slotTaskId, bypassStepObj)
       : '';
     slotCard.innerHTML = `
       <div class="slot-placeholder-top">

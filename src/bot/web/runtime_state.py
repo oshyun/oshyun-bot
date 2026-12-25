@@ -385,6 +385,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             "roomId": target_room_id,
             "sessionId": snap.get("sessionId") or _room_session_ids.get(r_key),
             "jobId": snap.get("jobId") or "",
+            "taskId": snap.get("taskId") or None,
             "asstMsgId": snap.get("asstMsgId"),
             "userMsgId": snap.get("userMsgId"),
             "clientMsgId": snap.get("clientMsgId"),

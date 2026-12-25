@@ -421,7 +421,7 @@ async def execute_chat_turn(
         )
     poke_master_supervisor()
 
-    await current_broadcast({
+    started_payload: dict[str, Any] = {
         "type": "started",
         "jobId": job_id,
         "roomId": room_id,
@@ -442,7 +442,10 @@ async def execute_chat_turn(
         "effort": live_snapshot["effort"],
         "startedAt": live_snapshot["startedAt"],
         "userCreatedAt": resolved_user_created_at,
-    })
+    }
+    if task_id:
+        started_payload["taskId"] = task_id
+    await current_broadcast(started_payload)
 
     _schedule_background_classifiers(
         room_key=room_key,
@@ -673,14 +676,17 @@ async def execute_chat_turn(
                 lastActivityAt=time.time(),
             )
         poke_master_supervisor()
-        await current_broadcast({
+        progress_payload: dict[str, Any] = {
             "type": "progress",
             "jobId": job_id,
             "roomId": room_id,
             "feed": clean_feed,
             "elapsedSeconds": elapsed_secs,
             "stepCount": visible_step_count,
-        })
+        }
+        if task_id:
+            progress_payload["taskId"] = task_id
+        await current_broadcast(progress_payload)
 
     async def _handle_watch_cancelled() -> None:
         is_steer_interrupt = (room_key in _steered_rooms) and not is_shutting_down()
@@ -1045,6 +1051,8 @@ async def execute_chat_turn(
         "notifyLevel": notify_level,
         "silentNotification": is_silent_notification,
     }
+    if task_id:
+        result_payload["taskId"] = task_id
     if delegated_subagents:
         result_payload["delegatedRooms"] = delegated_subagents
 

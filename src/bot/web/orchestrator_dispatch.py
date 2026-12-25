@@ -773,7 +773,9 @@ async def _finalize_dispatch_response(
     dispatch_event["steered"] = actual_steer
     dispatch_event["deliveryMode"] = actual_mode
     if superseded_task_id:
+        from bot.web.room_queue import build_superseded_slot_fields
         dispatch_event["supersededTaskId"] = superseded_task_id
+        dispatch_event.update(build_superseded_slot_fields(superseded_task_id))
     if not defer_broadcast:
         await current_broadcast(dispatch_event)
 
