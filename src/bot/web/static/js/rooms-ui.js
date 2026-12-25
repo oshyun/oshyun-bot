@@ -1464,35 +1464,83 @@ function bindRoomLongPressEvents() {
   if (!sidebarEl || sidebarEl._gesturesBound) return;
   sidebarEl._gesturesBound = true;
 
-  let pressTimer = null;
-  let visualTimer = null;
+  const lpApi = window.OshyunLongPress;
   let startX = 0;
   let startY = 0;
   let targetItem = null;
-  let lastTouchTime = 0;
   let isSwiping = false;
   let swipeDirectionDecided = false;
-  let hasSwiped = false;
   let isDraggingMouse = false;
 
+  const resetSwipeState = () => {
+    if (targetItem) {
+      targetItem.classList.remove('pressing', 'swiping');
+      if (!targetItem.classList.contains('swiped-open')) {
+        targetItem.closest('.room-item-wrap')?.classList.remove('swipe-active');
+      }
+      targetItem.style.transform = '';
+    }
+    targetItem = null;
+    isSwiping = false;
+    swipeDirectionDecided = false;
+    isDraggingMouse = false;
+  };
+
+  const ABORT_CANCEL_REASONS = new Set(['scroll', 'multitouch', 'blur', 'visibility', 'pagehide', 'pointercancel', 'touchcancel']);
+  const pressCtrl = lpApi.createController({
+    holdMs: lpApi.DEFAULTS.LONG_PRESS_MS,
+    visualDelayMs: lpApi.DEFAULTS.VISUAL_DELAY_MS,
+    moveTolerance: lpApi.DEFAULTS.MOVE_TOLERANCE_PX,
+    haptic: true,
+    hapticMs: 12,
+    clearSelection: true,
+    onVisualStart: (ctx) => {
+      if (ctx && ctx.target && !isSwiping) ctx.target.classList.add('pressing');
+    },
+    onVisualEnd: (ctx) => {
+      if (ctx && ctx.target && !isSwiping) ctx.target.classList.remove('pressing');
+    },
+    onLongPress: (ctx) => {
+      const roomId = ctx && ctx.data && ctx.data.roomId;
+      if (!roomId || isSwiping) return;
+      awaitingRoomLongPressRelease = true;
+      lastRoomLongPressTime = Date.now();
+      suppressRoomClickUntil = Date.now() + 2000;
+      suppressNextRoomClick = true;
+      enterRoomSelectionMode(roomId);
+      targetItem = null;
+    },
+    onCancel: (_ctx, reason) => {
+      if (ABORT_CANCEL_REASONS.has(reason) && !isSwiping) resetSwipeState();
+    },
+  });
+
   const clearTimers = () => {
-    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-    if (visualTimer) { clearTimeout(visualTimer); visualTimer = null; }
-    if (targetItem && !isSwiping) { targetItem.classList.remove('pressing'); }
+    pressCtrl.cancel('manual');
+    if (targetItem && !isSwiping) {
+      targetItem.classList.remove('pressing');
+    }
   };
 
   const resetClickSuppression = () => {
     awaitingRoomLongPressRelease = false;
     suppressRoomClickUntil = 0;
     suppressNextRoomClick = false;
+    pressCtrl.resetSuppression();
   };
 
   const finishLongPressRelease = () => {
+    pressCtrl.finish();
     if (awaitingRoomLongPressRelease) {
       awaitingRoomLongPressRelease = false;
       suppressRoomClickUntil = Date.now() + 600;
     }
   };
+
+  const isIgnoredRoomTarget = (target) => (
+    !target || !target.closest ||
+    Boolean(target.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn'))
+  );
 
   const startGesture = (itemEl, clientX, clientY, isMouse = false) => {
     clearTimers();
@@ -1511,24 +1559,16 @@ function bindRoomLongPressEvents() {
     startY = clientY;
     isSwiping = false;
     swipeDirectionDecided = false;
-    hasSwiped = false;
     isDraggingMouse = isMouse;
 
     if (!isRoomSelectionMode) {
-      visualTimer = setTimeout(() => {
-        if (targetItem && !isSwiping) targetItem.classList.add('pressing');
-    }, 260);
-
-      pressTimer = setTimeout(() => {
-        if (!targetItem || isSwiping) return;
-        targetItem.classList.remove('pressing');
-        awaitingRoomLongPressRelease = true;
-        lastRoomLongPressTime = Date.now();
-        suppressRoomClickUntil = Date.now() + 2000;
-        suppressNextRoomClick = true;
-        enterRoomSelectionMode(roomId);
-        targetItem = null;
-      }, 440);
+      pressCtrl.start({
+        clientX,
+        clientY,
+        fromMouse: isMouse,
+        target: itemEl,
+        data: { roomId },
+      });
     }
   };
 
@@ -1538,25 +1578,27 @@ function bindRoomLongPressEvents() {
     const dy = clientY - startY;
 
     if (isRoomSelectionMode) {
-      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) clearTimers();
+      pressCtrl.move(clientX, clientY);
       return;
     }
 
+    const tol = lpApi.DEFAULTS.MOVE_TOLERANCE_PX;
     if (!swipeDirectionDecided) {
-      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) {
+      if (Math.abs(dy) >= tol && Math.abs(dy) >= Math.abs(dx)) {
         swipeDirectionDecided = true;
         clearTimers();
-        targetItem = null;
+        resetSwipeState();
         return;
       }
-      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+      if (Math.abs(dx) >= tol && Math.abs(dx) > Math.abs(dy)) {
         swipeDirectionDecided = true;
         isSwiping = true;
-        hasSwiped = true;
         clearTimers();
         targetItem.classList.remove('pressing');
         targetItem.classList.add('swiping');
         targetItem.closest('.room-item-wrap')?.classList.add('swipe-active');
+      } else {
+        pressCtrl.move(clientX, clientY);
       }
     }
 
@@ -1570,7 +1612,7 @@ function bindRoomLongPressEvents() {
   };
 
   const endGesture = (clientX) => {
-    clearTimers();
+    pressCtrl.cancel('end');
     if (targetItem) {
       targetItem.classList.remove('pressing');
       if (isSwiping) {
@@ -1614,11 +1656,20 @@ function bindRoomLongPressEvents() {
     isDraggingMouse = false;
   };
 
+  const abortGesture = () => {
+    clearTimers();
+    resetSwipeState();
+    finishLongPressRelease();
+  };
+
   sidebarEl.addEventListener('touchstart', (e) => {
-    if (!e.touches || e.touches.length !== 1) return;
-    lastTouchTime = Date.now();
+    pressCtrl.markTouch();
+    if (!e.touches || e.touches.length !== 1) {
+      abortGesture();
+      return;
+    }
     resetClickSuppression();
-    if (e.target.closest('.room-actions-inline') || e.target.closest('.room-check') || e.target.closest('.room-swipe-del-btn') || e.target.closest('.sb-tree-del-btn')) return;
+    if (isIgnoredRoomTarget(e.target)) return;
     const item = e.target.closest('.room-item, .sb-tree-item');
     if (!item) return;
 
@@ -1629,36 +1680,28 @@ function bindRoomLongPressEvents() {
   }, { passive: true });
 
   sidebarEl.addEventListener('touchmove', (e) => {
-    if (!e.touches || !e.touches[0]) return;
+    if (!e.touches || e.touches.length !== 1) {
+      abortGesture();
+      return;
+    }
     moveGesture(e.touches[0].clientX, e.touches[0].clientY);
   }, { passive: true });
 
   sidebarEl.addEventListener('touchend', (e) => {
-    lastTouchTime = Date.now();
+    pressCtrl.markTouch();
     const clientX = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX : startX;
     endGesture(clientX);
   }, { passive: true });
 
   sidebarEl.addEventListener('touchcancel', () => {
-    lastTouchTime = Date.now();
-    clearTimers();
-    if (targetItem) {
-      targetItem.classList.remove('pressing', 'swiping');
-      if (!targetItem.classList.contains('swiped-open')) {
-        targetItem.closest('.room-item-wrap')?.classList.remove('swipe-active');
-      }
-      targetItem.style.transform = '';
-      targetItem = null;
-    }
-    finishLongPressRelease();
-    isSwiping = false;
+    pressCtrl.markTouch();
+    abortGesture();
   }, { passive: true });
 
   sidebarEl.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    if (Date.now() - lastTouchTime < 600) return;
+    if (e.button !== 0 || pressCtrl.isRecentTouch()) return;
     resetClickSuppression();
-    if (e.target.closest('.room-actions-inline') || e.target.closest('.room-check') || e.target.closest('.room-swipe-del-btn') || e.target.closest('.sb-tree-del-btn')) return;
+    if (isIgnoredRoomTarget(e.target)) return;
     const item = e.target.closest('.room-item, .sb-tree-item');
     if (!item) return;
     startGesture(item, e.clientX, e.clientY, true);
@@ -1674,6 +1717,12 @@ function bindRoomLongPressEvents() {
     endGesture(e.clientX);
   });
 
+  sidebarEl.addEventListener('scroll', () => {
+    if (pressCtrl.isPending() || (targetItem && !isSwiping)) {
+      abortGesture();
+    }
+  }, { passive: true, capture: true });
+
   sidebarEl.addEventListener('contextmenu', (e) => {
     const item = e.target.closest('.room-item, .sb-tree-item');
     if (!item) return;
@@ -1682,8 +1731,9 @@ function bindRoomLongPressEvents() {
     if (
       awaitingRoomLongPressRelease ||
       Date.now() < suppressRoomClickUntil ||
+      pressCtrl.shouldSuppressContextMenu() ||
       (Date.now() - lastRoomLongPressTime < 1200) ||
-      (Date.now() - lastTouchTime < 1000)
+      pressCtrl.isRecentTouch(1000)
     ) {
       return;
     }

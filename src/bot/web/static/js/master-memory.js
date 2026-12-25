@@ -705,7 +705,27 @@ function initMsbMemoryDragAndDrop() {
     return ghost;
   }
 
+  const lpApi = window.OshyunLongPress || null;
+  const LONG_PRESS_HOLD_MS = lpApi ? lpApi.DEFAULTS.LONG_PRESS_MS : 450;
+  const MOVE_TOLERANCE_PX = lpApi ? lpApi.DEFAULTS.MOVE_TOLERANCE_PX : 9;
+  const cardPressCtrl = lpApi ? lpApi.createController({
+    holdMs: LONG_PRESS_HOLD_MS,
+    visualDelayMs: -1,
+    moveTolerance: MOVE_TOLERANCE_PX,
+    haptic: false, // activateTouchDrag 에서 단일 햅틱 처리
+    clearSelection: true,
+    onLongPress: (ctx) => {
+      activateTouchDrag({ clientX: ctx.startX, clientY: ctx.startY });
+    },
+    onCancel: (_ctx, reason) => {
+      if (reason !== 'cleanup' && reason !== 'restart' && touchState && !touchState.active) {
+        cleanupAllDragState();
+      }
+    },
+  }) : null;
+
   function cleanupAllDragState() {
+    if (cardPressCtrl) cardPressCtrl.cancel('cleanup');
     if (touchState) {
       if (touchState.timer) clearTimeout(touchState.timer);
       if (touchState.hoveredNode) touchState.hoveredNode.classList.remove('drag-over');
@@ -794,7 +814,7 @@ function initMsbMemoryDragAndDrop() {
     });
   });
 
-  // 모바일 터치 드래그 지원 (핸들 즉시 드래그 / 카드 220ms 롱프레스 드래그)
+  // 모바일 터치 드래그 지원 (핸들 즉시 드래그 / 카드 공통 롱프레스 드래그)
   function activateTouchDrag(touch) {
     if (!touchState || touchState.active) return;
     if (!isMsbSidebarOpen() || !touchState.cardEl || !touchState.cardEl.isConnected) {
@@ -804,7 +824,10 @@ function initMsbMemoryDragAndDrop() {
     touchState.active = true;
     touchState.cardEl.classList.add('is-dragging');
     setPipelineDragState(true, touchState.fromTier);
-    if (navigator.vibrate) {
+    if (lpApi) {
+      lpApi.clearTextSelection();
+      lpApi.triggerHaptic(false, 15);
+    } else if (navigator.vibrate) {
       try { navigator.vibrate(15); } catch (_) {}
     }
     const ghost = createMemoryDragGhost(touchState.cardEl);
@@ -835,8 +858,16 @@ function initMsbMemoryDragAndDrop() {
     };
     if (isHandle) {
       activateTouchDrag(touch);
+    } else if (cardPressCtrl) {
+      cardPressCtrl.markTouch();
+      cardPressCtrl.start({
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+        fromMouse: false,
+        target: card,
+      });
     } else {
-      touchState.timer = setTimeout(() => activateTouchDrag(touch), 220);
+      touchState.timer = setTimeout(() => activateTouchDrag(touch), LONG_PRESS_HOLD_MS);
     }
   }, { passive: true });
 
@@ -848,10 +879,14 @@ function initMsbMemoryDragAndDrop() {
     }
     const touch = e.touches[0];
     if (!touchState.active) {
-      const dx = Math.abs(touch.clientX - touchState.startX);
-      const dy = Math.abs(touch.clientY - touchState.startY);
-      if (dx > 8 || dy > 8) {
-        cleanupAllDragState();
+      if (cardPressCtrl) {
+        if (cardPressCtrl.move(touch.clientX, touch.clientY)) cleanupAllDragState();
+      } else {
+        const dx = Math.abs(touch.clientX - touchState.startX);
+        const dy = Math.abs(touch.clientY - touchState.startY);
+        if (Math.hypot(dx, dy) > MOVE_TOLERANCE_PX) {
+          cleanupAllDragState();
+        }
       }
       return;
     }
@@ -873,7 +908,20 @@ function initMsbMemoryDragAndDrop() {
     }
   }, { passive: false });
 
+  listEl.addEventListener('contextmenu', e => {
+    if (touchState || (cardPressCtrl && cardPressCtrl.shouldSuppressContextMenu())) {
+      e.preventDefault();
+    }
+  });
+
+  document.addEventListener('scroll', () => {
+    if (touchState && !touchState.active) {
+      cleanupAllDragState();
+    }
+  }, { passive: true, capture: true });
+
   const finishTouchDrag = () => {
+    if (cardPressCtrl) cardPressCtrl.finish();
     if (!touchState) return;
     const targetTier = touchState.active && touchState.hoveredNode ? touchState.hoveredNode.dataset.tier : null;
     const itemId = touchState.itemId;

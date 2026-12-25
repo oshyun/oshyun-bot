@@ -919,35 +919,30 @@ function bindMessageLongPressEvents() {
   if (window._msgLongPressBound) return;
   window._msgLongPressBound = true;
 
-  const LONG_PRESS_MS = 440;
-  const PRESS_VISUAL_MS = 110;
-  const TOUCH_MOVE_TOLERANCE = 10;
-  const MOUSE_MOVE_TOLERANCE = 8;
-
-  let pressTimer = null;
-  let visualTimer = null;
-  let activeMsgEl = null;
-  let startX = 0;
-  let startY = 0;
-  let isMouseDown = false;
-  let longPressMenuOpenedThisPress = false;
-  let lastTouchTime = 0;
-
-  const clearPressTimers = () => {
-    if (pressTimer) {
-      clearTimeout(pressTimer);
-      pressTimer = null;
-    }
-    if (visualTimer) {
-      clearTimeout(visualTimer);
-      visualTimer = null;
-    }
-    if (activeMsgEl) {
-      activeMsgEl.classList.remove('is-pressing');
-      activeMsgEl = null;
-    }
-    isMouseDown = false;
-  };
+  const lpApi = window.OshyunLongPress;
+  const pressCtrl = lpApi.createController({
+    holdMs: lpApi.DEFAULTS.LONG_PRESS_MS,
+    visualDelayMs: lpApi.DEFAULTS.VISUAL_DELAY_MS,
+    moveTolerance: lpApi.DEFAULTS.MOVE_TOLERANCE_PX,
+    haptic: true,
+    hapticMs: 12,
+    clearSelection: true,
+    onVisualStart: (ctx) => {
+      if (ctx && ctx.target) ctx.target.classList.add('is-pressing');
+    },
+    onVisualEnd: (ctx) => {
+      if (ctx && ctx.target) ctx.target.classList.remove('is-pressing');
+    },
+    onLongPress: (ctx) => {
+      const targetMsg = ctx && ctx.target;
+      if (!targetMsg) return;
+      _suppressMsgClickUntil = Date.now() + 800;
+      if (!ctx.fromMouse) {
+        _suppressMsgContextMenuUntil = Date.now() + lpApi.DEFAULTS.CONTEXT_SUPPRESS_MS;
+      }
+      openMessageContextMenu(targetMsg, ctx.startX, ctx.startY);
+    },
+  });
 
   const isIgnoredPressTarget = (target) => {
     if (!target || !target.closest) return true;
@@ -957,49 +952,21 @@ function bindMessageLongPressEvents() {
   };
 
   const startLongPress = (msgEl, x, y, fromMouse) => {
-    clearPressTimers();
     const { buttons, metaText } = _collectMessageActionButtons(msgEl);
     if (!buttons.length && !metaText) return;
-
-    activeMsgEl = msgEl;
-    startX = x;
-    startY = y;
-    isMouseDown = fromMouse;
-    longPressMenuOpenedThisPress = false;
-
-    visualTimer = setTimeout(() => {
-      if (activeMsgEl) activeMsgEl.classList.add('is-pressing');
-    }, PRESS_VISUAL_MS);
-
-    pressTimer = setTimeout(() => {
-      const targetMsg = activeMsgEl;
-      clearPressTimers();
-      if (!targetMsg) return;
-
-      longPressMenuOpenedThisPress = true;
-      _suppressMsgClickUntil = Date.now() + 800;
-      if (!fromMouse) {
-        _suppressMsgContextMenuUntil = Date.now() + 1200;
-      }
-      try {
-        window.getSelection()?.removeAllRanges();
-      } catch (_) {}
-      const isAndroidUa = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
-      const isAndroidNative = document.body.classList.contains('android-native');
-      // Android Chrome/WebView는 자체 롱프레스(contextmenu) 시스템 햅틱을 1회 발생시키므로 JS 중복 진동 생략
-      if (!fromMouse && !isAndroidUa && !isAndroidNative && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try { navigator.vibrate(12); } catch (_) {}
-      }
-      openMessageContextMenu(targetMsg, x, y);
-    }, LONG_PRESS_MS);
+    pressCtrl.start({
+      clientX: x,
+      clientY: y,
+      fromMouse,
+      target: msgEl,
+    });
   };
 
   document.addEventListener('touchstart', (e) => {
-    lastTouchTime = Date.now();
+    pressCtrl.markTouch();
     _suppressMsgClickUntil = 0;
-    longPressMenuOpenedThisPress = false;
     if (!e.touches || e.touches.length !== 1) {
-      clearPressTimers();
+      pressCtrl.cancel('multitouch');
       return;
     }
     if (isIgnoredPressTarget(e.target)) return;
@@ -1009,41 +976,31 @@ function bindMessageLongPressEvents() {
   }, { passive: true });
 
   document.addEventListener('touchmove', (e) => {
-    if (!activeMsgEl || !e.touches || !e.touches[0]) return;
-    const dx = e.touches[0].clientX - startX;
-    const dy = e.touches[0].clientY - startY;
-    if (Math.hypot(dx, dy) > TOUCH_MOVE_TOLERANCE) {
-      clearPressTimers();
+    if (!pressCtrl.isPending()) return;
+    if (!e.touches || e.touches.length !== 1) {
+      pressCtrl.cancel('multitouch');
+      return;
     }
+    pressCtrl.move(e.touches[0].clientX, e.touches[0].clientY);
   }, { passive: true });
 
-  document.addEventListener('touchend', () => {
-    lastTouchTime = Date.now();
-    if (longPressMenuOpenedThisPress) {
-      _suppressMsgClickUntil = Date.now() + 350;
+  const endTouchPress = () => {
+    pressCtrl.markTouch();
+    if (pressCtrl.finish()) {
+      _suppressMsgClickUntil = Date.now() + lpApi.DEFAULTS.CLICK_SUPPRESS_MS;
       _suppressMsgContextMenuUntil = Date.now() + 500;
-      longPressMenuOpenedThisPress = false;
-      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
-    clearPressTimers();
-  }, { passive: true });
-
+  };
+  document.addEventListener('touchend', endTouchPress, { passive: true });
   document.addEventListener('touchcancel', () => {
-    lastTouchTime = Date.now();
-    if (longPressMenuOpenedThisPress) {
-      _suppressMsgClickUntil = Date.now() + 350;
-      _suppressMsgContextMenuUntil = Date.now() + 500;
-      longPressMenuOpenedThisPress = false;
-      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
-    }
-    clearPressTimers();
+    pressCtrl.markTouch();
+    pressCtrl.cancel('touchcancel');
+    pressCtrl.finish();
   }, { passive: true });
 
   document.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    if (Date.now() - lastTouchTime < 700) return;
+    if (e.button !== 0 || pressCtrl.isRecentTouch()) return;
     _suppressMsgClickUntil = 0;
-    longPressMenuOpenedThisPress = false;
     if (isIgnoredPressTarget(e.target)) return;
     const msgEl = e.target.closest('.msg');
     if (!msgEl) return;
@@ -1051,32 +1008,27 @@ function bindMessageLongPressEvents() {
   });
 
   document.addEventListener('mousemove', (e) => {
-    if (!isMouseDown || !activeMsgEl) return;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-    if (Math.hypot(dx, dy) > MOUSE_MOVE_TOLERANCE) {
-      clearPressTimers();
-    }
+    const ctx = pressCtrl.getContext();
+    if (!ctx || !ctx.fromMouse) return;
+    pressCtrl.move(e.clientX, e.clientY);
   }, { passive: true });
 
   document.addEventListener('mouseup', () => {
-    if (longPressMenuOpenedThisPress) {
-      _suppressMsgClickUntil = Date.now() + 350;
-      longPressMenuOpenedThisPress = false;
-      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+    const ctx = pressCtrl.getContext();
+    if (pressCtrl.finish() && ctx && ctx.fromMouse) {
+      _suppressMsgClickUntil = Date.now() + lpApi.DEFAULTS.CLICK_SUPPRESS_MS;
     }
-    if (isMouseDown) clearPressTimers();
   });
 
   document.addEventListener('selectstart', (e) => {
     if (e.target && e.target.closest && e.target.closest('input, textarea, [contenteditable="true"]')) return;
-    if ((!isMouseDown && activeMsgEl) || _activeMsgContextMenu || Date.now() < _suppressMsgClickUntil) {
+    if (pressCtrl.isActiveTouch() || _activeMsgContextMenu || Date.now() < _suppressMsgClickUntil || pressCtrl.shouldSuppressClick()) {
       e.preventDefault();
     }
   });
 
   document.addEventListener('contextmenu', (e) => {
-    if (Date.now() < _suppressMsgContextMenuUntil || longPressMenuOpenedThisPress) {
+    if (Date.now() < _suppressMsgContextMenuUntil || pressCtrl.shouldSuppressContextMenu()) {
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -1095,12 +1047,12 @@ function bindMessageLongPressEvents() {
     if (!buttons.length && !metaText) return;
 
     e.preventDefault();
-    clearPressTimers();
+    pressCtrl.cancel('contextmenu');
     openMessageContextMenu(msgEl, e.clientX, e.clientY);
   }, true);
 
   document.addEventListener('click', (e) => {
-    if (Date.now() < _suppressMsgClickUntil) {
+    if (Date.now() < _suppressMsgClickUntil || pressCtrl.consumeClickSuppression()) {
       e.preventDefault();
       e.stopPropagation();
       _suppressMsgClickUntil = 0;
