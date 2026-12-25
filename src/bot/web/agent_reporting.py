@@ -877,18 +877,7 @@ async def _notify_master_agent(
                 task_id=task_id or "",
                 result_text=result_text or "",
             )
-            master_memory.add_memory(
-                notify_summary,
-                title=room_title or f"보고: {task_id or room_id}",
-                kind="notify",
-                room_id=room_id,
-                task_id=task_id or "",
-                summarize=True,
-                agent_id=master_memory.normalize_agent_id(target_ui_room_id),
-                topic=room_title[:24] if room_title else "",
-                upsert_by_topic=True,
-            )
-            if target_parent_id != target_ui_room_id:
+            if master_memory.strip_memory_meta_tags(notify_summary):
                 master_memory.add_memory(
                     notify_summary,
                     title=room_title or f"보고: {task_id or room_id}",
@@ -896,10 +885,22 @@ async def _notify_master_agent(
                     room_id=room_id,
                     task_id=task_id or "",
                     summarize=True,
-                    agent_id=master_memory.normalize_agent_id(target_parent_id),
+                    agent_id=master_memory.normalize_agent_id(target_ui_room_id),
                     topic=room_title[:24] if room_title else "",
                     upsert_by_topic=True,
                 )
+                if target_parent_id != target_ui_room_id:
+                    master_memory.add_memory(
+                        notify_summary,
+                        title=room_title or f"보고: {task_id or room_id}",
+                        kind="notify",
+                        room_id=room_id,
+                        task_id=task_id or "",
+                        summarize=True,
+                        agent_id=master_memory.normalize_agent_id(target_parent_id),
+                        topic=room_title[:24] if room_title else "",
+                        upsert_by_topic=True,
+                    )
         except Exception:
             pass
 

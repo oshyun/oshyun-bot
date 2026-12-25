@@ -526,6 +526,8 @@ def _record_notify_memory(
             task_id=task_id or "",
             result_text=message,
         )
+        if not master_memory.strip_memory_meta_tags(notify_summary):
+            return
         notify_title = ""
         if room_id:
             try:
@@ -538,6 +540,7 @@ def _record_notify_memory(
         if not notify_title:
             notify_title = f"보고: {task_id or room_id}" if (task_id or room_id) else "하위보고"
         _, notify_action = master_memory._compact_prompt_tag(notify_summary)
+        topic_str = notify_title[:26] if not notify_title.startswith("보고:") else ""
         master_memory.add_memory(
             notify_summary,
             title=notify_title,
@@ -547,7 +550,8 @@ def _record_notify_memory(
             summarize=True,
             agent_id=master_memory.normalize_agent_id(parent_agent_id),
             action_taken=notify_action or notify_summary,
-            topic=notify_title[:26] if not notify_title.startswith("보고:") else "",
+            topic=topic_str,
+            upsert_by_topic=bool(topic_str),
         )
     except Exception:
         pass

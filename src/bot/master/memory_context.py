@@ -187,7 +187,9 @@ def record_orchestrator_turn_memory(
         return None
 
     turn_text = _format_narrative_qa(q_summary, a_summary, max_chars=AUTO_SUMMARY_MAX_CHARS) if q_summary else a_summary
-    turn_text = strip_memory_meta_tags(turn_text) or turn_text
+    turn_text = strip_memory_meta_tags(turn_text)
+    if not turn_text:
+        return None
     clean_topic = extract_clean_topic("", title=q_summary, text=turn_text)
     clean_cat = normalize_category("", kind="turn", text=turn_text)
     snap = add_memory(
