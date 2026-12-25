@@ -163,6 +163,9 @@ window.OshyunNativeBridge = {
     if (typeof showToast === 'function') showToast('음성 입력이 반영되었습니다.');
   },
   startVoiceShortcut() {
+    if (typeof currentRoomId !== 'undefined' && currentRoomId !== '__core__' && typeof selectRoom === 'function') {
+      selectRoom('__core__', { historyMode: 'replace' });
+    }
     if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
       switchView('chat');
     }

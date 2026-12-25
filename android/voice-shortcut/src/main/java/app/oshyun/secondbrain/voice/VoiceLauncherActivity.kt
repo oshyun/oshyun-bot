@@ -16,7 +16,7 @@ class VoiceLauncherActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val target = Intent(Intent.ACTION_VIEW, Uri.parse("oshyun://voice")).apply {
+        val target = Intent(Intent.ACTION_VIEW, Uri.parse("oshyun://voice?room=__core__")).apply {
             `package` = MAIN_APP_PACKAGE
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or

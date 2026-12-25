@@ -38,7 +38,7 @@
       "name": "음성 입력 바로 시작",
       "short_name": "음성 입력",
       "description": "앱 실행 즉시 음성 입력 모드로 진입",
-      "url": "/?voice=1",
+      "url": "/?room=__core__&voice=1",
       "icons": [
         {
           "src": "/icons/icon-192.png",

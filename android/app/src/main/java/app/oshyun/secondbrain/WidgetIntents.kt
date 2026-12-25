@@ -10,6 +10,7 @@ import android.content.Intent
 object WidgetIntents {
     const val EXTRA_ACTION_VOICE = "extra_action_voice"
     const val VOICE_LAUNCHER_ALIAS_SUFFIX = ".VoiceLauncherAlias"
+    const val MASTER_ROOM_ID = "__core__"
 
     fun isVoiceLaunchIntent(intent: Intent?): Boolean {
         if (intent == null) return false
@@ -36,6 +37,7 @@ object WidgetIntents {
 
     fun extractRoomIdFromIntent(intent: Intent?): String {
         if (intent == null) return ""
+        if (isVoiceLaunchIntent(intent)) return MASTER_ROOM_ID
         val extraRoom = intent.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
         if (extraRoom.isNotEmpty()) return extraRoom
         if (intent.action == Intent.ACTION_VIEW) {

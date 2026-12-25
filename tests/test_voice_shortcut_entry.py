@@ -83,7 +83,7 @@ class TestVoiceShortcutEntry(unittest.TestCase):
 
         with open(os.path.join(VOICE_JAVA, "VoiceLauncherActivity.kt"), encoding="utf-8") as f:
             code = f.read()
-        self.assertIn("oshyun://voice", code)
+        self.assertIn("oshyun://voice?room=__core__", code)
         self.assertIn("app.oshyun.secondbrain", code)
 
         for rel in (
@@ -104,6 +104,8 @@ class TestVoiceShortcutEntry(unittest.TestCase):
             main_activity = f.read()
 
         self.assertIn("isVoiceLaunchIntent", widget_intents)
+        self.assertIn('MASTER_ROOM_ID = "__core__"', widget_intents)
+        self.assertIn("if (isVoiceLaunchIntent(intent)) return MASTER_ROOM_ID", widget_intents)
         self.assertIn("oshyun", widget_intents)
         self.assertIn("WidgetIntents.isVoiceLaunchIntent(intent)", main_activity)
 
@@ -112,7 +114,7 @@ class TestVoiceShortcutEntry(unittest.TestCase):
             manifest = json.load(f)
 
         urls = [s.get("url") for s in manifest.get("shortcuts", [])]
-        self.assertIn("/?voice=1", urls)
+        self.assertIn("/?room=__core__&voice=1", urls)
 
         with open(os.path.join(WEB_STATIC, "js", "init.js"), encoding="utf-8") as f:
             init_js = f.read()
@@ -120,7 +122,9 @@ class TestVoiceShortcutEntry(unittest.TestCase):
             bridge_js = f.read()
 
         self.assertIn("triggerVoiceFromUrlIfRequested", init_js)
+        self.assertGreaterEqual(init_js.count("selectRoom('__core__'"), 2)
         self.assertIn("startVoiceShortcut()", bridge_js)
+        self.assertIn("selectRoom('__core__'", bridge_js)
         self.assertIn("isVoiceRecording", bridge_js)
 
 
