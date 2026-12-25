@@ -317,8 +317,26 @@ async def handle_search_chat_rooms(request: web.Request) -> web.Response:
     })
 
 
+def _is_subagent_slot_message(msg: Any) -> bool:
+    """메시지가 하위 에이전트 사전 예약 슬롯(thread_bypass / subagent_bypass)인지 판별한다."""
+    if not isinstance(msg, dict):
+        return False
+    if msg.get("channel") == "thread_bypass" or msg.get("isSlotPlaceholder") or msg.get("bypassedFromRoomId"):
+        return True
+    steps = msg.get("steps")
+    if isinstance(steps, list):
+        return any(
+            isinstance(s, dict) and (s.get("kind") == "subagent_bypass" or s.get("tool") == "bypass")
+            for s in steps
+        )
+    return False
+
+
 def _filter_active_live_messages(messages: list[dict], live_run: Any) -> list[dict]:
-    """진행 중인 liveRun / web_jobs 의 미완료 어시스턴트 플레이스홀더 메시지를 목록에서 제외한다."""
+    """진행 중인 liveRun / web_jobs 의 미완료 어시스턴트 플레이스홀더 메시지를 목록에서 제외한다.
+
+    단, 하위 에이전트 사전 예약 슬롯(thread_bypass / subagent_bypass)은 절대 제거하지 않는다.
+    """
     if not messages:
         return messages
     active_msg_ids: set[Any] = set()
@@ -329,9 +347,17 @@ def _filter_active_live_messages(messages: list[dict], live_run: Any) -> list[di
     for job_rec in load_jobs_fn().values():
         if isinstance(job_rec, dict) and job_rec.get("msg_id"):
             active_msg_ids.add(job_rec["msg_id"])
-    filtered = [m for m in messages if m.get("id") not in active_msg_ids] if active_msg_ids else list(messages)
+    filtered = [
+        m for m in messages
+        if _is_subagent_slot_message(m) or m.get("id") not in active_msg_ids
+    ] if active_msg_ids else list(messages)
     if isinstance(live_run, dict) and live_run.get("isRunning") and filtered:
-        if filtered[-1].get("role") in ("assistant", "model") and not str(filtered[-1].get("text") or "").strip():
+        last_msg = filtered[-1]
+        if (
+            last_msg.get("role") in ("assistant", "model")
+            and not str(last_msg.get("text") or "").strip()
+            and not _is_subagent_slot_message(last_msg)
+        ):
             filtered = filtered[:-1]
     return filtered
 

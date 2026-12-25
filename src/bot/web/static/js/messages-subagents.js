@@ -646,10 +646,27 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
   // 1-B. DOM Fast-Path: 패턴 E 사전 예약 슬롯 카드(.msg-slot-placeholder)의 실시간 피드 및 상태 태그 갱신
   if (roomId) {
     const previewHtml = typeof _buildSlotLivePreviewHtml === 'function' ? _buildSlotLivePreviewHtml(roomId) : '';
+    const matchesTaskAttr = (el) => {
+      if (!taskId || !el || typeof el.getAttribute !== 'function') return true;
+      const elTask = el.getAttribute('data-task-id');
+      return !elTask || elTask === taskId;
+    };
     document.querySelectorAll(`.slot-live-preview-body[data-child-room-id="${roomId}"]`).forEach(previewEl => {
-      if (previewHtml) previewEl.innerHTML = previewHtml;
+      const slotCard = typeof previewEl.closest === 'function' ? previewEl.closest('.msg-slot-placeholder') : null;
+      if (slotCard && slotCard.classList && slotCard.classList.contains('is-completed')) return;
+      if (slotCard && !matchesTaskAttr(slotCard)) return;
+      if (previewHtml) {
+        if (previewEl.innerHTML !== previewHtml) {
+          previewEl.innerHTML = previewHtml;
+        }
+        if (slotCard) {
+          const skel = slotCard.querySelector('.slot-skeleton-bars');
+          if (skel && skel.style) skel.style.display = 'none';
+        }
+      }
     });
     document.querySelectorAll(`.consolidated-section.is-pending-section[data-child-room-id="${roomId}"]`).forEach(sec => {
+      if (!matchesTaskAttr(sec)) return;
       const dotEl = sec.querySelector('.consolidated-agent-pill .flat-delegation-dot');
       if (dotEl) {
         dotEl.classList.remove('is-running', 'is-done', 'is-error');
@@ -658,15 +675,24 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
       const lblEl = sec.querySelector('.consolidated-pending-label');
       if (lblEl && normStatus !== 'running') {
         const baseName = lblEl.textContent.split(' · ')[0] || '하위 작업';
-        lblEl.textContent = `${baseName} · ${statusLabel}`;
+        const nextLabel = `${baseName} · ${statusLabel}`;
+        if (lblEl.textContent !== nextLabel) lblEl.textContent = nextLabel;
       }
     });
     document.querySelectorAll(`.msg-slot-placeholder[data-child-room-id="${roomId}"]`).forEach(slotCard => {
+      if (slotCard.classList && slotCard.classList.contains('is-completed')) return;
+      if (!matchesTaskAttr(slotCard)) return;
       const feedEl = slotCard.querySelector('.slot-live-feed-text');
-      if (feedEl && finalReason) {
+      if (feedEl && finalReason && feedEl.textContent !== finalReason) {
         feedEl.textContent = finalReason;
       }
-      const parentCard = slotCard.closest('.nested-sub-agent-card, .sub-agent-slot-row');
+      const spinner = slotCard.querySelector('.spinner');
+      if (spinner && spinner.style) {
+        spinner.style.display = normStatus === 'running' ? '' : 'none';
+      }
+      const parentCard = typeof slotCard.closest === 'function'
+        ? slotCard.closest('.nested-sub-agent-card, .sub-agent-slot-row')
+        : null;
       if (parentCard) {
         parentCard.classList.toggle('is-running-chat', normStatus === 'running');
         const turnContainerEl = parentCard.closest('.chat-turn-container');
@@ -680,7 +706,7 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
         badgeEl.classList.remove('is-running', 'is-queued', 'is-done', 'is-error');
         badgeEl.classList.add(`is-${normStatus}`);
         const labelEl = badgeEl.querySelector('.slot-status-label');
-        if (labelEl) labelEl.textContent = statusLabel;
+        if (labelEl && labelEl.textContent !== statusLabel) labelEl.textContent = statusLabel;
       }
     });
   }
@@ -1158,6 +1184,9 @@ function buildSlotBodyDom(m, meta, isNested = false) {
     slotCard.className = 'msg-slot-placeholder' + (childRoomId ? ' is-child-clickable' : '');
     if (childRoomId) {
       slotCard.setAttribute('data-child-room-id', childRoomId);
+      if (meta && meta.targetThreadTaskId) {
+        slotCard.setAttribute('data-task-id', String(meta.targetThreadTaskId));
+      }
       slotCard.addEventListener('click', (ev) => {
         ev.stopPropagation();
         handleSafeChildRoomNavigation(ev, childRoomId);

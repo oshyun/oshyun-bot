@@ -570,15 +570,20 @@ def _create_dispatch_slot_and_task(
         else parent_agent_id
     )
     slot_msg_id: int | None = None
+    slot_created_at = time.time()
     slot_status = "queued" if will_be_queued else "running"
     slot_reason = (
         "대기열 대기 중…"
         if will_be_queued
         else ("방향 전환(steer) 실행 중…" if is_steer else "백그라운드 실행 중…")
     )
-    subagent_label = room_title
-    if parent_cfg and parent_cfg.get("name"):
-        subagent_label = f"{parent_cfg.get('name')} ({room_title})"
+    parent_name = str(parent_cfg.get("name") or "").strip() if isinstance(parent_cfg, dict) else ""
+    if parent_agent_id == CORE_ORCHESTRATOR_ROOM_ID or parent_name in ("마스터", "마스터 에이전트", "마스터 오케스트레이터"):
+        concise_agent_name = "하위 에이전트"
+    elif parent_name:
+        concise_agent_name = parent_name
+    else:
+        concise_agent_name = room_title
 
     slot_steps = [{
         "kind": "subagent_bypass",
@@ -587,22 +592,24 @@ def _create_dispatch_slot_and_task(
         "title": room_title,
         "roomId": room_id,
         "taskId": allocated_task_id,
-        "agentName": subagent_label,
+        "agentName": concise_agent_name,
         "status": slot_status,
         "reason": slot_reason,
         "instructionPreview": message[:160],
         "reused": tgt["reused_existing"],
         "bypassedFromRoomId": room_id,
+        "spawnedAt": slot_created_at,
     }]
 
     batch_id = opts.get("batch_id")
-    group_id = opts.get("group_id") or batch_id
+    raw_group_id = opts.get("group_id") or batch_id
+    from bot.web.runtime_state import _room_group_ids
+    resolved_group_id = raw_group_id or (_room_group_ids.get(target_ui_room_id) if target_ui_room_id else None)
     aggregate = bool(opts.get("aggregate"))
     aggregate_prompt = str(opts.get("aggregate_prompt") or "")
 
     if not wait_for_result and current_chat_db and target_ui_room_id:
         try:
-            from bot.web.runtime_state import _room_group_ids
             raw_slot_id = current_chat_db.add_message(
                 room_id=target_ui_room_id,
                 role="assistant",
@@ -611,8 +618,8 @@ def _create_dispatch_slot_and_task(
                 steps=slot_steps,
                 model=clean_model,
                 effort=clean_effort,
-                group_id=group_id or _room_group_ids.get(target_ui_room_id),
-                created_at=time.time(),
+                group_id=resolved_group_id,
+                created_at=slot_created_at,
             )
             if isinstance(raw_slot_id, int) and raw_slot_id > 0:
                 slot_msg_id = raw_slot_id
@@ -631,7 +638,7 @@ def _create_dispatch_slot_and_task(
         parent_agent_id=parent_agent_id,
         slot_msg_id=slot_msg_id,
         batch_id=batch_id,
-        group_id=group_id,
+        group_id=resolved_group_id,
         aggregate=aggregate,
         aggregate_prompt=aggregate_prompt,
     )
@@ -643,6 +650,7 @@ def _create_dispatch_slot_and_task(
         "roomId": room_id,
         "sessionId": session_id,
         "title": room_title,
+        "agentName": concise_agent_name,
         "text": tgt["effective_message"],
         "msgId": tgt["user_msg_id"],
         "clientMsgId": dispatch_client_msg_id,
@@ -654,6 +662,7 @@ def _create_dispatch_slot_and_task(
         "targetUiRoomId": target_ui_room_id,
         "taskId": task_id,
         "slotMsgId": slot_msg_id,
+        "slotCreatedAt": slot_created_at,
         "slotSteps": slot_steps,
         "slotStatus": slot_status,
         "model": clean_model,
@@ -668,8 +677,8 @@ def _create_dispatch_slot_and_task(
     }
     if batch_id:
         dispatch_event["batchId"] = batch_id
-    if group_id:
-        dispatch_event["groupId"] = group_id
+    if resolved_group_id:
+        dispatch_event["groupId"] = resolved_group_id
     if aggregate:
         dispatch_event["aggregateOnComplete"] = True
     if tgt["matched_similarity"] is not None:
@@ -716,6 +725,8 @@ async def _finalize_dispatch_response(
     dispatch_client_msg_id: str,
     current_enqueue: Any,
     current_broadcast: Any,
+    *,
+    defer_broadcast: bool = False,
 ) -> web.Response:
     """대상 방 큐에 턴을 적재하고 이벤트를 브로드캐스트한 뒤 즉시/대기 HTTP 응답을 반환한다."""
     wait_for_result = opts["wait_for_result"]
@@ -763,7 +774,8 @@ async def _finalize_dispatch_response(
     dispatch_event["deliveryMode"] = actual_mode
     if superseded_task_id:
         dispatch_event["supersededTaskId"] = superseded_task_id
-    await current_broadcast(dispatch_event)
+    if not defer_broadcast:
+        await current_broadcast(dispatch_event)
 
     if not wait_for_result or result_future is None:
         status_val = "steered" if actual_steer else ("queued" if (is_already_running and actual_mode == "queue") else "started")
@@ -974,11 +986,15 @@ async def handle_orchestrator_fanout(request: web.Request) -> web.Response:
         aggregate_prompt=aggregate_prompt,
     )
 
-    # 실제 큐 적재 및 WS 브로드캐스트는 병렬(gather)로 동시 실행한다.
+    # 실제 큐 적재는 병렬로 수행하되, WS dispatch_event 브로드캐스트는 발주 순서(1..N)대로 직렬 전송해 UI 순서 흔들림을 차단한다.
     responses = await asyncio.gather(*[
-        _finalize_dispatch_response(opts, tgt, ctx, cmid, current_enqueue, current_broadcast)
+        _finalize_dispatch_response(
+            opts, tgt, ctx, cmid, current_enqueue, current_broadcast, defer_broadcast=True
+        )
         for opts, tgt, ctx, cmid in contexts
     ])
+    for _, _, ctx, _ in contexts:
+        await current_broadcast(ctx["dispatch_event"])
 
     dispatched: list[dict[str, Any]] = []
     for resp in responses:

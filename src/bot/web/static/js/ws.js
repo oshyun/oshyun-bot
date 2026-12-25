@@ -35,6 +35,8 @@ function connectWs() {
     if (typeof addBreadcrumb === 'function') addBreadcrumb('ws', 'WebSocket 연결 수립');
     _clearWsTimers();
     _wsReconnectDelayMs = 1500;
+    _lastWsStatusSeq = 0;
+    Object.keys(_lastWsProgressSeqByRoom).forEach(k => { delete _lastWsProgressSeqByRoom[k]; });
     const banner = document.getElementById('conn-banner');
     if (banner) banner.classList.remove('show');
     if (wsInitialConnected) {
@@ -193,6 +195,8 @@ function upsertRoomMessage(room, msgObj, options = {}) {
     if (msgObj.bypassedFromRoomId) existing.bypassedFromRoomId = msgObj.bypassedFromRoomId;
     if (msgObj.agentName) existing.agentName = msgObj.agentName;
     if (msgObj.subagentTitle) existing.subagentTitle = msgObj.subagentTitle;
+    if (msgObj.groupId && !existing.groupId) existing.groupId = msgObj.groupId;
+    if (msgObj.containerId && !existing.containerId) existing.containerId = msgObj.containerId;
     if (Array.isArray(msgObj.delegatedRooms) && msgObj.delegatedRooms.length > 0) {
       existing.delegatedRooms = msgObj.delegatedRooms;
     }
@@ -224,7 +228,7 @@ function upsertRoomMessage(room, msgObj, options = {}) {
   const newMsg = { ...msgObj };
   if (incId === null) delete newMsg.id;
   if (!incClientId) delete newMsg.clientMsgId;
-  if (options.beforeQueued && !newMsg.queued) {
+  if (!newMsg.queued && (options.beforeQueued || incId !== null)) {
     insertMessageBeforeQueued(room, newMsg);
   } else {
     room.messages.push(newMsg);
@@ -773,9 +777,11 @@ function mergeToolSteps(localSteps, serverSteps) {
   return merged;
 }
 
-function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true) {
+function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true, options = {}) {
   if (!Array.isArray(activeRuns)) return;
+  const skipCurrentRoomRender = Boolean(options && options.skipCurrentRoomRender);
   const activeRoomIds = new Set();
+  const activeChildSyncEntries = [];
   let currentRoomAffected = false;
   let threadRoomAffected = false;
   const filteredRuns = [];
@@ -909,6 +915,8 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true) {
 
     if (room.id === currentRoomId) {
       currentRoomAffected = true;
+    } else if (liveState.isRunning) {
+      activeChildSyncEntries.push({ roomId: room.id, feed: liveState.feed || '실행 중…', title: room.title || '' });
     }
     if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId && (room.id === currentThreadRoomId || room.sessionId === currentThreadRoomId)) {
       threadRoomAffected = true;
@@ -979,10 +987,17 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true) {
     if (!isVoiceRecording) setOrbState('idle', '준비 완료');
   }
 
-  if (currentRoomAffected || (curLive && curLive.isRunning)) {
-    renderMessagesForCurrentRoom(true);
-    updateComposerStatusBar();
-    updateSendButtonState();
+  if (!skipCurrentRoomRender) {
+    const liveFeedDomMounted = Boolean(typeof document !== 'undefined' && document.getElementById && document.getElementById('live-feed-text'));
+    if (currentRoomAffected || (curLive && curLive.isRunning && !liveFeedDomMounted)) {
+      renderMessagesForCurrentRoom(true);
+      updateComposerStatusBar();
+      updateSendButtonState();
+    } else if (activeChildSyncEntries.length > 0 && typeof updateSubAgentChipsStatus === 'function') {
+      activeChildSyncEntries.forEach(entry => {
+        updateSubAgentChipsStatus(entry.roomId, 'running', entry.feed, entry.title);
+      });
+    }
   }
   if (threadRoomAffected && typeof renderThreadPanelBody === 'function') {
     renderThreadPanelBody();
@@ -1046,7 +1061,21 @@ function resolveEventRoom(data) {
   return getRoomById(fallbackId) || getCurrentRoom();
 }
 
+let _lastWsStatusSeq = 0;
+const _lastWsProgressSeqByRoom = {};
+
 function handleWsEvent(data) {
+  if (!data || typeof data !== 'object') return;
+  const eventSeq = (typeof data.seq === 'number' && Number.isFinite(data.seq)) ? data.seq : null;
+  if (data.type === 'status' && eventSeq !== null) {
+    if (eventSeq < _lastWsStatusSeq) return;
+    _lastWsStatusSeq = eventSeq;
+  }
+  if (data.type === 'progress' && eventSeq !== null && data.roomId) {
+    const prevSeq = _lastWsProgressSeqByRoom[data.roomId] || 0;
+    if (eventSeq < prevSeq) return;
+    _lastWsProgressSeqByRoom[data.roomId] = eventSeq;
+  }
   const _clearLiveInEvent = (roomId, opts) => {
     if (typeof clearRoomLiveState === 'function') return clearRoomLiveState(roomId, opts);
     const st = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[roomId] : null;
@@ -1395,6 +1424,9 @@ function handleWsEvent(data) {
       const uiRoom = getRoomById(uiRoomId);
       if (uiRoom) {
         const slotStatus = data.slotStatus || (data.queued ? 'queued' : 'running');
+        const resolvedAgentName = data.agentName || (Array.isArray(data.slotSteps) && data.slotSteps[0] && data.slotSteps[0].agentName) || undefined;
+        const resolvedGroupId = data.groupId || uiRoom.activeGroupId || undefined;
+        const slotCreatedAt = data.slotCreatedAt || data.createdAt || Date.now();
         const slotSteps = Array.isArray(data.slotSteps) && data.slotSteps.length > 0
           ? data.slotSteps
           : [{
@@ -1404,10 +1436,13 @@ function handleWsEvent(data) {
               title: data.title || targetId,
               roomId: targetId,
               taskId: data.taskId || '',
+              agentName: resolvedAgentName,
               status: slotStatus,
               reason: slotStatus === 'queued' ? '대기열 대기 중…' : '백그라운드 실행 중…',
+              instructionPreview: data.text ? String(data.text).slice(0, 160) : '',
               reused: Boolean(data.reused),
-              bypassedFromRoomId: targetId
+              bypassedFromRoomId: targetId,
+              spawnedAt: slotCreatedAt
             }];
         upsertRoomMessage(uiRoom, {
           id: slotMsgId,
@@ -1419,10 +1454,12 @@ function handleWsEvent(data) {
           isSlotPlaceholder: true,
           slotTaskId: data.taskId || '',
           bypassedFromRoomId: targetId,
+          agentName: resolvedAgentName,
           subagentTitle: data.title || targetId,
+          groupId: resolvedGroupId,
           model: data.model || null,
           effort: data.effort || null,
-          createdAt: Date.now()
+          createdAt: slotCreatedAt
         }, { beforeQueued: true });
         uiRoom.messageCount = uiRoom.messages.length;
         uiRoom.updatedAt = Date.now();
@@ -1937,7 +1974,9 @@ function handleWsEvent(data) {
         });
       }
       if (typeof updateAllInlineChatChips === 'function') updateAllInlineChatChips();
-      if (Array.isArray(data.activeRuns) && typeof applyActiveRunsSnapshot === 'function') applyActiveRunsSnapshot(data.activeRuns, true);
+      if (Array.isArray(data.activeRuns) && typeof applyActiveRunsSnapshot === 'function') {
+        applyActiveRunsSnapshot(data.activeRuns, true, { skipCurrentRoomRender: targetRoom.id === currentRoomId });
+      }
       if (typeof loadMasterTasksFromServer === 'function') loadMasterTasksFromServer();
     }
 

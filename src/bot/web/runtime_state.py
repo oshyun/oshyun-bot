@@ -196,6 +196,14 @@ _steered_rooms: set[str] = set()
 _shutting_down: bool = False
 _master_supervisor: MasterSupervisor | None = None
 _master_supervisor_task: asyncio.Task | None = None
+_ws_event_seq: int = 0
+
+
+def next_ws_seq() -> int:
+    """프로세스 내 단조 증가하는 WebSocket 브로드캐스트 시퀀스 번호를 발급한다."""
+    global _ws_event_seq
+    _ws_event_seq += 1
+    return _ws_event_seq
 
 def set_shutting_down(flag: bool) -> None:
     """서버 종료/재시작 진행 중 여부를 설정한다."""
@@ -487,14 +495,17 @@ def build_active_runs_payload() -> list[dict[str, Any]]:
 
 async def broadcast_ws_json(message_dict: dict) -> None:
     """연결된 모든 WebSocket 클라이언트에 JSON 이벤트를 브로드캐스트한다."""
+    payload = dict(message_dict)
+    if "seq" not in payload:
+        payload["seq"] = next_ws_seq()
     try:
         from bot.web.push import schedule_push_for_ws_payload
-        schedule_push_for_ws_payload(message_dict)
+        schedule_push_for_ws_payload(payload)
     except Exception:
         pass
     if not _connected_websockets:
         return
-    payload_str = json.dumps(message_dict, ensure_ascii=False)
+    payload_str = json.dumps(payload, ensure_ascii=False)
     stale: list[web.WebSocketResponse] = []
     for ws in list(_connected_websockets):
         if ws.closed:

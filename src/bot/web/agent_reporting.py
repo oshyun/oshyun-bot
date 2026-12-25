@@ -113,6 +113,31 @@ async def _invoke_on_complete_hook(
             exc,
         )
 
+def _extract_existing_slot_meta(current_chat_db: Any, slot_msg_id: int | None) -> dict[str, Any]:
+    """기존 사전 슬롯 메시지에서 groupId·agentName·spawnedAt 메타데이터를 안전하게 추출한다."""
+    meta: dict[str, Any] = {"groupId": None, "agentName": None, "spawnedAt": None}
+    if not (isinstance(slot_msg_id, int) and slot_msg_id > 0 and current_chat_db and hasattr(current_chat_db, "get_message")):
+        return meta
+    try:
+        row = current_chat_db.get_message(slot_msg_id)
+    except Exception:
+        return meta
+    if not isinstance(row, dict):
+        return meta
+    if row.get("groupId"):
+        meta["groupId"] = row["groupId"]
+    prev_steps = row.get("steps")
+    if isinstance(prev_steps, list):
+        for s in prev_steps:
+            if isinstance(s, dict) and (s.get("kind") == "subagent_bypass" or s.get("tool") == "bypass"):
+                if s.get("agentName"):
+                    meta["agentName"] = s["agentName"]
+                if s.get("spawnedAt") is not None:
+                    meta["spawnedAt"] = s["spawnedAt"]
+                break
+    return meta
+
+
 def cancel_slot_message_for_task(
     task_id: str,
     room_id: str,
@@ -131,7 +156,8 @@ def cancel_slot_message_for_task(
         try:
             current_chat_db = _get_mod_attr("chat_db", chat_db)
             if current_chat_db and hasattr(current_chat_db, "update_message"):
-                _cancel_steps = [{
+                prev_meta = _extract_existing_slot_meta(current_chat_db, _slot_id)
+                cancel_step: dict[str, Any] = {
                     "kind": "subagent_bypass",
                     "tool": "bypass",
                     "title": str(_rec.get("title") or room_id),
@@ -140,7 +166,13 @@ def cancel_slot_message_for_task(
                     "status": status,
                     "reason": reason,
                     "bypassedFromRoomId": room_id,
-                }]
+                    "completedAt": _now_done,
+                }
+                if prev_meta["agentName"]:
+                    cancel_step["agentName"] = prev_meta["agentName"]
+                if prev_meta["spawnedAt"] is not None:
+                    cancel_step["spawnedAt"] = prev_meta["spawnedAt"]
+                _cancel_steps = [cancel_step]
                 slot_txt = (
                     f"🔄 **[{_rec.get('title') or room_id}]** 후속 지시(steer)로 방향 전환되었습니다."
                     if is_superseded
@@ -886,9 +918,15 @@ async def _notify_master_agent(
             bypass_group_id = None
 
     completed_at = time.time()
+    steps[0]["completedAt"] = completed_at
     if current_chat_db:
         try:
             if slot_msg_id and hasattr(current_chat_db, "update_message"):
+                prev_meta = _extract_existing_slot_meta(current_chat_db, slot_msg_id)
+                if prev_meta["groupId"]:
+                    bypass_group_id = prev_meta["groupId"]
+                if prev_meta["spawnedAt"] is not None:
+                    steps[0]["spawnedAt"] = prev_meta["spawnedAt"]
                 updated = current_chat_db.update_message(
                     slot_msg_id,
                     text=msg_text,
@@ -901,10 +939,6 @@ async def _notify_master_agent(
                 if updated:
                     msg_id = slot_msg_id
                     in_place_hydrated = True
-                    if hasattr(current_chat_db, "get_message"):
-                        slot_row = current_chat_db.get_message(slot_msg_id)
-                        if slot_row and slot_row.get("groupId"):
-                            bypass_group_id = slot_row["groupId"]
             if msg_id is None:
                 msg_id = current_chat_db.add_message(
                     room_id=target_ui_room_id,

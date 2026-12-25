@@ -981,6 +981,11 @@
   padding: 12px 14px;
 }
 
+.msg.assistant.is-consolidated-bubble.is-running-chat > .md.consolidated-md,
+.msg.assistant.is-consolidated-bubble > .md.consolidated-md:has(.is-pending-section) {
+  width: min(100%, 480px);
+}
+
 .consolidated-section {
   display: flex;
   flex-direction: column;
@@ -999,12 +1004,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.consolidated-section-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.consolidated-section-title {
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 500;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .consolidated-agent-pill {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--accent-soft);
@@ -1053,6 +1079,8 @@
 }
 
 .msg-slot-placeholder.is-consolidated-slot {
+  width: 100%;
+  max-width: 100%;
   min-height: 0;
   padding: 9px 12px;
   cursor: pointer;

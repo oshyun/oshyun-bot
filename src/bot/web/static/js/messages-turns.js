@@ -1097,6 +1097,17 @@ function resolveFlatQuestionBucket(m, entryPos, activeEntries, resolvedBucketsBy
   return { bucketKey: `solo:${entryPos}`, userPos: -1 };
 }
 
+function _compareFlatBucketItems(a, b) {
+  const aM = a && a.entry ? a.entry.m : null;
+  const bM = b && b.entry ? b.entry.m : null;
+  const aId = (aM && aM.id !== undefined && aM.id !== null && aM.id !== '') ? Number(aM.id) : NaN;
+  const bId = (bM && bM.id !== undefined && bM.id !== null && bM.id !== '') ? Number(bM.id) : NaN;
+  const aValid = Number.isFinite(aId) && aId > 0;
+  const bValid = Number.isFinite(bId) && bId > 0;
+  if (aValid && bValid && aId !== bId) return aId - bId;
+  return (Number(a && a.pos) || 0) - (Number(b && b.pos) || 0);
+}
+
 function buildFlatTimelineRenderItems(activeEntries, room) {
   const userItems = [];
   const bucketMap = new Map();
@@ -1125,6 +1136,7 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
         pendingSlots: [],
         delegationAcks: [],
         substantiveEntries: [],
+        orderedEntries: [],
         anchorPos: pos,
         hasHiddenDetails: false,
         lastCreatedAt: m.createdAt || 0,
@@ -1134,6 +1146,7 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
     bucket.rawEntries.push({ entry, pos });
   }
 
+  const toMs = (ts) => (typeof parseTimestampMs === 'function' ? parseTimestampMs(ts) : Number(ts)) || 0;
   const bucketItems = [];
   bucketMap.forEach(bucket => {
     const bucketHasSubAgent = bucket.rawEntries.some(({ entry }) => {
@@ -1160,7 +1173,9 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
         )
       );
       if (isPendingSlot) {
-        bucket.pendingSlots.push({ entry, pos, meta, kind: 'running' });
+        const pendingItem = { entry, pos, meta, kind: 'running', isPending: true };
+        bucket.pendingSlots.push(pendingItem);
+        bucket.orderedEntries.push(pendingItem);
         return;
       }
 
@@ -1183,7 +1198,7 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
       const cleaned = isErr
         ? { cleanedText: rawText, strippedLines: [] }
         : stripLeadingInterimPreamble(rawText);
-      bucket.substantiveEntries.push({
+      const subItem = {
         entry,
         pos,
         meta,
@@ -1191,22 +1206,34 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
         cleanedText: cleaned.cleanedText,
         strippedLines: cleaned.strippedLines,
         kind: (isSlot || isReport || m.channel === 'thread_bypass') ? 'sub' : 'master',
-      });
+        isPending: false,
+      };
+      bucket.substantiveEntries.push(subItem);
+      bucket.orderedEntries.push(subItem);
     });
 
-    if (bucket.substantiveEntries.length > 0) {
-      const lastSub = bucket.substantiveEntries[bucket.substantiveEntries.length - 1];
-      bucket.anchorPos = lastSub.pos;
-      bucket.lastCreatedAt = lastSub.entry.m.createdAt || bucket.lastCreatedAt;
-    } else if (bucket.pendingSlots.length > 0) {
-      const lastSlot = bucket.pendingSlots[bucket.pendingSlots.length - 1];
-      bucket.anchorPos = lastSlot.pos;
-      bucket.lastCreatedAt = lastSlot.entry.m.createdAt || bucket.lastCreatedAt;
-    } else {
-      const lastRaw = bucket.rawEntries[bucket.rawEntries.length - 1];
-      bucket.anchorPos = lastRaw.pos;
-      bucket.lastCreatedAt = lastRaw.entry.m.createdAt || bucket.lastCreatedAt;
-    }
+    // 발주/DB ID(오름차순) 기준으로 고정 정렬해 병렬 실행·비순차 완료 시 순서 반전을 원천 차단한다.
+    bucket.pendingSlots.sort(_compareFlatBucketItems);
+    bucket.substantiveEntries.sort(_compareFlatBucketItems);
+    bucket.orderedEntries.sort(_compareFlatBucketItems);
+
+    const anchorSource = bucket.orderedEntries.length > 0 ? bucket.orderedEntries : bucket.rawEntries;
+    let maxPos = bucket.anchorPos;
+    let maxCreatedRaw = bucket.lastCreatedAt;
+    let maxCreatedMs = toMs(maxCreatedRaw);
+    anchorSource.forEach(item => {
+      if (typeof item.pos === 'number' && item.pos > maxPos) {
+        maxPos = item.pos;
+      }
+      const ts = item && item.entry && item.entry.m ? item.entry.m.createdAt : 0;
+      const ms = toMs(ts);
+      if (ms >= maxCreatedMs && ts) {
+        maxCreatedMs = ms;
+        maxCreatedRaw = ts;
+      }
+    });
+    bucket.anchorPos = maxPos;
+    bucket.lastCreatedAt = maxCreatedRaw;
 
     bucket.hasHiddenDetails = Boolean(
       bucket.rawEntries.length > 1 ||
@@ -1351,17 +1378,54 @@ function _buildSlotLivePreviewHtml(childRoomId) {
   return parts.join('');
 }
 
-function _buildPendingSlotSectionDom(pendingItem, room) {
-  const m = pendingItem && pendingItem.entry ? pendingItem.entry.m : null;
+function _resolveSubagentSectionTitle(m, meta, label, childRoomId) {
+  const bypassStep = meta && meta.bypassStepObj;
+  const subRoom = childRoomId && typeof getRoomById === 'function' ? getRoomById(childRoomId) : null;
+  const rawTitle = String(
+    (m && m.subagentTitle) ||
+    (bypassStep && bypassStep.title) ||
+    (subRoom && subRoom.title) ||
+    ''
+  ).trim();
+  if (!rawTitle || rawTitle === label || rawTitle === childRoomId || /^room-[a-zA-Z0-9_\-]+$/.test(rawTitle)) {
+    return '';
+  }
+  return rawTitle;
+}
+
+function _resolveConsolidatedSectionMeta(item, room) {
+  const m = item && item.entry ? item.entry.m : null;
   if (!m) return null;
-  const meta = pendingItem.meta || (typeof extractSlotMetadata === 'function' ? extractSlotMetadata(m) : null);
+  const meta = item.meta || (typeof extractSlotMetadata === 'function' ? extractSlotMetadata(m) : null);
   const label = _resolveAgentDisplayLabel(m, room);
   const childRoomId = (meta && (meta.effectiveThreadRoomId || meta.childRoomId))
     || (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '')
     || m.bypassedFromRoomId || m.childRoomId || '';
   const taskId = (meta && meta.targetThreadTaskId) || m.slotTaskId || '';
+  const subTitle = _resolveSubagentSectionTitle(m, meta, label, childRoomId);
+  const subTitleHtml = subTitle
+    ? `<span class="consolidated-section-title" title="${escapeHtml(subTitle)}">${escapeHtml(subTitle)}</span>`
+    : '';
+  const threadLinkHtml = _buildThreadAndOpenRoomActionsHtml(childRoomId, subTitle || label, false);
+  return { m, meta, label, childRoomId, taskId, subTitle, subTitleHtml, threadLinkHtml };
+}
+
+function _createConsolidatedSectionEl(info, extraClass = '') {
+  const section = document.createElement('div');
+  section.className = extraClass ? `consolidated-section ${extraClass}` : 'consolidated-section';
+  if (info.m.id !== undefined && info.m.id !== null && info.m.id !== '') {
+    section.setAttribute('data-msg-id', String(info.m.id));
+  }
+  if (info.childRoomId) section.setAttribute('data-child-room-id', info.childRoomId);
+  if (info.taskId) section.setAttribute('data-task-id', info.taskId);
+  return section;
+}
+
+function _buildPendingSlotSectionDom(pendingItem, room) {
+  const info = _resolveConsolidatedSectionMeta(pendingItem, room);
+  if (!info) return null;
+  const { meta, label, childRoomId, taskId, subTitle, subTitleHtml, threadLinkHtml } = info;
   const bypassStepObj = meta && meta.bypassStepObj;
-  const threadLinkHtml = _buildThreadAndOpenRoomActionsHtml(childRoomId, label, false);
 
   const childLive = childRoomId && typeof roomLiveStates !== 'undefined' ? roomLiveStates[childRoomId] : null;
   const liveFeed = (childLive && childLive.isRunning && childLive.feed)
@@ -1370,14 +1434,10 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
   const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
   const livePreviewHtml = _buildSlotLivePreviewHtml(childRoomId);
 
-  const section = document.createElement('div');
-  section.className = 'consolidated-section is-pending-section';
-  if (childRoomId) section.setAttribute('data-child-room-id', childRoomId);
-  if (taskId) section.setAttribute('data-task-id', taskId);
-
+  const section = _createConsolidatedSectionEl(info, 'is-pending-section');
   const headEl = document.createElement('div');
   headEl.className = 'consolidated-section-head';
-  headEl.innerHTML = `<span class="consolidated-agent-pill is-pending"><span class="flat-delegation-dot is-running" aria-hidden="true"></span><span class="consolidated-pending-label">${escapeHtml(label)} · 작업 중</span></span>${threadLinkHtml}`;
+  headEl.innerHTML = `<span class="consolidated-section-identity"><span class="consolidated-agent-pill is-pending"><span class="flat-delegation-dot is-running" aria-hidden="true"></span><span class="consolidated-pending-label">${escapeHtml(label)} · 작업 중</span></span>${subTitleHtml}</span>${threadLinkHtml}`;
   section.appendChild(headEl);
 
   const slotCard = document.createElement('div');
@@ -1391,7 +1451,7 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
       if (typeof handleSafeChildRoomNavigation === 'function') {
         handleSafeChildRoomNavigation(ev, childRoomId);
       } else if (typeof openSubSessionChip === 'function') {
-        openSubSessionChip(childRoomId, label);
+        openSubSessionChip(childRoomId, subTitle || label);
       }
     });
   }
@@ -1407,27 +1467,45 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
   return section;
 }
 
+function _buildSubstantiveSectionDom(item, room) {
+  const info = _resolveConsolidatedSectionMeta(item, room);
+  if (!info) return null;
+  const section = _createConsolidatedSectionEl(info);
+  const bodyHtml = typeof formatMarkdown === 'function' ? formatMarkdown(item.cleanedText) : escapeHtml(item.cleanedText);
+  section.innerHTML = `<div class="consolidated-section-head"><span class="consolidated-section-identity"><span class="consolidated-agent-pill">${escapeHtml(info.label)}</span>${info.subTitleHtml}</span>${info.threadLinkHtml}</div><div class="consolidated-section-body">${bodyHtml}</div>`;
+  return section;
+}
+
 function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
-  const latestSub = bucket.substantiveEntries[bucket.substantiveEntries.length - 1];
-  const latestEntry = latestSub ? latestSub.entry : bucket.rawEntries[bucket.rawEntries.length - 1].entry;
+  const ordered = Array.isArray(bucket.orderedEntries) && bucket.orderedEntries.length > 0
+    ? bucket.orderedEntries
+    : [...bucket.substantiveEntries, ...bucket.pendingSlots];
+  const latestSub = bucket.substantiveEntries.length > 0
+    ? bucket.substantiveEntries[bucket.substantiveEntries.length - 1]
+    : null;
+  const primaryRefItem = latestSub || ordered[0] || bucket.rawEntries[bucket.rawEntries.length - 1];
+  const primaryEntry = primaryRefItem.entry;
+
   const row = document.createElement('div');
-  row.className = 'msg assistant is-consolidated-bubble';
-  row.id = `msg-row-${latestEntry.idx}`;
-  row.setAttribute('data-msg-idx', String(latestEntry.idx));
-  if (latestEntry.m && latestEntry.m.id !== undefined && latestEntry.m.id !== null) {
-    row.setAttribute('data-msg-id', String(latestEntry.m.id));
+  row.className = 'msg assistant is-consolidated-bubble'
+    + (bucket.pendingSlots.length > 0 ? ' is-running-chat' : '')
+    + (bucket.substantiveEntries.length === 0 ? ' is-all-pending-bubble' : '');
+  row.id = `msg-row-${primaryEntry.idx}`;
+  row.setAttribute('data-msg-idx', String(primaryEntry.idx));
+  if (primaryEntry.m && primaryEntry.m.id !== undefined && primaryEntry.m.id !== null) {
+    row.setAttribute('data-msg-id', String(primaryEntry.m.id));
   }
   row.setAttribute('data-bucket-key', bucket.bucketKey);
 
-  // 중복 제거한 참여 에이전트 라벨 목록
+  // 중복 제거한 참여 에이전트 라벨 목록 (완료 + 진행 중 모두 포함)
   const agentNames = [];
-  bucket.substantiveEntries.forEach(item => {
+  ordered.forEach(item => {
     const name = _resolveAgentDisplayLabel(item.entry.m, room);
     if (name && !agentNames.includes(name)) agentNames.push(name);
   });
   const headAgentLabel = agentNames.join(' · ') || '마스터';
   const primaryInfo = typeof getAssistantDisplayInfo === 'function'
-    ? getAssistantDisplayInfo(room, latestEntry.m)
+    ? getAssistantDisplayInfo(room, primaryEntry.m)
     : { avatarCls: '', avatarIcon: (typeof ICONS !== 'undefined' && ICONS.spark) || '', roleBadgeHtml: '' };
 
   const head = document.createElement('div');
@@ -1437,36 +1515,26 @@ function buildConsolidatedFlatBubbleDom(bucket, activeEntries, room) {
 
   const md = document.createElement('div');
   md.className = 'md consolidated-md';
-  bucket.substantiveEntries.forEach(item => {
-    const section = document.createElement('div');
-    section.className = 'consolidated-section';
-    const m = item.entry.m;
-    const label = _resolveAgentDisplayLabel(m, room);
-    const childRoomId = (typeof getChildAgentRoomId === 'function' ? getChildAgentRoomId(m) : '') || m.bypassedFromRoomId || m.childRoomId || '';
-    const threadLinkHtml = _buildThreadAndOpenRoomActionsHtml(childRoomId, label, false);
-    const bodyHtml = typeof formatMarkdown === 'function' ? formatMarkdown(item.cleanedText) : escapeHtml(item.cleanedText);
-    section.innerHTML = `<div class="consolidated-section-head"><span class="consolidated-agent-pill">${escapeHtml(label)}</span>${threadLinkHtml}</div><div class="consolidated-section-body">${bodyHtml}</div>`;
-    md.appendChild(section);
+  ordered.forEach(item => {
+    const section = item.isPending
+      ? _buildPendingSlotSectionDom(item, room)
+      : _buildSubstantiveSectionDom(item, room);
+    if (section) md.appendChild(section);
   });
-
-  if (bucket.pendingSlots.length > 0) {
-    bucket.pendingSlots.forEach(p => {
-      const pendingSection = _buildPendingSlotSectionDom(p, room);
-      if (pendingSection) md.appendChild(pendingSection);
-    });
-  }
   row.appendChild(md);
 
-  const actions = document.createElement('div');
-  actions.className = 'msg-actions';
-  actions.innerHTML = `
-    <button class="icon-btn" onclick="copyFlatBucketText('${escapeHtml(bucket.bucketKey)}')" title="통합 답변 복사">${ICONS.copy}</button>
-    <button class="icon-btn" onclick="speakMessageByIndex(${latestEntry.idx})" title="음성으로 듣기">${ICONS.volume}</button>
-    <button type="button" class="thread-card-btn is-followup" onclick="event.stopPropagation(); if (typeof startMasterThreadFollowupFromBucket === 'function') startMasterThreadFollowupFromBucket('${escapeHtml(bucket.bucketKey)}');" title="마스터 입력창에서 이 스레드에 후속 지시하기">↩ 후속 지시</button>
-  `;
-  row.appendChild(actions);
+  if (bucket.substantiveEntries.length > 0) {
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
+    actions.innerHTML = `
+      <button class="icon-btn" onclick="copyFlatBucketText('${escapeHtml(bucket.bucketKey)}')" title="통합 답변 복사">${ICONS.copy}</button>
+      <button class="icon-btn" onclick="speakMessageByIndex(${primaryEntry.idx})" title="음성으로 듣기">${ICONS.volume}</button>
+      <button type="button" class="thread-card-btn is-followup" onclick="event.stopPropagation(); if (typeof startMasterThreadFollowupFromBucket === 'function') startMasterThreadFollowupFromBucket('${escapeHtml(bucket.bucketKey)}');" title="마스터 입력창에서 이 스레드에 후속 지시하기">↩ 후속 지시</button>
+    `;
+    row.appendChild(actions);
+  }
 
-  _attachBucketQuoteBarIfNeeded(row, latestEntry.m, latestSub ? latestSub.pos : bucket.anchorPos, bucket, activeEntries, room);
+  _attachBucketQuoteBarIfNeeded(row, primaryEntry.m, latestSub ? latestSub.pos : bucket.anchorPos, bucket, activeEntries, room);
 
   appendViewAllResponsesButton(row, bucket);
   return row;
@@ -1622,8 +1690,11 @@ function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, roo
 
     appendDateDividerIfNeeded(bucket.lastCreatedAt);
 
-    // Case 2: 실질 응답 2건 이상 또는 실질 응답 + 실행 중 슬롯 -> 1개의 통합 말풍선
-    if (bucket.substantiveEntries.length >= 2 || (bucket.substantiveEntries.length >= 1 && bucket.pendingSlots.length >= 1)) {
+    // Case 2: 실질 응답·진행 중 슬롯 합산 2건 이상 -> 단일 통합 말풍선 (동일 UI + 발주 순서 고정)
+    const totalUnifiedCards = Array.isArray(bucket.orderedEntries)
+      ? bucket.orderedEntries.length
+      : (bucket.substantiveEntries.length + bucket.pendingSlots.length);
+    if (totalUnifiedCards >= 2) {
       thread.appendChild(buildConsolidatedFlatBubbleDom(bucket, activeEntries, room));
       continue;
     }
@@ -1646,23 +1717,16 @@ function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, roo
       continue;
     }
 
-    // Case 3: 대기 슬롯만 존재
-    if (bucket.pendingSlots.length >= 1) {
-      const primarySlot = bucket.pendingSlots[bucket.pendingSlots.length - 1];
-      const row = buildMessageRowDom(primarySlot.entry.m, primarySlot.entry.idx, 0);
+    // Case 3: 단일 대기 슬롯 1건
+    if (bucket.pendingSlots.length === 1) {
+      const onlySlot = bucket.pendingSlots[0];
+      const row = buildMessageRowDom(onlySlot.entry.m, onlySlot.entry.idx, 0);
       if (!row) continue;
-      row.id = `msg-row-${primarySlot.entry.idx}`;
-      row.setAttribute('data-msg-idx', String(primarySlot.entry.idx));
+      row.id = `msg-row-${onlySlot.entry.idx}`;
+      row.setAttribute('data-msg-idx', String(onlySlot.entry.idx));
       row.setAttribute('data-bucket-key', bucket.bucketKey);
 
-      if (bucket.pendingSlots.length > 1) {
-        bucket.pendingSlots.slice(0, -1).forEach(p => {
-          const extraSection = _buildPendingSlotSectionDom(p, room);
-          if (extraSection) row.appendChild(extraSection);
-        });
-      }
-
-      _attachBucketQuoteBarIfNeeded(row, primarySlot.entry.m, primarySlot.pos, bucket, activeEntries, room);
+      _attachBucketQuoteBarIfNeeded(row, onlySlot.entry.m, onlySlot.pos, bucket, activeEntries, room);
       appendViewAllResponsesButton(row, bucket);
       thread.appendChild(row);
       continue;
