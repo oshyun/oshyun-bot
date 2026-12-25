@@ -122,13 +122,51 @@ function clearVoiceTimers() {
   }
 }
 
+function normalizeOverlapToken(tok) {
+  return String(tok || '').toLowerCase().replace(/[,.;:!?~"'()\[\]{}…·]/g, '').trim();
+}
+
+function mergeVoiceOverlap(base, incoming) {
+  const left = String(base || '').replace(/\s+/g, ' ').trim();
+  const right = String(incoming || '').replace(/\s+/g, ' ').trim();
+  if (!left) return right;
+  if (!right) return left;
+
+  const leftWords = left.split(' ');
+  const rightWords = right.split(' ');
+  const maxWordOverlap = Math.min(leftWords.length, rightWords.length);
+
+  for (let k = maxWordOverlap; k >= 1; k--) {
+    let matched = true;
+    for (let i = 0; i < k; i++) {
+      const lTok = normalizeOverlapToken(leftWords[leftWords.length - k + i]);
+      const rTok = normalizeOverlapToken(rightWords[i]);
+      if (!lTok || !rTok || lTok !== rTok) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      const remainder = rightWords.slice(k).join(' ').trim();
+      return remainder ? `${left} ${remainder}` : left;
+    }
+  }
+
+  // 공백 없이 붙은 한국어 접두-접미 중복 보정 (최소 2글자 이상)
+  const maxCharOverlap = Math.min(left.length, right.length);
+  for (let len = maxCharOverlap; len >= 2; len--) {
+    const lTail = left.slice(left.length - len);
+    const rHead = right.slice(0, len);
+    if (lTail === rHead && !/\s/.test(lTail)) {
+      return left + right.slice(len);
+    }
+  }
+
+  return `${left} ${right}`;
+}
+
 function joinVoiceSegments(...parts) {
-  return parts
-    .map(p => String(p || '').trim())
-    .filter(Boolean)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return parts.reduce((acc, part) => mergeVoiceOverlap(acc, part), '');
 }
 
 function stripVoiceSendTrigger(text) {

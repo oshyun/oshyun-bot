@@ -63,6 +63,47 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
         self.assertIn("if (!isRestart && currentAudio)", voice_js)
         self.assertIn("shouldPlayTts && !isVoiceRecording", ws_js)
 
+    def test_voice_js_overlap_dedup_behavior(self):
+        import json
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        voice_js = (root / "src/bot/web/static/js/voice.js").read_text(encoding="utf-8")
+        self.assertIn("function mergeVoiceOverlap", voice_js)
+        self.assertIn("function joinVoiceSegments", voice_js)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node 미설치로 JS 동작 검증 생략")
+
+        script = (
+            "const fs = require('fs');\n"
+            f"const code = fs.readFileSync({json.dumps(str(root / 'src/bot/web/static/js/voice.js'))}, 'utf8');\n"
+            "eval(code);\n"
+            "const cases = [\n"
+            "  [['오늘 오후에 회의가', '회의가 있어요'], '오늘 오후에 회의가 있어요'],\n"
+            "  [['내일 오전 10시', '오전 10시 30분'], '내일 오전 10시 30분'],\n"
+            "  [['오늘 날씨 알려줘', '오늘 날씨 알려줘'], '오늘 날씨 알려줘'],\n"
+            "  [['오늘 회의', '회의록 작성'], '오늘 회의록 작성'],\n"
+            "  [['오늘 날씨 어때', '내일 일정 알려줘'], '오늘 날씨 어때 내일 일정 알려줘'],\n"
+            "  [['오늘 일정,', '일정 정리해줘'], '오늘 일정, 정리해줘'],\n"
+            "  [['', '안녕하세요'], '안녕하세요'],\n"
+            "  [['안녕하세요', ''], '안녕하세요'],\n"
+            "  [['이메일 전송', '전송해줘'], '이메일 전송해줘'],\n"
+            "  [['하나 둘', '둘 셋', '셋 넷'], '하나 둘 셋 넷'],\n"
+            "];\n"
+            "for (const [args, expected] of cases) {\n"
+            "  const actual = joinVoiceSegments(...args);\n"
+            "  if (actual !== expected) {\n"
+            "    console.error(JSON.stringify({ args, expected, actual }));\n"
+            "    process.exit(1);\n"
+            "  }\n"
+            "}\n"
+        )
+        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
