@@ -30,8 +30,10 @@ from bot.engine.agent_engine import (
     get_model,
     get_session,
     get_session_workdir,
+    invalidate_agy_server_cache,
     is_quota_exhausted_error,
     is_session_stale_error,
+    is_shared_server_unavailable_error,
     schedule_agy_quota_refresh_debounced,
     set_model,
     set_session,
@@ -755,6 +757,7 @@ async def execute_chat_turn(
         retry_session_id: str | None,
         *,
         model_override: str | None = None,
+        extra_args_override: list[str] | None = None,
     ) -> dict[str, Any] | None:
         await current_broadcast({
             "type": "progress",
@@ -770,6 +773,8 @@ async def execute_chat_turn(
         retry_kwargs = {**spawn_kwargs, "out_file": retry_out_file, "err_file": retry_err_file}
         if model_override is not None:
             retry_kwargs["model"] = model_override
+        if extra_args_override is not None:
+            retry_kwargs["extra_args"] = list(extra_args_override)
         retry_proc = None
         try:
             retry_proc = current_spawn_agent(effective_prompt, retry_session_id, **retry_kwargs)
@@ -804,6 +809,18 @@ async def execute_chat_turn(
                         os.remove(temp_p)
                 except OSError:
                     pass
+
+    if is_shared_server_unavailable_error(reply_text):
+        logger.warning("[voice-web] 공유 서버(--server) 미연결 감지 — 독립 CLI 실행으로 자동 폴백합니다.")
+        invalidate_agy_server_cache()
+        retried = await _retry_turn(
+            "공유 CLI 서버에 연결할 수 없어 독립 실행 모드로 자동 전환합니다...",
+            current_session_id,
+            extra_args_override=["--no-server"],
+        )
+        if retried is not None:
+            agent_output = retried["output"]
+            reply_text = retried["reply_text"]
 
     if current_session_id and (
         is_session_stale_error(reply_text)

@@ -826,74 +826,43 @@ function getSubAgentBypassSummaryText(m) {
   return '';
 }
 
-function buildSubAgentDetailsToggle(m, rawText, { className, closedLabel, openLabel, onToggle }) {
-  const details = document.createElement('details');
-  details.className = className;
-  const summaryEl = document.createElement('summary');
-  const detailsBody = document.createElement('div');
-  detailsBody.className = 'sub-agent-details-body';
-  detailsBody.innerHTML = formatMarkdown(rawText);
-
-  const isExpanded = Boolean(m && m._expanded);
-  details.open = isExpanded;
-  summaryEl.textContent = isExpanded ? openLabel : closedLabel;
-  if (onToggle) onToggle(isExpanded);
-
-  details.addEventListener('toggle', () => {
-    const isOpen = details.open;
-    if (m) m._expanded = isOpen;
-    summaryEl.textContent = isOpen ? openLabel : closedLabel;
-    if (onToggle) onToggle(isOpen);
-  });
-
-  details.appendChild(summaryEl);
-  details.appendChild(detailsBody);
-  return details;
-}
-
 function populateCollapsibleSubAgentMarkdownDom(mdEl, m, rawMarkdown) {
   const text = String(rawMarkdown || '').trim();
   const summaryText = getSubAgentBypassSummaryText(m);
-  const bodyLines = text ? text.split(/\r?\n/).filter(l => l.trim().length > 0) : [];
-  const origMetaLabel = `${bodyLines.length.toLocaleString()}줄 · ${text.length.toLocaleString()}자`;
   mdEl.innerHTML = '';
   mdEl.classList.remove('is-expanded');
+
+  // 원문 무손실 기본 렌더링 우선: A2UI 카드·마크다운 표·코드블록 등 원문 서식을
+  // 재요약이나 4줄 자르기로 훼손하지 않고 그대로 표출한다.
+  if (text) {
+    const origDiv = document.createElement('div');
+    origDiv.className = 'sub-agent-original';
+    origDiv.innerHTML = formatMarkdown(text);
+    mdEl.appendChild(origDiv);
+
+    if (summaryText && summaryText !== text) {
+      const summaryDetails = document.createElement('details');
+      summaryDetails.className = 'sub-agent-details sub-agent-summary-details';
+      const summaryLabel = document.createElement('summary');
+      summaryLabel.textContent = '핵심 요약 보기 ▾';
+      const summaryBody = document.createElement('div');
+      summaryBody.className = 'sub-agent-summary';
+      summaryBody.innerHTML = formatMarkdown(summaryText);
+      summaryDetails.addEventListener('toggle', () => {
+        summaryLabel.textContent = summaryDetails.open ? '핵심 요약 접기 ▴' : '핵심 요약 보기 ▾';
+      });
+      summaryDetails.appendChild(summaryLabel);
+      summaryDetails.appendChild(summaryBody);
+      mdEl.appendChild(summaryDetails);
+    }
+    return;
+  }
 
   if (summaryText) {
     const summaryDiv = document.createElement('div');
     summaryDiv.className = 'sub-agent-summary';
     summaryDiv.innerHTML = formatMarkdown(summaryText);
     mdEl.appendChild(summaryDiv);
-
-    if (text && text !== summaryText) {
-      mdEl.appendChild(buildSubAgentDetailsToggle(m, text, {
-        className: 'sub-agent-details sub-agent-original-details',
-        closedLabel: `원문 보기 (${origMetaLabel}) ▾`,
-        openLabel: '원문 접기 ▴',
-      }));
-    }
-    return;
-  }
-
-  if (bodyLines.length > 4 || text.length > 260) {
-    const previewText = bodyLines.slice(0, 4).join('\n');
-    const shortPreview = previewText.length > 420 ? `${previewText.slice(0, 420)}…` : previewText;
-    const previewDiv = document.createElement('div');
-    previewDiv.className = 'sub-agent-preview';
-    previewDiv.innerHTML = formatMarkdown(shortPreview);
-    mdEl.appendChild(previewDiv);
-
-    mdEl.appendChild(buildSubAgentDetailsToggle(m, text, {
-      className: 'sub-agent-details',
-      closedLabel: `전체 보고 보기 (${origMetaLabel}) ▾`,
-      openLabel: '전체 보고 접기 ▴',
-      onToggle: (isOpen) => {
-        mdEl.classList.toggle('is-expanded', isOpen);
-        previewDiv.style.display = isOpen ? 'none' : '';
-      },
-    }));
-  } else {
-    mdEl.innerHTML = formatMarkdown(text);
   }
 }
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 import uuid
@@ -212,6 +213,10 @@ def _parse_dispatch_options(payload: dict[str, Any]) -> tuple[dict[str, Any] | N
     slash_commands = bool(payload.get("slashCommands") or payload.get("slash_commands"))
     req_orchestrator = payload.get("orchestrator")
     orchestrator_flag: bool | None = bool(req_orchestrator) if req_orchestrator is not None else None
+    batch_id = str(payload.get("batchId") or payload.get("batch_id") or "").strip() or None
+    group_id = str(payload.get("groupId") or payload.get("group_id") or batch_id or "").strip() or None
+    aggregate = bool(payload.get("aggregate") or payload.get("aggregateOnComplete") or payload.get("wakeOnComplete"))
+    aggregate_prompt = str(payload.get("aggregatePrompt") or payload.get("aggregate_prompt") or "").strip()
 
     if not message:
         return None, web.json_response({"ok": False, "error": "전송할 message가 비어 있습니다."}, status=400)
@@ -239,6 +244,10 @@ def _parse_dispatch_options(payload: dict[str, Any]) -> tuple[dict[str, Any] | N
         "raw_prompt": raw_prompt,
         "slash_commands": slash_commands,
         "orchestrator_flag": orchestrator_flag,
+        "batch_id": batch_id,
+        "group_id": group_id,
+        "aggregate": aggregate,
+        "aggregate_prompt": aggregate_prompt,
     }, None
 
 
@@ -586,6 +595,11 @@ def _create_dispatch_slot_and_task(
         "bypassedFromRoomId": room_id,
     }]
 
+    batch_id = opts.get("batch_id")
+    group_id = opts.get("group_id") or batch_id
+    aggregate = bool(opts.get("aggregate"))
+    aggregate_prompt = str(opts.get("aggregate_prompt") or "")
+
     if not wait_for_result and current_chat_db and target_ui_room_id:
         try:
             from bot.web.runtime_state import _room_group_ids
@@ -597,7 +611,7 @@ def _create_dispatch_slot_and_task(
                 steps=slot_steps,
                 model=clean_model,
                 effort=clean_effort,
-                group_id=_room_group_ids.get(target_ui_room_id),
+                group_id=group_id or _room_group_ids.get(target_ui_room_id),
                 created_at=time.time(),
             )
             if isinstance(raw_slot_id, int) and raw_slot_id > 0:
@@ -616,6 +630,10 @@ def _create_dispatch_slot_and_task(
         origin_room_id=origin_room_id,
         parent_agent_id=parent_agent_id,
         slot_msg_id=slot_msg_id,
+        batch_id=batch_id,
+        group_id=group_id,
+        aggregate=aggregate,
+        aggregate_prompt=aggregate_prompt,
     )
     task_id = task_rec["id"]
 
@@ -648,6 +666,12 @@ def _create_dispatch_slot_and_task(
         "containerId": tgt["assigned_cid"],
         "containerTitle": tgt["assigned_ctitle"],
     }
+    if batch_id:
+        dispatch_event["batchId"] = batch_id
+    if group_id:
+        dispatch_event["groupId"] = group_id
+    if aggregate:
+        dispatch_event["aggregateOnComplete"] = True
     if tgt["matched_similarity"] is not None:
         dispatch_event["matchedSimilarity"] = tgt["matched_similarity"]
 
@@ -762,6 +786,12 @@ async def _finalize_dispatch_response(
             "containerId": tgt["assigned_cid"],
             "containerTitle": tgt["assigned_ctitle"],
         }
+        if opts.get("batch_id"):
+            resp_body["batchId"] = opts["batch_id"]
+        if opts.get("group_id"):
+            resp_body["groupId"] = opts["group_id"]
+        if opts.get("aggregate"):
+            resp_body["aggregateOnComplete"] = True
         if superseded_task_id:
             resp_body["supersededTaskId"] = superseded_task_id
         if tgt["matched_similarity"] is not None:
@@ -854,6 +884,117 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
 
     ctx = _create_dispatch_slot_and_task(opts, tgt, current_chat_db, dispatch_client_msg_id)
     return await _finalize_dispatch_response(opts, tgt, ctx, dispatch_client_msg_id, current_enqueue, current_broadcast)
+
+
+async def handle_orchestrator_fanout(request: web.Request) -> web.Response:
+    """POST /api/orchestrator/fanout — 여러 하위 작업을 batchId/groupId 단위로 병렬 발주한다."""
+    payload, err = await parse_json_dict(request)
+    if err is not None:
+        return err
+    assert payload is not None
+
+    raw_tasks = payload.get("tasks")
+    if not isinstance(raw_tasks, list) or not raw_tasks:
+        return web.json_response({"ok": False, "error": "tasks 배열(1건 이상)이 필요합니다."}, status=400)
+    if len(raw_tasks) > 20:
+        return web.json_response({"ok": False, "error": "한 번에 최대 20건까지 병렬 발주할 수 있습니다."}, status=400)
+
+    batch_id = str(payload.get("batchId") or payload.get("batch_id") or "").strip() or f"batch-{uuid.uuid4().hex[:8]}"
+    group_id = str(payload.get("groupId") or payload.get("group_id") or batch_id).strip() or batch_id
+    aggregate = bool(payload.get("aggregate") or payload.get("aggregateOnComplete") or payload.get("wakeOnComplete"))
+    aggregate_prompt = str(payload.get("aggregatePrompt") or payload.get("aggregate_prompt") or "").strip()
+    default_parent = str(
+        payload.get("parentAgentId") or payload.get("parent_agent_id") or payload.get("parent") or CORE_ORCHESTRATOR_ROOM_ID
+    ).strip() or CORE_ORCHESTRATOR_ROOM_ID
+    if not _is_orchestrator_room_id(default_parent):
+        default_parent = CORE_ORCHESTRATOR_ROOM_ID
+    default_origin = str(
+        payload.get("originRoomId") or payload.get("origin_room_id") or payload.get("origin") or default_parent
+    ).strip() or default_parent
+
+    parsed_items: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for idx, item in enumerate(raw_tasks, start=1):
+        if not isinstance(item, dict):
+            return web.json_response({"ok": False, "error": f"tasks[{idx - 1}] 형식이 올바르지 않습니다."}, status=400)
+        merged_item = dict(item)
+        merged_item["action"] = str(merged_item.get("action") or "spawn").strip().lower()
+        merged_item["wait"] = False  # 팬아웃 병렬 발주는 항상 비동기
+        merged_item["batchId"] = batch_id
+        merged_item["groupId"] = group_id
+        merged_item["aggregate"] = aggregate
+        if aggregate_prompt and not merged_item.get("aggregatePrompt"):
+            merged_item["aggregatePrompt"] = aggregate_prompt
+        merged_item.setdefault("parentAgentId", default_parent)
+        merged_item.setdefault("originRoomId", default_origin)
+        if merged_item["action"] not in ("spawn", "send", "delegate"):
+            return web.json_response(
+                {"ok": False, "error": f"tasks[{idx - 1}] 지원하지 않는 action: {merged_item['action']}"},
+                status=400,
+            )
+        opts, opt_err = _parse_dispatch_options(merged_item)
+        if opt_err is not None:
+            return opt_err
+        assert opts is not None
+        parsed_items.append((merged_item, opts))
+
+    from bot.web.room_queue import enqueue_room_turn
+    from bot.web.runtime_state import broadcast_ws_json
+
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+    current_enqueue = _get_mod_attr("enqueue_room_turn", enqueue_room_turn)
+
+    async def _prep_one(item_payload: dict[str, Any], opts: dict[str, Any]) -> tuple[dict[str, Any] | None, web.Response | None]:
+        if opts["action"] == "spawn":
+            return await _prepare_spawn_target(item_payload, opts, current_chat_db, current_broadcast), None
+        return await _prepare_send_target(request, item_payload, opts, current_chat_db)
+
+    prepped = await asyncio.gather(*[_prep_one(p, o) for p, o in parsed_items])
+    for _, prep_err in prepped:
+        if prep_err is not None:
+            return prep_err
+
+    # 슬롯 생성 및 배치 등록은 순서(1..N)대로 확정해 UI 타임라인 순서를 보장한다.
+    contexts: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]] = []
+    task_ids: list[str] = []
+    for (_, opts), (tgt, _) in zip(parsed_items, prepped):
+        assert tgt is not None
+        client_msg_id = f"orch-{uuid.uuid4().hex[:12]}"
+        ctx = _create_dispatch_slot_and_task(opts, tgt, current_chat_db, client_msg_id)
+        contexts.append((opts, tgt, ctx, client_msg_id))
+        task_ids.append(ctx["task_id"])
+
+    master_tasks.create_batch(
+        batch_id,
+        origin_room_id=default_origin,
+        parent_agent_id=default_parent,
+        task_ids=task_ids,
+        group_id=group_id,
+        aggregate=aggregate,
+        aggregate_prompt=aggregate_prompt,
+    )
+
+    # 실제 큐 적재 및 WS 브로드캐스트는 병렬(gather)로 동시 실행한다.
+    responses = await asyncio.gather(*[
+        _finalize_dispatch_response(opts, tgt, ctx, cmid, current_enqueue, current_broadcast)
+        for opts, tgt, ctx, cmid in contexts
+    ])
+
+    dispatched: list[dict[str, Any]] = []
+    for resp in responses:
+        try:
+            dispatched.append(json.loads(resp.text))
+        except Exception:
+            dispatched.append({"ok": True})
+
+    return web.json_response({
+        "ok": True,
+        "batchId": batch_id,
+        "groupId": group_id,
+        "aggregateOnComplete": aggregate,
+        "count": len(dispatched),
+        "tasks": dispatched,
+    })
 
 
 from bot.web.orchestrator_delegation import (  # noqa: F401

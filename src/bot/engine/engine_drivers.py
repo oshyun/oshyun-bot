@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
+import time
 from abc import ABC, abstractmethod
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from bot.core.paths import INSTRUCTIONS_DIR as _INSTRUCTIONS_DIR, LOGS_DIR as _LOGS_DIR, ROOT_DIR as _ROOT_DIR
 from bot.engine.agy_models import (
@@ -23,6 +25,72 @@ from bot.engine.agy_models import (
 from bot.engine.usage_pricing import _resolve_agy_bin, get_cached_agy_usage
 
 _HOME = os.path.expanduser("~")
+_SERVER_STATUS_CACHE: dict[str, Any] = {"checked_at": 0.0, "running": False}
+_SERVER_STATUS_TTL = 10.0
+
+
+def get_agy_server_mode() -> str:
+    """공유 로컬 CLI 서버(`agy server`) 연결 모드를 반환한다 (`auto`|`always`|`off`)."""
+    for key in ("AGENT__AGY_SERVER_MODE", "AGY_SERVER_MODE"):
+        raw = os.getenv(key)
+        if raw is not None and raw.strip():
+            val = raw.strip().lower()
+            if val in ("auto", "always", "off", "0", "false", "no"):
+                return "off" if val in ("0", "false", "no") else val
+    return "auto"
+
+
+def is_agy_server_running(*, cache_ttl: float = _SERVER_STATUS_TTL, force: bool = False) -> bool:
+    """로컬 공유 `agy server` 가 현재 실행 중인지 짧게 캐시해 확인한다."""
+    now = time.monotonic()
+    if not force and (now - float(_SERVER_STATUS_CACHE.get("checked_at") or 0.0)) < cache_ttl:
+        return bool(_SERVER_STATUS_CACHE.get("running"))
+    agy_cmd = _resolve_agy_bin()
+    running = False
+    try:
+        proc = subprocess.run(
+            [agy_cmd, "server", "status"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        running = proc.returncode == 0 and "running" in out.lower()
+    except Exception:
+        running = False
+    _SERVER_STATUS_CACHE["checked_at"] = now
+    _SERVER_STATUS_CACHE["running"] = running
+    return running
+
+
+def invalidate_agy_server_cache() -> None:
+    """공유 서버 상태 캐시를 무효화한다."""
+    _SERVER_STATUS_CACHE["checked_at"] = 0.0
+    _SERVER_STATUS_CACHE["running"] = False
+
+
+def should_attach_agy_server(extra_args: list[str] | None = None) -> bool:
+    """`agy -p` 호출 시 `--server` 플래그를 부착할지 판별한다."""
+    if extra_args and any(a in ("--server", "--no-server") for a in extra_args):
+        return False
+    mode = get_agy_server_mode()
+    if mode == "off":
+        return False
+    if mode == "always":
+        return True
+    return is_agy_server_running()
+
+
+def get_agy_engine_mode() -> str:
+    """AGY 실행 백엔드 모드를 반환한다 (`cli` 기본, `acp` opt-in)."""
+    for key in ("AGENT__ENGINE_MODE", "AGY_ENGINE_MODE"):
+        raw = os.getenv(key)
+        if raw is not None and raw.strip():
+            val = raw.strip().lower()
+            if val in ("acp", "agy-acp", "cli", "agy"):
+                return "acp" if val in ("acp", "agy-acp") else "cli"
+    return "cli"
 
 ProgressCb = Callable[[str], Awaitable[None]]
 
@@ -469,6 +537,8 @@ class AGYEngine(BaseEngine):
         use_sandbox = True if sandbox is None else sandbox
         if use_sandbox and not is_agent_mode:
             cmd += ["--sandbox"]
+        if should_attach_agy_server(extra_args):
+            cmd += ["--server"]
         if extra_args:
             cmd += extra_args
 
@@ -506,5 +576,14 @@ ENGINE_REGISTRY: dict[str, BaseEngine] = {
 
 
 def get_engine_instance(engine: str | None = None) -> BaseEngine:
-    """실행 엔진 인스턴스 반환 — AGY 단일 엔진 체계(인자는 하위 호환용으로 무시된다)."""
+    """실행 엔진 인스턴스 반환 (`agy` CLI 기본, `agy-acp`/feature flag 시 `AGYACPEngine`)."""
+    req = (engine or "").strip().lower()
+    use_acp = req in ("acp", "agy-acp") or (not req and get_agy_engine_mode() == "acp")
+    if use_acp:
+        acp_inst = ENGINE_REGISTRY.get("agy-acp")
+        if acp_inst is None:
+            from bot.engine.agy_acp import AGYACPEngine
+            acp_inst = AGYACPEngine()
+            ENGINE_REGISTRY["agy-acp"] = acp_inst
+        return acp_inst
     return ENGINE_REGISTRY["agy"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,16 +13,53 @@ from bot.web import agent_reporting, bypass_summary
 
 
 class TestShouldSummarizeBypassText(unittest.TestCase):
-    def test_skips_short_and_error_responses(self):
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("짧은 완료 응답", is_success=True))
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("\n".join(f"줄{i}" for i in range(1, 9)), is_success=True))
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 450, is_success=True))
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("", is_success=True))
-        self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 500, is_success=False))
+    def test_disabled_by_default_without_opt_in(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("BYPASS_SUMMARY_ENABLED", None)
+            os.environ.pop("WEB__BYPASS_SUMMARY_ENABLED", None)
+            self.assertFalse(bypass_summary.is_bypass_summary_enabled())
+            self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 600, is_success=True))
+            self.assertFalse(
+                bypass_summary.should_summarize_bypass_text(
+                    "\n".join(str(i) for i in range(1, 15)), is_success=True
+                )
+            )
 
-    def test_accepts_long_or_multiline_success_responses(self):
-        self.assertTrue(bypass_summary.should_summarize_bypass_text("a" * 451, is_success=True))
-        self.assertTrue(bypass_summary.should_summarize_bypass_text("\n".join(str(i) for i in range(1, 10)), is_success=True))
+    def test_skips_short_and_error_responses_when_opted_in(self):
+        with patch.dict(os.environ, {"BYPASS_SUMMARY_ENABLED": "1"}):
+            self.assertFalse(bypass_summary.should_summarize_bypass_text("짧은 완료 응답", is_success=True))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text("\n".join(f"줄{i}" for i in range(1, 9)), is_success=True))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 450, is_success=True))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text("", is_success=True))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text("a" * 500, is_success=False))
+
+    def test_accepts_plain_long_or_multiline_success_responses_when_opted_in(self):
+        with patch.dict(os.environ, {"BYPASS_SUMMARY_ENABLED": "1"}):
+            self.assertTrue(bypass_summary.should_summarize_bypass_text("a" * 451, is_success=True))
+            self.assertTrue(bypass_summary.should_summarize_bypass_text("\n".join(str(i) for i in range(1, 10)), is_success=True))
+
+    def test_skips_structured_tables_codeblocks_and_a2ui_even_when_opted_in(self):
+        table_report = "\n".join([
+            "## 점검 결과",
+            "| 항목 | 상태 | 비고 |",
+            "| :--- | :--- | :--- |",
+            "| API | 정상 | 200 OK |",
+            "| DB | 정상 | WAL |",
+            "| WS | 정상 | 연결됨 |",
+            "| 캐시 | 정상 | hit |",
+            "| 로그 | 정상 | 없음 |",
+            "| 배포 | 완료 | v1 |",
+        ])
+        code_report = "구현 결과:\n```python\n" + ("print('ok')\n" * 10) + "```"
+        a2ui_report = '요약 카드:\n```a2ui\n{"c":"callout","d":{"t":"tip","m":"' + ("가" * 500) + '"}}\n```'
+
+        with patch.dict(os.environ, {"BYPASS_SUMMARY_ENABLED": "1"}):
+            self.assertTrue(bypass_summary.has_structured_formatting(table_report))
+            self.assertTrue(bypass_summary.has_structured_formatting(code_report))
+            self.assertTrue(bypass_summary.has_structured_formatting(a2ui_report))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text(table_report, is_success=True))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text(code_report, is_success=True))
+            self.assertFalse(bypass_summary.should_summarize_bypass_text(a2ui_report, is_success=True))
 
 
 class TestSummarizeBypassResultSync(unittest.TestCase):
@@ -93,11 +131,12 @@ class TestScheduleBypassSummaryUpdate(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["taskId"], "mt-1")
             self.assertEqual(payload["summaryText"], "요약: 구현 완료 및 10건 통과")
 
-        with patch.object(
-            bypass_summary,
-            "summarize_bypass_result_sync",
-            return_value="요약: 구현 완료 및 10건 통과",
-        ):
+        with patch.dict(os.environ, {"BYPASS_SUMMARY_ENABLED": "1"}), \
+             patch.object(
+                 bypass_summary,
+                 "summarize_bypass_result_sync",
+                 return_value="요약: 구현 완료 및 10건 통과",
+             ):
             bypass_summary.schedule_bypass_summary_update(
                 room_id="__core__",
                 msg_id=77,
@@ -113,6 +152,30 @@ class TestScheduleBypassSummaryUpdate(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
 
         self.assertEqual(call_order, ["db", "ws"])
+
+    async def test_skips_when_summary_not_opted_in(self):
+        mock_db = MagicMock()
+        broadcast = AsyncMock()
+        with patch.dict(os.environ, {}, clear=False), \
+             patch.object(bypass_summary, "summarize_bypass_result_sync") as mock_sum:
+            os.environ.pop("BYPASS_SUMMARY_ENABLED", None)
+            os.environ.pop("WEB__BYPASS_SUMMARY_ENABLED", None)
+            bypass_summary.schedule_bypass_summary_update(
+                room_id="__core__",
+                msg_id=77,
+                task_id="mt-1",
+                child_room_id="sub-1",
+                room_title="테스트 작업",
+                result_text="\n".join(f"줄{i}" for i in range(1, 15)),
+                steps=[{"kind": "subagent_bypass", "tool": "bypass", "roomId": "sub-1"}],
+                is_success=True,
+                chat_db_mod=mock_db,
+                broadcast_fn=broadcast,
+            )
+            await asyncio.sleep(0.02)
+        mock_sum.assert_not_called()
+        mock_db.update_message.assert_not_called()
+        broadcast.assert_not_awaited()
 
     async def test_skips_non_int_msg_id(self):
         mock_db = MagicMock()
@@ -183,10 +246,10 @@ class TestFrontendBypassSummaryContract(unittest.TestCase):
         )
 
         self.assertIn("getSubAgentBypassSummaryText", messages_js)
+        self.assertIn("sub-agent-original", messages_js)
         self.assertIn("sub-agent-summary", messages_js)
-        self.assertIn("sub-agent-original-details", messages_js)
-        self.assertIn("원문 보기 (${origMetaLabel}) ▾", messages_js)
-        self.assertIn("전체 보고 보기 (${origMetaLabel}) ▾", messages_js)
+        self.assertIn("sub-agent-summary-details", messages_js)
+        self.assertIn("핵심 요약 보기 ▾", messages_js)
         self.assertIn("subagent_bypass_summary", ws_js)
         self.assertIn(".sub-agent-summary", chat_css)
         self.assertIn(".sub-agent-summary code", chat_css)

@@ -277,6 +277,8 @@ def _load() -> dict[str, Any]:
         data["room_summaries"] = {}
     if not isinstance(data.get("deleted_rooms"), list):
         data["deleted_rooms"] = []
+    if not isinstance(data.get("batches"), dict):
+        data["batches"] = {}
     _backfill_room_summaries_unlocked(data)
     return data
 
@@ -308,6 +310,15 @@ def _prune(data: dict[str, Any]) -> None:
     deleted_rooms = data.get("deleted_rooms")
     if isinstance(deleted_rooms, list) and len(deleted_rooms) > MAX_ROOM_SUMMARIES_KEEP:
         data["deleted_rooms"] = deleted_rooms[-MAX_ROOM_SUMMARIES_KEEP:]
+
+    batches = data.get("batches")
+    if isinstance(batches, dict) and len(batches) > 100:
+        ordered_batches = sorted(
+            batches.items(),
+            key=lambda kv: float((kv[1] or {}).get("updatedAt") or 0),
+            reverse=True,
+        )
+        data["batches"] = dict(ordered_batches[:100])
 
 
 def needs_attention(task: dict) -> bool:
@@ -343,10 +354,16 @@ def create_task(
     origin_room_id: str | None = None,
     parent_agent_id: str | None = None,
     slot_msg_id: int | None = None,
+    batch_id: str | None = None,
+    group_id: str | None = None,
+    aggregate: bool = False,
+    aggregate_prompt: str | None = None,
 ) -> dict:
     """새 위임 작업을 원장에 등록하고, 하위 채팅 요약본(`room_summaries`)을 함께 갱신한다."""
     now = _now()
     resolved_id = str(task_id or "").strip() or f"mt-{uuid.uuid4().hex[:8]}"
+    clean_batch = str(batch_id or "").strip() or None
+    clean_group = str(group_id or clean_batch or "").strip() or None
     task = {
         "id": resolved_id,
         "roomId": room_id,
@@ -357,6 +374,10 @@ def create_task(
         "originRoomId": origin_room_id,
         "parentAgentId": parent_agent_id,
         "slotMsgId": int(slot_msg_id) if (slot_msg_id is not None and int(slot_msg_id) > 0) else None,
+        "batchId": clean_batch,
+        "groupId": clean_group,
+        "aggregateOnComplete": bool(aggregate),
+        "aggregatePrompt": str(aggregate_prompt or "").strip(),
         "wait": bool(wait),
         "status": "queued",
         "createdAt": now,
@@ -377,6 +398,31 @@ def create_task(
     with _lock:
         data = _load()
         data["tasks"][task["id"]] = task
+        if clean_batch:
+            batches = data.setdefault("batches", {})
+            batch = batches.get(clean_batch)
+            if not isinstance(batch, dict):
+                batch = {
+                    "batchId": clean_batch,
+                    "groupId": clean_group or clean_batch,
+                    "originRoomId": origin_room_id or parent_agent_id or _CORE_ROOM_ID,
+                    "parentAgentId": parent_agent_id or _CORE_ROOM_ID,
+                    "taskIds": [],
+                    "results": {},
+                    "aggregateOnComplete": bool(aggregate),
+                    "aggregatePrompt": str(aggregate_prompt or "").strip(),
+                    "aggregationTriggered": False,
+                    "createdAt": now,
+                    "updatedAt": now,
+                }
+                batches[clean_batch] = batch
+            if resolved_id not in batch.get("taskIds", []):
+                batch.setdefault("taskIds", []).append(resolved_id)
+            if aggregate:
+                batch["aggregateOnComplete"] = True
+            if aggregate_prompt and not batch.get("aggregatePrompt"):
+                batch["aggregatePrompt"] = str(aggregate_prompt).strip()
+            batch["updatedAt"] = now
         if str(room_id or "").strip() not in ("", _CORE_ROOM_ID):
             _sync_room_summary_unlocked(
                 data,
@@ -391,6 +437,136 @@ def create_task(
             )
         _save(data)
     return dict(task)
+
+
+def create_batch(
+    batch_id: str,
+    *,
+    origin_room_id: str,
+    parent_agent_id: str,
+    task_ids: list[str],
+    group_id: str | None = None,
+    aggregate: bool = False,
+    aggregate_prompt: str = "",
+) -> dict[str, Any]:
+    """Fan-out 병렬 발주 배치 레코드를 생성/갱신한다."""
+    clean_id = str(batch_id or "").strip()
+    clean_group = str(group_id or clean_id).strip() or clean_id
+    now = _now()
+    with _lock:
+        data = _load()
+        batches = data.setdefault("batches", {})
+        existing = batches.get(clean_id)
+        if isinstance(existing, dict):
+            merged_ids = list(existing.get("taskIds") or [])
+            for tid in task_ids:
+                if tid and tid not in merged_ids:
+                    merged_ids.append(tid)
+            existing["taskIds"] = merged_ids
+            existing["groupId"] = clean_group
+            existing["aggregateOnComplete"] = bool(aggregate or existing.get("aggregateOnComplete"))
+            if aggregate_prompt:
+                existing["aggregatePrompt"] = str(aggregate_prompt).strip()
+            existing["updatedAt"] = now
+            batch = existing
+        else:
+            batch = {
+                "batchId": clean_id,
+                "groupId": clean_group,
+                "originRoomId": origin_room_id or parent_agent_id or _CORE_ROOM_ID,
+                "parentAgentId": parent_agent_id or _CORE_ROOM_ID,
+                "taskIds": [str(tid).strip() for tid in task_ids if str(tid).strip()],
+                "results": {},
+                "aggregateOnComplete": bool(aggregate),
+                "aggregatePrompt": str(aggregate_prompt or "").strip(),
+                "aggregationTriggered": False,
+                "createdAt": now,
+                "updatedAt": now,
+            }
+            batches[clean_id] = batch
+        _save(data)
+        return dict(batch)
+
+
+def get_batch(batch_id: str) -> dict[str, Any] | None:
+    batch = (_load().get("batches") or {}).get(str(batch_id or "").strip())
+    return dict(batch) if isinstance(batch, dict) else None
+
+
+def record_batch_task_result(
+    batch_id: str,
+    *,
+    task_id: str,
+    room_id: str,
+    room_title: str,
+    status: str,
+    is_success: bool,
+    result_text: str,
+    error_text: str = "",
+) -> dict[str, Any] | None:
+    """배치 내 하위 작업 완료 결과를 원자적으로 기록하고 집계 스냅샷을 반환한다."""
+    clean_batch = str(batch_id or "").strip()
+    clean_tid = str(task_id or "").strip()
+    if not clean_batch or not clean_tid:
+        return None
+    now = _now()
+    with _lock:
+        data = _load()
+        batch = (data.get("batches") or {}).get(clean_batch)
+        if not isinstance(batch, dict):
+            return None
+        task_ids = list(batch.get("taskIds") or [])
+        if clean_tid not in task_ids:
+            task_ids.append(clean_tid)
+            batch["taskIds"] = task_ids
+        results = batch.setdefault("results", {})
+        results[clean_tid] = {
+            "taskId": clean_tid,
+            "roomId": room_id,
+            "roomTitle": room_title or room_id,
+            "status": status,
+            "isSuccess": bool(is_success),
+            "resultText": str(result_text or ""),
+            "errorText": str(error_text or ""),
+            "completedAt": now,
+        }
+        batch["updatedAt"] = now
+        done_count = sum(1 for r in results.values() if isinstance(r, dict) and r.get("isSuccess"))
+        failed_count = sum(1 for r in results.values() if isinstance(r, dict) and not r.get("isSuccess"))
+        completed_count = len(results)
+        total_count = len(task_ids)
+        all_done = total_count > 0 and all(tid in results for tid in task_ids)
+        batch["allDone"] = all_done
+        _save(data)
+        return {
+            **dict(batch),
+            "results": dict(results),
+            "total": total_count,
+            "completed": completed_count,
+            "doneCount": done_count,
+            "failedCount": failed_count,
+            "allDone": all_done,
+        }
+
+
+def claim_batch_aggregation(batch_id: str) -> bool:
+    """배치 Fan-in 마스터 집계 턴 트리거 권리를 원자적으로 선점한다(중복 Wake-up 차단)."""
+    clean_batch = str(batch_id or "").strip()
+    if not clean_batch:
+        return False
+    now = _now()
+    with _lock:
+        data = _load()
+        batch = (data.get("batches") or {}).get(clean_batch)
+        if not isinstance(batch, dict):
+            return False
+        if not batch.get("aggregateOnComplete") or batch.get("aggregationTriggered"):
+            return False
+        batch["aggregationTriggered"] = True
+        batch["aggregationTriggeredAt"] = now
+        batch["updatedAt"] = now
+        _save(data)
+        return True
 
 
 def get_task(task_id: str) -> dict | None:
