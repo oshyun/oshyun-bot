@@ -77,7 +77,12 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
                 break
             m = str(raw_rec.get("model") or "").strip()
             cm = str(raw_rec.get("childModel") or "").strip()
-            if m in _LEGACY_MODEL_ALIASES or cm in _LEGACY_MODEL_ALIASES:
+            if (
+                m in _LEGACY_MODEL_ALIASES
+                or cm in _LEGACY_MODEL_ALIASES
+                or "hydrogen" in m.lower()
+                or "hydrogen" in cm.lower()
+            ):
                 migrated = True
                 break
         if stored_version < CONFIG_SCHEMA_VERSION or migrated:
@@ -177,7 +182,7 @@ def resolve_agent_model(
             from bot.engine.engine_settings import get_model
             fallback = get_model()
         except Exception:
-            fallback = "gemini-4-hydrogen"
+            fallback = "gemini-helium"
 
     if not cfg:
         return fallback

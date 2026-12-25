@@ -150,7 +150,7 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 - UI 내에서 노트를 열람·편집할 수 있으며, 상단 `🤖 AI에게 이 노트 물어보기` 버튼 클릭 시 해당 파일 컨텍스트가 음성 비서 대화방으로 즉시 연계됨.
 
 ### 4. 엔진 & 모델 정책
-- **기본 엔진**: **`agy` (AGY 단일 엔진 체계, 기본 모델 `gemini-4-hydrogen`, Medium effort)**.
+- **기본 엔진**: **`agy` (AGY 단일 엔진 체계, 기본 모델 `gemini-helium`, Medium effort)**.
 - **설정 분리**: 헤더를 심플하게 유지하고, 상세 설정은 우측 상단 톱니바퀴 아이콘을 통한 **전용 설정 패널(`SettingsScreen`)**에서 변경 (모델, reasoning effort, TTS 보이스 등).
 
 ### 5. 웹 UI 테마 및 디자인 시스템 절대 원칙 (⚠️ 임의 다크 테마 적용 절대 금지)

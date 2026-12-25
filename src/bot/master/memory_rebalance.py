@@ -38,7 +38,7 @@ from bot.master.memory_text import (
 
 logger = logging.getLogger(__name__)
 
-LLM_SUMMARY_MODEL = os.environ.get("OSHYUN_BOT_MEMORY_LLM_MODEL", "gemini-4-hydrogen")
+LLM_SUMMARY_MODEL = os.environ.get("OSHYUN_BOT_MEMORY_LLM_MODEL", "gemini-helium")
 LLM_SUMMARY_EFFORT = os.environ.get("OSHYUN_BOT_MEMORY_LLM_EFFORT", "low")
 _llm_env = os.environ.get("OSHYUN_BOT_LLM_MEMORY_SUMMARY", "").strip().lower()
 if _llm_env in ("1", "true", "yes", "on"):

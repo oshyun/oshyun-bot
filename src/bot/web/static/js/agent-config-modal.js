@@ -49,13 +49,13 @@ async function loadAgentConfigsFromServer() {
 }
 
 function getModelOptionsHtmlForAgentConfig(selectedModel) {
-  const serverModel = (serverStatus && serverStatus.model) || 'gemini-4-hydrogen';
+  const serverModel = (serverStatus && serverStatus.model) || 'gemini-helium';
   let modelsList = [];
   if (serverStatus && Array.isArray(serverStatus.availableModels) && serverStatus.availableModels.length > 0) {
-    modelsList = serverStatus.availableModels;
+    modelsList = serverStatus.availableModels.filter(m => !isDeprecatedHydrogenModel(m));
   } else {
     modelsList = [
-      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+      { id: 'gemini-helium', label: 'Gemini Helium' },
       { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
       { id: 'gemini-4-neon', label: 'Gemini 4 Neon' }
     ];

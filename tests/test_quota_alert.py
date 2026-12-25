@@ -78,8 +78,8 @@ class TestQuotaAlertInjection(unittest.TestCase):
         }
         normalized = engine_settings._normalize_settings(legacy_stored)
         self.assertEqual(normalized["engine"], "agy")
-        self.assertEqual(normalized["agy_model"], "gemini-4-hydrogen")
-        self.assertEqual(normalized["model"], "gemini-4-hydrogen")
+        self.assertEqual(normalized["agy_model"], "gemini-helium")
+        self.assertEqual(normalized["model"], "gemini-helium")
         self.assertEqual(normalized["agy_session_id"], "agy-sid-1")
         self.assertFalse(any(k.startswith("claude_") for k in normalized))
 

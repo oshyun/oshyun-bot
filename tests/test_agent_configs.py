@@ -399,7 +399,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coder_room["defaultEffort"], "high")
 
         # 자식 방의 기본값은 부모 에이전트의 childModel/childEffort
-        self.assertEqual(sub_room["defaultModel"], "gemini-4-hydrogen")
+        self.assertEqual(sub_room["defaultModel"], "gemini-helium")
         self.assertEqual(sub_room["defaultEffort"], "xhigh")
 
         # 4. 자식 방 설정 초기화(복원) API 호출 시 (model="", effort="")
@@ -409,7 +409,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(data["ok"])
         self.assertIsNone(data["model"])
         self.assertIsNone(data["effort"])
-        self.assertEqual(data["defaultModel"], "gemini-4-hydrogen")
+        self.assertEqual(data["defaultModel"], "gemini-helium")
         self.assertEqual(data["defaultEffort"], "xhigh")
 
         # 5. DB에서 모델 오버라이드가 제거되었는지 확인
@@ -638,8 +638,8 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         agents = {a["id"]: a for a in agent_configs.list_agent_configs()}
         self.assertEqual(agents["__core__"]["delegationMode"], "pure_orchestrator")
         self.assertTrue(agents["__core__"]["canSpawnChildren"])
-        self.assertEqual(agents["__core__"]["model"], "gemini-4-hydrogen")
-        self.assertEqual(agents["__core__"]["childModel"], "gemini-4-hydrogen")
+        self.assertEqual(agents["__core__"]["model"], "gemini-helium")
+        self.assertEqual(agents["__core__"]["childModel"], "gemini-helium")
         self.assertNotIn("12/31까지 Flash 50% 할인", agents["__core__"]["systemPrompt"])
         self.assertNotIn("gemini-3.8-flash", agents["__expert_vault__"]["systemPrompt"])
 

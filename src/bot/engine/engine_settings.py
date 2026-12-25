@@ -47,15 +47,16 @@ def _normalize_settings(stored: dict | None) -> dict:
     for k, v in _DEFAULTS.items():
         settings.setdefault(k, v)
     settings["engine"] = DEFAULT_ENGINE
-    agy_m = settings.get("agy_model") or ""
-    if agy_m in _LEGACY_AGY_MODEL_ALIASES:
-        agy_m = _LEGACY_AGY_MODEL_ALIASES[agy_m]
-        settings["agy_model"] = agy_m
+    agy_m = str(settings.get("agy_model") or "").strip()
     agy_models = get_agy_models()
     stripped = strip_agy_effort_suffix(agy_m)
-    if stripped != agy_m and stripped in agy_models:
+    if agy_m in _LEGACY_AGY_MODEL_ALIASES:
+        agy_m = _LEGACY_AGY_MODEL_ALIASES[agy_m]
+    elif stripped in _LEGACY_AGY_MODEL_ALIASES or "hydrogen" in stripped.lower():
+        agy_m = _LEGACY_AGY_MODEL_ALIASES.get(stripped.lower(), "gemini-helium")
+    elif stripped != agy_m and stripped in agy_models:
         agy_m = stripped
-        settings["agy_model"] = agy_m
+    settings["agy_model"] = agy_m
     if agy_models and settings.get("agy_model") not in agy_models:
         settings["agy_model"] = AGY_DEFAULT_MODEL
     settings["model"] = settings["agy_model"]

@@ -35,6 +35,7 @@ _MODEL_PRICING: dict[str, dict[str, float]] = {
     "gemini-4-neon":                  {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
     "gemini-4-carbon":                {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
     "gemini-4-argon":                 {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
+    "gemini-helium":                  {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
     "gemini-4-hydrogen":              {"input": 0.20,  "output": 0.80,  "cache_write": 0.20,  "cache_read": 0.05},
     "gemini-pro-orchestrator-neon":   {"input": 1.25,  "output": 5.00,  "cache_write": 1.25,  "cache_read": 0.3125},
     "gemini-pro-orchestrator-argon":  {"input": 1.25,  "output": 5.00,  "cache_write": 1.25,  "cache_read": 0.3125},
