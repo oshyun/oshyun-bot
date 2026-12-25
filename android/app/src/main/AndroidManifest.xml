@@ -69,21 +69,6 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- 갤럭시 One UI '측면 버튼 두 번 누르기 > 앱 열기' 직접 연동을 위한 독립 LAUNCHER 진입점 -->
-        <activity-alias
-            android:name=".VoiceLauncherAlias"
-            android:enabled="true"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_voice"
-            android:label="@string/voice_launcher_name"
-            android:roundIcon="@mipmap/ic_launcher_voice_round"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
         <service
             android:name=".OshyunFirebaseMessagingService"
             android:exported="false">

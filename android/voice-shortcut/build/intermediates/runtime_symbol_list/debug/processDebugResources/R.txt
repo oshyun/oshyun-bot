@@ -1,0 +1,5 @@
+int color brand_accent 0x7f010000
+int drawable ic_launcher_voice_fg 0x7f020000
+int mipmap ic_launcher_voice 0x7f030000
+int mipmap ic_launcher_voice_round 0x7f030001
+int string app_name 0x7f040000

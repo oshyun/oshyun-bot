@@ -1,0 +1,7 @@
+app.oshyun.secondbrain.voice.voice-shortcut-pngs-0 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/build/generated/res/pngs/debug
+app.oshyun.secondbrain.voice.voice-shortcut-resValues-1 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/build/generated/res/resValues/debug
+app.oshyun.secondbrain.voice.voice-shortcut-packageDebugResources-2 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+app.oshyun.secondbrain.voice.voice-shortcut-packageDebugResources-3 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+app.oshyun.secondbrain.voice.voice-shortcut-debug-4 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/build/intermediates/merged_res/debug/mergeDebugResources
+app.oshyun.secondbrain.voice.voice-shortcut-debug-5 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/src/debug/res
+app.oshyun.secondbrain.voice.voice-shortcut-main-6 /Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/src/main/res

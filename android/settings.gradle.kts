@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "SecondBot"
 include(":app")
+include(":voice-shortcut")

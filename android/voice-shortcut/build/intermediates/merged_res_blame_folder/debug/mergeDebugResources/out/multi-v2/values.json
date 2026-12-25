@@ -1,0 +1,36 @@
+{
+    "logs": [
+        {
+            "outputFile": "app.oshyun.secondbrain.voice.voice-shortcut-mergeDebugResources-2:/values/values.xml",
+            "map": [
+                {
+                    "source": "/Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/src/main/res/values/colors.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "46",
+                        "endOffsets": "97"
+                    }
+                },
+                {
+                    "source": "/Users/user/repos/oshyun-bot-wt-feat-voice-companion-apk/android/voice-shortcut/src/main/res/values/strings.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "50",
+                        "endOffsets": "101"
+                    },
+                    "to": {
+                        "startLines": "3",
+                        "startColumns": "4",
+                        "startOffsets": "102",
+                        "endColumns": "50",
+                        "endOffsets": "148"
+                    }
+                }
+            ]
+        }
+    ]
+}
