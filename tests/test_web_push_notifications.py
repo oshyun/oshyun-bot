@@ -154,11 +154,10 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
                 "text": "### 오늘 요약\n- **중요 메일** 2건 [확인](https://example.com)",
                 "isSuccess": True,
             })
-        self.assertEqual(notif["title"], "마스터")
+        self.assertEqual(notif["title"], "마스터 · 세컨브레인")
         self.assertEqual(notif["tag"], "msg-999")
         self.assertEqual(notif["url"], "/?room=__core__")
-        self.assertTrue(notif["body"].startswith("[세컨브레인] "))
-        self.assertIn("중요 메일 2건 확인", notif["body"])
+        self.assertEqual(notif["body"], "오늘 요약\n• 중요 메일 2건 확인")
         self.assertNotIn("운동 기록 관리", notif["body"])
         self.assertNotIn("**", notif["body"])
 
@@ -174,15 +173,23 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
                 "text": "완료되었습니다.",
                 "isSuccess": True,
             })
-        self.assertEqual(notif["title"], "마스터")
-        self.assertEqual(notif["body"], "[세컨브레인] 완료되었습니다.")
+        self.assertEqual(notif["title"], "마스터 · 세컨브레인")
+        self.assertEqual(notif["body"], "완료되었습니다.")
 
-        # 마스터 직접 응답 및 오류 표기 확인
+        # 마스터 직접 응답, 제네릭 하위 에이전트 보고 및 오류 표기 확인
         with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 오케스트레이터"}):
             direct = push.build_push_notification({
                 "type": "result",
                 "roomId": "__core__",
                 "text": "오늘 일정 2건입니다.",
+                "isSuccess": True,
+            })
+            generic_bypass = push.build_push_notification({
+                "type": "result",
+                "roomId": "__core__",
+                "turnType": "delegation_result",
+                "agentName": "하위 에이전트",
+                "text": "2026-12-26 master-dreaming 분석을 완료했습니다.\n\n### 1. 패턴 분석 요약\n- 집계 모수: chat.db",
                 "isSuccess": True,
             })
             err_bypass = push.build_push_notification({
@@ -195,8 +202,13 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual(direct["title"], "마스터")
         self.assertEqual(direct["body"], "오늘 일정 2건입니다.")
-        self.assertEqual(err_bypass["title"], "마스터")
-        self.assertEqual(err_bypass["body"], "[봇개발 · 오류] 타임아웃")
+        self.assertEqual(generic_bypass["title"], "마스터 · 작업 완료")
+        self.assertEqual(
+            generic_bypass["body"],
+            "2026-12-26 master-dreaming 분석을 완료했습니다.\n1. 패턴 분석 요약\n• 집계 모수: chat.db",
+        )
+        self.assertEqual(err_bypass["title"], "마스터 · 봇개발 오류")
+        self.assertEqual(err_bypass["body"], "타임아웃")
 
         # 비마스터 전문가 방 직접 알림
         with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__expert_vault__", "title": "세컨브레인"}):
@@ -208,6 +220,31 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual(vault_notif["title"], "세컨브레인")
         self.assertEqual(vault_notif["body"], "노트 정리 완료")
+
+    def test_clean_push_body_extracts_a2ui_tables_and_strips_error_boilerplate(self) -> None:
+        a2ui_text = (
+            "```a2ui\n"
+            '{"c":"callout","d":{"t":"tip","title":"분석 완료","m":"핵심 패턴 2건을 반영했습니다."}}\n'
+            "```\n"
+            "```a2ui\n"
+            '{"c":"kv","d":{"items":[{"k":"대상","v":"chat.db"},{"k":"상태","v":"정상"}]}}\n'
+            "```"
+        )
+        cleaned_a2ui = push.clean_push_body(a2ui_text)
+        self.assertEqual(
+            cleaned_a2ui,
+            "분석 완료\n핵심 패턴 2건을 반영했습니다.\n• 대상: chat.db\n• 상태: 정상",
+        )
+
+        table_text = "| 항목 | 결과 |\n| --- | --- |\n| 테스트 | 통과 |"
+        self.assertEqual(push.clean_push_body(table_text), "• 항목: 결과\n• 테스트: 통과")
+
+        err_text = (
+            "⚠️ **[긴 하위 채팅방 제목]** 하위 작업이 중단되었거나 오류가 발생했습니다.\n\n"
+            "API 요청 시간이 초과되었습니다.\n\n"
+            "👉 상단 칩을 클릭하여 스레드 패널에서 세부 로그를 확인하거나 추가 지시를 전달할 수 있습니다."
+        )
+        self.assertEqual(push.clean_push_body(err_text), "API 요청 시간이 초과되었습니다.")
 
     async def test_send_push_notification_and_prune_gone_subscription(self) -> None:
         push.upsert_subscription({

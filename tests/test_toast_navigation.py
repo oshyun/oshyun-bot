@@ -88,10 +88,10 @@ class TestToastRoomClickNavigation(unittest.TestCase):
         self.assertNotIn("작업이 시작되었습니다.", self.ws_js)
 
         # 답변 도착 (result)
-        self.assertIn("답변이 도착했습니다.", self.ws_js)
+        self.assertIn("답변 도착", self.ws_js)
 
         # 실행 오류 (error)
-        self.assertIn("실행 오류가 발생했습니다.", self.ws_js)
+        self.assertIn("실행 오류", self.ws_js)
         self.assertIn("roomId: targetRoom.id", self.ws_js)
 
         # 스케줄러 알림 (scheduler_notice)
@@ -195,7 +195,7 @@ handleWsEvent({
   message: "테스트 오류"
 });
 assert.strictEqual(toasts.length, 1, "error toast on non-current room must remain");
-assert.ok(toasts[0].msg.includes("실행 오류가 발생했습니다."));
+assert.ok(toasts[0].msg.includes("실행 오류"));
 assert.strictEqual(toasts[0].opts.roomId, "__core__");
 """
 
