@@ -512,17 +512,40 @@ function getChatInputText() {
   return `${longPart}\n\n${typed}`;
 }
 
+function moveChatInputCaretToEnd(input) {
+  if (!input || document.activeElement !== input) return;
+  try {
+    if ('value' in input && input.tagName === 'TEXTAREA') {
+      const len = input.value.length;
+      input.setSelectionRange(len, len);
+    } else if (typeof window.getSelection === 'function' && typeof document.createRange === 'function') {
+      const range = document.createRange();
+      range.selectNodeContents(input);
+      range.collapse(false);
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
+    input.scrollTop = input.scrollHeight;
+  } catch (_) {}
+}
+
 function setChatInputText(text) {
   const input = document.getElementById('chat-input');
   if (!input) return;
+  const nextText = text || '';
   if ('value' in input && input.tagName === 'TEXTAREA') {
-    input.value = text || '';
+    input.value = nextText;
+    if (nextText) moveChatInputCaretToEnd(input);
     return;
   }
-  if (!text) {
+  if (!nextText) {
     input.innerHTML = '';
   } else {
-    input.textContent = text;
+    input.textContent = nextText;
+    moveChatInputCaretToEnd(input);
   }
 }
 

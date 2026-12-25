@@ -187,5 +187,52 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
 
+    def test_set_chat_input_text_moves_caret_to_end_when_focused(self):
+        import json
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        composer_js = (root / "src/bot/web/static/js/composer.js").read_text(encoding="utf-8")
+        self.assertIn("function moveChatInputCaretToEnd", composer_js)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node 미설치로 JS 동작 검증 생략")
+
+        script = (
+            "const fs = require('fs');\n"
+            f"const code = fs.readFileSync({json.dumps(str(root / 'src/bot/web/static/js/composer.js'))}, 'utf8');\n"
+            "let selectedRange = null;\n"
+            "const sel = { removeAllRanges() { selectedRange = null; }, addRange(r) { selectedRange = r; } };\n"
+            "const fakeInput = { tagName: 'DIV', textContent: '', innerHTML: '', scrollTop: 0, scrollHeight: 120 };\n"
+            "global.document = {\n"
+            "  activeElement: fakeInput,\n"
+            "  getElementById: (id) => id === 'chat-input' ? fakeInput : null,\n"
+            "  createRange: () => ({ target: null, toEnd: null, selectNodeContents(el) { this.target = el; }, collapse(v) { this.toEnd = !v; } }),\n"
+            "};\n"
+            "global.window = { getSelection: () => sel };\n"
+            "eval(code);\n"
+            "setChatInputText('음성 테스트');\n"
+            "if (!selectedRange || selectedRange.target !== fakeInput || selectedRange.toEnd !== true) {\n"
+            "  console.error('contenteditable caret failed', selectedRange);\n"
+            "  process.exit(1);\n"
+            "}\n"
+            "if (fakeInput.scrollTop !== 120) { console.error('scroll failed'); process.exit(1); }\n"
+            "selectedRange = null;\n"
+            "global.document.activeElement = null;\n"
+            "setChatInputText('비포커스 테스트');\n"
+            "if (selectedRange !== null) { console.error('should not move caret when unfocused'); process.exit(1); }\n"
+            "let taRange = null;\n"
+            "const fakeTa = { tagName: 'TEXTAREA', value: '', scrollTop: 0, scrollHeight: 80, setSelectionRange(a, b) { taRange = [a, b]; } };\n"
+            "global.document.activeElement = fakeTa;\n"
+            "global.document.getElementById = (id) => id === 'chat-input' ? fakeTa : null;\n"
+            "setChatInputText('안녕');\n"
+            "if (!taRange || taRange[0] !== 2 || taRange[1] !== 2) { console.error('textarea caret failed', taRange); process.exit(1); }\n"
+        )
+        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
