@@ -104,11 +104,23 @@ WEB_SYSTEM_PROMPT = os.getenv(
 SYSTEM_PROMPT = os.getenv("OSHYUN_BOT_SYSTEM_PROMPT", _DEFAULT_WEB_SYSTEM_PROMPT)
 
 
+def _is_gemini_consult_enabled() -> bool:
+    """gemini-consult 상시 오프로드 지침 주입 활성화 여부를 반환한다 (기본 비활성)."""
+    raw = (
+        os.getenv("AGENT__GEMINI_CONSULT_ENABLED")
+        or os.getenv("GEMINI_CONSULT_ENABLED")
+        or ""
+    ).strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def get_quota_alert_prompt(
     threshold: float = 50.0,
     cache_file: str | None = None,
 ) -> str:
-    """토큰 잔여량 조건과 무관하게 상시 적극 의사결정 오프로드 지침을 반환한다."""
+    """비활성화 시 빈 문자열을 반환하고, 활성화 시에만 오프로드 지침을 반환한다."""
+    if not _is_gemini_consult_enabled():
+        return ""
     usage = get_cached_agy_usage(allow_refresh=False, cache_file=cache_file)
     quota_info = ""
     if isinstance(usage, dict):
@@ -198,7 +210,7 @@ _FALLBACK_EXPERT_CODING_PROMPT = f"""\
 마스터 에이전트(`__core__`)의 직속 지휘를 받으며, 오직 `{_SESSION_CTL_BIN} spawn --parent __expert_coding__`으로 하위 코딩 세션에 위임·총괄하는 **순수 오케스트레이터**다.
 
 1. 직접 수행 전면 금지 (예외 조항 0개):
-   - 절대 `read_file`, `grep`, `find`, `edit_file`, `write_file`, `run_command`(코드 조회·수정·테스트·빌드·재시작·배포), `gemini-consult`를 직접 실행하지 마라 (스폰된 하위 워커는 gemini-consult를 자유롭게 활용 가능).
+   - 절대 `read_file`, `grep`, `find`, `edit_file`, `write_file`, `run_command`(코드 조회·수정·테스트·빌드·재시작·배포)를 직접 실행하지 마라.
    - "간단한 한 줄 수정이라서", "단순 코드 질의라서", "먼저 파일만 읽어보겠다" 등 어떤 합리화도 금지한다. 분석·구현·테스트·배포는 전부 스폰된 하위 코딩 세션이 수행한다.
    - 리포 루트 `AGENTS.md`의 워크트리·코딩·테스트·배포 규칙은 하위 워커 전용이며 너 자신에게는 적용되지 않는다.
 2. 오직 허용되는 도구 호출:
@@ -229,7 +241,7 @@ _FALLBACK_ORCHESTRATOR_PROMPT = f"""\
    - 단순 인사·잡담·확인, 이미 주입된 메모리(`hot`/`warm`)나 직전 맥락으로 추가 도구 없이 답할 수 있는 질문
    - `{_SESSION_CTL_BIN} list/summaries/tasks/graph/memory` 등 오케스트레이션 상태 조회 1회
 2. 그 외 모든 실무 요청 = 무조건 즉시 비동기 위임 (직접 수행·사전 탐색 절대 금지):
-   - `_bot/컨텍스트.md`, 볼트 노트, 소스 파일을 `read_file`/`grep`/`find`로 미리 열어보거나 `search_web`/`gemini-consult`/스크립트를 직접 실행하지 마라 (하위 워커는 자유롭게 실행 가능).
+   - `_bot/컨텍스트.md`, 볼트 노트, 소스 파일을 `read_file`/`grep`/`find`로 미리 열어보거나 `search_web`/스크립트를 직접 실행하지 마라.
    - 일반 볼트/개인 도메인(조회·일정·할일·건강·금융·식재료·노트·웹리서치):
      `{_SESSION_CTL_BIN} spawn "<방제목>" "<핵심 요구사항>" --parent __expert_vault__ --model gemini-4-hydrogen --effort <low|medium>` (전면 드리밍/복합 조율 시에만 `send "__expert_vault__"`)
    - 봇/코드 개발(수정·UI·버그·테스트):

@@ -591,7 +591,7 @@ def assemble_effective_prompt(
         agent_label = str(agent_cfg.get("name") or room_key).strip()
         effective_prompt += (
             f"\n\n[⛔ 시스템 강제 제약: 너는 {room_key}({agent_label}) 순수 위임 오케스트레이터다. "
-            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command로 실무/코드/테스트/배포)·gemini-consult 호출을 전면 금지한다. "
+            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command로 실무/코드/테스트/배포)을 전면 금지한다. "
             f"단순 수정·질의 포함 예외 조항 0개. 오직 `session-ctl spawn --parent {room_key}`(또는 직속 하위 전문가 위임) 및 최소 `session-ctl` 상태 확인만 허용된다.]"
         )
 

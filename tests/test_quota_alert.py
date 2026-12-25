@@ -37,30 +37,25 @@ class TestQuotaAlertInjection(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
 
-    def test_get_quota_alert_prompt_below_and_above_threshold(self):
+    def test_get_quota_alert_prompt_disabled_by_default_and_enabled_via_env(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_path = os.path.join(tmpdir, "agy_quota_cache.json")
 
-            # 캐시 없음 -> 잔여 쿼터 수치 없이 상시 지침 반환
-            alert_no_cache = engine_drivers.get_quota_alert_prompt(cache_file=cache_path)
-            self.assertIn("[GEMINI CONSULT 상시 적극 오프로드 지침]", alert_no_cache)
-            self.assertIn("gemini-consult", alert_no_cache)
-            self.assertIn("~/.local/bin/gemini-consult", alert_no_cache)
+            # 기본값(비활성) -> 캐시 유무와 무관하게 빈 문자열 반환
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("AGENT__GEMINI_CONSULT_ENABLED", None)
+                os.environ.pop("GEMINI_CONSULT_ENABLED", None)
+                self.assertEqual(engine_drivers.get_quota_alert_prompt(cache_file=cache_path), "")
+                self._write_cache(cache_path, weekly_pct=18.3, five_pct=73.5)
+                self.assertEqual(engine_drivers.get_quota_alert_prompt(cache_file=cache_path), "")
 
-            # 50% 이상 -> 잔여량 조건 없이 상시 반환하며 쿼터 정보 표기
-            self._write_cache(cache_path, weekly_pct=62.0, five_pct=80.0)
-            alert_high = engine_drivers.get_quota_alert_prompt(cache_file=cache_path)
-            self.assertIn("[GEMINI CONSULT 상시 적극 오프로드 지침", alert_high)
-            self.assertIn("62.0%", alert_high)
-            self.assertIn("gemini-consult", alert_high)
-
-            # 50% 미만 -> 상시 반환하며 쿼터 정보 표기
-            self._write_cache(cache_path, weekly_pct=18.3, five_pct=73.5)
-            alert_low = engine_drivers.get_quota_alert_prompt(cache_file=cache_path)
-            self.assertIn("[GEMINI CONSULT 상시 적극 오프로드 지침", alert_low)
-            self.assertIn("18.3%", alert_low)
-            self.assertIn("gemini-consult", alert_low)
-            self.assertIn("~/.local/bin/gemini-consult", alert_low)
+            # 명시적 활성화 시에만 지침 반환
+            with patch.dict(os.environ, {"AGENT__GEMINI_CONSULT_ENABLED": "1"}):
+                alert_high = engine_drivers.get_quota_alert_prompt(cache_file=cache_path)
+                self.assertIn("[GEMINI CONSULT 상시 적극 오프로드 지침", alert_high)
+                self.assertIn("18.3%", alert_high)
+                self.assertIn("gemini-consult", alert_high)
+                self.assertIn("~/.local/bin/gemini-consult", alert_high)
 
     def test_agy_single_engine_registry(self):
         self.assertEqual(engine_drivers.ENGINES, ("agy",))
