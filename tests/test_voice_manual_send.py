@@ -104,6 +104,48 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
         res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
+    def test_voice_edit_commands_backoff_and_manual_sync(self):
+        import json
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        voice_js = (root / "src/bot/web/static/js/voice.js").read_text(encoding="utf-8")
+        composer_js = (root / "src/bot/web/static/js/composer.js").read_text(encoding="utf-8")
+
+        self.assertIn("STT_RETRY_BACKOFF_MS", voice_js)
+        self.assertIn("음성 인식 재연결 중…", voice_js)
+        self.assertIn("syncVoiceBufferFromManualEdit", composer_js)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node 미설치로 JS 동작 검증 생략")
+
+        script = (
+            "const fs = require('fs');\n"
+            f"const code = fs.readFileSync({json.dumps(str(root / 'src/bot/web/static/js/voice.js'))}, 'utf8');\n"
+            "eval(code);\n"
+            "const cmdCases = [\n"
+            "  ['오늘 일정 알려줘 취소', 'clear', '오늘 일정 알려줘'],\n"
+            "  ['다시 말할게요', 'clear', ''],\n"
+            "  ['다 지워줘', 'clear', ''],\n"
+            "  ['오늘 회의 정리. 방금 거 지워줘', 'undo', '오늘 회의 정리'],\n"
+            "  ['방금 말 취소', 'undo', ''],\n"
+            "  ['오늘 일정 알려줘', null, '오늘 일정 알려줘'],\n"
+            "];\n"
+            "for (const [input, expAction, expText] of cmdCases) {\n"
+            "  const got = detectVoiceEditCommand(input);\n"
+            "  if (got.action !== expAction || got.text !== expText) {\n"
+            "    console.error(JSON.stringify({ input, expAction, expText, got }));\n"
+            "    process.exit(1);\n"
+            "  }\n"
+            "}\n"
+            "const undoSeg = removeLastVoiceSegment('첫 번째 문장. 두 번째 문장.');\n"
+            "if (undoSeg !== '첫 번째 문장.') { console.error(undoSeg); process.exit(1); }\n"
+        )
+        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
