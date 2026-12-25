@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import os
 import re
 import sys
+from typing import Sequence
 from aiohttp import web
 import edge_tts
 
@@ -205,6 +207,172 @@ def deduplicate_speech_text(text: str) -> str:
         words = new_words
 
     return " ".join(words).strip()
+
+
+@dataclass(frozen=True)
+class DomainTermRule:
+    """음성 인식(STT) 도메인 고유명사·오인식 용어 보정 규칙."""
+
+    wrong: str
+    correct: str
+    domain: str
+    context_any: tuple[str, ...] = ()
+    exclude_any: tuple[str, ...] = ()
+
+
+_SKINCARE_CONTEXT: tuple[str, ...] = (
+    "스킨",
+    "케어",
+    "피부",
+    "세럼",
+    "크림",
+    "앰플",
+    "로션",
+    "에센스",
+    "선크림",
+    "바르",
+    "바른",
+    "발라",
+    "발랐",
+    "도포",
+    "루틴",
+    "레티놀",
+    "트레티노인",
+    "보습",
+    "장벽",
+    "각질",
+    "주름",
+    "농도",
+    "자극",
+    "비타민",
+)
+_SKINCARE_RETINA_EXCLUDES: tuple[str, ...] = (
+    "디스플레이",
+    "맥북",
+    "아이폰",
+    "아이패드",
+    "애플",
+    "해상도",
+    "화면",
+    "모니터",
+    "픽셀",
+    "망막",
+    "안과",
+)
+_DEV_CONTEXT: tuple[str, ...] = (
+    "리포",
+    "저장소",
+    "코드",
+    "개발",
+    "서버",
+    "워크트리",
+    "브랜치",
+    "머지",
+    "커밋",
+    "테스트",
+    "배포",
+    "푸시",
+    "깃",
+)
+
+DOMAIN_TERM_CORRECTIONS: tuple[DomainTermRule, ...] = (
+    # 스킨케어
+    DomainTermRule(
+        "레티나",
+        "레티날",
+        "skincare",
+        context_any=_SKINCARE_CONTEXT,
+        exclude_any=_SKINCARE_RETINA_EXCLUDES,
+    ),
+    DomainTermRule("나이아신 아마이드", "나이아신아마이드", "skincare"),
+    DomainTermRule("나야신아마이드", "나이아신아마이드", "skincare"),
+    DomainTermRule("히알루론 산", "히알루론산", "skincare"),
+    DomainTermRule("히아루론산", "히알루론산", "skincare"),
+    DomainTermRule("히알루론즈", "히알루론산", "skincare"),
+    DomainTermRule("세라마이드즈", "세라마이드", "skincare"),
+    DomainTermRule("트레티노잉", "트레티노인", "skincare"),
+    DomainTermRule("벤조일 퍼옥사이드", "벤조일퍼옥사이드", "skincare"),
+    DomainTermRule("살리실 산", "살리실산", "skincare"),
+    DomainTermRule("글리콜 산", "글리콜산", "skincare"),
+    # 건강·영양·의약
+    DomainTermRule("항히스타민즈", "항히스타민제", "health"),
+    DomainTermRule("항히스타민 제", "항히스타민제", "health"),
+    DomainTermRule("오메가 쓰리", "오메가3", "health"),
+    DomainTermRule("마그네슘 글리시 네이트", "마그네슘 글리시네이트", "health"),
+    DomainTermRule("멜라토닌즈", "멜라토닌", "health"),
+    DomainTermRule("이부프로팬", "이부프로펜", "health"),
+    DomainTermRule("아세트아미노팬", "아세트아미노펜", "health"),
+    DomainTermRule("프로바이오틱스즈", "프로바이오틱스", "health"),
+    DomainTermRule("테아닌즈", "테아닌", "health"),
+    DomainTermRule("콜레칼시페놀", "콜레칼시페롤", "health"),
+    DomainTermRule("이노시톨즈", "이노시톨", "health"),
+    # 봇·개발
+    DomainTermRule("옵시디언트", "옵시디언", "dev"),
+    DomainTermRule("옵시디안", "옵시디언", "dev"),
+    DomainTermRule("에이투유아이", "A2UI", "dev"),
+    DomainTermRule("에이 투 유아이", "A2UI", "dev"),
+    DomainTermRule("웹소켓트", "웹소켓", "dev"),
+    DomainTermRule("워크트 리", "워크트리", "dev"),
+    DomainTermRule("에이지와이", "agy", "dev"),
+    DomainTermRule("파스트API", "FastAPI", "dev"),
+    DomainTermRule("오션 봇", "oshyun-bot", "dev", context_any=_DEV_CONTEXT),
+    DomainTermRule("오션봇", "oshyun-bot", "dev", context_any=_DEV_CONTEXT),
+)
+
+_KO_PARTICLE_TAIL = (
+    r"(?:은|는|이|가|을|를|의|에|에서|에게|로|으로|도|만|과|와|랑|이랑|"
+    r"이나|나|부터|까지|처럼|보다|마다|조차|마저|밖에|뿐|인지|인데|인가|"
+    r"이고|이며|이야|야|요|죠|네|다|지|들|용|류|계|제|형|법|화|시|중|후|전)"
+)
+
+
+def _compile_domain_rule(rule: DomainTermRule) -> tuple[re.Pattern[str], DomainTermRule]:
+    pattern = re.compile(
+        rf"(?<![가-힣A-Za-z0-9_])"
+        rf"{re.escape(rule.wrong)}"
+        rf"(?=$|[^가-힣A-Za-z0-9_]|{_KO_PARTICLE_TAIL}(?![가-힣A-Za-z0-9_]))",
+        flags=re.IGNORECASE,
+    )
+    return pattern, rule
+
+
+_COMPILED_DOMAIN_TERM_RULES: tuple[tuple[re.Pattern[str], DomainTermRule], ...] = tuple(
+    _compile_domain_rule(rule)
+    for rule in sorted(DOMAIN_TERM_CORRECTIONS, key=lambda r: len(r.wrong), reverse=True)
+)
+
+
+def correct_speech_domain_terms(
+    text: str,
+    rules: Sequence[DomainTermRule] | None = None,
+) -> str:
+    """STT 텍스트의 도메인 고유명사·자주 오인식되는 용어를 안전하게 보정한다.
+
+    한국어 단어 경계·조사 꼬리 조건을 적용하며, 중의적 용어는 context_any/exclude_any
+    맥락 조건을 만족할 때만 치환해 일반 일상 단어가 잘못 바뀌지 않도록 보호한다.
+    """
+    if not text:
+        return ""
+    compiled_rules = (
+        _COMPILED_DOMAIN_TERM_RULES
+        if rules is None
+        else tuple(
+            _compile_domain_rule(rule)
+            for rule in sorted(rules, key=lambda r: len(r.wrong), reverse=True)
+        )
+    )
+    corrected = str(text)
+    lowered_src = corrected.lower()
+    for pattern, rule in compiled_rules:
+        if rule.exclude_any and any(kw.lower() in lowered_src for kw in rule.exclude_any):
+            continue
+        if rule.context_any and not any(kw.lower() in lowered_src for kw in rule.context_any):
+            continue
+        updated, count = pattern.subn(rule.correct, corrected)
+        if count:
+            corrected = updated
+            lowered_src = corrected.lower()
+    return corrected
 
 
 _VOICE_SEND_TRIGGER_RE = re.compile(

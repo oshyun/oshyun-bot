@@ -56,7 +56,7 @@ from bot.web.auth import (
 )
 
 import bot.web.speech as web_speech
-from bot.web.speech import AVAILABLE_TTS_VOICES, DEFAULT_TTS_VOICE, VALID_TTS_MODES, VALID_TTS_VOICE_IDS, _current_tts_mode, _current_tts_voice, clean_text_for_speech, deduplicate_speech_text, handle_tts, synthesize_edge_tts_mp3
+from bot.web.speech import AVAILABLE_TTS_VOICES, DEFAULT_TTS_VOICE, DOMAIN_TERM_CORRECTIONS, DomainTermRule, VALID_TTS_MODES, VALID_TTS_VOICE_IDS, _current_tts_mode, _current_tts_voice, clean_text_for_speech, correct_speech_domain_terms, deduplicate_speech_text, handle_tts, synthesize_edge_tts_mp3
 
 from bot.web.vault import _resolve_vault_absolute_path, handle_vault_create_file, handle_vault_get_file, handle_vault_recent, handle_vault_save_file, handle_vault_tree
 
