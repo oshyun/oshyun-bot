@@ -587,7 +587,7 @@ function renderMsbMemory(memory = latestMasterMemory) {
     return;
   }
   const CATEGORY_LABELS = {
-    fact: '사실',
+    fact: '대화',
     preference: '선호',
     rule: '규칙',
     decision: '결정',
@@ -596,18 +596,27 @@ function renderMsbMemory(memory = latestMasterMemory) {
     task: '작업',
   };
   const KIND_LABELS = {
-    turn: '기억',
+    turn: '대화',
     dispatch: '작업',
-    notify: '사실',
+    notify: '대화',
     task_event: '이벤트',
     child_followup: '후속',
     note: '메모',
   };
+  const normPlain = (s) => String(s || '').toLowerCase().replace(/[\s·.,:;!?'"()[\]]+/g, '');
   listEl.innerHTML = interestsHtml + items.map(it => {
     const rawText = String(it.text || '').trim();
     const catKey = String(it.category || '').trim().toLowerCase();
     const catLabel = CATEGORY_LABELS[catKey] || KIND_LABELS[it.kind] || String(it.kind || currentMsbMemoryTier).toUpperCase();
     const topicText = String(it.topic || '').trim();
+    const normTopic = normPlain(topicText);
+    const normBody = normPlain(rawText);
+    const showTopic = Boolean(
+      topicText
+      && topicText.length <= 22
+      && normTopic
+      && !normBody.includes(normTopic)
+    );
     const statusText = String(it.status || '').trim();
     const showStatus = statusText === '진행중' || statusText === '실패';
     const renderedText = (typeof formatMarkdown === 'function')
@@ -621,9 +630,8 @@ function renderMsbMemory(memory = latestMasterMemory) {
         <div class="msb-mem-card-head">
           <div style="display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
             <span class="msb-mem-drag-handle" title="상단 계층 슬롯으로 드래그하여 이동" aria-hidden="true">⋮⋮</span>
-            <span class="msb-mem-badge ${escapeHtml(currentMsbMemoryTier)}">${escapeHtml(currentMsbMemoryTier)}</span>
             <span class="msb-mem-kind-pill">${escapeHtml(catLabel)}</span>
-            ${topicText ? `<span class="msb-mem-topic-pill">${escapeHtml(topicText)}</span>` : ''}
+            ${showTopic ? `<span class="msb-mem-topic-pill">${escapeHtml(topicText)}</span>` : ''}
             ${showStatus ? `<span class="msb-mem-status-pill ${statusText === '실패' ? 'is-fail' : 'is-active'}">${escapeHtml(statusText)}</span>` : ''}
           </div>
           <span class="msb-mem-card-meta">${escapeHtml(when)} (${it.chars || 0}자)</span>

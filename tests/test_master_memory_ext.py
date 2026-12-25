@@ -268,7 +268,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
             json.dump(legacy_payload, f, ensure_ascii=False)
 
         snap = master_memory.get_memory_snapshot()
-        self.assertEqual(snap["version"], 5)
+        self.assertEqual(snap["version"], 6)
         # 동일 taskId 의 dispatch + notify + task_report turn 3건이 1건으로 통합되고 주제는 dispatch 주제를 상속해야 함
         self.assertEqual(snap["tiers"]["hot"]["itemCount"], 1)
         self.assertLess(snap["tiers"]["hot"]["charCount"], 200)
@@ -1045,7 +1045,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         with open(self._tmp_file, "w", encoding="utf-8") as f:
             json.dump(v3_payload, f, ensure_ascii=False)
         migrated = master_memory.get_memory_snapshot()
-        self.assertEqual(migrated["version"], 5)
+        self.assertEqual(migrated["version"], 6)
         m_item = migrated["tiers"]["hot"]["items"][0]
         self.assertNotIn("Q:", m_item["text"])
         self.assertNotIn("→ A:", m_item["text"])
@@ -1087,7 +1087,7 @@ class TestMasterMemoryExtensions(unittest.TestCase):
             json.dump(v4_payload, f, ensure_ascii=False)
 
         snap = master_memory.get_memory_snapshot()
-        self.assertEqual(snap["version"], 5)
+        self.assertEqual(snap["version"], 6)
         for tier_name in ("hot", "warm", "cold", "freeze"):
             items = snap["tiers"][tier_name]["items"]
             self.assertEqual(len(items), 1)
@@ -1162,6 +1162,98 @@ class TestMasterMemoryExtensions(unittest.TestCase):
         self.assertEqual(item["topic"], "커피 취향")
         self.assertIn("아메리카노만 마심", item["text"])
         self.assertNotIn("라떼를 가장 선호", item["text"])
+
+    def test_v6_blocks_empty_tag_leaks_a2ui_extraction_and_dev_progress_noise(self):
+        """빈 메타태그([완료|room-...|mt-...]) 유출 차단, A2UI 본문 추출, 동일 방 중복 병합, 내부 개발 진행중 잡음 필터링을 검증."""
+        # 1. 빈 메타태그만 있는 notify는 저장되지 않고 스킵되어야 함
+        skip_empty = master_memory.add_memory(
+            "[완료|room-1798229268448-e5d2|mt-e7e578a4]",
+            title="음성 모드 수동 전송('전송' 키워드/버튼)",
+            kind="notify",
+            room_id="room-1798229268448-e5d2",
+            task_id="mt-e7e578a4",
+            summarize=True,
+        )
+        self.assertIsNone(skip_empty["addedItem"])
+        self.assertEqual(skip_empty["lastOperation"]["action"], "skip")
+
+        # 2. A2UI 블록만 있는 응답도 title/m 핵심 텍스트가 자연스럽게 추출되어야 함
+        a2ui_reply = (
+            "```a2ui\n"
+            '{"c":"callout","d":{"t":"info","title":"스킨케어 루틴 확정","m":"12/26 밤 레티날 300ppm 직도포 진행","tags":["테마 A-1"]}}\n'
+            "```"
+        )
+        formatted = master_memory.format_notify_memory(
+            status_label="성공",
+            room_id="room-1798229268448-abcd",
+            task_id="mt-12345678",
+            result_text=a2ui_reply,
+        )
+        self.assertIn("스킨케어 루틴 확정", formatted)
+        self.assertIn("레티날 300ppm", formatted)
+
+        # 3. 마스터 turn의 내부 개발 '진행 중이다' 중계 잡음은 필터링되어야 함
+        skip_dev_chatter = master_memory.add_memory(
+            "봇개발 에이전트에서 speech.py에 도메인 고유명사 오인식 보정 사전을 추가하는 작업을 진행 중이다.",
+            kind="turn",
+            topic="음성 오인식 보정 사전",
+            status="진행중",
+            summarize=True,
+            agent_id="master",
+        )
+        self.assertIsNone(skip_dev_chatter["addedItem"])
+
+        # 4. v5 레거시 마이그레이션 시 빈 태그 파편·동일 방 중복 notify가 제거되어야 함
+        v5_payload = {
+            "version": 5,
+            "tiers": {
+                "hot": [
+                    {
+                        "id": "mm-bad1", "tier": "hot", "kind": "notify", "category": "task", "status": "완료",
+                        "topic": "음성 모드 수동 전송", "roomId": "room-1798229268448-e5d2", "taskId": "mt-e7e578a4",
+                        "text": "[완료|room-1798229268448-e5d2|mt-e7e578a4]", "chars": 40,
+                        "createdAt": 100.0, "updatedAt": 100.0,
+                    },
+                    {
+                        "id": "mm-bad2", "tier": "hot", "kind": "turn", "category": "task", "status": "진행중",
+                        "topic": "음성 오인식 보정 사전",
+                        "text": "봇개발 에이전트에서 speech.py에 도메인 고유명사 오인식 보정 사전을 추가하는 작업을 진행 중이다.",
+                        "chars": 58, "createdAt": 100.0, "updatedAt": 100.0,
+                    },
+                    {
+                        "id": "mm-good1", "tier": "hot", "kind": "turn", "category": "rule", "status": "",
+                        "topic": "메모리 저장 방식",
+                        "text": "메모리는 최근 대화 흐름과 핵심 관심사 및 결정을 중심으로 hot과 warm으로 깔끔하게 관리한다.",
+                        "chars": 52, "createdAt": 100.0, "updatedAt": 100.0,
+                    },
+                ],
+                "warm": [
+                    {
+                        "id": "mm-dup1", "tier": "warm", "kind": "notify", "category": "fact",
+                        "topic": "건강검진 요약", "roomId": "room-1798111111111-aaaa",
+                        "text": "건강검진 1차 요약 완료", "chars": 15, "createdAt": 100.0, "updatedAt": 100.0,
+                    },
+                    {
+                        "id": "mm-dup2", "tier": "warm", "kind": "notify", "category": "fact",
+                        "topic": "건강검진 요약", "roomId": "room-1798111111111-aaaa",
+                        "text": "건강검진 최종 결과 정상 판정", "chars": 18, "createdAt": 200.0, "updatedAt": 200.0,
+                    },
+                ],
+                "cold": [],
+                "freeze": [],
+            },
+        }
+        with open(self._tmp_file, "w", encoding="utf-8") as f:
+            json.dump(v5_payload, f, ensure_ascii=False)
+
+        snap = master_memory.get_memory_snapshot()
+        self.assertEqual(snap["version"], 6)
+        hot_texts = [it["text"] for it in snap["tiers"]["hot"]["items"]]
+        self.assertEqual(len(hot_texts), 1)
+        self.assertIn("메모리는 최근 대화 흐름", hot_texts[0])
+        warm_texts = [it["text"] for it in snap["tiers"]["warm"]["items"]]
+        self.assertEqual(len(warm_texts), 1)
+        self.assertIn("최종 결과 정상 판정", warm_texts[0])
 
 
 if __name__ == "__main__":

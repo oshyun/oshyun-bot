@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Any
 
-CURRENT_VERSION = 5
+CURRENT_VERSION = 6
 AUTO_SUMMARY_MAX_CHARS = 180
 AUTO_SUMMARY_TITLE_CHARS = 44
 AUTO_SUMMARY_KINDS: frozenset[str] = frozenset({"dispatch", "notify", "task_event", "turn", "child_followup"})
@@ -111,7 +112,12 @@ def normalize_agent_id(agent_id: str | None = None) -> str:
 
 
 # ── 텍스트 정제 및 요약 추출 정규식 ───────────────────────────────────────
+_RE_A2UI_FENCE = re.compile(r"```a2ui\s*([\s\S]*?)```", re.IGNORECASE)
 _RE_FENCED_CODE = re.compile(r"```[\s\S]*?```")
+_RE_BROKEN_A2UI_FRAGMENT = re.compile(
+    r'"(?:tags|c|d|style|checkable|payload|lbl|badge|p|t)"\s*:\s*(?:\[[^\]]*\]|"[^"]*"|true|false|\d+)[,\s·]*'
+)
+_RE_TRUNCATED_TOPIC_FRAGMENT = re.compile(r"^(?:매일|매주|매월)\s+(?:오|아|저|점|새)?$")
 _RE_INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _RE_MD_LINK = re.compile(r"\[(?:link:)?([^\]]+)\]\([^)]+\)")
 _RE_WIKI_ALIAS = re.compile(r"\[\[([^\]|]+)\|([^\]]+)\]\]")
@@ -270,7 +276,7 @@ _RE_META_SCHEDULER_NOISE = re.compile(
     r"정기\s*점검.*이상\s*없음)"
 )
 _RE_DEV_CODE_SIGNAL = re.compile(
-    r"(?:\b[a-zA-Z0-9_]+\.(?:py|html|js|ts|css|sb)\b|SKILL\.md|"
+    r"(?:(?<![A-Za-z0-9_])[a-zA-Z0-9_]+\.(?:py|html|js|ts|css|sb)(?![A-Za-z0-9_])|SKILL\.md|"
     r"\b(?:ReferenceError|TypeError|SyntaxError|ValueError|KeyError|AttributeError)\b|"
     r"\b(?:session-ctl|chat_db|web_execution|web_orchestrator|master_memory|agy_wrapper|burn_runner|bot\.(?:core|engine|master|scheduler|google|web)\.[a-z_]+)\b|"
     r"\b[a-zA-Z_][a-zA-Z0-9_]{2,}\(\)|\btest_[a-zA-Z0-9_]+\b|"
@@ -378,13 +384,66 @@ def _clean_markdown_tables(text: str) -> str:
     return f"{protected_tag}{res}" if protected_tag else res
 
 
+def _extract_a2ui_text(match: re.Match[str]) -> str:
+    """```` ```a2ui ```` JSON 블록에서 사람이 읽을 수 있는 핵심 텍스트(제목·본문·요약)만 추출한다."""
+    raw_json = (match.group(1) or "").strip()
+    if not raw_json:
+        return " "
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        # 잘린/깨진 JSON인 경우 "m": "..." 또는 "title": "..." 값만 건져낸다.
+        found: list[str] = []
+        for m_val in re.finditer(r'"(?:title|m)"\s*:\s*"([^"]{3,160})"', raw_json):
+            found.append(m_val.group(1).strip())
+        return (" · ".join(found[:2]) + " ") if found else " "
+
+    blocks = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+    parts: list[str] = []
+    for blk in blocks:
+        if not isinstance(blk, dict):
+            continue
+        comp = str(blk.get("c") or "").strip().lower()
+        data = blk.get("d") if isinstance(blk.get("d"), dict) else {}
+        if comp in ("actions", "accordion"):
+            continue
+        title = str(data.get("title") or "").strip()
+        if title:
+            parts.append(title)
+        if comp == "callout":
+            msg = str(data.get("m") or "").strip()
+            if msg:
+                parts.append(msg)
+        elif comp in ("kv", "metrics", "steps"):
+            items = data.get("items") if isinstance(data.get("items"), list) else []
+            item_bits: list[str] = []
+            for it in items[:2]:
+                if not isinstance(it, dict):
+                    continue
+                k = str(it.get("k") or "").strip()
+                v = str(it.get("v") or "").strip()
+                if k and v:
+                    item_bits.append(f"{k}: {v}")
+                elif k:
+                    item_bits.append(k)
+            if item_bits:
+                parts.append(" · ".join(item_bits))
+    return (" · ".join(parts[:3]) + " ") if parts else " "
+
+
 def clean_memory_markdown(text: Any) -> str:
     """마크다운 장식·코드펜스·표·링크·장황한 절대경로·장식용 이모지를 걷어낸다."""
     s = str(text or "").strip()
     if not s:
         return ""
 
+    s = _RE_A2UI_FENCE.sub(_extract_a2ui_text, s)
     s = _RE_FENCED_CODE.sub(" ", s)
+    if '"tags":' in s or '"m":' in s:
+        s = _RE_BROKEN_A2UI_FRAGMENT.sub("", s)
+        s = re.sub(r'"(?:m|title)"\s*:\s*"([^"]*)"', r"\1", s)
+        s = re.sub(r'"(?:m|title)"\s*:\s*"', "", s)
+        s = re.sub(r'[{}\[\]]+', " ", s)
     s = _RE_INLINE_CODE.sub(r"\1", s)
     s = _RE_MD_LINK.sub(r"\1", s)
     s = _RE_WIKI_ALIAS.sub(r"\2", s)
@@ -1141,7 +1200,11 @@ def is_internal_system_noise(
     agent_id: str = "master",
 ) -> tuple[bool, str]:
     """시스템 내부 개발·버그픽스·UI 변경·테스트·스케줄 패스 등 재참조 가치가 없는 잡음인지 판별한다."""
-    combined = f"{title} {text}".strip()
+    raw_t = str(text or "").strip()
+    if not strip_memory_meta_tags(raw_t):
+        return True, "empty_meta_tag"
+
+    combined = f"{title} {raw_t}".strip()
     if not combined:
         return True, "empty"
 
@@ -1149,7 +1212,6 @@ def is_internal_system_noise(
         return True, "meta_scheduler_noise"
 
     if kind == "turn":
-        raw_t = str(text or "").strip()
         ans_body = raw_t
         qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", raw_t, re.DOTALL)
         if qa_m:
@@ -1158,7 +1220,10 @@ def is_internal_system_noise(
             ans_body = raw_t.split(" — ", 1)[1].strip()
         elif raw_t.startswith("[스케줄:"):
             ans_body = re.sub(r"^\[스케줄:[^\]]+\]\s*", "", raw_t).strip()
-        if ans_body.strip(" .!~").lower() in _TRIVIAL_ACK_REPLIES or _is_pure_delegation_status_reply(ans_body):
+        if (
+            ans_body.strip(" .!~").lower() in _TRIVIAL_ACK_REPLIES
+            or _is_pure_delegation_status_reply(ans_body)
+        ):
             return True, "delegation_status_filler"
 
     norm_agent = normalize_agent_id(agent_id)
@@ -1172,7 +1237,15 @@ def is_internal_system_noise(
         return False, ""
 
     if _RE_ACTIVE_TASK_HINT.search(combined):
-        return False, ""
+        # 마스터의 단순 turn/채팅 중 '에이전트에서 ~작업 진행 중이다' 류 중계 잡음만 걸러내고,
+        # 실질 원인 분석이 포함된 복합 응답이나 dispatch/notify 추적 항목은 보존한다.
+        is_agent_chatter = bool(
+            kind == "turn"
+            and re.search(r"(?:에이전트|전문가|하위\s*(?:작업|세션|워커))\s*에서\s*[^\n]{0,80}(?:진행\s*중|수정\s*중|추가\s*중|확인\s*중)", combined)
+            and "원인" not in combined
+        )
+        if not is_agent_chatter:
+            return False, ""
 
     if _RE_DEV_CODE_SIGNAL.search(combined) and _RE_DEV_ACTION_OR_STATE.search(combined):
         return True, "internal_dev_history"
@@ -1288,7 +1361,12 @@ def extract_clean_topic(topic: str = "", *, title: str = "", text: str = "", max
         cand = " ".join(cand.split()).strip(" ·,;:-—…")
         if " · " in cand:
             cand = cand.split(" · ")[-1].strip(" ·,;:-—…")
-        if cand and not _is_generic_report_title(cand) and cand not in ("정기점검", "하위보고", "일반대화", "메모리"):
+        if (
+            cand
+            and not _is_generic_report_title(cand)
+            and not _RE_TRUNCATED_TOPIC_FRAGMENT.match(cand)
+            and cand not in ("정기점검", "하위보고", "일반대화", "메모리")
+        ):
             return _smart_clip(cand, max_chars)
 
     # topic/title 모두 빈약하면 text 첫 구절에서 주제 힌트 추출
@@ -1407,6 +1485,9 @@ def _format_prompt_memory_line(
         status = _infer_item_status(str(item.get("kind") or ""), raw_text)
 
     clipped_body = _smart_clip(body, max_text_chars)
-    prefix = f"[{cat_label}/{topic}]" if topic else f"[{cat_label}]"
+    norm_topic = _norm_plain(topic) if topic else ""
+    norm_body = _norm_plain(clipped_body)
+    show_topic = bool(topic and norm_topic and norm_topic not in norm_body[: max(len(norm_topic) + 8, 28)])
+    prefix = f"[{cat_label}/{topic}]" if show_topic else f"[{cat_label}]"
     status_suffix = f" ({status})" if status in ("진행중", "실패") else ""
     return f"  - {prefix} {clipped_body}{status_suffix}".rstrip()

@@ -160,6 +160,7 @@ def _compact_and_dedup_unlocked(
     purged = 0
     seen_texts: set[str] = set()
     seen_recurring_rooms: set[str] = set()
+    seen_room_topics: set[tuple[str, str]] = set()
     report_entries: list[tuple[str, str, str, dict[str, Any]]] = []
     seen_dispatch_by_task: list[tuple[str, str, str, dict[str, Any]]] = []
     generic_topic_items: set[int] = set()
@@ -218,6 +219,7 @@ def _compact_and_dedup_unlocked(
             new_text = _smart_clip(clean_body, target_cap) if clean_body else ""
 
             if not new_text:
+                purged += 1
                 cleaned += 1
                 continue
 
@@ -301,6 +303,19 @@ def _compact_and_dedup_unlocked(
             if norm_key in seen_texts:
                 merged += 1
                 continue
+            if (
+                t in ("hot", "warm")
+                and kind == "notify"
+                and room_id.startswith("room-")
+                and clean_topic
+                and not _is_recurring_schedule_item(new_title, new_text)
+            ):
+                rt_key = (room_id, _norm_plain(clean_topic))
+                if rt_key[1] and rt_key in seen_room_topics:
+                    merged += 1
+                    continue
+                if rt_key[1]:
+                    seen_room_topics.add(rt_key)
             if (
                 t in ("hot", "warm")
                 and kind == "notify"
@@ -658,7 +673,10 @@ def _reconcile_task_statuses_unlocked(
 
             if not isinstance(task, dict):
                 item_age = now - float(it.get("updatedAt") or it.get("createdAt") or now)
-                if item_age >= ORPHAN_IN_PROGRESS_TTL_SECONDS:
+                if not tid and str(it.get("kind") or "") == "turn" and item_age >= 1800:
+                    tier_items.pop(idx)
+                    changed = True
+                elif item_age >= ORPHAN_IN_PROGRESS_TTL_SECONDS:
                     if is_dispatch_like:
                         tier_items.pop(idx)
                     else:
@@ -813,7 +831,9 @@ def _try_merge_report_unlocked(
                 if m_tag:
                     final_text = _smart_clip(f"{m_tag.group(1)} {d_title} — {m_tag.group(2)}", summary_limit)
 
-            clean_body = strip_memory_meta_tags(final_text) or final_text
+            clean_body = strip_memory_meta_tags(final_text)
+            if not clean_body:
+                return None
             clean_topic = extract_clean_topic(
                 str(disp.get("topic") or ""),
                 title=resolved_title,
@@ -878,7 +898,9 @@ def _try_merge_child_followup_unlocked(
                 continue
             if str(cand.get("roomId") or "").strip() != clean_room:
                 continue
-            clean_followup_body = strip_memory_meta_tags(clean_text) or clean_text
+            clean_followup_body = strip_memory_meta_tags(clean_text)
+            if not clean_followup_body:
+                return None
             cand["text"] = clean_followup_body
             cand["chars"] = len(clean_followup_body)
             cand["updatedAt"] = now
@@ -989,10 +1011,28 @@ def add_memory(
             clean_text = _clip_text(raw_input, item_limit)
 
         inferred_status = str(status or "").strip() or _infer_item_status(clean_kind, clean_text or raw_input)
-        clean_text = strip_memory_meta_tags(clean_text) or clean_text
-        clean_text = _smart_clip(clean_text, summary_limit if should_summarize else item_limit)
+        clean_text = strip_memory_meta_tags(clean_text)
+        clean_text = _smart_clip(clean_text, summary_limit if should_summarize else item_limit) if clean_text else ""
 
         if not clean_text:
+            if should_summarize or clean_kind in AUTO_SUMMARY_KINDS:
+                removed_disp = False
+                if clean_task and clean_kind in ("notify", "task_event"):
+                    removed_disp = _pop_matching_dispatch_unlocked(
+                        data, clean_task=clean_task, clean_room=clean_room
+                    ) is not None
+                if removed_disp:
+                    _save_unlocked(data, now=now, agent_id=norm_agent)
+                snap = _snapshot_unlocked(data, agent_id=norm_agent)
+                snap["addedItem"] = None
+                snap["lastOperation"] = {
+                    "action": "skip",
+                    "reason": "empty_meta_tag",
+                    "tier": target_tier,
+                    "cascaded": 0,
+                    "dropped": 0,
+                }
+                return snap
             raise ValueError("저장할 메모리 내용이 비어 있습니다.")
 
         clean_topic = extract_clean_topic(topic, title=clean_title, text=clean_text)
