@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, AGY_MODEL_CANDIDATES, AGY_MODELS, DEFAULT_ENGINE, EFFORT_LEVELS, ENGINE_LABELS, ENGINE_REGISTRY, ENGINES, AGYEngine, BaseEngine, ProgressCb, _LEGACY_AGY_MODEL_ALIASES, get_engine_instance, get_instruction_dir, get_quota_alert_prompt, invalidate_agy_server_cache, refresh_agy_models_cache, run_agy_models_refresh_loop
+from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, AGY_MODEL_CANDIDATES, AGY_MODELS, DEFAULT_ENGINE, EFFORT_LEVELS, ENGINE_LABELS, ENGINE_REGISTRY, ENGINES, AGYEngine, BaseEngine, ProgressCb, _LEGACY_AGY_MODEL_ALIASES, get_engine_instance, get_instruction_dir, get_quota_alert_prompt, refresh_agy_models_cache, run_agy_models_refresh_loop
 from bot.engine.engine_sandbox import SANDBOX_ENABLED, _resolve_agy_model_effort, _sandbox_prefix, sandbox_placement_warnings
 from bot.engine.engine_settings import _DEFAULTS, _load_settings, _save_settings, _settings, check_and_reset_if_idle, clear_session, delete_session_files, get_effort, get_engine, get_last_activity, get_model, get_model_candidates, get_model_labels, get_session, get_session_workdir, get_supported_efforts, get_verbose, set_effort, set_engine, set_model, set_session, set_session_workdir, set_verbose, update_last_activity
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, _append_session_log, _clip, _event_feed_lines, _filter_stderr, _parse_stream, _tool_label
@@ -112,21 +112,6 @@ def is_quota_exhausted_error(text: str | None) -> bool:
         "quota reached",
         "quota exceeded",
         "resource_exhausted",
-    )
-    return any(p in lower for p in patterns)
-
-
-def is_shared_server_unavailable_error(text: str | None) -> bool:
-    """`--server` 지정 시 공유 로컬 CLI 서버 미실행/연결 불가 오류인지 판별한다."""
-    if not text:
-        return False
-    lower = text.lower()
-    patterns = (
-        "no shared server",
-        "shared server is not running",
-        "shared cli server",
-        "none is running",
-        "failed to connect to shared server",
     )
     return any(p in lower for p in patterns)
 
@@ -437,66 +422,58 @@ async def _run_cli_invocation(
     session_id: str | None,
     timeout: int = 0,
 ) -> dict[str, Any]:
-    """CLI `agy -p` 인보케이션을 실행하고 필요 시 `--server` 실패를 자동 폴백한다."""
-    async def _exec_once(cmd_list: list[str]) -> tuple[int, str, str, bool]:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd_list,
-            cwd=invocation["workdir"],
-            env=invocation["env"],
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            limit=16 * 1024 * 1024,
-        )
-        out_lines: list[str] = []
-        stderr_chunks: list[bytes] = []
+    """CLI `agy -p` 인보케이션을 실행하고 stream-json 결과를 파싱한다."""
+    proc = await asyncio.create_subprocess_exec(
+        *invocation["cmd"],
+        cwd=invocation["workdir"],
+        env=invocation["env"],
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        limit=16 * 1024 * 1024,
+    )
+    out_lines: list[str] = []
+    stderr_chunks: list[bytes] = []
 
-        async def _drain_stderr() -> None:
-            assert proc.stderr is not None
-            async for chunk in proc.stderr:
-                stderr_chunks.append(chunk)
+    async def _drain_stderr() -> None:
+        assert proc.stderr is not None
+        async for chunk in proc.stderr:
+            stderr_chunks.append(chunk)
 
-        async def _read_stdout() -> None:
-            assert proc.stdout is not None
-            async for raw in proc.stdout:
-                if not raw.strip():
-                    continue
-                out_lines.append(raw.decode("utf-8", "replace"))
+    async def _read_stdout() -> None:
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            if not raw.strip():
+                continue
+            out_lines.append(raw.decode("utf-8", "replace"))
 
-        stderr_task = asyncio.create_task(_drain_stderr())
-        try:
-            if timeout and timeout > 0:
-                await asyncio.wait_for(_read_stdout(), timeout=timeout)
-            else:
-                await _read_stdout()
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            stderr_task.cancel()
-            return -1, "", "", True
-        except asyncio.CancelledError:
-            proc.kill()
-            await proc.wait()
-            stderr_task.cancel()
-            raise
+    stderr_task = asyncio.create_task(_drain_stderr())
+    try:
+        if timeout and timeout > 0:
+            await asyncio.wait_for(_read_stdout(), timeout=timeout)
+        else:
+            await _read_stdout()
+    except asyncio.TimeoutError:
+        proc.kill()
         await proc.wait()
-        await stderr_task
-        return int(proc.returncode or 0), "".join(out_lines), b"".join(stderr_chunks).decode("utf-8", "replace"), False
-
-    cmd_list = list(invocation["cmd"])
-    rc, out, err, timed_out = await _exec_once(cmd_list)
-    if not timed_out and rc != 0 and "--server" in cmd_list and is_shared_server_unavailable_error(f"{err}\n{out}"):
-        logger.warning("[agent_engine] 공유 CLI 서버(--server) 연결 실패 감지 — 독립 CLI 실행으로 폴백합니다.")
-        invalidate_agy_server_cache()
-        rc, out, err, timed_out = await _exec_once([arg for arg in cmd_list if arg != "--server"])
-
-    if timed_out:
+        stderr_task.cancel()
         return {
             "result": f"⏱ 시간 초과({timeout}s)로 중단했습니다.",
             "session_id": session_id,
             "cost": None,
             "model": None,
         }
+    except asyncio.CancelledError:
+        proc.kill()
+        await proc.wait()
+        stderr_task.cancel()
+        raise
+
+    await proc.wait()
+    await stderr_task
+    rc = int(proc.returncode or 0)
+    out = "".join(out_lines)
+    err = b"".join(stderr_chunks).decode("utf-8", "replace")
 
     if rc != 0:
         clean_err = _filter_stderr(err)

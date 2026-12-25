@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
-import time
 from abc import ABC, abstractmethod
 from typing import Any, Awaitable, Callable
 
@@ -25,61 +23,6 @@ from bot.engine.agy_models import (
 from bot.engine.usage_pricing import _resolve_agy_bin, get_cached_agy_usage
 
 _HOME = os.path.expanduser("~")
-_SERVER_STATUS_CACHE: dict[str, Any] = {"checked_at": 0.0, "running": False}
-_SERVER_STATUS_TTL = 10.0
-
-
-def get_agy_server_mode() -> str:
-    """공유 로컬 CLI 서버(`agy server`) 연결 모드를 반환한다 (`auto`|`always`|`off`)."""
-    for key in ("AGENT__AGY_SERVER_MODE", "AGY_SERVER_MODE"):
-        raw = os.getenv(key)
-        if raw is not None and raw.strip():
-            val = raw.strip().lower()
-            if val in ("auto", "always", "off", "0", "false", "no"):
-                return "off" if val in ("0", "false", "no") else val
-    return "auto"
-
-
-def is_agy_server_running(*, cache_ttl: float = _SERVER_STATUS_TTL, force: bool = False) -> bool:
-    """로컬 공유 `agy server` 가 현재 실행 중인지 짧게 캐시해 확인한다."""
-    now = time.monotonic()
-    if not force and (now - float(_SERVER_STATUS_CACHE.get("checked_at") or 0.0)) < cache_ttl:
-        return bool(_SERVER_STATUS_CACHE.get("running"))
-    agy_cmd = _resolve_agy_bin()
-    running = False
-    try:
-        proc = subprocess.run(
-            [agy_cmd, "server", "status"],
-            capture_output=True,
-            text=True,
-            timeout=1.5,
-            check=False,
-        )
-        out = (proc.stdout or "") + "\n" + (proc.stderr or "")
-        running = proc.returncode == 0 and "running" in out.lower()
-    except Exception:
-        running = False
-    _SERVER_STATUS_CACHE["checked_at"] = now
-    _SERVER_STATUS_CACHE["running"] = running
-    return running
-
-
-def invalidate_agy_server_cache() -> None:
-    """공유 서버 상태 캐시를 무효화한다."""
-    _SERVER_STATUS_CACHE["checked_at"] = 0.0
-    _SERVER_STATUS_CACHE["running"] = False
-
-
-def should_attach_agy_server(extra_args: list[str] | None = None) -> bool:
-    """`agy -p` 호출 시 `--server` 플래그를 부착할지 판별한다."""
-    if extra_args and any(a in ("--server", "--no-server") for a in extra_args):
-        return False
-    mode = get_agy_server_mode()
-    if mode == "off":
-        return False
-    if mode == "always":
-        return True
-    return is_agy_server_running()
 
 
 def get_agy_engine_mode() -> str:
@@ -537,8 +480,6 @@ class AGYEngine(BaseEngine):
         use_sandbox = True if sandbox is None else sandbox
         if use_sandbox and not is_agent_mode:
             cmd += ["--sandbox"]
-        if should_attach_agy_server(extra_args):
-            cmd += ["--server"]
         if extra_args:
             cmd += extra_args
 
