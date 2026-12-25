@@ -1,4 +1,4 @@
-"""agy server(--server) 연동·폴백 및 AGYACPEngine(agy acp) 드라이버 단위 테스트."""
+"""AGY CLI(-p) 명령 구성 및 AGYACPEngine(agy acp) 드라이버 단위 테스트."""
 
 from __future__ import annotations
 
@@ -11,47 +11,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import bot.engine.agent_engine as agent_engine
 import bot.engine.engine_drivers as engine_drivers
-from bot.engine.agy_acp import ACPClient, ACPTransportError, AGYACPEngine, run_acp_turn
+from bot.engine.agy_acp import ACPTransportError, AGYACPEngine, run_acp_turn
 
 
-class TestAgyServerAttachment(unittest.TestCase):
-    def setUp(self) -> None:
-        engine_drivers.invalidate_agy_server_cache()
-
-    def tearDown(self) -> None:
-        engine_drivers.invalidate_agy_server_cache()
-
-    def test_auto_mode_attaches_server_only_when_running(self):
-        with patch.dict(os.environ, {"AGY_SERVER_MODE": "auto"}):
-            with patch.object(engine_drivers, "is_agy_server_running", return_value=True):
-                inv = engine_drivers.AGYEngine().build_cmd(
-                    "hello", None, workdir=os.getcwd(), model="gemini-4-hydrogen",
-                    effort="medium", extra_args=None, slash_commands=False, sandbox=False,
-                )
-                self.assertIn("--server", inv["cmd"])
-
-            with patch.object(engine_drivers, "is_agy_server_running", return_value=False):
-                inv2 = engine_drivers.AGYEngine().build_cmd(
-                    "hello", None, workdir=os.getcwd(), model="gemini-4-hydrogen",
-                    effort="medium", extra_args=None, slash_commands=False, sandbox=False,
-                )
-                self.assertNotIn("--server", inv2["cmd"])
-
-    def test_off_mode_and_no_server_flag_disable_server_attachment(self):
-        with patch.dict(os.environ, {"AGY_SERVER_MODE": "off"}):
-            inv = engine_drivers.AGYEngine().build_cmd(
-                "hello", None, workdir=os.getcwd(), model="gemini-4-hydrogen",
-                effort="medium", extra_args=None, slash_commands=False, sandbox=False,
-            )
-            self.assertNotIn("--server", inv["cmd"])
-
-        with patch.dict(os.environ, {"AGY_SERVER_MODE": "always"}):
-            inv_no = engine_drivers.AGYEngine().build_cmd(
-                "hello", None, workdir=os.getcwd(), model="gemini-4-hydrogen",
-                effort="medium", extra_args=["--no-server"], slash_commands=False, sandbox=False,
-            )
-            self.assertNotIn("--server", inv_no["cmd"])
-            self.assertIn("--no-server", inv_no["cmd"])
+class TestAgyCliBuildCmd(unittest.TestCase):
+    def test_print_mode_never_attaches_interactive_only_server_flag(self):
+        inv = engine_drivers.AGYEngine().build_cmd(
+            "hello", None, workdir=os.getcwd(), model="gemini-4-hydrogen",
+            effort="medium", extra_args=None, slash_commands=False, sandbox=False,
+        )
+        self.assertIn("-p", inv["cmd"])
+        self.assertNotIn("--server", inv["cmd"])
 
 
 class _FakeAsyncReader:
@@ -107,12 +77,13 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(inv["acp_params"]["effort"], "low")
 
             # spawn_agent(detach/reattach)는 AGY_ENGINE_MODE=acp여도 CLI 계약을 유지
-            with patch.dict(os.environ, {"AGY_ENGINE_MODE": "acp", "AGY_SERVER_MODE": "off"}):
+            with patch.dict(os.environ, {"AGY_ENGINE_MODE": "acp"}):
                 cli_inv = agent_engine._build_invocation(
                     "질문", None, workdir=tmpdir, model="gemini-4-hydrogen", force_cli=True
                 )
                 self.assertIn("-p", cli_inv["cmd"])
                 self.assertNotIn("acp", cli_inv["cmd"])
+                self.assertNotIn("--server", cli_inv["cmd"])
 
     async def test_acp_client_streams_chunks_progress_and_usage(self):
         reader = _FakeAsyncReader()
@@ -189,10 +160,9 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["cost"], 0.0012)
         self.assertTrue(any("read_file" in p for p in progress_updates))
 
-    async def test_run_agent_falls_back_from_acp_and_server_errors(self):
-        with patch.dict(os.environ, {"AGY_ENGINE_MODE": "acp", "AGY_SERVER_MODE": "always"}):
+    async def test_run_agent_falls_back_from_acp_error_to_cli(self):
+        with patch.dict(os.environ, {"AGY_ENGINE_MODE": "acp"}):
             with patch("bot.engine.agy_acp.run_acp_turn", AsyncMock(side_effect=ACPTransportError("acp down"))):
-                # 첫 CLI 호출(--server 포함)은 shared server 미연결 오류, 두 번째(--server 제거)는 성공
                 call_cmds: list[list[str]] = []
 
                 async def _fake_subproc(*cmd, **kwargs):
@@ -200,14 +170,10 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
                     proc = MagicMock()
                     proc.stderr = _FakeAsyncReader()
                     proc.stdout = _FakeAsyncReader()
-                    if "--server" in cmd:
-                        proc.returncode = 1
-                        proc.stderr._q.put_nowait(b"no shared server is running\n")
-                    else:
-                        proc.returncode = 0
-                        proc.stdout._q.put_nowait(
-                            (json.dumps({"type": "result", "result": "폴백 성공", "session_id": "s-fb"}) + "\n").encode("utf-8")
-                        )
+                    proc.returncode = 0
+                    proc.stdout._q.put_nowait(
+                        (json.dumps({"type": "result", "result": "폴백 성공", "session_id": "s-fb"}) + "\n").encode("utf-8")
+                    )
                     proc.stderr.push_eof()
                     proc.stdout.push_eof()
                     proc.wait = AsyncMock(return_value=proc.returncode)
@@ -218,9 +184,9 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
                         "안녕", None, workdir=os.getcwd(), model="gemini-4-hydrogen"
                     )
 
-                self.assertEqual(len(call_cmds), 2)
-                self.assertIn("--server", call_cmds[0])
-                self.assertNotIn("--server", call_cmds[1])
+                self.assertEqual(len(call_cmds), 1)
+                self.assertIn("-p", call_cmds[0])
+                self.assertNotIn("--server", call_cmds[0])
                 self.assertEqual(out["result"], "폴백 성공")
                 self.assertEqual(out["session_id"], "s-fb")
 
