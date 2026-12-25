@@ -742,9 +742,19 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'msg-context-backdrop';
+  let backdropPressed = false;
+  backdrop.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    backdropPressed = true;
+  });
+  backdrop.addEventListener('pointercancel', () => {
+    backdropPressed = false;
+  });
   backdrop.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!backdropPressed) return;
+    backdropPressed = false;
     closeMessageContextMenu();
   });
   backdrop.addEventListener('contextmenu', (e) => {
@@ -847,6 +857,7 @@ function bindMessageLongPressEvents() {
   let startX = 0;
   let startY = 0;
   let isMouseDown = false;
+  let longPressMenuOpenedThisPress = false;
   let lastTouchTime = 0;
   let suppressNextClickUntil = 0;
   let suppressNextContextMenuUntil = 0;
@@ -883,6 +894,7 @@ function bindMessageLongPressEvents() {
     startX = x;
     startY = y;
     isMouseDown = fromMouse;
+    longPressMenuOpenedThisPress = false;
 
     visualTimer = setTimeout(() => {
       if (activeMsgEl) activeMsgEl.classList.add('is-pressing');
@@ -893,9 +905,10 @@ function bindMessageLongPressEvents() {
       clearPressTimers();
       if (!targetMsg) return;
 
-      suppressNextClickUntil = Date.now() + 700;
+      longPressMenuOpenedThisPress = true;
+      suppressNextClickUntil = Date.now() + 800;
       if (!fromMouse) {
-        suppressNextContextMenuUntil = Date.now() + 900;
+        suppressNextContextMenuUntil = Date.now() + 1200;
       }
       try {
         window.getSelection()?.removeAllRanges();
@@ -909,6 +922,8 @@ function bindMessageLongPressEvents() {
 
   document.addEventListener('touchstart', (e) => {
     lastTouchTime = Date.now();
+    suppressNextClickUntil = 0;
+    longPressMenuOpenedThisPress = false;
     if (!e.touches || e.touches.length !== 1) {
       clearPressTimers();
       return;
@@ -930,17 +945,29 @@ function bindMessageLongPressEvents() {
 
   document.addEventListener('touchend', () => {
     lastTouchTime = Date.now();
+    if (longPressMenuOpenedThisPress) {
+      suppressNextClickUntil = Date.now() + 350;
+      suppressNextContextMenuUntil = Date.now() + 500;
+      longPressMenuOpenedThisPress = false;
+    }
     clearPressTimers();
   }, { passive: true });
 
   document.addEventListener('touchcancel', () => {
     lastTouchTime = Date.now();
+    if (longPressMenuOpenedThisPress) {
+      suppressNextClickUntil = Date.now() + 350;
+      suppressNextContextMenuUntil = Date.now() + 500;
+      longPressMenuOpenedThisPress = false;
+    }
     clearPressTimers();
   }, { passive: true });
 
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     if (Date.now() - lastTouchTime < 700) return;
+    suppressNextClickUntil = 0;
+    longPressMenuOpenedThisPress = false;
     if (isIgnoredPressTarget(e.target)) return;
     const msgEl = e.target.closest('.msg');
     if (!msgEl) return;
@@ -957,6 +984,10 @@ function bindMessageLongPressEvents() {
   }, { passive: true });
 
   document.addEventListener('mouseup', () => {
+    if (longPressMenuOpenedThisPress) {
+      suppressNextClickUntil = Date.now() + 350;
+      longPressMenuOpenedThisPress = false;
+    }
     if (isMouseDown) clearPressTimers();
   });
 
