@@ -712,15 +712,17 @@ function closeMessageContextMenu() {
 function _collectMessageActionButtons(msgEl) {
   if (!msgEl) return { buttons: [], metaText: '' };
   const isAndroidNative = document.body.classList.contains('android-native');
-  const actionsContainers = Array.from(msgEl.querySelectorAll('.msg-actions'))
+  const actionsContainers = Array.from(msgEl.querySelectorAll('.thread-card-action-bar, .msg-actions'))
     .filter(el => el.closest('.msg') === msgEl);
 
   const buttons = [];
+  let hasThreadBtn = false;
   let metaText = '';
   for (const container of actionsContainers) {
     const btns = container.querySelectorAll('button');
     for (const btn of btns) {
       if (btn.classList.contains('android-only-btn') && !isAndroidNative) continue;
+      if (btn.classList.contains('is-thread')) hasThreadBtn = true;
       buttons.push(btn);
     }
     if (!metaText) {
@@ -730,7 +732,59 @@ function _collectMessageActionButtons(msgEl) {
       }
     }
   }
+
+  if (!hasThreadBtn) {
+    const inlineThreadBtn = Array.from(msgEl.querySelectorAll('.btn-open-thread-inline'))
+      .find(el => el.closest('.msg') === msgEl);
+    if (inlineThreadBtn) {
+      buttons.unshift(inlineThreadBtn);
+    }
+  }
   return { buttons, metaText };
+}
+
+function _buildContextMenuItemMeta(srcBtn) {
+  const rawText = (srcBtn.textContent || '').trim();
+  const titleAttr = (srcBtn.getAttribute('title') || srcBtn.getAttribute('aria-label') || '').trim();
+  const svgEl = srcBtn.querySelector('svg');
+
+  if (srcBtn.classList.contains('thread-card-btn')) {
+    if (srcBtn.classList.contains('is-followup')) {
+      return {
+        label: rawText.replace(/^[↩↪]\s*/, '').trim() || '후속 지시',
+        title: titleAttr,
+        svgHtml: '<svg class="i" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>',
+      };
+    }
+    if (srcBtn.classList.contains('is-open-room')) {
+      return {
+        label: rawText.replace(/\s*[↗]+$/, '').trim() || '원본 방 열기',
+        title: titleAttr,
+        svgHtml: '<svg class="i" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+      };
+    }
+    if (srcBtn.classList.contains('is-thread')) {
+      return {
+        label: rawText || '스레드 상세',
+        title: titleAttr,
+        svgHtml: '<svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+      };
+    }
+  }
+
+  if (srcBtn.classList.contains('btn-open-thread-inline')) {
+    return {
+      label: '스레드 상세',
+      title: titleAttr,
+      svgEl,
+    };
+  }
+
+  return {
+    label: titleAttr || rawText || '작업',
+    title: titleAttr,
+    svgEl,
+  };
 }
 
 function openMessageContextMenu(msgEl, clientX, clientY) {
@@ -774,21 +828,17 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
     item.className = 'msg-context-item' + (srcBtn.classList.contains('danger') ? ' danger' : '');
     item.setAttribute('role', 'menuitem');
 
-    const labelText = (
-      srcBtn.getAttribute('title') ||
-      srcBtn.getAttribute('aria-label') ||
-      srcBtn.textContent ||
-      ''
-    ).trim();
+    const { label, title, svgEl, svgHtml } = _buildContextMenuItemMeta(srcBtn);
+    if (title) item.title = title;
 
-    const svgEl = srcBtn.querySelector('svg');
     if (svgEl) {
-      const iconClone = svgEl.cloneNode(true);
-      item.appendChild(iconClone);
+      item.appendChild(svgEl.cloneNode(true));
+    } else if (svgHtml) {
+      item.insertAdjacentHTML('beforeend', svgHtml);
     }
     const labelSpan = document.createElement('span');
     labelSpan.className = 'msg-context-item-label';
-    labelSpan.textContent = labelText || '작업';
+    labelSpan.textContent = label || '작업';
     item.appendChild(labelSpan);
 
     item.addEventListener('click', (e) => {

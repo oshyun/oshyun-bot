@@ -232,32 +232,9 @@
 .assistant-head .msg-time {
   white-space: nowrap; flex-shrink: 0;
 }
+/* 기본 상태에서 말풍선 헤더 스레드 버튼 숨김 (롱프레스/우클릭 컨텍스트 메뉴로 통합) */
 .btn-open-thread-inline {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: calc(11px * var(--ui-scale, 1));
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-  color: var(--text-2);
-}
-.btn-open-thread-inline:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.btn-open-thread-inline svg.i {
-  width: 11px;
-  height: 11px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 2;
+  display: none;
 }
 .assistant-head .model-tag.sub-agent-badge {
   font-size: calc(10.5px * var(--ui-scale, 1));

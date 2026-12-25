@@ -1214,9 +1214,9 @@
   font-size: calc(12.5px * var(--ui-scale, 1));
 }
 
-/* ─── 마스터 타임라인 스레드 카드 액션바 (라이트 테마 SSOT) ─── */
+/* ─── 마스터 타임라인 스레드 카드 액션바 (기본 숨김, 롱프레스/우클릭 컨텍스트 메뉴로 노출) ─── */
 .thread-card-action-bar {
-  display: flex;
+  display: none;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
