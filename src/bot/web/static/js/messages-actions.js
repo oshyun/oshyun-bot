@@ -694,6 +694,8 @@ let _activeMsgContextMenu = null;
 let _activeMsgContextBackdrop = null;
 let _activeMsgContextTarget = null;
 let _msgContextOpenedAt = 0;
+let _msgContextOpenVw = 0;
+let _msgContextOpenVh = 0;
 let _suppressMsgContextMenuUntil = 0;
 
 function closeMessageContextMenu() {
@@ -889,6 +891,8 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
 
   msgEl.classList.add('is-context-active');
   _msgContextOpenedAt = Date.now();
+  _msgContextOpenVw = vw;
+  _msgContextOpenVh = vh;
   _activeMsgContextBackdrop = backdrop;
   _activeMsgContextMenu = menu;
   _activeMsgContextTarget = msgEl;
@@ -970,7 +974,10 @@ function bindMessageLongPressEvents() {
       try {
         window.getSelection()?.removeAllRanges();
       } catch (_) {}
-      if (!fromMouse && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const isAndroidUa = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+      const isAndroidNative = document.body.classList.contains('android-native');
+      // Android Chrome/WebView는 자체 롱프레스(contextmenu) 시스템 햅틱을 1회 발생시키므로 JS 중복 진동 생략
+      if (!fromMouse && !isAndroidUa && !isAndroidNative && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         try { navigator.vibrate(12); } catch (_) {}
       }
       openMessageContextMenu(targetMsg, x, y);
@@ -1098,7 +1105,14 @@ function bindMessageLongPressEvents() {
     }
   }, true);
 
-  window.addEventListener('resize', closeMessageContextMenu, { passive: true });
+  window.addEventListener('resize', () => {
+    if (!_activeMsgContextMenu) return;
+    if (Date.now() - _msgContextOpenedAt < 250) return;
+    if (Math.abs(window.innerWidth - _msgContextOpenVw) <= 20 && Math.abs(window.innerHeight - _msgContextOpenVh) <= 80) {
+      return;
+    }
+    closeMessageContextMenu();
+  }, { passive: true });
   document.addEventListener('scroll', (e) => {
     if (_activeMsgContextMenu && Date.now() - _msgContextOpenedAt > 150 && e.target && !e.target.closest?.('.msg-context-menu')) {
       closeMessageContextMenu();
