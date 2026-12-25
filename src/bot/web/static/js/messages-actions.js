@@ -949,6 +949,7 @@ function bindMessageLongPressEvents() {
       suppressNextClickUntil = Date.now() + 350;
       suppressNextContextMenuUntil = Date.now() + 500;
       longPressMenuOpenedThisPress = false;
+      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
     clearPressTimers();
   }, { passive: true });
@@ -959,6 +960,7 @@ function bindMessageLongPressEvents() {
       suppressNextClickUntil = Date.now() + 350;
       suppressNextContextMenuUntil = Date.now() + 500;
       longPressMenuOpenedThisPress = false;
+      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
     clearPressTimers();
   }, { passive: true });
@@ -987,8 +989,16 @@ function bindMessageLongPressEvents() {
     if (longPressMenuOpenedThisPress) {
       suppressNextClickUntil = Date.now() + 350;
       longPressMenuOpenedThisPress = false;
+      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
     if (isMouseDown) clearPressTimers();
+  });
+
+  document.addEventListener('selectstart', (e) => {
+    if (e.target && e.target.closest && e.target.closest('input, textarea, [contenteditable="true"]')) return;
+    if ((!isMouseDown && activeMsgEl) || _activeMsgContextMenu || Date.now() < suppressNextClickUntil) {
+      e.preventDefault();
+    }
   });
 
   document.addEventListener('contextmenu', (e) => {

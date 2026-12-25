@@ -749,8 +749,23 @@
 }
 .msg.is-pressing {
   transform: scale(0.985);
+}
+.msg.is-pressing,
+.msg.is-pressing *,
+.msg.is-context-active,
+.msg.is-context-active * {
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
+}
+@media (hover: none), (pointer: coarse) {
+  .msg,
+  .msg .bubble,
+  .msg .md {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
 }
 .msg.is-context-active > .bubble,
 .msg.is-context-active > .md {
@@ -763,6 +778,15 @@
   z-index: 1199;
   background: rgba(0, 0, 0, 0.04);
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.msg-context-menu,
+.msg-context-menu * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .msg-context-menu {
   position: fixed;
