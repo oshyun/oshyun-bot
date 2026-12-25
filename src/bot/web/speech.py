@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -57,12 +58,57 @@ def _get_mod_val(attr_name: str, fallback: any) -> any:
     return fallback
 
 
+def _summarize_a2ui_for_speech(raw_json: str) -> str:
+    """A2UI JSON 블록에서 TTS로 읽을 핵심 요약 텍스트를 추출한다."""
+    try:
+        parsed = json.loads(raw_json.strip())
+    except Exception:
+        return " 화면의 요약 카드를 참고해 주세요. "
+    nodes = parsed if isinstance(parsed, list) else (
+        parsed.get("components") if isinstance(parsed, dict) and isinstance(parsed.get("components"), list) else [parsed]
+    )
+    parts: list[str] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        c = str(node.get("c") or node.get("type") or "").lower().strip()
+        d = node.get("d") if isinstance(node.get("d"), dict) else node
+        if c in ("callout", "banner"):
+            msg = d.get("m") or d.get("message") or d.get("text") or ""
+            if msg:
+                parts.append(str(msg))
+        elif c in ("steps", "steplist", "checklist", "metrics", "metricgrid", "kv", "keyvalue"):
+            title = d.get("title") or ""
+            if title:
+                parts.append(str(title))
+            items = d.get("items") or []
+            for item in items[:5]:
+                if isinstance(item, dict):
+                    k = item.get("k") or item.get("title") or item.get("name") or item.get("label") or ""
+                    v = item.get("v") or item.get("value") or item.get("desc") or ""
+                    if k and v:
+                        parts.append(f"{k}: {v}")
+                    elif k:
+                        parts.append(str(k))
+        elif c in ("accordion", "details"):
+            title = d.get("title") or ""
+            if title:
+                parts.append(str(title))
+    return (" " + ". ".join(parts) + ". ") if parts else " 화면의 요약 카드를 참고해 주세요. "
+
+
 def clean_text_for_speech(markdown_text: str) -> str:
     """마크다운·위키링크·URL·코드펜스를 제거해 TTS가 자연스럽게 읽을 수 있는 평문으로 변환한다."""
     if not markdown_text:
         return ""
 
     cleaned = markdown_text
+    cleaned = re.sub(
+        r"```a2ui\s*\n([\s\S]*?)```",
+        lambda m: _summarize_a2ui_for_speech(m.group(1)),
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(
         r"```[\s\S]*?```",
         " 코드 블록은 화면을 참고해 주세요. ",

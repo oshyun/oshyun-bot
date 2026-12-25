@@ -605,8 +605,16 @@ function formatMarkdown(text) {
   const normalized = String(text)
     .replace(/\r\n/g, '\n')
     .replace(/\[([^\]]+)\]\s*\n\s*\(((?:https?|file|obsidian):\/\/[^)\n]+)\)/g, '[$1]($2)');
-  const src = normalized.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
+  const src = normalized.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)(?:```|$)/g, (fullMatch, lang, code) => {
     const idx = blocks.length;
+    const isClosed = fullMatch.endsWith('```');
+    if (String(lang || '').toLowerCase() === 'a2ui' && typeof renderA2uiBlock === 'function') {
+      const a2uiHtml = renderA2uiBlock(code, isClosed);
+      if (a2uiHtml !== null) {
+        blocks.push(a2uiHtml);
+        return `\n\x00B${idx}\x00\n`;
+      }
+    }
     const clean = escapeHtml(code.replace(/\n$/, ''));
     const langLabel = escapeHtml(lang || 'code');
     blocks.push(`<pre><div class="code-head"><span>${langLabel}</span><button type="button" onclick="copyCodeBlock(this)">복사</button></div><code>${clean}</code></pre>`);

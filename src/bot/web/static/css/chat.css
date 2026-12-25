@@ -806,7 +806,7 @@
 .md li.task.done { color: var(--text-3); text-decoration: line-through; }
 .md blockquote { border-left: 3px solid var(--accent); background: var(--bg-subtle); border-radius: 0 8px 8px 0; padding: 8px 14px; color: var(--text-2); margin: 0 0 12px; }
 .md hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
-.md code { font-family: var(--mono); font-size: 0.86em; background: var(--code-bg); border: 1px solid var(--border); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; word-break: break-word; }
+.md code { font-family: var(--mono); font-size: 0.87em; background: #F1F5F9; border: none; padding: 1px 5px; border-radius: 5px; color: #334155; overflow-wrap: anywhere; word-break: break-word; }
 .md pre { margin: 0 0 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .md pre .code-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px 6px 14px; font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-3); border-bottom: 1px solid var(--border); }
 .md pre .code-head button { font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-2); padding: 2px 8px; border-radius: 6px; }
