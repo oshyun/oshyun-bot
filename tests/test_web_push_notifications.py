@@ -246,6 +246,46 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(push.clean_push_body(err_text), "API 요청 시간이 초과되었습니다.")
 
+    def test_should_push_suppresses_internal_recovery_noise(self) -> None:
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}):
+            self.assertFalse(push.should_push_for_payload({
+                "type": "error",
+                "roomId": "__core__",
+                "message": "서버 재시작으로 작업 중단됨",
+            }))
+            self.assertFalse(push.should_push_for_payload({
+                "type": "result",
+                "roomId": "__core__",
+                "text": "⚠️ 서버 재시작으로 답변이 중단되었습니다.",
+            }))
+            self.assertFalse(push.should_push_for_payload({
+                "type": "error",
+                "roomId": "test-room-dead-pid",
+                "message": "⚠️ 비정상 종료 감지 및 자동 회수되었습니다. (프로세스 비정상 종료 (PID 99999999 부재))",
+            }))
+            self.assertFalse(push.should_push_for_payload({
+                "type": "error",
+                "roomId": "__core__",
+                "turnType": "system_recovery",
+                "message": "내부 복구",
+            }))
+            self.assertTrue(push.should_push_for_payload({
+                "type": "error",
+                "roomId": "__core__",
+                "message": "API 요청 시간이 초과되었습니다.",
+            }))
+
+    def test_is_live_push_suppressed_and_duplicate_dedup(self) -> None:
+        default_file = push._DEFAULT_PUSH_SUBSCRIPTIONS_FILE
+        self.assertTrue(push.is_live_push_suppressed(default_file, default_file))
+        self.assertFalse(push.is_live_push_suppressed("/tmp/other_push_subs.json", default_file))
+
+        push._recent_push_sent.clear()
+        notif = {"roomId": "__core__", "title": "마스터", "body": "동일 메시지"}
+        self.assertFalse(push._is_duplicate_push(notif))
+        self.assertTrue(push._is_duplicate_push(notif))
+        self.assertFalse(push._is_duplicate_push({"roomId": "__core__", "title": "마스터", "body": "다른 메시지"}))
+
     async def test_send_push_notification_and_prune_gone_subscription(self) -> None:
         push.upsert_subscription({
             "endpoint": "https://push.example/valid",

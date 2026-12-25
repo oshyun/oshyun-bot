@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import sys
 import time
 from typing import Any
 from urllib.parse import quote
@@ -31,7 +32,67 @@ except Exception:
 
 VAPID_KEYS_FILE = os.path.join(STATE_DIR, "vapid_keys.json")
 PUSH_SUBSCRIPTIONS_FILE = os.path.join(STATE_DIR, "push_subscriptions.json")
+_DEFAULT_PUSH_SUBSCRIPTIONS_FILE = PUSH_SUBSCRIPTIONS_FILE
 DEFAULT_VAPID_SUBJECT = "mailto:admin@oshyun.duckdns.org"
+
+_RECENT_PUSH_WINDOW_SECONDS = 10.0
+_recent_push_sent: dict[tuple[str, str, str], float] = {}
+
+_INTERNAL_RECOVERY_NOISE_PATTERNS = (
+    "서버 재시작으로 작업 중단됨",
+    "서버 재시작으로 답변이 중단되었습니다",
+    "비정상 종료 감지 및 자동 회수되었습니다",
+)
+
+
+def is_live_push_suppressed(store_file: str, default_store_file: str) -> bool:
+    """테스트 실행 중 실 운영 토큰/구독 파일로 실제 푸시가 발송되는 사고를 차단한다."""
+    if os.getenv("OSHYUN_ALLOW_TEST_PUSH") == "1":
+        return False
+    if os.getenv("OSHYUN_DISABLE_REAL_PUSH") == "1":
+        return True
+    argv0 = os.path.basename(sys.argv[0]).lower() if sys.argv else ""
+    in_test_runner = (
+        bool(os.getenv("PYTEST_CURRENT_TEST"))
+        or any(tok in argv0 for tok in ("unittest", "pytest", "py.test"))
+        or any(arg in ("unittest", "pytest") for arg in sys.argv[:3])
+    )
+    if not in_test_runner:
+        return False
+    try:
+        return os.path.abspath(store_file) == os.path.abspath(default_store_file)
+    except Exception:
+        return True
+
+
+def _is_internal_recovery_noise(payload: dict[str, Any]) -> bool:
+    """서버 재시작·좀비 회수 등 내부 상태 복구 알림(중복/소음)인지 판별한다."""
+    turn_type = str(payload.get("turnType") or "").strip()
+    if turn_type == "system_recovery":
+        return True
+    raw_msg = " ".join(
+        str(payload.get(k) or "")
+        for k in ("message", "error", "text", "result")
+    )
+    return any(pat in raw_msg for pat in _INTERNAL_RECOVERY_NOISE_PATTERNS)
+
+
+def _is_duplicate_push(notification: dict[str, Any]) -> bool:
+    """동일 (roomId, title, body) 알림이 짧은 시간 내 중복 발송되는 것을 억제한다."""
+    now = time.monotonic()
+    stale = [k for k, ts in _recent_push_sent.items() if now - ts > _RECENT_PUSH_WINDOW_SECONDS]
+    for k in stale:
+        _recent_push_sent.pop(k, None)
+    key = (
+        str(notification.get("roomId") or ""),
+        str(notification.get("title") or ""),
+        str(notification.get("body") or ""),
+    )
+    last_ts = _recent_push_sent.get(key)
+    if last_ts is not None and (now - last_ts) < _RECENT_PUSH_WINDOW_SECONDS:
+        return True
+    _recent_push_sent[key] = now
+    return False
 
 
 def _get_vapid_subject() -> str:
@@ -272,7 +333,10 @@ def should_push_for_payload(payload: dict[str, Any]) -> bool:
         return False
 
     turn_type = str(payload.get("turnType") or "").strip()
-    if turn_type in ("delegation_ack", "internal_report"):
+    if turn_type in ("delegation_ack", "internal_report", "system_recovery"):
+        return False
+
+    if _is_internal_recovery_noise(payload):
         return False
 
     room_id = str(payload.get("roomId") or "").strip()
@@ -397,6 +461,8 @@ async def send_push_notification(notification: dict[str, Any]) -> dict[str, int]
     """등록된 모든 Web Push 구독자에게 알림을 비동기 발송하고 만료 구독을 정리한다."""
     if not _WEBPUSH_AVAILABLE or webpush is None:
         return {"sent": 0, "failed": 0, "removed": 0}
+    if is_live_push_suppressed(PUSH_SUBSCRIPTIONS_FILE, _DEFAULT_PUSH_SUBSCRIPTIONS_FILE):
+        return {"sent": 0, "failed": 0, "removed": 0}
 
     subs = list_subscriptions()
     if not subs:
@@ -496,6 +562,9 @@ def schedule_push_for_ws_payload(payload: dict[str, Any]) -> None:
     except RuntimeError:
         return
     notification = build_push_notification(payload)
+    if _is_duplicate_push(notification):
+        logger.debug("[web_push] 중복 알림 억제: room=%s title=%s", room_id, notification.get("title"))
+        return
     if has_web_subs:
         web_task = loop.create_task(send_push_notification(notification))
         web_task.add_done_callback(_on_push_task_done)
