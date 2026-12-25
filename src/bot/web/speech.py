@@ -380,6 +380,101 @@ _VOICE_CANCEL_SEND_TRIGGER_RE = re.compile(
     r"(?:전송\s*취소(?:해\s*줘요?|해\s*주세요|합니다|할게(?:요)?|해|요)?)"
     r"[.!?~。…\s]*$"
 )
+
+# 이미 종결 문장부호가 있으면 건드리지 않는다(마침표 `.`만 의문문 판별 시 `?`로 치환 검토).
+_KEEP_TRAILING_PUNCT_RE = re.compile(r"[?!~…]+$|\.{2,}$")
+
+# 명령·요청·평서 종결어미는 의문문 보정에서 최우선 제외한다.
+_NON_QUESTION_ENDING_RE = re.compile(
+    r"(?:"
+    r"해\s*줘요?|해\s*주세요|주세요|줘요?|줘|해라|하세요|하십시오|"
+    r"알려\s*줘요?|보여\s*줘요?|저장해\s*줘요?|정리해\s*줘요?|찾아\s*줘요?|"
+    r"만들어\s*줘요?|고쳐\s*줘요?|수정해\s*줘요?|삭제해\s*줘요?|추가해\s*줘요?|"
+    r"등록해\s*줘요?|확인해\s*줘요?|조회해\s*줘요?|실행해\s*줘요?|보내\s*줘요?|"
+    r"하지\s*마|말아\s*줘요?|그만해|멈춰|하자|합시다|"
+    r"할게요?|할께요?|갈게요?|볼게요?|먹을게요?|"
+    r"습니다|읍니다|ㅂ니다|입니다|했다|었다|았다|였다|된다|한다|이다|"
+    r"같아요?|같다|모르겠어요?|고마워요?|감사해요?|미안해요?|죄송해요?|"
+    r"알았어요?|알겠어요?|이해했어요?|반영했어요?|완료했어요?|끝났어요?|됐어요?"
+    r")$"
+)
+
+# 명백한 의문문 종결어미 (문장 자체만으로 질문 의도가 뚜렷한 경우).
+_STRONG_QUESTION_ENDING_RE = re.compile(
+    r"(?:"
+    r"(?:나요|은가요|는가요|인가요|신가요|"
+    r"습니까|입니까|옵니까|됩니까|있습니까|없습니까|합니까|십니까|"
+    r"인가|건가|런가|던가|은가|는가|인지|은지|는지|거니|거냐|냐|냐고)|"
+    r"(?:었니|았니|였니|겠니|하니|되니|맞니|있니|없니|좋니|같니|크니|작니|"
+    r"보니|오니|가니|주니|먹니|자니|나니|라니|다니|더니|이니|잖니)|"
+    r"(?:뭐야|뭐예요|뭔가요|뭔데|뭐지|뭐죠|무엇인가요|언제야|어디야|누구야|왜야|얼마야|"
+    r"진짜야|정말이야|사실이야|몇\s*(?:시|개|번|명|일|월|년|원|살)(?:야|이야)?|"
+    r"어때|어때요|어떠니|어떠냐|어떡해|어떡해요)"
+    r")$"
+)
+
+_RIEUL_BATCHIM_QUESTION_TAIL_RE = re.compile(r"([가-힣])(?:까요?|래요?)$")
+
+
+def _ends_with_rieul_question(body: str) -> bool:
+    """받침 ㄹ 뒤의 ~까/~까요/~래/~래요(예: 올까, 어떨까요, 갈래) 의문 어미를 판별한다."""
+    match = _RIEUL_BATCHIM_QUESTION_TAIL_RE.search(body)
+    if not match:
+        return False
+    code = ord(match.group(1))
+    return 0xAC00 <= code <= 0xD7A3 and (code - 0xAC00) % 28 == 8
+
+# 구어체 반말/존댓말에서 질문으로 자주 쓰이는 약한 종결어미(1인칭 평서형 가드 적용).
+_SOFT_QUESTION_ENDING_RE = re.compile(
+    r"(?:"
+    r"맞아|맞아요|있어|있어요|없어|없어요|돼|돼요|안\s*돼|안\s*돼요|"
+    r"가능해|가능해요|괜찮을까|괜찮을까요|괜찮나요"
+    r")$"
+)
+
+# 허가형 질문(~도 돼 / ~도 될까)은 1인칭 주어 가드보다 우선한다.
+_PERMISSION_QUESTION_RE = re.compile(r"(?:아|어|여|해|도)\s*도\s*(?:돼|돼요|될까|될까요|되나|되나요|괜찮아|괜찮아요)$")
+
+# 의문사/질문 부사가 포함된 경우 허용할 추가 구어체 종결어미.
+_WH_WORD_RE = re.compile(
+    r"(?<![가-힣])(?:누구|언제|어디|어떻게|어떡|왜|무슨|뭐|무엇|얼마|몇|어떤|어느|혹시|설마)"
+)
+_WH_CONTEXT_ENDING_RE = re.compile(r"(?:야|이야|거야|예요|이에요|가요|나요|지|죠|어|아|해|나|와|가|돼|돼요|있어|없어|맞아)$")
+
+_FIRST_PERSON_SUBJECT_RE = re.compile(r"^(?:나|나는|난|내가|저|저는|전|제가)\s+")
+
+
+def ensure_speech_question_mark(text: str) -> str:
+    """STT 텍스트가 한국어 의문문 어미/말투로 끝나면 문장 끝에 물음표(?)를 보정한다.
+
+    명령·요청·평서 종결어미와 1인칭 평서문 오탐을 차단하며, 이미 ?, !, ~, …로
+    끝나는 문장은 그대로 유지한다. 마침표(.)로 끝나는 명백한 의문문은 ?로 교체한다.
+    """
+    raw = str(text or "").strip()
+    if not raw or _KEEP_TRAILING_PUNCT_RE.search(raw):
+        return raw
+
+    has_trailing_period = raw.endswith(".")
+    body = raw.rstrip(".").strip()
+    if not body:
+        return raw
+
+    if _NON_QUESTION_ENDING_RE.search(body):
+        return raw
+
+    is_question = (
+        bool(_STRONG_QUESTION_ENDING_RE.search(body))
+        or _ends_with_rieul_question(body)
+        or bool(_PERMISSION_QUESTION_RE.search(body))
+        or bool(_WH_WORD_RE.search(body) and _WH_CONTEXT_ENDING_RE.search(body))
+        or bool(_SOFT_QUESTION_ENDING_RE.search(body) and not _FIRST_PERSON_SUBJECT_RE.search(body))
+    )
+
+    if not is_question:
+        return raw
+    return f"{body}?" if has_trailing_period else f"{raw}?"
+
+
 _VOICE_SEND_TRIGGER_RE = re.compile(
     r"(?:^|[\s,.;:!?]+)"
     r"(?:전송해\s*줘요?|전송해\s*주세요|전송합니다|전송할게(?:요)?|전송해|전송요|전송)"

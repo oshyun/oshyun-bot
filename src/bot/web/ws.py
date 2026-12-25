@@ -13,6 +13,7 @@ from bot.core.bot_logger import logger, vault_log
 from bot.web.speech import (
     correct_speech_domain_terms,
     deduplicate_speech_text,
+    ensure_speech_question_mark,
     strip_voice_send_trigger,
 )
 
@@ -356,6 +357,8 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         if user_text:
                             correct_fn = _get_mod_attr("correct_speech_domain_terms", correct_speech_domain_terms)
                             user_text = correct_fn(user_text)
+                            qmark_fn = _get_mod_attr("ensure_speech_question_mark", ensure_speech_question_mark)
+                            user_text = qmark_fn(user_text)
 
                     raw_attached = incoming.get("attachedFiles") or incoming.get("attached_files") or []
                     attached_files = [str(f).strip() for f in raw_attached if str(f).strip()] if isinstance(raw_attached, list) else []
