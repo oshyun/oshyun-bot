@@ -44,9 +44,21 @@ class TestVoiceShortcutEntry(unittest.TestCase):
         self.assertTrue(has_main_launcher, "MainActivity MAIN/LAUNCHER intent-filter가 유지되어야 함")
         self.assertTrue(has_oshyun_voice_deeplink, "oshyun://voice 딥링크 intent-filter가 있어야 함")
 
-        # One UI 측면 버튼 앱 선택기가 패키지명 단위로 중복 제거하므로 본체 내 중복 alias는 제거
+        # 단일 앱 내장 음성 전용 LAUNCHER 진입점(.VoiceLauncherAlias) 유지 검증
         aliases = {el.get(f"{ANDROID_NS}name"): el for el in app.findall("activity-alias")}
-        self.assertNotIn(".VoiceLauncherAlias", aliases)
+        self.assertIn(".VoiceLauncherAlias", aliases)
+        alias = aliases[".VoiceLauncherAlias"]
+        self.assertEqual(alias.get(f"{ANDROID_NS}targetActivity"), ".MainActivity")
+        self.assertEqual(alias.get(f"{ANDROID_NS}exported"), "true")
+        self.assertEqual(alias.get(f"{ANDROID_NS}enabled"), "true")
+        self.assertEqual(alias.get(f"{ANDROID_NS}label"), "@string/voice_launcher_name")
+        self.assertEqual(alias.get(f"{ANDROID_NS}icon"), "@mipmap/ic_launcher_voice")
+        alias_has_launcher = any(
+            "android.intent.action.MAIN" in {a.get(f"{ANDROID_NS}name") for a in inf.findall("action")}
+            and "android.intent.category.LAUNCHER" in {c.get(f"{ANDROID_NS}name") for c in inf.findall("category")}
+            for inf in alias.findall("intent-filter")
+        )
+        self.assertTrue(alias_has_launcher, "VoiceLauncherAlias에 MAIN/LAUNCHER intent-filter가 있어야 함")
 
     def test_companion_voice_module_has_unique_package_and_launcher(self):
         with open(os.path.join(ANDROID_DIR, "settings.gradle.kts"), encoding="utf-8") as f:
