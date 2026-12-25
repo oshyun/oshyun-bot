@@ -28,8 +28,9 @@
   --danger-soft: rgba(229, 72, 77, 0.09);
   --warning: #D97706;
   --warning-soft: rgba(217, 119, 6, 0.09);
-  --user-bubble: #F3F5F8;
-  --user-bubble-gradient: #F3F5F8;
+  --user-bubble: #D1FAE5;
+  --user-bubble-border: rgba(16, 185, 129, 0.24);
+  --user-bubble-gradient: #D1FAE5;
   --code-bg: #F8FAFC;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
   --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);

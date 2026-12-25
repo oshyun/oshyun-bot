@@ -22,7 +22,8 @@
 .msg.user .bubble {
   max-width: 82%;
   background: var(--user-bubble);
-  border: 1px solid transparent;
+  color: var(--text);
+  border: 1px solid var(--user-bubble-border, rgba(16, 185, 129, 0.24));
   padding: 11px 16px;
   border-radius: 18px 18px 4px 18px;
   box-shadow: none;
