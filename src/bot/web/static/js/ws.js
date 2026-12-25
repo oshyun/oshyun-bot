@@ -255,10 +255,14 @@ function updateComposerStatusBar(state, label) {
   const queuedCount = getQueuedMessagesCount(curRoom);
 
   if (isVoiceRecording || state === 'listening') {
+    const isManualVoice = (typeof getVoiceSendMode === 'function') ? getVoiceSendMode() === 'manual' : true;
+    const defaultLabel = isManualVoice
+      ? '음성 누적 중… "전송" 말하기 또는 전송 버튼'
+      : '음성 인식 중… 말씀이 끝나면 자동 전송됩니다';
     bar.classList.add('show');
     bar.classList.remove('queued-mode');
-    content.innerHTML = `<span class="voice-wave"><span></span><span></span><span></span><span></span></span><span>${escapeHtml(label || '음성 인식 중… 말씀이 끝나면 자동 전송됩니다')}</span>`;
-    actionBtn.innerText = '완료';
+    content.innerHTML = `<span class="voice-wave"><span></span><span></span><span></span><span></span></span><span>${escapeHtml(label || defaultLabel)}</span>`;
+    actionBtn.innerText = isManualVoice ? '전송' : '완료';
     actionBtn.style.display = 'inline-flex';
   } else if (state === 'speaking' || (currentAudio && !currentAudio.paused)) {
     bar.classList.add('show');
@@ -281,7 +285,9 @@ function updateComposerStatusBar(state, label) {
 
 function onComposerStatusAction() {
   if (isVoiceRecording) {
-    if (recognition) {
+    if (typeof dispatchCurrentVoiceTranscript === 'function') {
+      dispatchCurrentVoiceTranscript();
+    } else if (recognition) {
       try { recognition.stop(); } catch (_) { stopVoiceRecording(true); }
     } else {
       stopVoiceRecording(true);

@@ -755,6 +755,7 @@ let vaultDirty = false;
 let vaultTreeCache = [];
 let currentAudio = null;
 let currentSpeechTranscript = '';
+let voiceCommittedBuffer = '';
 let hasDispatchedSpeech = false;
 let toastTimer = null;
 
@@ -778,6 +779,7 @@ const STORAGE_KEY_CURRENT_ROOM = 'oshyun_current_room_id';
 const STORAGE_KEY_DELETED_ROOMS = 'oshyun_deleted_rooms_v1';
 const STORAGE_KEY_TTS_MODE = 'oshyun_tts_mode_v2';
 const STORAGE_KEY_TTS_VOICE = 'oshyun_tts_voice_v1';
+const STORAGE_KEY_VOICE_SEND_MODE = 'oshyun_voice_send_mode_v1';
 const STORAGE_KEY_STT_TIMEOUT = 'oshyun_stt_timeout_ms_v1';
 const STORAGE_KEY_MOBILE_AUTOFOCUS = 'oshyun_mobile_autofocus_v1';
 const STORAGE_KEY_SHOW_RAW_PROMPT = 'oshyun_show_raw_prompt_v1';
@@ -818,6 +820,42 @@ async function testTtsVoice() {
   const selectedVoice = voiceEl ? voiceEl.value : 'ko-KR-SunHiNeural';
   showToast('음성 미리듣기를 재생합니다.');
   await playTts('안녕하세요! oshyun 개인 비서입니다. 음성 합성이 정상 작동 중입니다.', selectedVoice);
+}
+
+// ─── 음성 전송 방식 (수동 누적 / 자동 침묵 감지) ───
+function getVoiceSendMode() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_VOICE_SEND_MODE);
+    if (saved && ['manual', 'auto'].includes(saved)) return saved;
+  } catch (_) {}
+  return 'manual';
+}
+
+function setVoiceSendMode(mode) {
+  const normalized = (mode === 'auto') ? 'auto' : 'manual';
+  try { localStorage.setItem(STORAGE_KEY_VOICE_SEND_MODE, normalized); } catch (_) {}
+  updateVoiceSendModeUi();
+}
+
+function onVoiceSendModeChange() {
+  const selectEl = document.getElementById('select-voice-send-mode');
+  if (!selectEl) return;
+  setVoiceSendMode(selectEl.value);
+  if (selectEl.value === 'manual') {
+    showToast("수동 전송 모드('전송' 말하기 또는 버튼)로 설정되었습니다.");
+  } else {
+    showToast('자동 전송 모드(말 끝 침묵 감지)로 설정되었습니다.');
+  }
+}
+
+function updateVoiceSendModeUi() {
+  const mode = getVoiceSendMode();
+  const selectEl = document.getElementById('select-voice-send-mode');
+  if (selectEl && selectEl.value !== mode) selectEl.value = mode;
+  const timeoutRow = document.getElementById('stt-timeout-group');
+  if (timeoutRow) {
+    timeoutRow.style.display = (mode === 'auto') ? '' : 'none';
+  }
 }
 
 // ─── STT 침묵 대기 시간 ───

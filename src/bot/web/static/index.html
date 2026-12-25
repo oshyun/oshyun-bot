@@ -833,6 +833,15 @@
                     </button>
                   </div>
                 </div>
+                <div class="setting-row" id="voice-send-mode-group">
+                  <div><div class="setting-label">음성 전송 방식</div><div class="setting-desc">수동 모드는 말을 멈춰도 누적되며 '전송' 말하기 또는 버튼으로 보냅니다</div></div>
+                  <div class="ctrl">
+                    <select id="select-voice-send-mode" class="select" onchange="onVoiceSendModeChange()">
+                      <option value="manual" selected>수동 전송 · '전송' 말하기/버튼</option>
+                      <option value="auto">자동 전송 · 말 끝 침묵 감지</option>
+                    </select>
+                  </div>
+                </div>
                 <div class="setting-row" id="stt-timeout-group">
                   <div><div class="setting-label">말 끝 감지 대기</div><div class="setting-desc">말을 멈춘 뒤 자동 전송까지 기다리는 시간</div></div>
                   <div class="ctrl">
@@ -1774,28 +1783,28 @@
   <div id="toast"></div>
 
   <script src="/js/core-icons.js?v=1"></script>
-  <script src="/js/core.js?v=35"></script>
+  <script src="/js/core.js?v=36"></script>
   <script src="/js/core-preferences.js?v=1"></script>
   <script src="/js/rooms-sync.js?v=45"></script>
   <script src="/js/agent-config-modal.js?v=3"></script>
   <script src="/js/master-memory.js?v=35"></script>
-  <script src="/js/ws.js?v=38"></script>
+  <script src="/js/ws.js?v=39"></script>
   <script src="/js/a2ui.js?v=1"></script>
   <script src="/js/markdown.js?v=28"></script>
-  <script src="/js/composer.js?v=36"></script>
+  <script src="/js/composer.js?v=37"></script>
   <script src="/js/rooms-ui.js?v=38"></script>
   <script src="/js/messages-subagents.js?v=3"></script>
   <script src="/js/messages-actions.js?v=9"></script>
   <script src="/js/messages.js?v=50"></script>
   <script src="/js/messages-turns.js?v=6"></script>
   <script src="/js/gestures.js?v=30"></script>
-  <script src="/js/voice.js?v=28"></script>
+  <script src="/js/voice.js?v=29"></script>
   <script src="/js/vault.js?v=27"></script>
   <script src="/js/settings-notifications.js?v=5"></script>
   <script src="/js/settings-google.js?v=1"></script>
   <script src="/js/settings.js?v=32"></script>
   <script src="/js/prompts-center.js?v=28"></script>
-  <script src="/js/init.js?v=32"></script>
+  <script src="/js/init.js?v=33"></script>
   <script src="/js/automation.js?v=30"></script>
   <script src="/js/resizer.js?v=25"></script>
 </body>

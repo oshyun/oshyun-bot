@@ -718,15 +718,20 @@ function onSendButtonClick() {
 let _nextSendOptions = null;
 
 async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) {
-  const skipFocus = Boolean(isVoiceTurn || (options && options.skipFocus));
+  const effectiveVoiceTurn = Boolean(isVoiceTurn || isVoiceRecording);
+  const skipFocus = Boolean(effectiveVoiceTurn || (options && options.skipFocus));
   maybeRequestNotificationPermission();
-  const text = (textOverride !== undefined ? textOverride : getChatInputText()).trim();
+  let text = (textOverride !== undefined ? textOverride : getChatInputText()).trim();
+  if (effectiveVoiceTurn && textOverride === undefined && typeof stripVoiceSendTrigger === 'function') {
+    text = stripVoiceSendTrigger(text).text;
+  }
   const hasAttachments = Boolean(pendingAttachments && pendingAttachments.length > 0);
   if (!text && !hasAttachments) return;
 
   if (isVoiceRecording || recognition) {
     hasDispatchedSpeech = true;
     currentSpeechTranscript = '';
+    if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
     stopVoiceRecording(true);
   }
 
@@ -747,7 +752,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       const queuedRoom = (options && options.targetRoomId) ? getRoomById(options.targetRoomId) : getCurrentRoom();
       pendingChatQueue.push({
         text,
-        isVoiceTurn,
+        isVoiceTurn: effectiveVoiceTurn,
         roomId: queuedRoom ? queuedRoom.id : currentRoomId,
       });
       setChatInputText('');
@@ -777,6 +782,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   lastSentMessageTime = now;
   lastSentMessageText = text;
   currentSpeechTranscript = '';
+  if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
 
   const input = document.getElementById('chat-input');
   setChatInputText('');
@@ -885,7 +891,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       text: text,
       prompt: text,
       clientMsgId: clientMsgId,
-      voiceMode: isVoice,
+      voiceMode: effectiveVoiceTurn,
       roomId: targetRoomId,
       sessionId: targetSessionId,
       groupId: targetGroupId || undefined,

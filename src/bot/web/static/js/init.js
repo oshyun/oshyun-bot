@@ -44,6 +44,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (isVoiceRecording) {
       currentSpeechTranscript = '';
+      if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
       hasDispatchedSpeech = true;
       stopVoiceRecording(true);
       setChatInputText(''); onChatInput();
@@ -494,6 +495,7 @@ window.addEventListener('DOMContentLoaded', () => {
     updateFontSizeUi();
     applyFontSize(getFontSize());
     updateSttTimeoutUi();
+    if (typeof updateVoiceSendModeUi === 'function') updateVoiceSendModeUi();
     loadStatusAndSettings();
     if (typeof loadAgentConfigsFromServer === 'function') {
       loadAgentConfigsFromServer();

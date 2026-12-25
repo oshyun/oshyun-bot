@@ -207,6 +207,29 @@ def deduplicate_speech_text(text: str) -> str:
     return " ".join(words).strip()
 
 
+_VOICE_SEND_TRIGGER_RE = re.compile(
+    r"(?:^|[\s,.;:!?]+)"
+    r"(?:전송해\s*줘요?|전송해\s*주세요|전송합니다|전송할게(?:요)?|전송해|전송요|전송)"
+    r"[.!?~。…\s]*$"
+)
+
+
+def strip_voice_send_trigger(text: str) -> tuple[str, bool]:
+    """음성 입력 끝부분의 전송 트리거 키워드('전송', '전송해줘' 등)를 제거한다.
+
+    Returns:
+        (트리거가 제거된 본문 문자열, 트리거 감지 여부)
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return "", False
+    match = _VOICE_SEND_TRIGGER_RE.search(raw)
+    if not match:
+        return raw, False
+    body = re.sub(r"[\s,.;:!?]+$", "", raw[: match.start()]).strip()
+    return body, True
+
+
 async def synthesize_edge_tts_mp3(
     speech_text: str,
     voice_id: str = DEFAULT_TTS_VOICE,

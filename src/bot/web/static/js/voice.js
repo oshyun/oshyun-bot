@@ -4,7 +4,7 @@ async function abortCurrentSession(roomId = currentRoomId) {
   const isCurrentTarget = (targetRoomId === currentRoomId);
 
   if (isCurrentTarget) {
-    currentSpeechTranscript = '';
+    resetVoiceBuffers();
     hasDispatchedSpeech = true;
     stopVoiceRecording(true);
     const inputEl = document.getElementById('chat-input');
@@ -92,6 +92,77 @@ function tryStartVoice(silentFailure = false) {
   startVoiceRecording(SpeechRecognition, silentFailure);
 }
 
+let sttSilenceTimer = null;
+let sttRestartTimer = null;
+
+const VOICE_SEND_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:전송해\s*줘요?|전송해\s*주세요|전송합니다|전송할게(?:요)?|전송해|전송요|전송)[.!?~。…\s]*$/;
+
+function resetVoiceBuffers() {
+  currentSpeechTranscript = '';
+  if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
+}
+
+function releaseRecognition(discardHandlers = true) {
+  if (!recognition) return;
+  const rec = recognition;
+  recognition = null;
+  if (discardHandlers) {
+    rec.onstart = null;
+    rec.onresult = null;
+    rec.onend = null;
+    rec.onerror = null;
+  }
+  try { rec.stop(); } catch (_) {}
+}
+
+function clearVoiceTimers() {
+  if (sttSilenceTimer) {
+    clearTimeout(sttSilenceTimer);
+    sttSilenceTimer = null;
+  }
+  if (sttRestartTimer) {
+    clearTimeout(sttRestartTimer);
+    sttRestartTimer = null;
+  }
+}
+
+function joinVoiceSegments(...parts) {
+  return parts
+    .map(p => String(p || '').trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripVoiceSendTrigger(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return { text: '', triggered: false };
+  const match = raw.match(VOICE_SEND_TRIGGER_RE);
+  if (!match) return { text: raw, triggered: false };
+  const body = raw.slice(0, match.index).replace(/[\s,.;:!?]+$/, '').trim();
+  return { text: body, triggered: true };
+}
+
+function isManualVoiceMode() {
+  return (typeof getVoiceSendMode === 'function') ? getVoiceSendMode() === 'manual' : true;
+}
+
+function dispatchCurrentVoiceTranscript() {
+  const raw = (currentSpeechTranscript.trim() || getChatInputText().trim());
+  const parsed = stripVoiceSendTrigger(raw);
+  hasDispatchedSpeech = true;
+  resetVoiceBuffers();
+  stopVoiceRecording(true);
+  setChatInputText('');
+  onChatInput();
+  if (parsed.text) {
+    sendUserMessage(parsed.text, true);
+  } else {
+    showToast('전송할 내용이 없습니다.');
+  }
+}
+
 function toggleVoiceRecording() {
   // 음성 녹음 토글 시 가상 키보드가 강제로 올라오지 않도록 포커스 강제 호출 제거
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -103,81 +174,150 @@ function toggleVoiceRecording() {
     showToast('키보드의 마이크(받아쓰기) 버튼을 눌러 말씀해 주세요.');
     return;
   }
-  if (isVoiceRecording) stopVoiceRecording(false);
-  else startVoiceRecording(SpeechRecognition);
+  if (isVoiceRecording) {
+    // 수동 중지 시에는 누적된 입력 텍스트를 유지해 사용자가 수정하거나 전송 버튼을 누를 수 있게 함
+    stopVoiceRecording(true);
+  } else {
+    startVoiceRecording(SpeechRecognition, false, false);
+  }
 }
 
-function startVoiceRecording(SpeechCtor, silentFailure = false) {
+function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = false) {
   try {
     const liveState = ensureRoomLiveState(currentRoomId);
     if (liveState && liveState.isRunning) {
       if (!silentFailure) showToast('답변 생성 중입니다. 잠시 후 말씀해 주세요.');
       return;
     }
-    if (recognition) {
-      stopVoiceRecording(true);
+    clearVoiceTimers();
+    releaseRecognition(true);
+
+    if (!isRestart) {
+      const existing = getChatInputText().trim();
+      voiceCommittedBuffer = existing;
+      currentSpeechTranscript = existing;
+      hasDispatchedSpeech = false;
     }
 
-    currentSpeechTranscript = '';
-    hasDispatchedSpeech = false;
+    const manualMode = isManualVoiceMode();
+    let sessionFinalText = '';
+    let sessionLatestText = '';
+    let fatalSpeechError = false;
 
-    recognition = new SpeechCtor();
-    recognition.lang = 'ko-KR';
-    recognition.continuous = false;
-    recognition.interimResults = true;
+    const rec = new SpeechCtor();
+    recognition = rec;
+    rec.lang = 'ko-KR';
+    rec.continuous = true;
+    rec.interimResults = true;
 
-    recognition.onstart = () => {
+    rec.onstart = () => {
+      if (recognition !== rec) return;
       isVoiceRecording = true;
-      currentSpeechTranscript = '';
-      hasDispatchedSpeech = false;
       document.getElementById('btn-mic')?.classList.add('active');
-      setChatInputPlaceholder('듣고 있습니다… 말씀해 주세요');
-      setOrbState('listening', '듣고 있습니다…');
+      const placeholder = manualMode
+        ? '음성 누적 중… "전송" 말하기 또는 전송 버튼'
+        : '듣고 있습니다… 말씀이 끝나면 자동 전송됩니다';
+      setChatInputPlaceholder(placeholder);
+      setOrbState('listening', manualMode ? '음성 누적 중…' : '듣고 있습니다…');
+      if (typeof updateComposerStatusBar === 'function') {
+        updateComposerStatusBar('listening');
+      }
       if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.setKeepScreenOn === 'function') {
         try { window.OshyunAndroid.setKeepScreenOn(true); } catch (_) {}
       }
     };
 
-    recognition.onresult = (e) => {
-      if (hasDispatchedSpeech || !isVoiceRecording) return;
-      let finalText = '', interimText = '';
+    rec.onresult = (e) => {
+      if (recognition !== rec || hasDispatchedSpeech || !isVoiceRecording) return;
+      let finalText = '';
+      let interimText = '';
+      let lastIsFinal = false;
       for (let i = 0; i < e.results.length; ++i) {
         const piece = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += piece;
-        else interimText += piece;
+        if (e.results[i].isFinal) {
+          finalText += piece;
+          lastIsFinal = (i === e.results.length - 1);
+        } else {
+          interimText += piece;
+          lastIsFinal = false;
+        }
       }
-      const rawText = (finalText || interimText).trim();
-      if (rawText) {
-        currentSpeechTranscript = rawText;
-        setChatInputText(rawText);
+      sessionFinalText = finalText.trim();
+      sessionLatestText = joinVoiceSegments(finalText, interimText);
+      const combined = joinVoiceSegments(voiceCommittedBuffer, sessionLatestText);
+
+      if (combined) {
+        currentSpeechTranscript = combined;
+        setChatInputText(combined);
         onChatInput();
       }
+
+      if (manualMode) {
+        if (lastIsFinal && combined) {
+          const parsed = stripVoiceSendTrigger(combined);
+          if (parsed.triggered) {
+            if (parsed.text) {
+              hasDispatchedSpeech = true;
+              resetVoiceBuffers();
+              stopVoiceRecording(true);
+              setChatInputText('');
+              onChatInput();
+              sendUserMessage(parsed.text, true);
+              return;
+            }
+            // 본문 없이 '전송'만 말한 경우 트리거 단어만 비우고 계속 대기
+            resetVoiceBuffers();
+            setChatInputText('');
+            onChatInput();
+            showToast('전송할 내용이 없습니다. 계속 말씀해 주세요.');
+          }
+        }
+      } else {
+        if (sttSilenceTimer) clearTimeout(sttSilenceTimer);
+        const timeoutMs = (typeof getSttSilenceTimeout === 'function') ? getSttSilenceTimeout() : 3000;
+        sttSilenceTimer = setTimeout(() => {
+          if (!isVoiceRecording || hasDispatchedSpeech) return;
+          dispatchCurrentVoiceTranscript();
+        }, timeoutMs);
+      }
     };
 
-    recognition.onend = () => {
-      const val = (currentSpeechTranscript.trim() || getChatInputText().trim());
-      currentSpeechTranscript = '';
-      stopVoiceRecording(true);
-      if (hasDispatchedSpeech) {
-        setChatInputText(''); onChatInput();
+    rec.onend = () => {
+      if (recognition !== rec) return;
+      recognition = null;
+      if (hasDispatchedSpeech || !isVoiceRecording || fatalSpeechError) {
         return;
       }
-      if (val) {
-        hasDispatchedSpeech = true;
-        setChatInputText(''); onChatInput();
-        sendUserMessage(val, true);
+      // 브라우저 침묵/발화 길이 제한으로 세션이 끊긴 경우 버퍼를 보존하고 연속 재시작
+      const committed = joinVoiceSegments(voiceCommittedBuffer, sessionFinalText || sessionLatestText);
+      voiceCommittedBuffer = committed;
+      currentSpeechTranscript = committed;
+      if (committed) {
+        setChatInputText(committed);
+        onChatInput();
       }
+      sttRestartTimer = setTimeout(() => {
+        sttRestartTimer = null;
+        if (isVoiceRecording && !hasDispatchedSpeech) {
+          startVoiceRecording(SpeechCtor, true, true);
+        }
+      }, 120);
     };
 
-    recognition.onerror = (e) => {
-      stopVoiceRecording(true);
+    rec.onerror = (e) => {
+      if (recognition !== rec) return;
       const errCode = (e && e.error) ? e.error : '';
-      if (errCode === 'not-allowed') {
-        showToast('마이크 접근 권한이 필요합니다.');
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'audio-capture') {
+        fatalSpeechError = true;
+        stopVoiceRecording(true);
+        if (errCode === 'not-allowed') {
+          showToast('마이크 접근 권한이 필요합니다.');
+        }
       }
+      // 'no-speech' / 'aborted' / 'network' 등은 onend에서 버퍼 유지 후 재시작
     };
 
-    recognition.start();
+    rec.start();
   } catch (e) {
     stopVoiceRecording(true);
     if (!silentFailure) showToast('마이크 시작 실패');
@@ -185,23 +325,16 @@ function startVoiceRecording(SpeechCtor, silentFailure = false) {
 }
 
 function stopVoiceRecording(discardHandlers = false) {
+  clearVoiceTimers();
   isVoiceRecording = false;
   document.getElementById('btn-mic')?.classList.remove('active');
   setChatInputPlaceholder('무엇이든 물어보세요');
   if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.setKeepScreenOn === 'function') {
     try { window.OshyunAndroid.setKeepScreenOn(false); } catch (_) {}
   }
-  if (recognition) {
-    const rec = recognition;
-    if (discardHandlers) {
-      recognition = null;
-      rec.onstart = null;
-      rec.onresult = null;
-      rec.onend = null;
-      rec.onerror = null;
-    }
-    try { rec.stop(); } catch (_) {}
-    if (!discardHandlers) recognition = null;
+  releaseRecognition(discardHandlers);
+  if (typeof updateComposerStatusBar === 'function') {
+    updateComposerStatusBar();
   }
   const room = getCurrentRoom();
   const liveState = room ? roomLiveStates[room.id] : null;
