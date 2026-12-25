@@ -1,7 +1,0 @@
-R_DEF: Internal format may change without notice
-local
-color brand_accent
-drawable ic_launcher_voice_fg
-mipmap ic_launcher_voice
-mipmap ic_launcher_voice_round
-string app_name

@@ -64,3 +64,6 @@ android/app/google-services.json
 ._*
 .Spotlight-V100
 .Trashes
+
+# Android sub-module build outputs
+android/*/build/
