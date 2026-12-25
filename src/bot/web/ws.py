@@ -10,7 +10,11 @@ from aiohttp import WSMsgType, web
 
 from bot.engine.agent_engine import clear_session, delete_session_files, get_session
 from bot.core.bot_logger import logger, vault_log
-from bot.web.speech import deduplicate_speech_text, strip_voice_send_trigger
+from bot.web.speech import (
+    correct_speech_domain_terms,
+    deduplicate_speech_text,
+    strip_voice_send_trigger,
+)
 
 CORE_ORCHESTRATOR_ROOM_ID = "__core__"
 EXPERT_GENERAL_ROOM_ID = "__expert_general__"
@@ -349,6 +353,9 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                     if is_voice_mode and user_text:
                         strip_fn = _get_mod_attr("strip_voice_send_trigger", strip_voice_send_trigger)
                         user_text, _ = strip_fn(user_text)
+                        if user_text:
+                            correct_fn = _get_mod_attr("correct_speech_domain_terms", correct_speech_domain_terms)
+                            user_text = correct_fn(user_text)
 
                     raw_attached = incoming.get("attachedFiles") or incoming.get("attached_files") or []
                     attached_files = [str(f).strip() for f in raw_attached if str(f).strip()] if isinstance(raw_attached, list) else []
