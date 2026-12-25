@@ -693,6 +693,8 @@ function deleteTurnContainer(roomId, turnId, groupId = '') {
 let _activeMsgContextMenu = null;
 let _activeMsgContextBackdrop = null;
 let _activeMsgContextTarget = null;
+let _msgContextOpenedAt = 0;
+let _suppressMsgContextMenuUntil = 0;
 
 function closeMessageContextMenu() {
   if (_activeMsgContextMenu) {
@@ -799,6 +801,8 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
   let backdropPressed = false;
   backdrop.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
+    if (e.isPrimary === false) return;
+    if (Date.now() - _msgContextOpenedAt < 80) return;
     backdropPressed = true;
   });
   backdrop.addEventListener('pointercancel', () => {
@@ -814,6 +818,9 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
   backdrop.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (Date.now() < _suppressMsgContextMenuUntil || Date.now() - _msgContextOpenedAt < 400) {
+      return;
+    }
     closeMessageContextMenu();
   });
 
@@ -881,6 +888,7 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
   menu.style.top = `${Math.round(top)}px`;
 
   msgEl.classList.add('is-context-active');
+  _msgContextOpenedAt = Date.now();
   _activeMsgContextBackdrop = backdrop;
   _activeMsgContextMenu = menu;
   _activeMsgContextTarget = msgEl;
@@ -910,7 +918,6 @@ function bindMessageLongPressEvents() {
   let longPressMenuOpenedThisPress = false;
   let lastTouchTime = 0;
   let suppressNextClickUntil = 0;
-  let suppressNextContextMenuUntil = 0;
 
   const clearPressTimers = () => {
     if (pressTimer) {
@@ -958,7 +965,7 @@ function bindMessageLongPressEvents() {
       longPressMenuOpenedThisPress = true;
       suppressNextClickUntil = Date.now() + 800;
       if (!fromMouse) {
-        suppressNextContextMenuUntil = Date.now() + 1200;
+        _suppressMsgContextMenuUntil = Date.now() + 1200;
       }
       try {
         window.getSelection()?.removeAllRanges();
@@ -997,7 +1004,7 @@ function bindMessageLongPressEvents() {
     lastTouchTime = Date.now();
     if (longPressMenuOpenedThisPress) {
       suppressNextClickUntil = Date.now() + 350;
-      suppressNextContextMenuUntil = Date.now() + 500;
+      _suppressMsgContextMenuUntil = Date.now() + 500;
       longPressMenuOpenedThisPress = false;
       try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
@@ -1008,7 +1015,7 @@ function bindMessageLongPressEvents() {
     lastTouchTime = Date.now();
     if (longPressMenuOpenedThisPress) {
       suppressNextClickUntil = Date.now() + 350;
-      suppressNextContextMenuUntil = Date.now() + 500;
+      _suppressMsgContextMenuUntil = Date.now() + 500;
       longPressMenuOpenedThisPress = false;
       try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     }
@@ -1052,8 +1059,12 @@ function bindMessageLongPressEvents() {
   });
 
   document.addEventListener('contextmenu', (e) => {
-    if (Date.now() < suppressNextContextMenuUntil) {
+    if (Date.now() < _suppressMsgContextMenuUntil || longPressMenuOpenedThisPress) {
       e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.target && e.target.closest && e.target.closest('.msg-context-backdrop, .msg-context-menu')) {
       return;
     }
     const msgEl = e.target && e.target.closest ? e.target.closest('.msg') : null;
@@ -1069,7 +1080,7 @@ function bindMessageLongPressEvents() {
     e.preventDefault();
     clearPressTimers();
     openMessageContextMenu(msgEl, e.clientX, e.clientY);
-  });
+  }, true);
 
   document.addEventListener('click', (e) => {
     if (Date.now() < suppressNextClickUntil) {
@@ -1089,7 +1100,7 @@ function bindMessageLongPressEvents() {
 
   window.addEventListener('resize', closeMessageContextMenu, { passive: true });
   document.addEventListener('scroll', (e) => {
-    if (_activeMsgContextMenu && e.target && !e.target.closest?.('.msg-context-menu')) {
+    if (_activeMsgContextMenu && Date.now() - _msgContextOpenedAt > 150 && e.target && !e.target.closest?.('.msg-context-menu')) {
       closeMessageContextMenu();
     }
   }, { passive: true, capture: true });
