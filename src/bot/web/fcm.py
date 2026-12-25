@@ -27,7 +27,13 @@ except Exception:
 
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 FCM_TOKENS_FILE = os.path.join(STATE_DIR, "fcm_tokens.json")
+_DEFAULT_FCM_TOKENS_FILE = FCM_TOKENS_FILE
 FCM_ENDPOINT_TEMPLATE = "https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+
+
+def _is_fcm_live_suppressed() -> bool:
+    from bot.web.push import is_live_push_suppressed
+    return is_live_push_suppressed(FCM_TOKENS_FILE, _DEFAULT_FCM_TOKENS_FILE)
 
 CHANNEL_CHAT = "oshyun_chat"
 CHANNEL_MASTER = "oshyun_master"
@@ -373,6 +379,8 @@ def schedule_fcm_progress_for_ws_payload(payload: dict[str, Any]) -> None:
     notif = build_progress_fcm_notification(payload)
     if notif is None:
         return
+    if _is_fcm_live_suppressed():
+        return
     if not is_fcm_configured() or not list_fcm_tokens():
         return
     _dispatch_fcm_task(notif)
@@ -380,6 +388,8 @@ def schedule_fcm_progress_for_ws_payload(payload: dict[str, Any]) -> None:
 
 def schedule_fcm_progress_done(room_id: str | None) -> None:
     """Silent 턴 종료 시 남아있는 진행 중 FCM 알림을 닫기 위한 정리 메시지를 예약한다."""
+    if _is_fcm_live_suppressed():
+        return
     if not is_fcm_configured() or not list_fcm_tokens():
         return
     clean_room_id = str(room_id or "").strip()
@@ -435,6 +445,8 @@ def _send_fcm_sync(
 async def send_fcm_notification(notification: dict[str, Any]) -> dict[str, int]:
     """등록된 모든 FCM 디바이스에 data-only 알림을 비동기 발송한다."""
     if not is_fcm_configured():
+        return {"sent": 0, "failed": 0, "removed": 0}
+    if _is_fcm_live_suppressed():
         return {"sent": 0, "failed": 0, "removed": 0}
 
     tokens = list_fcm_tokens()

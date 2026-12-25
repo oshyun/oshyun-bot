@@ -736,6 +736,7 @@ async def _notify_master_agent(
     *,
     model: str | None = None,
     effort: str | None = None,
+    silent_notification: bool = False,
 ) -> None:
     """하위 작업 완료/중단 시 부모 에이전트(마스터 또는 담당 전문가) 방에 결과를 직접 바이패스 삽입하고 사용자에게 표출한다."""
     from bot.web.room_queue import enqueue_room_turn  # 순환 import 회피 지연 임포트
@@ -979,8 +980,8 @@ async def _notify_master_agent(
                 "effort": effort,
                 "bypassedFromRoomId": room_id,
                 "turnType": "delegation_result",
-                "notifyLevel": "alert",
-                "silentNotification": False,
+                "notifyLevel": "silent" if silent_notification else "alert",
+                "silentNotification": bool(silent_notification),
                 "delegatedRooms": delegated_rooms,
                 "isSuccess": is_success,
                 "activeRuns": active_runs,

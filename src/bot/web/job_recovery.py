@@ -199,7 +199,13 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
                 error="서버 재시작으로 작업 중단됨",
             )
             if rec.get("channel") == "orchestrator":
-                await _notify_master_agent(room_id, task_id, "서버 재시작으로 작업 중단됨", is_success=False)
+                await _notify_master_agent(
+                room_id,
+                task_id,
+                "서버 재시작으로 작업 중단됨",
+                is_success=False,
+                silent_notification=True,
+            )
         _remove_web_job(job_id)
         return
 
@@ -352,7 +358,13 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
                 finishedAt=time.time(),
                 error="서버 재시작으로 작업 중단됨",
             )
-            await _notify_master_agent(room_id, task_id, "서버 재시작으로 작업 중단됨", is_success=False)
+            await _notify_master_agent(
+                room_id,
+                task_id,
+                "서버 재시작으로 작업 중단됨",
+                is_success=False,
+                silent_notification=True,
+            )
     elif is_success and rec.get("channel") in ("orchestrator", "task_report"):
         await _notify_master_agent(room_id, None, reply_text, is_success=True)
     elif (
@@ -640,7 +652,13 @@ async def reap_zombie_sessions(
                     finishedAt=now,
                     error=notice_text,
                 )
-                await _notify_master_agent(room_id, task_id, notice_text, is_success=False)
+                await _notify_master_agent(
+                    room_id,
+                    task_id,
+                    notice_text,
+                    is_success=False,
+                    silent_notification=True,
+                )
             except Exception:
                 pass
 
@@ -649,6 +667,8 @@ async def reap_zombie_sessions(
                 "type": "error",
                 "roomId": room_id,
                 "message": notice_text,
+                "notifyLevel": "silent",
+                "silentNotification": True,
             })
             await current_broadcast({
                 "type": "active_runs",
