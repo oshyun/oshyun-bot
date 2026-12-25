@@ -216,6 +216,13 @@ def build_agent_runtime_instruction(
             "- 별도 하위 세션을 스폰하지 않고 요청된 질의/과업을 가장 빠르고 간결하게 직접 처리해 응답한다.",
         ])
 
+    sections.extend([
+        "",
+        "## 📊 보고 형식 (A2UI 우선 원칙)",
+        "- 1~2문장 단순 답변·착수 안내·순수 코드 블록은 평문/마크다운을 사용할 수 있다.",
+        "- 그 외 **완료 보고·요약·목록·비교·점검 결과 등 구조화된 응답은 가능하면 `common/AGENTS.md`의 ```` ```a2ui ```` JSON 카드를 우선 사용**하라.",
+    ])
+
     routing_section = build_dynamic_routing_section(agent_id, agents_map=agents_map)
     if routing_section:
         sections.extend(["", routing_section])

@@ -53,6 +53,38 @@ class TestStreamlinedInstructions(unittest.TestCase):
 
         common = _load_instruction_file("common")
         self.assertIn("프롬프트 위임 원칙", common)
+        self.assertIn("A2UI 우선 원칙", common)
+        self.assertIn('"c":"callout"', common)
+        self.assertIn('"c":"kv"', common)
+
+        web = _load_instruction_file("web")
+        self.assertIn("A2UI 구조화 카드 출력", web)
+        self.assertIn("가능하면", web)
+
+    def test_builtin_child_templates_and_runtime_instructions_include_a2ui(self) -> None:
+        """내장 에이전트 childPromptTemplate 및 런타임 지침 빌더가 A2UI 우선 보고 원칙을 포함하는지 검증."""
+        from bot.core.agent_defaults import (
+            CORE_ORCHESTRATOR_ROOM_ID,
+            EXPERT_CODING_ROOM_ID,
+            EXPERT_VAULT_ROOM_ID,
+            _builtin_defaults,
+        )
+        from bot.core.agent_instructions import build_agent_runtime_instruction
+
+        defaults = _builtin_defaults()
+        for aid in (CORE_ORCHESTRATOR_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID):
+            tpl = defaults[aid]["childPromptTemplate"]
+            self.assertIn("A2UI", tpl, f"{aid} childPromptTemplate missing A2UI")
+
+        for mode in ("pure_orchestrator", "hybrid", "direct"):
+            sample_agent = {
+                "id": f"__test_{mode}__",
+                "name": "테스트에이전트",
+                "delegationMode": mode,
+                "canSpawnChildren": mode != "direct",
+            }
+            rendered = build_agent_runtime_instruction(sample_agent, agents_map={})
+            self.assertIn("A2UI 우선 원칙", rendered)
 
 
 class TestRuntimeMetadataInjection(unittest.IsolatedAsyncioTestCase):
