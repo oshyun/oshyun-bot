@@ -171,6 +171,10 @@ function toggleMasterSidebar(forceState = null, options = {}) {
     }
   }
 
+  if (!willOpen && typeof cleanupMsbMemoryTouchDrag === 'function') {
+    cleanupMsbMemoryTouchDrag();
+  }
+
   sidebar.classList.toggle('open', willOpen);
   if (backdrop) {
     if (window.innerWidth <= 1024) {
@@ -575,6 +579,9 @@ function renderMsbMemory(memory = latestMasterMemory) {
       </div>`
     : '';
 
+  if (typeof cleanupMsbMemoryTouchDrag === 'function') {
+    cleanupMsbMemoryTouchDrag();
+  }
   if (items.length === 0) {
     listEl.innerHTML = `${interestsHtml}<div class="msb-empty">${currentMsbMemoryTier.toUpperCase()} 계층이 비어 있습니다.</div>`;
     return;
@@ -631,6 +638,12 @@ function renderMsbMemory(memory = latestMasterMemory) {
 }
 
 let msbMemoryDndInitialized = false;
+let _cleanupMsbTouchDragFn = null;
+function cleanupMsbMemoryTouchDrag() {
+  if (_cleanupMsbTouchDragFn) _cleanupMsbTouchDragFn();
+  document.querySelectorAll('.msb-mem-drag-ghost').forEach(el => el.remove());
+}
+
 function initMsbMemoryDragAndDrop() {
   if (msbMemoryDndInitialized) return;
   const listEl = document.getElementById('msb-memory-list');
@@ -733,15 +746,18 @@ function initMsbMemoryDragAndDrop() {
 
   // 모바일 터치 드래그 지원 (핸들 즉시 드래그 / 카드 220ms 롱프레스 드래그)
   function cleanupTouchDrag() {
-    if (!touchState) return;
-    if (touchState.timer) clearTimeout(touchState.timer);
-    if (touchState.ghostEl && touchState.ghostEl.parentNode) {
-      touchState.ghostEl.parentNode.removeChild(touchState.ghostEl);
+    if (touchState) {
+      if (touchState.timer) clearTimeout(touchState.timer);
+      if (touchState.ghostEl && touchState.ghostEl.parentNode) {
+        touchState.ghostEl.parentNode.removeChild(touchState.ghostEl);
+      }
+      if (touchState.cardEl) touchState.cardEl.classList.remove('is-dragging');
+      setPipelineDragState(false);
+      touchState = null;
     }
-    if (touchState.cardEl) touchState.cardEl.classList.remove('is-dragging');
-    setPipelineDragState(false);
-    touchState = null;
+    document.querySelectorAll('.msb-mem-drag-ghost').forEach(el => el.remove());
   }
+  _cleanupMsbTouchDragFn = cleanupTouchDrag;
 
   function activateTouchDrag(touch) {
     if (!touchState || touchState.active) return;
@@ -812,7 +828,7 @@ function initMsbMemoryDragAndDrop() {
     }
   }, { passive: false });
 
-  listEl.addEventListener('touchend', () => {
+  const finishTouchDrag = () => {
     if (!touchState) return;
     const targetTier = touchState.active && touchState.hoveredNode ? touchState.hoveredNode.dataset.tier : null;
     const itemId = touchState.itemId;
@@ -821,9 +837,14 @@ function initMsbMemoryDragAndDrop() {
     if (targetTier && targetTier !== fromTier && itemId) {
       moveMasterMemoryItem(itemId, targetTier);
     }
-  });
+  };
 
-  listEl.addEventListener('touchcancel', cleanupTouchDrag);
+  window.addEventListener('touchend', finishTouchDrag, { passive: true });
+  window.addEventListener('touchcancel', cleanupTouchDrag, { passive: true });
+  window.addEventListener('blur', cleanupTouchDrag);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cleanupTouchDrag();
+  });
 }
 
 // 마스터 우측 인스펙터 내용 렌더링
