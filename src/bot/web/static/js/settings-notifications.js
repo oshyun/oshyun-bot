@@ -167,6 +167,7 @@ window.OshyunNativeBridge = {
       switchView('chat');
     }
     setTimeout(() => {
+      if (typeof isVoiceRecording !== 'undefined' && isVoiceRecording) return;
       if (typeof tryStartVoice === 'function') tryStartVoice(false);
     }, 150);
   },

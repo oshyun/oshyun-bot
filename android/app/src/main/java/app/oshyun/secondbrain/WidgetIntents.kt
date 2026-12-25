@@ -9,6 +9,40 @@ import android.content.Intent
  */
 object WidgetIntents {
     const val EXTRA_ACTION_VOICE = "extra_action_voice"
+    const val VOICE_LAUNCHER_ALIAS_SUFFIX = ".VoiceLauncherAlias"
+
+    fun isVoiceLaunchIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val voiceExtra = intent.getStringExtra(EXTRA_ACTION_VOICE)
+        if (voiceExtra == "true" || intent.getBooleanExtra(EXTRA_ACTION_VOICE, false)) {
+            return true
+        }
+        val componentName = intent.component?.className.orEmpty()
+        if (componentName.endsWith(VOICE_LAUNCHER_ALIAS_SUFFIX)) {
+            return true
+        }
+        if (intent.action == Intent.ACTION_VIEW) {
+            val data = intent.data
+            if (data != null) {
+                if (data.scheme == "oshyun" && data.host == "voice") return true
+                val path = data.path.orEmpty()
+                if (path == "/voice" || path == "/voice/") return true
+                val voiceParam = data.getQueryParameter("voice")
+                if (voiceParam == "1" || voiceParam == "true") return true
+            }
+        }
+        return false
+    }
+
+    fun extractRoomIdFromIntent(intent: Intent?): String {
+        if (intent == null) return ""
+        val extraRoom = intent.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
+        if (extraRoom.isNotEmpty()) return extraRoom
+        if (intent.action == Intent.ACTION_VIEW) {
+            return intent.data?.getQueryParameter("room").orEmpty().trim()
+        }
+        return ""
+    }
 
     fun createLaunchPendingIntent(
         context: Context,

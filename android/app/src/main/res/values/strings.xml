@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">second-bot</string>
+    <string name="voice_launcher_name">second-bot 음성</string>
     <string name="shortcut_master_short">마스터</string>
     <string name="shortcut_master_long">마스터 에이전트 열기</string>
     <string name="shortcut_vault_short">세컨브레인</string>

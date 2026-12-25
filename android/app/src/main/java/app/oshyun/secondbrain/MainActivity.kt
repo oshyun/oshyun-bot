@@ -402,7 +402,7 @@ class MainActivity : AppCompatActivity() {
         registerNetworkCallback()
         captureIncomingActions(intent)
 
-        val initialRoomId = intent?.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
+        val initialRoomId = WidgetIntents.extractRoomIdFromIntent(intent)
         val baseUrl = AppPrefs.getServerUrl(this).trimEnd('/')
         val startUrl = if (initialRoomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, initialRoomId)
@@ -433,7 +433,7 @@ class MainActivity : AppCompatActivity() {
             deliverPendingActions()
         }
 
-        val roomId = intent.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty().trim()
+        val roomId = WidgetIntents.extractRoomIdFromIntent(intent)
         if (roomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, roomId)
             if (AppPrefs.getNotificationMode(this) == "background") {
@@ -719,8 +719,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun captureIncomingActions(intent: Intent?) {
         if (intent == null) return
-        val voiceExtra = intent.getStringExtra("extra_action_voice")
-        if (voiceExtra == "true" || intent.getBooleanExtra("extra_action_voice", false)) {
+        if (WidgetIntents.isVoiceLaunchIntent(intent)) {
             pendingVoiceShortcut = true
         }
         val shared = SharePayloadHandler.extractFromIntent(this, intent)

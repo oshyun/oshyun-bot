@@ -35,6 +35,26 @@
   ],
   "shortcuts": [
     {
+      "name": "음성 입력 바로 시작",
+      "short_name": "음성 입력",
+      "description": "앱 실행 즉시 음성 입력 모드로 진입",
+      "url": "/?voice=1",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png",
+          "purpose": "any maskable"
+        },
+        {
+          "src": "/icons/icon-512.png",
+          "sizes": "512x512",
+          "type": "image/png",
+          "purpose": "any maskable"
+        }
+      ]
+    },
+    {
       "name": "봇개발 에이전트",
       "short_name": "봇개발",
       "description": "코드 개발, 버그 수정 및 시스템 배포",

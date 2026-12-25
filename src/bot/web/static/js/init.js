@@ -581,6 +581,24 @@ window.addEventListener('load', () => {
 });
 
 // ─── PWA 실행 인스턴스 딥링크 수신 (Launch Handler API & SW Message) ───
+function triggerVoiceFromUrlIfRequested(urlObj) {
+  if (!urlObj) return false;
+  const isVoicePath = urlObj.pathname === '/voice' || urlObj.pathname === '/voice/';
+  const voiceVal = urlObj.searchParams.get('voice');
+  const isVoiceParam = urlObj.searchParams.has('voice') && voiceVal !== '0' && voiceVal !== 'false';
+  const isAutoParam = urlObj.searchParams.get('auto') === '1' || urlObj.searchParams.get('auto') === 'true';
+  if (!isVoicePath && !isVoiceParam && !isAutoParam) return false;
+  if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
+    switchView('chat');
+  }
+  setTimeout(() => {
+    if (typeof isVoiceRecording !== 'undefined' && isVoiceRecording) return;
+    if (typeof focusChatInput === 'function') focusChatInput();
+    if (typeof tryStartVoice === 'function') tryStartVoice(false);
+  }, 150);
+  return true;
+}
+
 if ('launchQueue' in window && 'setConsumer' in window.launchQueue) {
   window.launchQueue.setConsumer((launchParams) => {
     if (!launchParams || !launchParams.targetURL) return;
@@ -590,6 +608,7 @@ if ('launchQueue' in window && 'setConsumer' in window.launchQueue) {
       if (targetRoom && typeof selectRoom === 'function') {
         selectRoom(targetRoom, { historyMode: 'replace' });
       }
+      triggerVoiceFromUrlIfRequested(url);
     } catch (err) {
       console.warn('launchQueue 라우팅 처리 실패:', err);
     }
