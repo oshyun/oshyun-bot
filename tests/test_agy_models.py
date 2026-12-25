@@ -86,9 +86,99 @@ class TestAgyModelsCacheAndEngine(unittest.TestCase):
     def test_fallback_when_no_cache_exists(self) -> None:
         models = agy_models.get_agy_models(allow_refresh=False)
         self.assertEqual(models, agy_models.FALLBACK_AGY_MODELS)
+        self.assertIn("gemini-helium", models)
+        for mid, lbl in models.items():
+            self.assertNotIn("hydrogen", mid.lower())
+            self.assertNotIn("hydrogen", lbl.lower())
         self.assertEqual(
-            agy_models.get_agy_supported_efforts("gemini-4-hydrogen", allow_refresh=False),
+            agy_models.get_agy_supported_efforts("gemini-helium", allow_refresh=False),
             ("low", "medium", "high", "xhigh"),
+        )
+
+    def test_filter_hydrogen_when_present_and_ignore_when_absent(self) -> None:
+        # 1) hydrogen 포함 시 ID·표시명 대소문자 무관 제거, helium 및 타 모델 보존
+        raw_with_hydrogen = (
+            "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+            "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+            "Gemini-Experimental-Hydrogen-medium\tExperimental (Medium)\n"
+            "gemini-custom-x-high\tCustom HYDROGEN Preview (High)\n"
+            "gemini-helium-low\tGemini Helium (Low)\n"
+            "gemini-helium-high\tGemini Helium (High)\n"
+            "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+        )
+        parsed = agy_models.parse_agy_models_output(raw_with_hydrogen)
+        self.assertIsNotNone(parsed)
+        models, efforts = parsed  # type: ignore[misc]
+        self.assertEqual(
+            models,
+            {
+                "gemini-helium": "Gemini Helium",
+                "gemini-4-neon": "Gemini 4 Neon",
+            },
+        )
+        self.assertEqual(efforts["gemini-helium"], ("low", "high"))
+        self.assertEqual(efforts["gemini-4-neon"], ("medium",))
+
+        # 2) hydrogen 미포함 시 에러 없이 무시하고 전체 보존
+        raw_without_hydrogen = (
+            "gemini-helium-medium\tGemini Helium (Medium)\n"
+            "gemini-4-carbon-low\tGemini 4 Carbon (Low)\n"
+        )
+        parsed_clean = agy_models.parse_agy_models_output(raw_without_hydrogen)
+        self.assertIsNotNone(parsed_clean)
+        clean_models, clean_efforts = parsed_clean  # type: ignore[misc]
+        self.assertEqual(
+            clean_models,
+            {
+                "gemini-helium": "Gemini Helium",
+                "gemini-4-carbon": "Gemini 4 Carbon",
+            },
+        )
+        self.assertEqual(clean_efforts["gemini-helium"], ("medium",))
+
+        # 3) 디스크 캐시에 과거 hydrogen이 남아있어도 로드 시 필터링
+        agy_models._save_cached_models(
+            {
+                "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+                "gemini-helium": "Gemini Helium",
+                "gemini-4-carbon": "Gemini 4 Carbon",
+            },
+            {
+                "gemini-4-hydrogen": ("low", "medium"),
+                "gemini-helium": ("low", "medium", "high"),
+            },
+            cache_file=self.cache_file,
+        )
+        agy_models._reset_memory_cache_for_tests()
+        loaded = agy_models.get_agy_models(allow_refresh=False)
+        self.assertEqual(
+            loaded,
+            {
+                "gemini-helium": "Gemini Helium",
+                "gemini-4-carbon": "Gemini 4 Carbon",
+            },
+        )
+
+    def test_settings_maps_hydrogen_to_helium(self) -> None:
+        agy_models._save_cached_models(
+            {"gemini-helium": "Gemini Helium", "gemini-4-carbon": "Gemini 4 Carbon"},
+            {"gemini-helium": ("low", "medium", "high", "xhigh")},
+            cache_file=self.cache_file,
+        )
+        normalized = engine_settings._normalize_settings(
+            {"engine": "agy", "agy_model": "gemini-4-hydrogen-high"}
+        )
+        self.assertEqual(normalized["agy_model"], "gemini-helium")
+        self.assertEqual(normalized["model"], "gemini-helium")
+
+        eng = AGYEngine()
+        self.assertEqual(
+            eng.resolve_model_and_effort("gemini-4-hydrogen", "medium"),
+            ("gemini-helium", "medium"),
+        )
+        self.assertEqual(
+            eng.resolve_model_and_effort("Gemini-4-Hydrogen-high", "high"),
+            ("gemini-helium", "high"),
         )
 
     def test_refresh_persists_disk_cache_and_updates_engine(self) -> None:
@@ -119,8 +209,8 @@ class TestAgyModelsCacheAndEngine(unittest.TestCase):
 
     def test_refresh_timeout_keeps_existing_cache(self) -> None:
         agy_models._save_cached_models(
-            {"gemini-4-hydrogen": "Gemini 4 Hydrogen"},
-            {"gemini-4-hydrogen": ("low", "medium")},
+            {"gemini-helium": "Gemini Helium"},
+            {"gemini-helium": ("low", "medium")},
             cache_file=self.cache_file,
         )
 
@@ -145,7 +235,7 @@ class TestAgyModelsCacheAndEngine(unittest.TestCase):
         self.assertFalse(ok)
         proc.kill.assert_called_once()
         models = agy_models.get_agy_models(allow_refresh=False)
-        self.assertEqual(models, {"gemini-4-hydrogen": "Gemini 4 Hydrogen"})
+        self.assertEqual(models, {"gemini-helium": "Gemini Helium"})
 
     def test_settings_accepts_dynamically_refreshed_model(self) -> None:
         agy_models._save_cached_models(

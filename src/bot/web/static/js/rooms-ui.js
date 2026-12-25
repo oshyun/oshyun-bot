@@ -557,16 +557,16 @@ function initTopbarSwipeAndScroll() {
 const _LEGACY_MODEL_ALIASES_UI = {
   'claude-sonnet-4-6': 'claude-sonnet-5-5',
   'claude-opus-4-6-thinking': 'claude-opus-5-5',
-  'gemini-3.8-flash': 'gemini-4-hydrogen',
-  'gemini-3.7-flash': 'gemini-4-hydrogen',
-  'gemini-3.6-flash': 'gemini-4-hydrogen',
-  'gemini-4-argon': 'gemini-4-hydrogen',
+  'gemini-3.8-flash': 'gemini-helium',
+  'gemini-3.7-flash': 'gemini-helium',
+  'gemini-3.6-flash': 'gemini-helium',
+  'gemini-4-argon': 'gemini-helium',
+  'gemini-4-hydrogen': 'gemini-helium',
   'gemini-pro-orchestrator-g1-pro': 'gemini-pro-orchestrator-argon',
   'gpt-oss-120b': 'gemini-4-carbon',
 };
 
 const _FALLBACK_MODEL_LABELS_UI = {
-  'gemini-4-hydrogen': 'Gemini Hydrogen',
   'gemini-4-carbon': 'Gemini Carbon',
   'gemini-4-neon': 'Gemini Neon',
   'gemini-helium': 'Gemini Helium',
@@ -577,15 +577,31 @@ const _FALLBACK_MODEL_LABELS_UI = {
   'claude-opus-5-5': 'Claude Opus 5.5',
 };
 
+function isDeprecatedHydrogenModel(modelOrId) {
+  if (!modelOrId) return false;
+  if (typeof modelOrId === 'object') {
+    const id = String(modelOrId.id || '').toLowerCase();
+    const label = String(modelOrId.label || '').toLowerCase();
+    return id.includes('hydrogen') || label.includes('hydrogen');
+  }
+  return String(modelOrId).toLowerCase().includes('hydrogen');
+}
+
 function normalizeModelId(modelId) {
   if (!modelId) return '';
   let id = String(modelId).trim();
+  const lower = id.toLowerCase();
   if (_LEGACY_MODEL_ALIASES_UI[id]) {
     id = _LEGACY_MODEL_ALIASES_UI[id];
+  } else if (_LEGACY_MODEL_ALIASES_UI[lower]) {
+    id = _LEGACY_MODEL_ALIASES_UI[lower];
   }
   const stripped = id.replace(/-(xhigh|high|medium|low)$/i, '');
   if (stripped !== id) {
-    id = _LEGACY_MODEL_ALIASES_UI[stripped] || stripped;
+    id = _LEGACY_MODEL_ALIASES_UI[stripped] || _LEGACY_MODEL_ALIASES_UI[stripped.toLowerCase()] || stripped;
+  }
+  if (String(id).toLowerCase().includes('hydrogen')) {
+    return 'gemini-helium';
   }
   return id;
 }
@@ -636,14 +652,14 @@ function getSupportedEffortsForModel(modelId) {
     }
   }
   const m = targetId.toLowerCase();
-  if (m.includes('hydrogen') || m.includes('neon')) return ['low', 'medium', 'high', 'xhigh'];
+  if (m.includes('helium') || m.includes('hydrogen') || m.includes('neon')) return ['low', 'medium', 'high', 'xhigh'];
   if (m.includes('orchestrator')) return [];
   if (m.includes('gemini') || m.includes('claude')) return ['low', 'medium', 'high'];
   return (serverStatus && Array.isArray(serverStatus.supportedEfforts)) ? serverStatus.supportedEfforts : ['low', 'medium', 'high'];
 }
 
 function getRoomEffectiveDefaultConfig(room) {
-  const serverModel = (serverStatus && serverStatus.model) || 'gemini-4-hydrogen';
+  const serverModel = (serverStatus && serverStatus.model) || 'gemini-helium';
   const serverEffort = (serverStatus && serverStatus.effort) || 'medium';
 
   if (!room) {
@@ -738,11 +754,13 @@ function updateRoomConfigBar() {
   if (modelSel) {
     let modelsList = [];
     if (serverStatus && Array.isArray(serverStatus.availableModels) && serverStatus.availableModels.length > 0) {
-      modelsList = serverStatus.availableModels;
+      modelsList = serverStatus.availableModels.filter(m => !isDeprecatedHydrogenModel(m));
     } else {
       const globalModelSel = document.getElementById('select-model');
       if (globalModelSel && globalModelSel.options.length > 0) {
-        modelsList = Array.from(globalModelSel.options).map(o => ({ id: o.value, label: o.text }));
+        modelsList = Array.from(globalModelSel.options)
+          .map(o => ({ id: o.value, label: o.text }))
+          .filter(m => !isDeprecatedHydrogenModel(m));
       }
     }
 

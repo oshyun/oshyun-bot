@@ -17,7 +17,10 @@ function applyStatusPayload(data) {
 
   const selModel = document.getElementById('select-model');
   if (selModel && Array.isArray(data.availableModels)) {
-    selModel.innerHTML = data.availableModels.map(m =>
+    const filteredModels = data.availableModels.filter(m =>
+      !(typeof isDeprecatedHydrogenModel === 'function' && isDeprecatedHydrogenModel(m))
+    );
+    selModel.innerHTML = filteredModels.map(m =>
       `<option value="${escapeHtml(m.id)}" ${m.id === data.model ? 'selected' : ''}>${escapeHtml(m.label)}</option>`
     ).join('');
   }

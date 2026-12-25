@@ -27,10 +27,11 @@ DELEGATION_MODES: tuple[str, ...] = ("pure_orchestrator", "hybrid", "direct")
 CONFIG_SCHEMA_VERSION = 2
 
 _LEGACY_MODEL_ALIASES: dict[str, str] = {
-    "gemini-3.8-flash": "gemini-4-hydrogen",
-    "gemini-3.7-flash": "gemini-4-hydrogen",
-    "gemini-3.6-flash": "gemini-4-hydrogen",
-    "gemini-4-argon": "gemini-4-hydrogen",
+    "gemini-3.8-flash": "gemini-helium",
+    "gemini-3.7-flash": "gemini-helium",
+    "gemini-3.6-flash": "gemini-helium",
+    "gemini-4-argon": "gemini-helium",
+    "gemini-4-hydrogen": "gemini-helium",
     "gemini-pro-orchestrator-g1-pro": "gemini-pro-orchestrator-argon",
     "claude-sonnet-4-6": "claude-sonnet-5-5",
     "claude-opus-4-6-thinking": "claude-opus-5-5",
@@ -247,7 +248,12 @@ def _has_parent_cycle(
 def _normalize_model_field(raw: dict[str, Any], key: str, base: dict[str, Any]) -> str | None:
     raw_val = raw.get(key) if key in raw else base.get(key)
     val = str(raw_val).strip() if (raw_val and str(raw_val).strip()) else None
-    return _LEGACY_MODEL_ALIASES.get(val, val) if val else None
+    if not val:
+        return None
+    mapped = _LEGACY_MODEL_ALIASES.get(val, _LEGACY_MODEL_ALIASES.get(val.lower(), val))
+    if "hydrogen" in mapped.lower():
+        return "gemini-helium"
+    return mapped
 
 
 def _normalize_add_dirs_field(raw: dict[str, Any], base: dict[str, Any]) -> list[str]:

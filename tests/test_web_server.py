@@ -2539,7 +2539,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertIn("session-ctl", orch_content)
         self.assertIn("즉시 하위 채팅 스폰/위임", orch_content)
         self.assertIn("즉시 비동기 위임", orch_content)
-        self.assertIn("--model gemini-4-hydrogen --effort low", orch_content)
+        self.assertIn("--model gemini-helium --effort low", orch_content)
 
         # common 지침 파일에 볼트 최우선 및 Gemini API 자문 원칙이 포함되어 있는지 검증
         common_agents_md = os.path.join(common_dir, "AGENTS.md")
@@ -3792,8 +3792,9 @@ class TestWebCrashRecovery(unittest.TestCase):
         self.assertNotIn("xhigh", efforts)
         self.assertNotIn("max", efforts)
 
-        # Gemini 4 Hydrogen 및 Neon은 low, medium, high, xhigh를 지원해야 함
-        for model_id in ("gemini-4-hydrogen", "gemini-4-neon"):
+        # Gemini Helium 및 Neon은 low, medium, high, xhigh를 지원해야 하며 Hydrogen은 필터링됨
+        self.assertNotIn("gemini-4-hydrogen", model_map)
+        for model_id in ("gemini-helium", "gemini-4-neon"):
             self.assertIn(model_id, model_map)
             self.assertEqual(
                 model_map[model_id]["supportedEfforts"],
@@ -3816,11 +3817,15 @@ class TestWebCrashRecovery(unittest.TestCase):
         eng = AGYEngine()
         self.assertEqual(
             eng.resolve_model_and_effort("gemini-3.8-flash", "medium"),
-            ("gemini-4-hydrogen", "medium"),
+            ("gemini-helium", "medium"),
         )
         self.assertEqual(
             eng.resolve_model_and_effort("gemini-4-argon", "high"),
-            ("gemini-4-hydrogen", "high"),
+            ("gemini-helium", "high"),
+        )
+        self.assertEqual(
+            eng.resolve_model_and_effort("gemini-4-hydrogen", "high"),
+            ("gemini-helium", "high"),
         )
         self.assertEqual(
             eng.resolve_model_and_effort("gemini-pro-orchestrator-g1-pro", "medium"),
@@ -3839,7 +3844,7 @@ class TestWebCrashRecovery(unittest.TestCase):
         self.assertEqual(strip_agy_effort_suffix("gemini-4-hydrogen-high"), "gemini-4-hydrogen")
         eng = AGYEngine()
         base, eff = eng.resolve_model_and_effort("gemini-4-hydrogen-xhigh", "xhigh")
-        self.assertEqual(base, "gemini-4-hydrogen")
+        self.assertEqual(base, "gemini-helium")
         self.assertEqual(eff, "xhigh")
 
     def test_index_html_dynamic_effort_rendering(self):
@@ -3910,11 +3915,11 @@ console.log(JSON.stringify(out));
         self.assertEqual(res["shortHelium"], "Helium")
         self.assertEqual(res["shortNeon"], "Neon 4")
         self.assertEqual(res["shortCarbon"], "Carbon 4")
-        self.assertEqual(res["shortHydrogen"], "Hydrogen 4")
+        self.assertEqual(res["shortHydrogen"], "Helium")
         self.assertEqual(res["shortOrchNeon"], "Orchestrator")
         self.assertEqual(res["labelHelium"], "Gemini Helium")
-        self.assertEqual(res["labelLegacyArgon"], "Gemini Hydrogen")
-        self.assertEqual(res["labelSuffixHydrogen"], "Gemini Hydrogen")
+        self.assertEqual(res["labelLegacyArgon"], "Gemini Helium")
+        self.assertEqual(res["labelSuffixHydrogen"], "Gemini Helium")
         self.assertEqual(res["labelFallbackHelium"], "Gemini Helium")
 
     def test_master_agent_graph_and_sidebar_features(self):

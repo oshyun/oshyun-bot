@@ -150,7 +150,7 @@ def build_agent_runtime_instruction(
     if delegation_mode == "pure_orchestrator":
         can_spawn = True
 
-    child_model = str(agent.get("childModel") or agent.get("model") or "gemini-4-hydrogen").strip()
+    child_model = str(agent.get("childModel") or agent.get("model") or "gemini-helium").strip()
     child_effort = str(agent.get("childEffort") or agent.get("effort") or "medium").strip()
     child_tpl = str(agent.get("childPromptTemplate") or "").strip()
     inject_child = bool(agent.get("injectChildTemplate", True))

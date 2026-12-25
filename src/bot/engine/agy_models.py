@@ -28,7 +28,7 @@ _EFFORT_ORDER: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 _AGY_EFFORT_SUFFIXES: tuple[str, ...] = ("-xhigh", "-high", "-medium", "-low")
 
 FALLBACK_AGY_MODELS: dict[str, str] = {
-    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "gemini-helium": "Gemini Helium",
     "gemini-4-carbon": "Gemini 4 Carbon",
     "gemini-4-neon": "Gemini 4 Neon",
     "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
@@ -39,12 +39,45 @@ FALLBACK_AGY_MODELS: dict[str, str] = {
 }
 
 FALLBACK_AGY_EFFORTS: dict[str, tuple[str, ...]] = {
-    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
+    "gemini-helium": ("low", "medium", "high", "xhigh"),
     "gemini-4-neon": ("low", "medium", "high", "xhigh"),
     "gemini-4-carbon": ("low", "medium", "high"),
     "claude-sonnet-5-5": ("low", "medium", "high"),
     "claude-opus-5-5": ("low", "medium", "high"),
 }
+
+_DEPRECATED_MODEL_SUBSTRINGS: tuple[str, ...] = ("hydrogen",)
+
+
+def is_deprecated_hydrogen_model(model_id: str, label: str = "") -> bool:
+    """하위 호환으로 대체된 Hydrogen 계열 모델 여부를 판별한다 (대소문자 무관)."""
+    mid = str(model_id or "").lower()
+    lbl = str(label or "").lower()
+    return any(token in mid or token in lbl for token in _DEPRECATED_MODEL_SUBSTRINGS)
+
+
+def filter_deprecated_models(
+    models: dict[str, str],
+    efforts: dict[str, tuple[str, ...]] | None = None,
+) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """동적·정적 모델 목록에서 Hydrogen 계열을 제거하고 타 모델(Helium 등)은 그대로 보존한다."""
+    filtered_models: dict[str, str] = {}
+    removed_ids: set[str] = set()
+    for mid, lbl in models.items():
+        if is_deprecated_hydrogen_model(mid, lbl):
+            removed_ids.add(mid)
+            continue
+        filtered_models[mid] = lbl
+
+    if efforts is None:
+        return filtered_models, {}
+
+    filtered_efforts = {
+        mid: tuple(eff)
+        for mid, eff in efforts.items()
+        if mid not in removed_ids and not is_deprecated_hydrogen_model(mid)
+    }
+    return filtered_models, filtered_efforts
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _MODEL_LINE_RE = re.compile(r"^([a-zA-Z0-9][a-zA-Z0-9._-]*)(?:\t+|\s{2,})(.+)$")
@@ -113,7 +146,10 @@ def parse_agy_models_output(
         base: tuple(e for e in _EFFORT_ORDER if e in e_set)
         for base, e_set in efforts_sets.items()
     }
-    return models, efforts
+    filtered_models, filtered_efforts = filter_deprecated_models(models, efforts)
+    if not filtered_models:
+        return None
+    return filtered_models, filtered_efforts
 
 
 def _resolve_cache_file(cache_file: str | None = None) -> str:
@@ -168,6 +204,9 @@ def _load_cached_models_file(cache_file: str | None = None) -> dict[str, Any] | 
                     efforts[str(k)] = tuple(
                         str(e) for e in v if str(e) in _EFFORT_ORDER
                     )
+        models, efforts = filter_deprecated_models(models, efforts)
+        if not models:
+            return None
         return {
             "timestamp": raw.get("timestamp"),
             "cached_at": raw.get("cached_at"),
@@ -184,10 +223,11 @@ def _set_memory_state(
     timestamp: float | None = None,
 ) -> None:
     global _cached_state
+    filtered_models, filtered_efforts = filter_deprecated_models(models, efforts)
     _cached_state = {
         "timestamp": timestamp if timestamp is not None else time.time(),
-        "models": dict(models),
-        "efforts": dict(efforts),
+        "models": filtered_models,
+        "efforts": filtered_efforts,
     }
 
 
@@ -234,9 +274,9 @@ def _get_active_state(
         trigger_agy_models_refresh_background(cache_file=target_file)
 
     if isinstance(state, dict) and state.get("models"):
-        return state["models"], state.get("efforts") or {}
+        return filter_deprecated_models(state["models"], state.get("efforts") or {})
 
-    return FALLBACK_AGY_MODELS, FALLBACK_AGY_EFFORTS
+    return filter_deprecated_models(FALLBACK_AGY_MODELS, FALLBACK_AGY_EFFORTS)
 
 
 def get_agy_models(

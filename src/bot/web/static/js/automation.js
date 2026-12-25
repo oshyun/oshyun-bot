@@ -62,7 +62,9 @@
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.availableModels)) {
-          cachedModels = data.availableModels;
+          cachedModels = data.availableModels.filter(m =>
+            !(typeof isDeprecatedHydrogenModel === 'function' && isDeprecatedHydrogenModel(m))
+          );
         }
       }
     } catch (_) {}

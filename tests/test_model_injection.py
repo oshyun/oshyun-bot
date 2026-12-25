@@ -94,7 +94,7 @@ class TestModelInjection(unittest.TestCase):
         )
         cmd = invocation["cmd"]
         self.assertIn("--model", cmd)
-        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-4-hydrogen")
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-helium")
         self.assertIn("--effort", cmd)
         self.assertEqual(cmd[cmd.index("--effort") + 1], "medium")
 
@@ -141,7 +141,7 @@ class TestModelInjection(unittest.TestCase):
         # 지원되지 않는 임의의 모델명 입력
         agent_engine.set_model("nonexistent-invalid-model-xyz")
         # 여전히 기존 모델 유지
-        self.assertEqual(agent_engine.get_model(), "gemini-4-hydrogen")
+        self.assertEqual(agent_engine.get_model(), "gemini-helium")
 
     def test_execute_chat_turn_passes_model_and_effort_to_spawn_agent(self):
         """web_server.execute_chat_turn 실행 시 spawn_agent에 model과 effort가 주입된다."""
@@ -435,7 +435,7 @@ class TestModelInjection(unittest.TestCase):
                 self.assertTrue(enqueue_kwargs.get("raw_prompt"))
                 self.assertTrue(enqueue_kwargs.get("slash_commands"))
                 self.assertTrue(enqueue_kwargs.get("orchestrator"))
-                self.assertEqual(enqueue_kwargs.get("model"), "gemini-4-hydrogen")
+                self.assertEqual(enqueue_kwargs.get("model"), "gemini-helium")
                 self.assertEqual(enqueue_kwargs.get("effort"), "low")
 
                 broadcast_types = [c.args[0].get("type") for c in mock_broadcast.call_args_list]

@@ -358,7 +358,7 @@ async function rebalanceMasterMemory() {
         prompt,
         rawPrompt: true,
         slashCommands: true,
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-helium',
         effort: 'low',
         wait: false
       })

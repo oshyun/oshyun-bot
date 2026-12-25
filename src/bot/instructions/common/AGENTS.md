@@ -60,5 +60,5 @@
     3. JSON 파일 생성 및 조작 시 셸의 비인용 `cat << EOF` 대신 전용 파일 도구(`write_file`/`edit_file`) 또는 파이썬 `json.dump()`를 사용한다.
 
 ## 4. 모델 배정 기준
-- **볼트/일반 실무**: 단순 조회 `gemini-4-hydrogen (low)`, 일반 노트/동기화/수정 `gemini-4-hydrogen (medium)`.
-- **코딩 작업**: 기본적으로 **`gemini-4-hydrogen (medium)`**을 우선 사용하고, **복잡한 코딩에는 `gemini-4-neon (medium)` 또는 `gemini-4-hydrogen (high)`**을 사용한다.
+- **볼트/일반 실무**: 단순 조회 `gemini-helium (low)`, 일반 노트/동기화/수정 `gemini-helium (medium)`.
+- **코딩 작업**: 기본적으로 **`gemini-helium (medium)`**을 우선 사용하고, **복잡한 코딩에는 `gemini-4-neon (medium)` 또는 `gemini-helium (high)`**을 사용한다.

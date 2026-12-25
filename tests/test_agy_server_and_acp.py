@@ -73,7 +73,7 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(inv["cmd"][1:5], ["acp", "--stdio", "--process-per-session", "--dangerously-skip-permissions"])
                 self.assertEqual(inv["acp_params"]["session_id"], "sess-prev")
-                self.assertEqual(inv["acp_params"]["model"], "gemini-4-hydrogen")
+                self.assertEqual(inv["acp_params"]["model"], "gemini-helium")
                 self.assertEqual(inv["acp_params"]["effort"], "low")
 
             # spawn_agent(detach/reattach)는 AGY_ENGINE_MODE=acp여도 CLI 계약을 유지

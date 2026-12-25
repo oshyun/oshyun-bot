@@ -27,7 +27,7 @@
      (전문가 본체의 종합 판단·재분배가 필요하면 `session-ctl send "<해당_전문가_ID>" "<요구사항>"`)
   2. **코드/봇 개발**: `session-ctl spawn "<제목>" "<핵심 요구사항>" --parent __expert_coding__ --model <모델> --effort <레벨>`
      (대규모 아키텍처/분배 시에만 `session-ctl send "__expert_coding__" "<요구사항>"`)
-  3. **일반 볼트/개인 도메인**: `session-ctl spawn "<방제목>" "<핵심 요구사항>" --parent __expert_vault__ --model gemini-4-hydrogen --effort <low|medium>`
+  3. **일반 볼트/개인 도메인**: `session-ctl spawn "<방제목>" "<핵심 요구사항>" --parent __expert_vault__ --model gemini-helium --effort <low|medium>`
      (전면 드리밍/복합 조율 시에만 `session-ctl send "__expert_vault__" "<요구사항>"`)
      - **예약·일정 자동 등록 위임**: 사용자가 별도 지시 없이 예약 확정 이미지·캡처나 일정 텍스트를 공유하면 묻지 말고 즉시 `__expert_vault__` 하위로 스폰해 구글 캘린더(`scripts/gcal.py create`) 등록을 위임한다.
   4. **메모리 리밸런싱**: 대상 에이전트의 자식 채팅으로 스폰 (`/memory-rebalance --agent-id <agent_id>`).
@@ -47,4 +47,4 @@
 - **방에 전달**: `session-ctl send "<방ID_또는_제목>" "<지시>" [--mode auto|queue|steer] [--steer|--queue] [--model <모델>] [--effort <레벨>]`
   - 실행 중인 방에 추가 지시 시: 기존 작업 중단·방향 전환·취소·수정이면 `--steer`, 현재 작업 완료 후 후속 과업이면 `--queue` (생략 시 `auto`가 유휴/의도에 따라 자동 판별).
 - **상태 조회**: `session-ctl list` | `summaries` | `tasks [--active-only]` | `memory`
-- **모델 기준**: 단순 조회/메모리 `--model gemini-4-hydrogen --effort low`, 일반 볼트/수정 `gemini-4-hydrogen (medium)`. 코딩 작업도 기본적으로 `gemini-4-hydrogen (medium)`을 우선 사용하고, 굉장히 복잡한 코딩에 한해서만 `gemini-4-neon (medium)` 또는 `gemini-4-hydrogen (high)` 사용.
+- **모델 기준**: 단순 조회/메모리 `--model gemini-helium --effort low`, 일반 볼트/수정 `gemini-helium (medium)`. 코딩 작업도 기본적으로 `gemini-helium (medium)`을 우선 사용하고, 굉장히 복잡한 코딩에 한해서만 `gemini-4-neon (medium)` 또는 `gemini-helium (high)` 사용.
