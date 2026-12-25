@@ -74,6 +74,17 @@
   .markdown-textarea { padding: 16px; font-size: calc(15px * var(--ui-scale, 1)); }
   #toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); max-width: min(94vw, 440px); }
   .msg.user .bubble { max-width: 88%; }
+  .msg.assistant > .md,
+  .msg.assistant > .sub-agent-md,
+  .msg.assistant > .sub-agent-slot-body,
+  .msg.assistant > .live-bubble-shell,
+  .msg.assistant > .msg-error-card,
+  .msg.assistant > .msg-empty-card,
+  .msg.assistant > .msg-slot-placeholder,
+  .msg.assistant > .steps,
+  .skeleton-bubble.skeleton-bot {
+    max-width: 86%;
+  }
   .room-item { min-height: 42px; padding: 7px 10px; }
   .sb-tree-item, .sb-topic-header { min-height: 44px; padding: 8px 10px; }
   .sb-agent-chip { height: 36px; padding: 0 12px; }

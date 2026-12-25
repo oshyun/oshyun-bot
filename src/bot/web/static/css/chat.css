@@ -161,7 +161,26 @@
   flex-shrink: 0;
 }
 
-.msg.assistant { align-items: stretch; }
+.msg.assistant { align-items: flex-start; }
+.msg.assistant > .md,
+.msg.assistant > .sub-agent-md,
+.msg.assistant > .sub-agent-slot-body,
+.msg.assistant > .live-bubble-shell,
+.msg.assistant > .msg-error-card,
+.msg.assistant > .msg-empty-card,
+.msg.assistant > .steps {
+  width: fit-content;
+  max-width: 80%;
+  min-width: 0;
+}
+.msg.assistant > .msg-slot-placeholder {
+  width: min(100%, 460px);
+  max-width: 80%;
+  min-width: 0;
+}
+.msg.assistant > .assistant-head {
+  max-width: 100%;
+}
 .assistant-head {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
   margin-bottom: 6px; font-size: calc(12.5px * var(--ui-scale, 1)); font-weight: 600; color: var(--text-2);
@@ -901,12 +920,12 @@
 .md blockquote { border-left: 3px solid var(--accent); background: var(--bg-subtle); border-radius: 0 8px 8px 0; padding: 8px 14px; color: var(--text-2); margin: 0 0 12px; }
 .md hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
 .md code { font-family: var(--mono); font-size: 0.87em; background: #F1F5F9; border: none; padding: 1px 5px; border-radius: 5px; color: #334155; overflow-wrap: anywhere; word-break: break-word; }
-.md pre { margin: 0 0 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.md pre { max-width: 100%; margin: 0 0 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .md pre .code-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px 6px 14px; font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-3); border-bottom: 1px solid var(--border); }
 .md pre .code-head button { font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-2); padding: 2px 8px; border-radius: 6px; }
 .md pre .code-head button:hover { background: var(--bg-hover); }
 .md pre code { display: block; border: none; background: none; padding: 12px 14px; overflow-x: auto; white-space: pre; font-size: calc(var(--chat-font-size, 15px) * 0.87); line-height: 1.55; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
-.md .table-wrap { overflow-x: auto; margin: 0 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); -webkit-overflow-scrolling: touch; }
+.md .table-wrap { max-width: 100%; overflow-x: auto; margin: 0 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); -webkit-overflow-scrolling: touch; }
 .md table { border-collapse: collapse; width: 100%; font-size: calc(var(--chat-font-size, 15px) * 0.93); }
 .md th, .md td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
 .md th { background: var(--bg-subtle); font-weight: 600; white-space: nowrap; }
