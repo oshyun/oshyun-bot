@@ -77,6 +77,30 @@
             android:name=".CancelActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".SecondBotWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_dashboard_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_second_bot_info" />
+        </receiver>
+
+        <receiver
+            android:name=".SecondBotVoiceWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_voice_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_voice_quick_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

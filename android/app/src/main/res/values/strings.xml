@@ -9,4 +9,14 @@
     <string name="shortcut_coding_long">봇개발 에이전트 열기</string>
     <string name="shortcut_voice_short">음성 입력</string>
     <string name="shortcut_voice_long">음성으로 바로 시작</string>
+    <string name="widget_dashboard_name">second-bot 빠른 실행</string>
+    <string name="widget_dashboard_description">음성 질문 및 마스터·세컨브레인·봇개발 방으로 바로 진입합니다.</string>
+    <string name="widget_voice_name">second-bot 음성 질문</string>
+    <string name="widget_voice_description">홈 화면에서 원터치로 음성 질문을 시작합니다.</string>
+    <string name="widget_subtitle">빠른 실행</string>
+    <string name="widget_btn_voice">음성 질문</string>
+    <string name="widget_btn_master">마스터</string>
+    <string name="widget_btn_vault">세컨브레인</string>
+    <string name="widget_btn_coding">봇개발</string>
+    <string name="widget_btn_open">앱 열기</string>
 </resources>
