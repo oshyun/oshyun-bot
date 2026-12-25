@@ -92,6 +92,7 @@ let sttSilenceTimer = null;
 let sttRestartTimer = null;
 let sttRestartAttempt = 0;
 let isUpdatingChatInputFromVoice = false;
+let lastVoiceAppliedText = '';
 let _syncVoiceSessionOffset = null;
 
 const STT_RETRY_BACKOFF_MS = [200, 500, 1000, 2000, 3000];
@@ -100,28 +101,44 @@ const VOICE_SEND_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:전송해\s*줘요?|전송해
 const VOICE_UNDO_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:방금\s*(?:거|말|문장)\s*(?:지워\s*줘요?|삭제해?\s*줘요?|취소해?\s*줘요?|삭제|취소)|마지막\s*문장\s*(?:지워\s*줘요?|삭제|취소))[.!?~。…\s]*$/;
 const VOICE_CLEAR_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:다\s*지워\s*줘요?|전체\s*삭제|처음부터\s*다시|다시\s*말할게(?:요)?|비워\s*줘요?|초기화해?\s*줘요?|초기화|음성\s*취소|취소해\s*줘요?|취소)[.!?~。…\s]*$/;
 
+function resolveVoiceBaseBuffer(committedBuffer, currentInputText, lastAppliedText) {
+  const liveInput = String(currentInputText || '').trim();
+  const lastApplied = String(lastAppliedText || '').trim();
+  if (liveInput !== lastApplied) {
+    return { base: liveInput, edited: true };
+  }
+  return { base: String(committedBuffer || '').trim(), edited: false };
+}
+
 function applyVoiceInputText(text) {
+  const normalized = String(text || '').trim();
   isUpdatingChatInputFromVoice = true;
   try {
-    setChatInputText(text);
+    setChatInputText(normalized);
     onChatInput();
+    lastVoiceAppliedText = normalized;
   } finally {
     isUpdatingChatInputFromVoice = false;
   }
 }
 
 function syncVoiceBufferFromManualEdit() {
-  if (isUpdatingChatInputFromVoice || !isVoiceRecording) return;
-  const edited = getChatInputText().trim();
-  voiceCommittedBuffer = edited;
-  currentSpeechTranscript = edited;
+  if (isUpdatingChatInputFromVoice || !isVoiceRecording) return false;
+  const liveInput = getChatInputText().trim();
+  const resolved = resolveVoiceBaseBuffer(voiceCommittedBuffer, liveInput, lastVoiceAppliedText);
+  if (!resolved.edited) return false;
+  voiceCommittedBuffer = resolved.base;
+  currentSpeechTranscript = resolved.base;
+  lastVoiceAppliedText = resolved.base;
   if (typeof _syncVoiceSessionOffset === 'function') {
     _syncVoiceSessionOffset();
   }
+  return true;
 }
 
 function resetVoiceBuffers() {
   currentSpeechTranscript = '';
+  lastVoiceAppliedText = '';
   if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
 }
 
@@ -256,7 +273,8 @@ function cancelVoiceInput() {
 }
 
 function dispatchCurrentVoiceTranscript() {
-  const raw = (currentSpeechTranscript.trim() || getChatInputText().trim());
+  const inputEl = document.getElementById('chat-input');
+  const raw = inputEl ? getChatInputText().trim() : (currentSpeechTranscript.trim() || getChatInputText().trim());
   const editCmd = detectVoiceEditCommand(raw);
   if (editCmd.action === 'cancel_voice') {
     cancelVoiceInput();
@@ -307,6 +325,7 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       const existing = getChatInputText().trim();
       voiceCommittedBuffer = existing;
       currentSpeechTranscript = existing;
+      lastVoiceAppliedText = existing;
       hasDispatchedSpeech = false;
       sttRestartAttempt = 0;
     }
@@ -350,6 +369,8 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
 
     rec.onresult = (e) => {
       if (recognition !== rec || hasDispatchedSpeech || !isVoiceRecording) return;
+      // oninput 이전에 onresult가 먼저 오거나 IME로 편집된 경우에도 현재 입력창 값을 SSOT로 동기화
+      syncVoiceBufferFromManualEdit();
       lastResultLength = e.results.length;
       if (sessionResultOffset > e.results.length) {
         sessionResultOffset = 0;
@@ -369,12 +390,16 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       }
       sessionFinalText = finalText.trim();
       sessionLatestText = joinVoiceSegments(finalText, interimText);
+      if (!sessionLatestText) return;
       const combined = joinVoiceSegments(voiceCommittedBuffer, sessionLatestText);
 
       if (combined) {
         sttRestartAttempt = 0;
         currentSpeechTranscript = combined;
-        applyVoiceInputText(combined);
+        // 한국어 IME 조합 중에는 DOM을 덮어쓰지 않아 조합 깨짐과 커서 유실을 방지
+        if (typeof isImeComposing === 'undefined' || !isImeComposing) {
+          applyVoiceInputText(combined);
+        }
       }
 
       if (manualMode) {
@@ -438,10 +463,14 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
         return;
       }
       // 브라우저 침묵/발화 길이 제한으로 세션이 끊긴 경우 버퍼를 보존하고 연속 재시작
-      const committed = joinVoiceSegments(voiceCommittedBuffer, sessionFinalText || sessionLatestText);
+      syncVoiceBufferFromManualEdit();
+      const sessionTail = sessionFinalText || sessionLatestText;
+      const committed = sessionTail
+        ? joinVoiceSegments(voiceCommittedBuffer, sessionTail)
+        : voiceCommittedBuffer;
       voiceCommittedBuffer = committed;
       currentSpeechTranscript = committed;
-      if (committed) {
+      if (sessionTail && (typeof isImeComposing === 'undefined' || !isImeComposing)) {
         applyVoiceInputText(committed);
       }
       let delayMs = 250;
