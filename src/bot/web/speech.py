@@ -375,6 +375,11 @@ def correct_speech_domain_terms(
     return corrected
 
 
+_VOICE_CANCEL_SEND_TRIGGER_RE = re.compile(
+    r"(?:^|[\s,.;:!?]+)"
+    r"(?:전송\s*취소(?:해\s*줘요?|해\s*주세요|합니다|할게(?:요)?|해|요)?)"
+    r"[.!?~。…\s]*$"
+)
 _VOICE_SEND_TRIGGER_RE = re.compile(
     r"(?:^|[\s,.;:!?]+)"
     r"(?:전송해\s*줘요?|전송해\s*주세요|전송합니다|전송할게(?:요)?|전송해|전송요|전송)"
@@ -385,11 +390,15 @@ _VOICE_SEND_TRIGGER_RE = re.compile(
 def strip_voice_send_trigger(text: str) -> tuple[str, bool]:
     """음성 입력 끝부분의 전송 트리거 키워드('전송', '전송해줘' 등)를 제거한다.
 
+    '전송 취소'/'전송취소'가 끝에 있으면 오발송 방지를 위해 빈 본문과 triggered=False를 반환한다.
+
     Returns:
         (트리거가 제거된 본문 문자열, 트리거 감지 여부)
     """
     raw = str(text or "").strip()
     if not raw:
+        return "", False
+    if _VOICE_CANCEL_SEND_TRIGGER_RE.search(raw):
         return "", False
     match = _VOICE_SEND_TRIGGER_RE.search(raw)
     if not match:

@@ -132,6 +132,10 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
             "  ['오늘 회의 정리. 방금 거 지워줘', 'undo', '오늘 회의 정리'],\n"
             "  ['방금 말 취소', 'undo', ''],\n"
             "  ['오늘 일정 알려줘', null, '오늘 일정 알려줘'],\n"
+            "  ['오늘 일정 알려줘 전송 취소', 'cancel_voice', '오늘 일정 알려줘'],\n"
+            "  ['오늘 일정 알려줘 전송취소', 'cancel_voice', '오늘 일정 알려줘'],\n"
+            "  ['전송 취소해줘.', 'cancel_voice', ''],\n"
+            "  ['전송취소', 'cancel_voice', ''],\n"
             "];\n"
             "for (const [input, expAction, expText] of cmdCases) {\n"
             "  const got = detectVoiceEditCommand(input);\n"
@@ -145,6 +149,11 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
         )
         res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
+    def test_cancel_send_trigger_priority_in_python(self):
+        for raw in ("오늘 일정 알려줘 전송 취소", "오늘 일정 알려줘 전송취소", "전송 취소", "전송취소해줘."):
+            with self.subTest(raw=raw):
+                self.assertEqual(strip_voice_send_trigger(raw), ("", False))
 
 
 if __name__ == "__main__":

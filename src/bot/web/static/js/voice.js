@@ -95,6 +95,7 @@ let isUpdatingChatInputFromVoice = false;
 let _syncVoiceSessionOffset = null;
 
 const STT_RETRY_BACKOFF_MS = [200, 500, 1000, 2000, 3000];
+const VOICE_CANCEL_SEND_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:전송\s*취소(?:해\s*줘요?|해\s*주세요|합니다|할게(?:요)?|해|요)?)[.!?~。…\s]*$/;
 const VOICE_SEND_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:전송해\s*줘요?|전송해\s*주세요|전송합니다|전송할게(?:요)?|전송해|전송요|전송)[.!?~。…\s]*$/;
 const VOICE_UNDO_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:방금\s*(?:거|말|문장)\s*(?:지워\s*줘요?|삭제해?\s*줘요?|취소해?\s*줘요?|삭제|취소)|마지막\s*문장\s*(?:지워\s*줘요?|삭제|취소))[.!?~。…\s]*$/;
 const VOICE_CLEAR_TRIGGER_RE = /(?:^|[\s,.;:!?]+)(?:다\s*지워\s*줘요?|전체\s*삭제|처음부터\s*다시|다시\s*말할게(?:요)?|비워\s*줘요?|초기화해?\s*줘요?|초기화|음성\s*취소|취소해\s*줘요?|취소)[.!?~。…\s]*$/;
@@ -198,6 +199,9 @@ function joinVoiceSegments(...parts) {
 function stripVoiceSendTrigger(text) {
   const raw = String(text || '').trim();
   if (!raw) return { text: '', triggered: false };
+  if (VOICE_CANCEL_SEND_TRIGGER_RE.test(raw)) {
+    return { text: '', triggered: false, cancelled: true };
+  }
   const match = raw.match(VOICE_SEND_TRIGGER_RE);
   if (!match) return { text: raw, triggered: false };
   const body = raw.slice(0, match.index).replace(/[\s,.;:!?]+$/, '').trim();
@@ -207,6 +211,13 @@ function stripVoiceSendTrigger(text) {
 function detectVoiceEditCommand(text) {
   const raw = String(text || '').trim();
   if (!raw) return { action: null, text: '' };
+  const cancelSendMatch = raw.match(VOICE_CANCEL_SEND_TRIGGER_RE);
+  if (cancelSendMatch) {
+    return {
+      action: 'cancel_voice',
+      text: raw.slice(0, cancelSendMatch.index).replace(/[\s,.;:!?]+$/, '').trim(),
+    };
+  }
   const undoMatch = raw.match(VOICE_UNDO_TRIGGER_RE);
   if (undoMatch) {
     return {
@@ -236,8 +247,21 @@ function isManualVoiceMode() {
   return (typeof getVoiceSendMode === 'function') ? getVoiceSendMode() === 'manual' : true;
 }
 
+function cancelVoiceInput() {
+  hasDispatchedSpeech = true;
+  resetVoiceBuffers();
+  stopVoiceRecording(true);
+  applyVoiceInputText('');
+  showToast('음성 입력을 취소했습니다.');
+}
+
 function dispatchCurrentVoiceTranscript() {
   const raw = (currentSpeechTranscript.trim() || getChatInputText().trim());
+  const editCmd = detectVoiceEditCommand(raw);
+  if (editCmd.action === 'cancel_voice') {
+    cancelVoiceInput();
+    return;
+  }
   const parsed = stripVoiceSendTrigger(raw);
   hasDispatchedSpeech = true;
   resetVoiceBuffers();
@@ -356,6 +380,10 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       if (manualMode) {
         if (lastIsFinal && combined) {
           const editCmd = detectVoiceEditCommand(combined);
+          if (editCmd.action === 'cancel_voice') {
+            cancelVoiceInput();
+            return;
+          }
           if (editCmd.action === 'clear') {
             resetVoiceBuffers();
             _syncVoiceSessionOffset();
