@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.util.TypedValue
@@ -93,7 +94,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onAvailable(network: Network) {
             runOnUiThread {
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
                 if (hasMainFrameError && wasNetworkLost && now - lastAutoReloadMs >= 5000L && !isFinishing && !isDestroyed) {
                     wasNetworkLost = false
                     lastAutoReloadMs = now
@@ -292,7 +293,10 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val isErrorPage = url?.startsWith("chrome-error://") == true
-                pageLoadedOnce = !isErrorPage
+                val loadedPath = url?.let { runCatching { Uri.parse(it).path }.getOrNull() }.orEmpty()
+                val isLoginPage = loadedPath.startsWith("/login")
+                val isReady = !hasMainFrameError && !isErrorPage && !isLoginPage
+                pageLoadedOnce = isReady
                 CookieManager.getInstance().flush()
                 if (!hasMainFrameError && !isErrorPage) {
                     hideSplashOverlay()
@@ -301,13 +305,19 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     resetOfflineRetryButton()
                 }
-                val loadedPath = url?.let { Uri.parse(it).path }.orEmpty()
-                if (!isErrorPage && !loadedPath.startsWith("/login")) {
+                if (!isReady) {
+                    AppState.activeRoomId = ""
+                } else {
+                    AppState.pruneStaleRunningRooms(applicationContext)
                     syncFcmTokenWithServer()
                     if (!checkedUpdateOnLaunch) {
                         checkedUpdateOnLaunch = true
                         AppUpdater.checkForUpdate(this@MainActivity, silent = true)
                     }
+                    webView.evaluateJavascript(
+                        "window.OshyunNativeBridge && window.OshyunNativeBridge.syncRunningRooms && window.OshyunNativeBridge.syncRunningRooms();",
+                        null
+                    )
                     deliverPendingActions()
                 }
             }
@@ -320,6 +330,9 @@ class MainActivity : AppCompatActivity() {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
                     hasMainFrameError = true
+                    wasNetworkLost = true
+                    pageLoadedOnce = false
+                    AppState.activeRoomId = ""
                     splashOverlay.visibility = View.GONE
                     resetOfflineRetryButton()
                     offlineOverlay.visibility = View.VISIBLE
@@ -406,7 +419,6 @@ class MainActivity : AppCompatActivity() {
         val baseUrl = AppPrefs.getServerUrl(this).trimEnd('/')
         val startUrl = if (initialRoomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, initialRoomId)
-            AppState.activeRoomId = initialRoomId
             "$baseUrl/?room=${Uri.encode(initialRoomId)}"
         } else {
             "$baseUrl/"
@@ -429,9 +441,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         captureIncomingActions(intent)
-        if (pageLoadedOnce) {
-            deliverPendingActions()
-        }
 
         val roomId = WidgetIntents.extractRoomIdFromIntent(intent)
         if (roomId.isNotEmpty()) {
@@ -439,8 +448,8 @@ class MainActivity : AppCompatActivity() {
             if (AppPrefs.getNotificationMode(this) == "background") {
                 NotificationHelper.cancelProgressNotification(this, roomId)
             }
-            AppState.activeRoomId = roomId
             if (pageLoadedOnce) {
+                AppState.activeRoomId = roomId
                 val quoted = JSONObject.quote(roomId)
                 webView.evaluateJavascript(
                     "window.OshyunNativeBridge && window.OshyunNativeBridge.openRoom($quoted);",
@@ -450,6 +459,10 @@ class MainActivity : AppCompatActivity() {
                 val baseUrl = AppPrefs.getServerUrl(this).trimEnd('/')
                 webView.loadUrl("$baseUrl/?room=${Uri.encode(roomId)}")
             }
+        }
+
+        if (pageLoadedOnce) {
+            deliverPendingActions()
         }
     }
 
@@ -462,20 +475,25 @@ class MainActivity : AppCompatActivity() {
                 NotificationHelper.cancelProgressNotification(this, AppState.activeRoomId)
             }
         }
+        if (pageLoadedOnce && !AppPrefs.isFcmTokenSynced(applicationContext)) {
+            syncFcmTokenWithServer()
+        }
         AppUpdater.resumePendingInstallIfReady(this)
     }
 
     override fun onPause() {
         AppState.isForeground = false
         if (AppPrefs.getNotificationMode(this) != "off") {
-            AppState.runningRooms.values.forEach { info ->
-                NotificationHelper.showProgressNotification(
-                    context = applicationContext,
-                    roomId = info.roomId,
-                    title = info.title,
-                    statusText = info.statusText,
-                    startedAtMs = info.startedAtMs,
-                )
+            synchronized(AppState.progressLock) {
+                AppState.runningRooms.values.forEach { info ->
+                    NotificationHelper.showProgressNotification(
+                        context = applicationContext,
+                        roomId = info.roomId,
+                        title = info.title,
+                        statusText = info.statusText,
+                        startedAtMs = info.startedAtMs,
+                    )
+                }
             }
         }
         CookieManager.getInstance().flush()
@@ -483,6 +501,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        AppState.isForeground = false
+        AppState.activeRoomId = ""
         unregisterNetworkCallback()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
@@ -604,7 +624,7 @@ class MainActivity : AppCompatActivity() {
             webView.goBack()
             return
         }
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (now - lastBackPressedMs < 2000L) {
             finish()
         } else {
@@ -827,13 +847,21 @@ class MainActivity : AppCompatActivity() {
         if (!hasFirebase) return
 
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (!task.isSuccessful) return@addOnCompleteListener
-            val token = task.result?.trim().orEmpty()
+            val token = if (task.isSuccessful) {
+                task.result?.trim().orEmpty()
+            } else {
+                if (!AppPrefs.isFcmTokenSynced(applicationContext)) {
+                    AppPrefs.getFcmToken(applicationContext)
+                } else {
+                    ""
+                }
+            }
             if (token.isEmpty()) return@addOnCompleteListener
             AppPrefs.setFcmToken(applicationContext, token)
             val serverUrl = AppPrefs.getServerUrl(applicationContext)
             lifecycleScope.launch {
-                ServerApiClient.registerFcmToken(serverUrl, token)
+                val ok = ServerApiClient.registerFcmToken(serverUrl, token)
+                AppPrefs.setFcmTokenSynced(applicationContext, ok)
             }
         }
     }

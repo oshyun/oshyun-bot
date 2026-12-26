@@ -283,6 +283,8 @@ def schedule_turn_container_classification(
                 try:
                     all_msgs = chat_db_mod.get_messages(room_key) or []
                     min_id = min(target_msg_ids) if target_msg_ids else 0
+                    u_bound = user_msg_id if isinstance(user_msg_id, int) and user_msg_id > 0 else 0
+                    a_bound = asst_msg_id if isinstance(asst_msg_id, int) and asst_msg_id > 0 else 0
                     for m in all_msgs:
                         mid = m.get("id")
                         if not isinstance(mid, int) or mid <= 0 or mid in target_msg_ids:
@@ -291,7 +293,13 @@ def schedule_turn_container_classification(
                         if optimistic_group_id:
                             if m_gid == optimistic_group_id and mid >= min_id:
                                 target_msg_ids.append(mid)
-                        elif m_gid is None and mid >= min_id:
+                        elif (
+                            m_gid is None
+                            and m.get("channel") == "thread_bypass"
+                            and u_bound > 0
+                            and a_bound > u_bound
+                            and u_bound < mid < a_bound
+                        ):
                             target_msg_ids.append(mid)
                 except Exception:
                     pass

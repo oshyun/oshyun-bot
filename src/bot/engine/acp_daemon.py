@@ -107,6 +107,7 @@ class _WorkerSlot:
     created_at: float = field(default_factory=time.time)
     last_used_at: float = field(default_factory=time.time)
     warmed: bool = False
+    needs_restart: bool = False
 
 
 @dataclass
@@ -116,6 +117,7 @@ class _JobRecord:
     out_file: str
     err_file: str | None
     session_id: str | None = None
+    active_prompt_session_id: str | None = None
     status: str = "running"  # running | done | cancelled | error
     returncode: int | None = None
     started_at: float = field(default_factory=time.time)
@@ -218,10 +220,18 @@ class ACPDaemonServer:
                 )
                 self._workers[pool_key] = slot
             elif worker_env and slot.worker_env != worker_env:
-                # 토큰 등 핵심 env가 바뀐 경우 새 env 반영
+                # 토큰 등 핵심 env가 바뀐 경우 새 env 반영 및 재기동 표시
                 slot.worker_env = dict(worker_env)
+                slot.needs_restart = True
 
         async with slot.lock:
+            if slot.needs_restart and slot.active_jobs == 0 and slot.client is not None:
+                try:
+                    await slot.client.close()
+                except Exception:
+                    pass
+                slot.client = None
+                slot.needs_restart = False
             if slot.client is None or not slot.client.is_alive:
                 if slot.client is not None:
                     try:
@@ -230,6 +240,7 @@ class ACPDaemonServer:
                         pass
                 slot.client = await self._spawn_worker_client(slot)
                 slot.warmed = False
+                slot.needs_restart = False
             slot.last_used_at = time.time()
             return slot, slot.client
 
@@ -359,14 +370,28 @@ class ACPDaemonServer:
 
             sess_lock = client.get_session_lock(sid)
             async with sess_lock:
+                if rec.cancel_requested:
+                    rec.status = "cancelled"
+                    rec.returncode = -15
+                    writer.emit_result(text=writer.accumulated_text, status="ERROR", error="사용자에 의해 취소되었습니다.")
+                    return
                 await client.configure_session(sid, model=model, effort=effort)
-                res = await client.prompt_turn(
-                    sid,
-                    prompt,
-                    stream_writer=writer,
-                    model=model,
-                    timeout=timeout,
-                )
+                if rec.cancel_requested:
+                    rec.status = "cancelled"
+                    rec.returncode = -15
+                    writer.emit_result(text=writer.accumulated_text, status="ERROR", error="사용자에 의해 취소되었습니다.")
+                    return
+                rec.active_prompt_session_id = sid
+                try:
+                    res = await client.prompt_turn(
+                        sid,
+                        prompt,
+                        stream_writer=writer,
+                        model=model,
+                        timeout=timeout,
+                    )
+                finally:
+                    rec.active_prompt_session_id = None
 
             self._total_turns += 1
             stop_reason = str(res.get("stop_reason") or "")
@@ -408,6 +433,11 @@ class ACPDaemonServer:
             if slot is not None:
                 slot.active_jobs = max(0, slot.active_jobs - 1)
                 slot.last_used_at = time.time()
+                if slot.active_jobs == 0 and slot.needs_restart and slot.client is not None:
+                    old_client = slot.client
+                    slot.client = None
+                    slot.needs_restart = False
+                    asyncio.create_task(old_client.close())
             rec.finished_at = time.time()
             writer.close()
 
@@ -527,8 +557,9 @@ class ACPDaemonServer:
                 return {"ok": True, "cancelled": False}
             rec.cancel_requested = True
             slot = self._workers.get(rec.pool_key)
-            if slot is not None and slot.client is not None and slot.client.is_alive and rec.session_id:
-                await slot.client.cancel_session(rec.session_id)
+            active_sid = rec.active_prompt_session_id
+            if slot is not None and slot.client is not None and slot.client.is_alive and active_sid:
+                await slot.client.cancel_session(active_sid)
             elif rec.task is not None and not rec.task.done():
                 rec.task.cancel()
             return {"ok": True, "cancelled": True}
@@ -710,15 +741,15 @@ def start_acp_job_sync(
     return int(resp["handle_id"])
 
 
-def get_acp_job_status_sync(handle_id: int, *, socket_path: str | None = None) -> tuple[bool, int | None]:
-    """가상 ACP Job 핸들의 (alive, returncode) 를 반환한다."""
+def get_acp_job_status_sync(handle_id: int, *, socket_path: str | None = None) -> tuple[bool | None, int | None]:
+    """가상 ACP Job 핸들의 (alive, returncode) 를 반환한다. UDS 일시 오류/타임아웃 시 (None, None) 반환."""
     try:
         resp = _uds_request_sync({"action": "job_status", "handle_id": int(handle_id)}, socket_path=socket_path, timeout=1.0)
         if not resp.get("ok"):
             return False, 0
         return bool(resp.get("alive")), resp.get("returncode")
     except Exception:
-        return False, None
+        return None, None
 
 
 def cancel_acp_job_sync(handle_id: int, *, socket_path: str | None = None) -> bool:
@@ -754,16 +785,26 @@ async def run_acp_daemon_turn(
 class ACPJobProcess:
     """`spawn_agent` 호출자가 기대하는 `subprocess.Popen` 호환 경량 프록시 객체."""
 
+    _MAX_CONSECUTIVE_UNKNOWNS: int = 3
+
     def __init__(self, handle_id: int, *, socket_path: str | None = None) -> None:
         self.pid: int = int(handle_id)
         self._socket_path = socket_path
         self.returncode: int | None = None
+        self._consecutive_unknowns: int = 0
 
     def poll(self) -> int | None:
         if self.returncode is not None:
             return self.returncode
         alive, rc = get_acp_job_status_sync(self.pid, socket_path=self._socket_path)
-        if not alive:
+        if alive is None and rc is None:
+            self._consecutive_unknowns += 1
+            if self._consecutive_unknowns >= self._MAX_CONSECUTIVE_UNKNOWNS:
+                self.returncode = -1
+                return self.returncode
+            return None
+        self._consecutive_unknowns = 0
+        if alive is False or rc is not None:
             self.returncode = 0 if rc is None else int(rc)
         return self.returncode
 

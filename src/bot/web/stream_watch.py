@@ -19,7 +19,7 @@ import time
 from typing import Any
 
 import bot.core.chat_db as chat_db
-from bot.engine.agent_engine import detached_pid_alive, get_effort, get_engine, get_model, kill_job, schedule_agy_quota_refresh_debounced, watch_agent
+from bot.engine.agent_engine import detached_pid_alive, get_effort, get_engine, get_model, kill_job, schedule_agy_quota_refresh_debounced, update_last_activity, watch_agent
 from bot.core.bot_logger import logger
 import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
@@ -29,7 +29,7 @@ from bot.web.speech import clean_text_for_speech
 
 import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent, finalize_cancelled_watch_turn
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
+from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _is_orchestrator_room_id, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, consume_job_cancel_reason, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 
 
 
@@ -571,7 +571,7 @@ async def _watch_and_finish_web_job(
         _remove_web_job(job_id)
         _remove_job_files(out_file, err_file)
         return
-    is_orchestrator = (room_id in ORCHESTRATOR_ROOM_IDS)
+    is_orchestrator = _is_orchestrator_room_id(room_id)
     is_dev_task = is_dev_task_room(room_id)
 
     current_watch_agent = _get_mod_attr("watch_agent", watch_agent)
@@ -682,9 +682,10 @@ async def _watch_and_finish_web_job(
 
         hidden = _load_hidden_rooms()
         is_room_deleted = (
-            room_id not in ORCHESTRATOR_ROOM_IDS
+            not is_orchestrator
             and (room_id in hidden or (resolved_session_id and resolved_session_id in hidden))
         )
+        reattach_channel = rec.get("channel", "web")
         job_model = agent_output.get("model") or rec.get("model") or get_model()
         job_effort = rec.get("effort") or get_effort()
         completed_at = time.time()
@@ -708,6 +709,7 @@ async def _watch_and_finish_web_job(
                     preview=reply_text[:60],
                     delta_msgs=1,
                     session_id=resolved_session_id,
+                    channel=reattach_channel,
                 )
             except Exception as db_err:
                 logger.warning("[web_jobs] 재부착 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
@@ -721,12 +723,11 @@ async def _watch_and_finish_web_job(
             and not is_user_cancelled_reply
             and reply_text not in ("⚠️ 작업이 중단되었습니다.", "⚠️ 서버 재시작으로 답변이 중단되었습니다.")
         )
-        reattach_channel = rec.get("channel", "web")
         final_status = "cancelled" if is_user_cancelled_reply else ("done" if is_success else "failed")
 
         # 완료 보고·status 브로드캐스트 전에 런타임 스냅샷/PID/감시 태스크를 먼저 정리해
         # build_active_runs_payload()가 완료된 방을 실행 중으로 잘못 포함하지 않도록 보장한다.
-        clear_room_live_runtime(room_id, pid=pid)
+        clear_room_live_runtime(room_id, job_id=job_id, pid=pid)
         if current_chat_db and hasattr(current_chat_db, "update_room_status"):
             try:
                 final_watch_st = "completed" if is_success else "failed"
@@ -824,11 +825,24 @@ async def _watch_and_finish_web_job(
         except Exception:
             pass
 
+        try:
+            from bot.web.idle_compact import record_room_activity
+            record_room_activity(room_id, ts=completed_at)
+        except Exception:
+            pass
+        if resolved_session_id:
+            try:
+                current_update_last_activity = _get_mod_attr("update_last_activity", update_last_activity)
+                current_update_last_activity(ns=session_namespace)
+            except Exception:
+                pass
+
         logger.info("[web_jobs] 백그라운드 재부착 완료: %s (room=%s, msg_id=%s, task=%s)", job_id, room_id, msg_id, task_id)
     except asyncio.CancelledError:
-        is_user_cancel = (room_id in _user_cancelled_rooms) and not is_shutting_down()
-        _user_cancelled_rooms.discard(room_id)
-        if is_user_cancel:
+        cancel_reason = consume_job_cancel_reason(job_id, room_key=room_id)
+        is_steer_interrupt = (cancel_reason == "steer") and not is_shutting_down()
+        is_user_cancel = (cancel_reason == "user_cancel") and not is_shutting_down()
+        if is_steer_interrupt or is_user_cancel:
             await finalize_cancelled_watch_turn(
                 room_id=room_id,
                 room_key=room_id,
@@ -838,15 +852,18 @@ async def _watch_and_finish_web_job(
                 task_id=task_id,
                 channel=rec.get("channel", "web"),
                 is_orchestrator=is_orchestrator,
-                is_steer_interrupt=False,
+                is_steer_interrupt=is_steer_interrupt,
                 stream_text=live_snapshot.get("streamText") or "",
-                steps=steps,
+                steps=filter_dev_steps(steps, is_dev_task=is_dev_task),
                 model=rec.get("model") or get_model(),
                 effort=rec.get("effort") or get_effort(),
                 on_complete=None,
                 current_broadcast=current_broadcast,
                 current_chat_db=current_chat_db,
+                remove_job_fn=_remove_web_job,
+                temp_paths=(out_file, err_file),
             )
+            should_cleanup_job = False
         else:
             # 서버 종료/재시작으로 인한 취소 — 다음 기동 시 다시 재부착할 수 있도록 job/출력 파일 보존
             should_cleanup_job = False
@@ -866,12 +883,7 @@ async def _watch_and_finish_web_job(
             await tail_task
         except (asyncio.CancelledError, Exception):
             pass
-        if _active_agent_pids.get(room_id) == pid:
-            _active_agent_pids.pop(room_id, None)
-        if _active_watch_tasks.get(room_id) == asyncio.current_task():
-            _active_watch_tasks.pop(room_id, None)
-        _room_live_snapshots.pop(room_id, None)
-        _room_live_feeds.pop(room_id, None)
+        clear_room_live_runtime(room_id, job_id=job_id, pid=pid)
         if should_cleanup_job:
             _remove_web_job(job_id)
             _remove_job_files(out_file, err_file)

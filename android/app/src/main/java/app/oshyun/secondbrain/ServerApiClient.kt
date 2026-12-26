@@ -29,6 +29,7 @@ object ServerApiClient {
             conn = (URL("$cleanBase$path").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
+                instanceFollowRedirects = false
                 applyCommonHeaders(this, cleanBase)
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -36,7 +37,14 @@ object ServerApiClient {
                 writer.write(body.toString())
                 writer.flush()
             }
-            conn.responseCode in 200..299
+            if (conn.responseCode !in 200..299) return false
+            val contentType = conn.contentType.orEmpty().lowercase()
+            if (!contentType.contains("application/json")) return false
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+            if (raw.isEmpty()) return false
+            val json = JSONObject(raw)
+            if (json.has("ok") && !json.optBoolean("ok", false)) return false
+            true
         } catch (_: Exception) {
             false
         } finally {
@@ -80,6 +88,7 @@ object ServerApiClient {
             try {
                 conn = (URL("$cleanBase/api/widget/master-latest").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
+                    instanceFollowRedirects = false
                     applyCommonHeaders(this, cleanBase)
                 }
                 if (conn.responseCode !in 200..299) return@withContext null
@@ -99,6 +108,7 @@ object ServerApiClient {
             try {
                 conn = (URL("$cleanBase/api/app/version").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
+                    instanceFollowRedirects = false
                     applyCommonHeaders(this, cleanBase)
                 }
                 if (conn.responseCode !in 200..299) return@withContext null

@@ -828,13 +828,34 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
     }
   }
 
+  const capturedOpts = (options && options.sendOptions && typeof options.sendOptions === 'object')
+    ? { ...options.sendOptions }
+    : ((_nextSendOptions && typeof _nextSendOptions === 'object') ? { ..._nextSendOptions } : {});
+  const capturedReplyCtx = (options && options.replyContext && typeof options.replyContext === 'object')
+    ? { ...options.replyContext }
+    : ((typeof window !== 'undefined' && window._replyContext && typeof window._replyContext === 'object')
+      ? { ...window._replyContext }
+      : null);
+  const targetRoomOverride = (options && options.targetRoomId) ? String(options.targetRoomId).trim() : '';
+  const initialSourceRoom = targetRoomOverride ? getRoomById(targetRoomOverride) : getCurrentRoom();
+  const capturedSourceRoomId = initialSourceRoom ? initialSourceRoom.id : (targetRoomOverride || CORE_ROOM_ID);
+  const capturedSourceRoomTitle = (initialSourceRoom && initialSourceRoom.title && initialSourceRoom.title !== '새 대화')
+    ? String(initialSourceRoom.title).trim()
+    : '';
+
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     if (!hasAttachments && text) {
-      const queuedRoom = (options && options.targetRoomId) ? getRoomById(options.targetRoomId) : getCurrentRoom();
+      _nextSendOptions = null;
+      if (capturedReplyCtx && typeof clearReplyContext === 'function') {
+        clearReplyContext();
+      }
       pendingChatQueue.push({
         text,
         isVoiceTurn: effectiveVoiceTurn,
-        roomId: queuedRoom ? queuedRoom.id : currentRoomId,
+        roomId: capturedSourceRoomId || currentRoomId,
+        sendOptions: Object.keys(capturedOpts).length > 0 ? capturedOpts : null,
+        replyContext: capturedReplyCtx,
+        directSubRoom: Boolean(options && options.directSubRoom),
       });
       setChatInputText('');
       isImeComposing = false;
@@ -848,6 +869,8 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
     return;
   }
 
+  _nextSendOptions = null;
+
   let uploadedFiles = [];
   if (hasAttachments) {
     try {
@@ -860,7 +883,8 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
     }
   }
 
-  lastSentMessageTime = now;
+  const sendNow = Date.now();
+  lastSentMessageTime = sendNow;
   lastSentMessageText = text;
   currentSpeechTranscript = '';
   if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
@@ -874,13 +898,11 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   }
   clearComposerAttachments();
 
-  const clientMsgId = 'c-' + now + '-' + Math.random().toString(36).slice(2, 7);
-  const opts = (_nextSendOptions && typeof _nextSendOptions === 'object') ? _nextSendOptions : {};
-  _nextSendOptions = null;
-  const targetRoomOverride = (options && options.targetRoomId) ? String(options.targetRoomId).trim() : '';
-  const sourceRoom = targetRoomOverride ? getRoomById(targetRoomOverride) : getCurrentRoom();
-  const sourceRoomId = sourceRoom ? sourceRoom.id : (targetRoomOverride || CORE_ROOM_ID);
-  const sourceRoomTitle = (sourceRoom && sourceRoom.title && sourceRoom.title !== '새 대화') ? String(sourceRoom.title).trim() : '';
+  const clientMsgId = 'c-' + sendNow + '-' + Math.random().toString(36).slice(2, 7);
+  const opts = capturedOpts;
+  const sourceRoom = getRoomById(capturedSourceRoomId) || initialSourceRoom;
+  const sourceRoomId = capturedSourceRoomId;
+  const sourceRoomTitle = capturedSourceRoomTitle;
 
   // 마스터 단일 창구 라우팅: 하위 채팅방에서 보낸 사용자 요청은 해당 방 맥락을 첨부해 마스터(__core__)로 전달
   const shouldRouteToMaster = Boolean(
@@ -897,7 +919,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   const isNew = shouldRouteToMaster
     ? false
     : Boolean(!room || (!hasPriorMessages && (room.isNewSession === true || !targetSessionId)));
-  const replyCtx = (typeof window !== 'undefined' && window._replyContext) ? window._replyContext : null;
+  const replyCtx = capturedReplyCtx;
   const isExplicitReply = Boolean(
     !isNew &&
     replyCtx &&
@@ -938,12 +960,12 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       groupId: optimisticGroupId,
       containerId: optimisticGroupId,
       replyToGroupId: (isExplicitReply && targetGroupId) ? targetGroupId : undefined,
-      createdAt: now
+      createdAt: sendNow
     };
     if (isQueuedSend) {
       userMsg.queued = true;
       userMsg.queuePos = existingQueuedCount + 1;
-      userMsg._localPendingAt = now;
+      userMsg._localPendingAt = sendNow;
       liveState.queueCount = existingQueuedCount + 1;
     } else {
       liveState.isRunning = true;
@@ -953,16 +975,16 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       liveState.feed = '생각하는 중…';
       liveState.steps = [];
       liveState.streamText = '';
-      liveState.startedAt = now;
+      liveState.startedAt = sendNow;
       liveState.queueCount = 0;
-      liveState.optimisticPendingAt = now;
+      liveState.optimisticPendingAt = sendNow;
       syncLiveElapsedTimer();
     }
     upsertRoomMessage(room, userMsg);
     room.isNewSession = false;
     room.messageCount = room.messages.length;
-    room.updatedAt = now;
-    room.lastMessageAt = now;
+    room.updatedAt = sendNow;
+    room.lastMessageAt = sendNow;
     delete room.userCreatedEmpty;
     if (room.title === '새 대화' || !room.title) {
       const titleBase = text || (uploadedFiles.length ? `${uploadedFiles[0].name} 분석` : '사진 분석');
@@ -1006,6 +1028,15 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   lastRequestedRoomId = targetRoomId;
 
   const attachedPaths = uploadedFiles.map(f => f.path).filter(Boolean);
+  let dispatchTs = sendNow;
+  if (room) {
+    const lsBeforeSend = roomLiveStates[room.id];
+    if (lsBeforeSend && lsBeforeSend.isRunning && !lsBeforeSend.jobId && lsBeforeSend.optimisticPendingAt === sendNow) {
+      dispatchTs = Date.now();
+      lsBeforeSend.startedAt = dispatchTs;
+      lsBeforeSend.optimisticPendingAt = dispatchTs;
+    }
+  }
   try {
     socket.send(JSON.stringify({
       type: 'chat',
@@ -1037,7 +1068,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
         room.messages = room.messages.filter(m => !(m && m.clientMsgId === clientMsgId && m.queued));
       }
       const ls = roomLiveStates[room.id];
-      if (ls && !ls.jobId && ls.optimisticPendingAt === now) {
+      if (ls && !ls.jobId && (ls.optimisticPendingAt === dispatchTs || ls.optimisticPendingAt === sendNow)) {
         if (typeof clearRoomLiveState === 'function') clearRoomLiveState(room.id);
         else ls.isRunning = false;
         if (typeof syncLiveElapsedTimer === 'function') syncLiveElapsedTimer();

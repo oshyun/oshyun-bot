@@ -13,9 +13,11 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         AppPrefs.setFcmToken(applicationContext, token)
+        AppPrefs.setFcmTokenSynced(applicationContext, false)
         val serverUrl = AppPrefs.getServerUrl(applicationContext)
         serviceScope.launch {
-            ServerApiClient.registerFcmToken(serverUrl, token)
+            val ok = ServerApiClient.registerFcmToken(serverUrl, token)
+            AppPrefs.setFcmTokenSynced(applicationContext, ok)
         }
     }
 
@@ -25,36 +27,90 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
         val eventType = data["eventType"]?.trim().orEmpty().ifEmpty { "message" }
         val roomId = data["roomId"].orEmpty().trim()
         val roomKey = AppState.keyForRoom(roomId)
+        val turnId = (data["turnId"] ?: data["jobId"]).orEmpty().trim()
+        val incomingSeq = data["seq"]?.toLongOrNull() ?: 0L
         val mode = AppPrefs.getNotificationMode(applicationContext)
 
         when (eventType) {
             "progress_start", "progress_update" -> {
                 val title = data["title"].orEmpty().ifBlank { "second-bot" }
                 val body = data["body"].orEmpty().ifBlank { "응답 생성 중…" }
-                val startedAtMs = data["startedAt"]?.toLongOrNull()
-                    ?: AppState.runningRooms[roomKey]?.startedAtMs
-                    ?: System.currentTimeMillis()
-                AppState.runningRooms[roomKey] = RunningRoomInfo(
-                    roomId = roomId,
-                    title = title,
-                    statusText = body,
-                    startedAtMs = startedAtMs,
-                )
-                if (mode == "off") return
-                val viewingSameRoom = AppState.isForeground && roomId.isNotEmpty() && AppState.activeRoomId == roomId
-                if (mode == "background" && viewingSameRoom) return
-                NotificationHelper.showProgressNotification(
-                    context = applicationContext,
-                    roomId = roomId,
-                    title = title,
-                    statusText = body,
-                    startedAtMs = startedAtMs,
-                )
+                val rawStartedAt = data["startedAt"]?.toLongOrNull()
+                val elapsedMs = data["elapsedMs"]?.toLongOrNull()
+                val now = System.currentTimeMillis()
+
+                synchronized(AppState.progressLock) {
+                    val existing = AppState.runningRooms[roomKey]
+                    if (existing != null && incomingSeq > 0L && existing.seq > 0L && incomingSeq < existing.seq) {
+                        return
+                    }
+                    if (eventType == "progress_update" &&
+                        existing != null &&
+                        turnId.isNotEmpty() &&
+                        existing.turnId.isNotEmpty() &&
+                        existing.turnId != turnId
+                    ) {
+                        return
+                    }
+
+                    val isSameTurn = existing != null &&
+                        (
+                            (turnId.isNotEmpty() && existing.turnId == turnId) ||
+                                (eventType == "progress_update" && (turnId.isEmpty() || existing.turnId.isEmpty()))
+                            )
+                    val fallbackMs = if (isSameTurn) existing!!.startedAtMs else now
+                    val startedAtMs = AppState.normalizeStartedAtMs(
+                        startedAtMs = rawStartedAt,
+                        elapsedMs = elapsedMs,
+                        fallbackMs = fallbackMs,
+                    )
+                    val resolvedTurnId = turnId.ifEmpty { if (isSameTurn) existing?.turnId.orEmpty() else "" }
+                    val resolvedSeq = if (incomingSeq > 0L) incomingSeq else AppState.nextProgressSeq()
+
+                    AppState.runningRooms[roomKey] = RunningRoomInfo(
+                        roomId = roomKey,
+                        title = title,
+                        statusText = body,
+                        startedAtMs = startedAtMs,
+                        turnId = resolvedTurnId,
+                        seq = resolvedSeq,
+                        updatedAtMs = now,
+                    )
+                    if (mode == "off") return
+                    val viewingSameRoom = AppState.isForeground &&
+                        AppState.activeRoomId.isNotEmpty() &&
+                        AppState.keyForRoom(AppState.activeRoomId) == roomKey
+                    if (mode == "background" && viewingSameRoom) return
+                    NotificationHelper.showProgressNotification(
+                        context = applicationContext,
+                        roomId = roomKey,
+                        title = title,
+                        statusText = body,
+                        startedAtMs = startedAtMs,
+                    )
+                }
             }
 
             "progress_cancel", "progress_done" -> {
-                AppState.runningRooms.remove(roomKey)
-                NotificationHelper.cancelProgressNotification(applicationContext, roomId)
+                val cleared = synchronized(AppState.progressLock) {
+                    val existing = AppState.runningRooms[roomKey]
+                    if (existing != null &&
+                        turnId.isNotEmpty() &&
+                        existing.turnId.isNotEmpty() &&
+                        existing.turnId != turnId
+                    ) {
+                        return@synchronized false
+                    }
+                    if (existing != null && incomingSeq > 0L && existing.seq > 0L && incomingSeq < existing.seq) {
+                        return@synchronized false
+                    }
+                    AppState.runningRooms.remove(roomKey)
+                    NotificationHelper.cancelProgressNotification(applicationContext, roomKey)
+                    true
+                }
+                if (cleared && eventType == "progress_done" && roomKey == WidgetIntents.MASTER_ROOM_ID) {
+                    MasterResponseWidgetProvider.refreshAllAsync(applicationContext)
+                }
             }
 
             "app_update" -> {
@@ -71,12 +127,28 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
             }
 
             else -> {
-                AppState.runningRooms.remove(roomKey)
-                NotificationHelper.cancelProgressNotification(applicationContext, roomId)
+                val shouldClearProgress = synchronized(AppState.progressLock) {
+                    val existing = AppState.runningRooms[roomKey]
+                    val clear = existing == null ||
+                        turnId.isEmpty() ||
+                        existing.turnId.isEmpty() ||
+                        existing.turnId == turnId
+                    if (clear) {
+                        AppState.runningRooms.remove(roomKey)
+                        NotificationHelper.cancelProgressNotification(applicationContext, roomKey)
+                    }
+                    clear
+                }
+                if (roomKey == WidgetIntents.MASTER_ROOM_ID) {
+                    MasterResponseWidgetProvider.refreshAllAsync(applicationContext)
+                }
                 if (mode == "off") return
 
                 val isError = data["isError"] == "true"
-                if (mode == "background" && AppState.isForeground && roomId.isNotEmpty() && AppState.activeRoomId == roomId) {
+                val viewingSameRoom = AppState.isForeground &&
+                    AppState.activeRoomId.isNotEmpty() &&
+                    AppState.keyForRoom(AppState.activeRoomId) == roomKey
+                if (mode == "background" && viewingSameRoom) {
                     return
                 }
 
@@ -88,9 +160,10 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
                     context = applicationContext,
                     title = title,
                     body = body,
-                    roomId = roomId,
+                    roomId = roomKey,
                     channelId = channel,
                     isError = isError,
+                    cancelProgress = shouldClearProgress,
                 )
             }
         }

@@ -123,6 +123,9 @@ def reconcile_tasks(
     now: float,
     stall_seconds: int = STALL_SECONDS,
     latest_reply=None,
+    mono_now: float | None = None,
+    activity_mono: dict[str, float] | None = None,
+    missing_since_mono: dict[str, float] | None = None,
 ) -> list[tuple[str, dict]]:
     """진행 중 작업을 실시간 상태와 대조해 (task_id, 변경필드) 목록을 돌려준다(부작용 없음).
 
@@ -142,24 +145,46 @@ def reconcile_tasks(
             live.get(str(task.get("sessionId"))) if task.get("sessionId") else None
         )
         if run is not None:
+            if missing_since_mono is not None:
+                missing_since_mono.pop(tid, None)
             upd: dict[str, Any] = {}
             feed = str(run.get("feed") or "")
             step_count = len(run.get("steps") or [])
             progressed = feed != (task.get("feed") or "") or step_count != int(task.get("stepCount") or 0)
             if progressed:
                 upd.update(feed=feed, stepCount=step_count, lastActivityAt=now)
-            last_act = now if progressed else float(task.get("lastActivityAt") or task.get("updatedAt") or now)
+                if mono_now is not None and activity_mono is not None:
+                    activity_mono[tid] = mono_now
+            if mono_now is not None and activity_mono is not None:
+                if tid not in activity_mono:
+                    prior_wall = float(task.get("lastActivityAt") or task.get("updatedAt") or now)
+                    activity_mono[tid] = mono_now - max(0.0, now - prior_wall)
+                idle_elapsed = 0.0 if progressed else (mono_now - activity_mono[tid])
+            else:
+                last_act = now if progressed else float(task.get("lastActivityAt") or task.get("updatedAt") or now)
+                idle_elapsed = now - last_act
             if status == "stalled" and progressed:
                 upd["status"] = "running"
-            elif status == "running" and stall_seconds > 0 and now - last_act >= stall_seconds:
+            elif status == "running" and stall_seconds > 0 and idle_elapsed >= stall_seconds:
                 upd["status"] = "stalled"
             if upd:
                 changes.append((tid, upd))
             continue
 
         # 실행 흔적 없음 — 워커 완료 훅이 곧 기록할 수 있으므로 유예를 둔다.
-        if now - float(task.get("updatedAt") or now) < LOST_GRACE_SECONDS:
+        if mono_now is not None and missing_since_mono is not None:
+            if tid not in missing_since_mono:
+                prior_upd = float(task.get("updatedAt") or now)
+                missing_since_mono[tid] = mono_now - max(0.0, now - prior_upd)
+            missing_elapsed = mono_now - missing_since_mono[tid]
+        else:
+            missing_elapsed = now - float(task.get("updatedAt") or now)
+        if missing_elapsed < LOST_GRACE_SECONDS:
             continue
+        if missing_since_mono is not None:
+            missing_since_mono.pop(tid, None)
+        if activity_mono is not None:
+            activity_mono.pop(tid, None)
         reply = latest_reply(task.get("roomId"), float(task.get("createdAt") or 0)) if latest_reply else None
         if reply:
             if "🛑" in reply or "사용자에 의해 실행이 중단되었습니다" in reply or "작업이 취소되었습니다" in reply:
@@ -440,6 +465,9 @@ class MasterSupervisor:
         self._patrol_task: asyncio.Task | None = None
         self._last_signature = ""
         self._last_graph: dict | None = None
+        self._last_patrol_mono: float | None = None
+        self._activity_mono: dict[str, float] = {}
+        self._missing_since_mono: dict[str, float] = {}
 
     def _ensure_wake_event(self) -> asyncio.Event:
         try:
@@ -491,6 +519,9 @@ class MasterSupervisor:
             now=now,
             stall_seconds=self.stall_seconds,
             latest_reply=latest_reply_fn,
+            mono_now=time.monotonic(),
+            activity_mono=self._activity_mono,
+            missing_since_mono=self._missing_since_mono,
         ):
             master_tasks.update_task(tid, **upd)
             reconciled += 1
@@ -559,7 +590,11 @@ class MasterSupervisor:
 
         patrol = master_tasks.get_patrol_state()
         if self._patrol_enabled(patrol) and not self.patrol_running:
-            due = now - float(patrol.get("lastRunAt") or 0) >= self.interval_seconds
+            mono_now = time.monotonic()
+            if self._last_patrol_mono is not None:
+                due = (mono_now - self._last_patrol_mono) >= self.interval_seconds
+            else:
+                due = (now - float(patrol.get("lastRunAt") or 0)) >= self.interval_seconds
             targets = [t for t in master_tasks.list_tasks(include_closed=False, limit=500) if master_tasks.needs_attention(t)]
             if due and targets and not self.host.core_busy():
                 await self.start_patrol(reason="정기 점검", targets=targets)
@@ -596,6 +631,7 @@ class MasterSupervisor:
         if not targets:
             runs = int(master_tasks.get_patrol_state().get("runs") or 0) + 1
             summary_msg = f"자동 점검 완료: 이상 없음 (진행 중 {active_count}건, 미응답·오류 0건)"
+            self._last_patrol_mono = time.monotonic()
             master_tasks.update_patrol_state(
                 lastRunAt=now,
                 lastFinishedAt=now,
@@ -625,6 +661,7 @@ class MasterSupervisor:
 
         fut = await self.host.enqueue_patrol(prompt)
         runs = int(master_tasks.get_patrol_state().get("runs") or 0) + 1
+        self._last_patrol_mono = time.monotonic()
         master_tasks.update_patrol_state(
             lastRunAt=now,
             lastReason=reason,
@@ -659,6 +696,7 @@ class MasterSupervisor:
         except asyncio.CancelledError:
             # 사용자 요청에 양보(preempt)했거나 사용자가 취소함 → 잠시 후 재시도되도록 lastRunAt 을 당긴다.
             st = master_tasks.get_patrol_state()
+            self._last_patrol_mono = time.monotonic() - self.interval_seconds + PREEMPT_RETRY_SECONDS
             master_tasks.update_patrol_state(
                 status="preempted",
                 preempted=int(st.get("preempted") or 0) + 1,

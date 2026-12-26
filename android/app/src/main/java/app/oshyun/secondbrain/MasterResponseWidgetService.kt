@@ -310,7 +310,9 @@ private class MasterResponseViewsFactory(
         val cache = AppPrefs.getMasterWidgetCache(context)
         checkedKeys = AppPrefs.getWidgetCheckedKeys(context)
         expandedKeys = AppPrefs.getWidgetExpandedKeys(context)
-        val msgPrefix = cache.messageId.ifBlank { "latest" }
+        val msgPrefix = cache.messageId.ifBlank {
+            "${cache.body.hashCode()}_${cache.blocksJson.hashCode()}"
+        }
 
         val parsedRows = parseBlocksJson(cache.blocksJson, msgPrefix)
         rows = if (parsedRows.isNotEmpty()) {

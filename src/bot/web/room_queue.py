@@ -22,7 +22,7 @@ import bot.master.master_tasks as master_tasks
 
 
 
-from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, poke_master_supervisor
+from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, mark_job_cancelled, poke_master_supervisor
 
 _room_queue_locks: dict[str, asyncio.Lock] = {}
 
@@ -115,7 +115,6 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
         )
     kill_job_fn = _get_mod_attr("kill_job", kill_job)
     for r_key in target_keys:
-        _user_cancelled_rooms.add(r_key)
         q = _room_queues.get(r_key)
         if q is not None:
             while not q.empty():
@@ -146,6 +145,7 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
 
         snap = _room_live_snapshots.get(r_key)
         snap_tid = snap.get("taskId") if isinstance(snap, dict) else None
+        snap_jid = str(snap.get("jobId") or "").strip() if isinstance(snap, dict) else ""
         if snap_tid:
             try:
                 from bot.web.agent_reporting import cancel_slot_message_for_task
@@ -168,8 +168,12 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
         task = _active_watch_tasks.pop(r_key, None)
         has_live_task = task is not None and not task.done()
         if has_live_task:
+            mark_job_cancelled(snap_jid or None, "user_cancel", room_key=r_key)
             task.cancel()
             was_running = True
+        else:
+            # 실행 중인 watch_task가 없으면 후속 새 턴을 오염시킬 수 있는 stale 취소 플래그를 남기지 않는다.
+            _user_cancelled_rooms.discard(r_key)
         _room_live_feeds.pop(r_key, None)
         if _room_live_snapshots.pop(r_key, None) is not None:
             was_running = True
@@ -310,10 +314,10 @@ def interrupt_active_run_for_steer(
 ) -> str | None:
     """대기열은 보존한 채 현재 실행 중인 턴만 중단(steer)하고 기존 taskId를 반환한다."""
     r_key = target_room_id or "__default__"
-    _steered_rooms.add(r_key)
 
     snap = _room_live_snapshots.get(r_key)
     snap_tid = snap.get("taskId") if isinstance(snap, dict) else None
+    snap_jid = str(snap.get("jobId") or "").strip() if isinstance(snap, dict) else ""
     if snap_tid:
         try:
             from bot.web.agent_reporting import cancel_slot_message_for_task
@@ -334,6 +338,7 @@ def interrupt_active_run_for_steer(
         kill_job_fn(pid)
     task = _active_watch_tasks.pop(r_key, None)
     if task is not None and not task.done():
+        mark_job_cancelled(snap_jid or None, "steer", room_key=r_key)
         task.cancel()
     else:
         _steered_rooms.discard(r_key)

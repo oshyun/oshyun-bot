@@ -6,6 +6,7 @@ object AppPrefs {
     private const val PREFS_NAME = "oshyun_bot_prefs"
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_FCM_TOKEN = "fcm_token"
+    private const val KEY_FCM_TOKEN_SYNCED = "fcm_token_synced"
     private const val KEY_NOTIFICATION_MODE = "notification_mode"
     private const val KEY_MASTER_WIDGET_SUMMARY = "master_widget_summary"
     private const val KEY_MASTER_WIDGET_BODY = "master_widget_body"
@@ -28,7 +29,20 @@ object AppPrefs {
         prefs(context).getString(KEY_FCM_TOKEN, "") ?: ""
 
     fun setFcmToken(context: Context, token: String) {
-        prefs(context).edit().putString(KEY_FCM_TOKEN, token.trim()).apply()
+        val clean = token.trim()
+        val prev = getFcmToken(context)
+        val editor = prefs(context).edit().putString(KEY_FCM_TOKEN, clean)
+        if (clean != prev) {
+            editor.putBoolean(KEY_FCM_TOKEN_SYNCED, false)
+        }
+        editor.apply()
+    }
+
+    fun isFcmTokenSynced(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FCM_TOKEN_SYNCED, false)
+
+    fun setFcmTokenSynced(context: Context, synced: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FCM_TOKEN_SYNCED, synced).apply()
     }
 
     fun getNotificationMode(context: Context): String {
@@ -75,16 +89,22 @@ object AppPrefs {
         timeLabel: String,
         statusText: String = "",
     ) {
-        val prevMsgId = prefs(context).getString(KEY_MASTER_WIDGET_MSG_ID, "") ?: ""
-        val editor = prefs(context).edit()
+        val p = prefs(context)
+        val prevMsgId = p.getString(KEY_MASTER_WIDGET_MSG_ID, "") ?: ""
+        val prevBody = p.getString(KEY_MASTER_WIDGET_BODY, "") ?: ""
+        val prevBlocks = p.getString(KEY_MASTER_WIDGET_BLOCKS, "") ?: ""
+        val editor = p.edit()
             .putString(KEY_MASTER_WIDGET_MSG_ID, messageId)
             .putString(KEY_MASTER_WIDGET_SUMMARY, summary)
             .putString(KEY_MASTER_WIDGET_BODY, body)
             .putString(KEY_MASTER_WIDGET_BLOCKS, blocksJson)
             .putString(KEY_MASTER_WIDGET_TIME, timeLabel)
             .putString(KEY_MASTER_WIDGET_STATUS, statusText)
-        // 새 메시지가 도착하면 이전 메시지 전용 토글 상태를 정리해 누적 방지
-        if (messageId.isNotEmpty() && messageId != prevMsgId) {
+        // 새 메시지이거나 messageId가 비어 있어도 본문/블록이 달라지면 이전 토글 상태를 정리해 누적 방지
+        val contentChanged = body != prevBody || blocksJson != prevBlocks
+        val msgIdChanged = (messageId.isNotEmpty() && messageId != prevMsgId) ||
+            (messageId.isEmpty() && prevMsgId.isNotEmpty())
+        if (msgIdChanged || contentChanged) {
             editor.remove(KEY_MASTER_WIDGET_CHECKED_KEYS)
             editor.remove(KEY_MASTER_WIDGET_EXPANDED_KEYS)
         }

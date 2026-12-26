@@ -181,6 +181,9 @@ def resolve_progress_feed(
 WEB_PORT = int(os.getenv("WEB_PORT", os.getenv("VOICE_WEB_PORT", "8765")).strip() or "8765")
 
 _connected_websockets: set[web.WebSocketResponse] = set()
+_ws_send_queues: dict[Any, asyncio.Queue[str]] = {}
+_ws_writer_tasks: dict[Any, asyncio.Task[Any]] = {}
+_WS_SEND_QUEUE_MAXSIZE = 256
 # SSE 실시간 스트림 구독자 목록: (asyncio.Queue[dict], 허용 room_id 집합 또는 None=전체)
 _sse_subscribers: set[tuple[asyncio.Queue[dict[str, Any]], frozenset[str] | None]] = set()
 
@@ -215,7 +218,76 @@ _room_live_feeds: dict[str, str] = {}
 _room_live_snapshots: dict[str, dict[str, Any]] = {}
 _user_cancelled_rooms: set[str] = set()
 _steered_rooms: set[str] = set()
+_cancelled_jobs: dict[str, str] = {}
 _shutting_down: bool = False
+
+
+def mark_job_cancelled(
+    job_id: str | None,
+    reason: str = "user_cancel",
+    *,
+    room_key: str | None = None,
+) -> None:
+    """특정 job_id에 취소/steer 사유를 기록한다 (job_id 부재 시 레거시 방 집합 폴백)."""
+    clean_jid = str(job_id or "").strip()
+    clean_reason = str(reason or "user_cancel").strip() or "user_cancel"
+    if clean_jid:
+        _cancelled_jobs[clean_jid] = clean_reason
+    elif room_key:
+        if clean_reason == "steer":
+            _steered_rooms.add(room_key)
+        else:
+            _user_cancelled_rooms.add(room_key)
+
+
+def consume_job_cancel_reason(
+    job_id: str | None,
+    *,
+    room_key: str | None = None,
+) -> str | None:
+    """특정 job_id(및 레거시 room_key)의 취소/steer 사유를 소비하며 반환한다."""
+    clean_jid = str(job_id or "").strip()
+    reason: str | None = None
+    if clean_jid:
+        reason = _cancelled_jobs.pop(clean_jid, None)
+    if room_key:
+        if room_key in _steered_rooms:
+            _steered_rooms.discard(room_key)
+            if reason is None:
+                reason = "steer"
+        if room_key in _user_cancelled_rooms:
+            _user_cancelled_rooms.discard(room_key)
+            if reason is None:
+                reason = "user_cancel"
+    return reason
+
+
+def is_job_user_cancelled(
+    job_id: str | None,
+    *,
+    room_key: str | None = None,
+) -> bool:
+    """해당 job_id(또는 레거시 room_key)가 사용자에 의해 취소되었는지 반환한다."""
+    clean_jid = str(job_id or "").strip()
+    if clean_jid and _cancelled_jobs.get(clean_jid) == "user_cancel":
+        return True
+    if room_key and room_key in _user_cancelled_rooms:
+        return True
+    return False
+
+
+def unregister_websocket(ws: Any) -> None:
+    """WebSocket 연결 및 전용 송신 큐·라이터 태스크를 정리한다."""
+    _connected_websockets.discard(ws)
+    _ws_send_queues.pop(ws, None)
+    writer = _ws_writer_tasks.pop(ws, None)
+    if writer is not None and not writer.done():
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        if writer is not current:
+            writer.cancel()
 _master_supervisor: MasterSupervisor | None = None
 _master_supervisor_task: asyncio.Task | None = None
 _ws_event_seq: int = 0
@@ -411,6 +483,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             "asstMsgId": snap.get("asstMsgId"),
             "userMsgId": snap.get("userMsgId"),
             "clientMsgId": snap.get("clientMsgId"),
+            "groupId": snap.get("groupId"),
             "isRunning": True,
             "userText": snap.get("userText") or "",
             "channel": snap.get("channel") or "web",
@@ -433,6 +506,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
         "roomId": r_key,
         "sessionId": _room_session_ids.get(r_key),
         "jobId": "",
+        "groupId": None,
         "isRunning": is_running,
         "userText": "",
         "channel": "web",
@@ -468,6 +542,7 @@ def get_live_run_for_room(room_id: str | None) -> dict[str, Any] | None:
 def clear_room_live_runtime(
     room_key: str,
     *,
+    job_id: str | None = None,
     pid: int | None = None,
     task: asyncio.Task | None = None,
     clear_any_task: bool = False,
@@ -476,18 +551,31 @@ def clear_room_live_runtime(
 
     반드시 완료 보고·status 브로드캐스트보다 먼저 호출해 build_active_runs_payload()가
     종료된 방을 실행 중으로 잘못 포함하지 않도록 한다.
+    job_id가 주어지면 현재 스냅샷의 jobId가 일치할 때만 스냅샷·피드를 제거해
+    후속 새 턴의 런타임 상태를 덮어쓰지 않도록 보호한다.
     """
-    _room_live_snapshots.pop(room_key, None)
-    _room_live_feeds.pop(room_key, None)
-    if pid is None or _active_agent_pids.get(room_key) == pid:
+    clean_jid = str(job_id or "").strip() if job_id else None
+    snap = _room_live_snapshots.get(room_key)
+    snap_jid = str(snap.get("jobId") or "").strip() if isinstance(snap, dict) else ""
+    owns_snapshot = (not clean_jid) or (not snap_jid) or (snap_jid == clean_jid)
+
+    if owns_snapshot:
+        _room_live_snapshots.pop(room_key, None)
+        _room_live_feeds.pop(room_key, None)
+
+    if pid is not None:
+        if _active_agent_pids.get(room_key) == pid:
+            _active_agent_pids.pop(room_key, None)
+    elif owns_snapshot:
         _active_agent_pids.pop(room_key, None)
+
     target_task = task
     if target_task is None and not clear_any_task:
         try:
             target_task = asyncio.current_task()
         except RuntimeError:
             target_task = None
-    if clear_any_task:
+    if clear_any_task and owns_snapshot:
         _active_watch_tasks.pop(room_key, None)
     elif target_task is not None and _active_watch_tasks.get(room_key) == target_task:
         _active_watch_tasks.pop(room_key, None)
@@ -515,6 +603,57 @@ def build_active_runs_payload() -> list[dict[str, Any]]:
                 seen_identifiers.add(ident)
             active_runs.append(entry)
     return active_runs
+
+async def _ws_writer_loop(ws: Any, q: asyncio.Queue[tuple[str, asyncio.Future | None]]) -> None:
+    """단일 WebSocket 연결의 송신 큐를 FIFO 순서대로 직렬 전송한다."""
+    should_discard = False
+    try:
+        while True:
+            payload_str, done_fut = await q.get()
+            try:
+                if getattr(ws, "closed", False) or ws not in _connected_websockets:
+                    should_discard = True
+                    if done_fut is not None and not done_fut.done():
+                        done_fut.set_result(False)
+                    break
+                await ws.send_str(payload_str)
+                if done_fut is not None and not done_fut.done():
+                    done_fut.set_result(True)
+            except Exception:
+                should_discard = True
+                if done_fut is not None and not done_fut.done():
+                    done_fut.set_result(False)
+                break
+            finally:
+                q.task_done()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        while not q.empty():
+            try:
+                _, pending_fut = q.get_nowait()
+                if pending_fut is not None and not pending_fut.done():
+                    pending_fut.set_result(False)
+                q.task_done()
+            except Exception:
+                break
+        if _ws_writer_tasks.get(ws) is asyncio.current_task():
+            _ws_writer_tasks.pop(ws, None)
+        if _ws_send_queues.get(ws) is q:
+            _ws_send_queues.pop(ws, None)
+        if should_discard:
+            _connected_websockets.discard(ws)
+
+
+def _prune_stale_ws_writers() -> None:
+    """_connected_websockets에서 제거된 소켓의 잔여 송신 큐·라이터 태스크를 정리한다."""
+    for ws in list(_ws_send_queues.keys()):
+        if ws not in _connected_websockets or getattr(ws, "closed", False):
+            unregister_websocket(ws)
+    for ws in list(_ws_writer_tasks.keys()):
+        if ws not in _connected_websockets or getattr(ws, "closed", False):
+            unregister_websocket(ws)
+
 
 async def broadcast_ws_json(message_dict: dict) -> None:
     """연결된 모든 WebSocket 및 SSE 클라이언트에 JSON 이벤트를 브로드캐스트한다."""
@@ -545,20 +684,42 @@ async def broadcast_ws_json(message_dict: dict) -> None:
                 except Exception:
                     pass
 
+    _prune_stale_ws_writers()
     if not _connected_websockets:
         return
     payload_str = json.dumps(payload, ensure_ascii=False)
-    stale: list[web.WebSocketResponse] = []
+    stale: list[Any] = []
+    done_futs: list[asyncio.Future] = []
+    loop = asyncio.get_running_loop()
     for ws in list(_connected_websockets):
-        if ws.closed:
+        if getattr(ws, "closed", False):
             stale.append(ws)
             continue
+        q = _ws_send_queues.get(ws)
+        writer = _ws_writer_tasks.get(ws)
+        if writer is not None and (writer.done() or writer.get_loop() is not loop):
+            writer = None
+            q = None
+        if q is None:
+            q = asyncio.Queue(maxsize=_WS_SEND_QUEUE_MAXSIZE)
+            _ws_send_queues[ws] = q
+        if writer is None:
+            _ws_writer_tasks[ws] = asyncio.create_task(_ws_writer_loop(ws, q))
+        fut = loop.create_future()
         try:
-            await ws.send_str(payload_str)
-        except Exception:
+            q.put_nowait((payload_str, fut))
+            done_futs.append(fut)
+        except asyncio.QueueFull:
+            if not fut.done():
+                fut.set_result(False)
             stale.append(ws)
     for ws in stale:
-        _connected_websockets.discard(ws)
+        unregister_websocket(ws)
+    if done_futs:
+        await asyncio.gather(
+            *(asyncio.wait_for(asyncio.shield(f), timeout=0.05) for f in done_futs),
+            return_exceptions=True,
+        )
 
 _zombie_reaper_task: asyncio.Task | None = None
 

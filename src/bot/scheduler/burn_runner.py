@@ -133,8 +133,23 @@ def evaluate_burn_condition(
                 meta,
             )
 
-    # 4. 동일 리셋 주기 중복 실행 방지
-    if last_burned_cycle == reset_raw:
+    # 4. 동일 리셋 주기 중복 실행 방지 (UTC 분 단위 정규화 비교)
+    def _norm_reset_minute(raw_ts: str | None) -> int | None:
+        if not raw_ts:
+            return None
+        try:
+            dt = datetime.datetime.fromisoformat(str(raw_ts).strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            return int(dt.astimezone(datetime.timezone.utc).timestamp() // 60)
+        except Exception:
+            return None
+
+    last_min = _norm_reset_minute(last_burned_cycle)
+    curr_min = _norm_reset_minute(reset_raw)
+    if (last_min is not None and curr_min is not None and last_min == curr_min) or (
+        last_burned_cycle and last_burned_cycle == reset_raw
+    ):
         return False, f"이번 리셋 주기({reset_raw})에는 이미 버닝을 완료했습니다.", meta
 
     return (
@@ -196,10 +211,29 @@ async def _finish_burn_task(
         )
         s_out, _ = await status_proc.communicate()
         if s_out.strip():
-            await asyncio.create_subprocess_exec("git", "-C", wt_path, "add", "-A")
-            await asyncio.create_subprocess_exec(
-                "git", "-C", wt_path, "commit", "-m", f"feat(auto-burn): {title}"
+            add_proc = await asyncio.create_subprocess_exec(
+                "git", "-C", wt_path, "add", "-A",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
+            _, add_err = await add_proc.communicate()
+            if add_proc.returncode != 0:
+                logger.warning(
+                    "[burn_runner] git add 실패 (rc=%s): %s",
+                    add_proc.returncode,
+                    add_err.decode("utf-8", "replace").strip(),
+                )
+            else:
+                commit_proc = await asyncio.create_subprocess_exec(
+                    "git", "-C", wt_path, "commit", "-m", f"feat(auto-burn): {title}",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+                _, commit_err = await commit_proc.communicate()
+                if commit_proc.returncode != 0:
+                    logger.warning(
+                        "[burn_runner] git commit 실패 (rc=%s): %s",
+                        commit_proc.returncode,
+                        commit_err.decode("utf-8", "replace").strip(),
+                    )
 
         # diff --stat 확인
         diff_proc = await asyncio.create_subprocess_exec(
@@ -544,11 +578,23 @@ async def recover_stuck_burn_tasks(
                 curr_wt_path=wt_path,
             ):
                 run_res = None
+                resume_start_ts = time.time()
+                raw_started = curr_task.get("started_at")
+                if isinstance(raw_started, (int, float)) and float(raw_started) > 0:
+                    resume_start_ts = min(resume_start_ts, float(raw_started))
+                elif isinstance(raw_started, str) and raw_started.strip():
+                    try:
+                        parsed_dt = datetime.datetime.fromisoformat(raw_started.strip().replace("Z", "+00:00"))
+                        if parsed_dt.tzinfo is None:
+                            parsed_dt = parsed_dt.replace(tzinfo=datetime.timezone.utc)
+                        resume_start_ts = min(resume_start_ts, parsed_dt.timestamp())
+                    except Exception:
+                        pass
                 try:
                     run_res = await watch_agent(
                         curr_out_file,
                         pid=curr_pid,
-                        start_ts=time.time(),
+                        start_ts=resume_start_ts,
                         timeout=DEFAULT_BURN_TIMEOUT,
                         err_file=curr_err_file,
                     )
@@ -603,9 +649,29 @@ async def recover_stuck_burn_tasks(
             # 커밋 없이 프로세스가 죽은 경우: 자동 재트리거!
             # 기존 워크트리 정리
             if wt_path and os.path.exists(wt_path):
-                await asyncio.create_subprocess_exec("git", "-C", ROOT_DIR, "worktree", "remove", "--force", wt_path)
+                rm_proc = await asyncio.create_subprocess_exec(
+                    "git", "-C", ROOT_DIR, "worktree", "remove", "--force", wt_path,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+                _, rm_err = await rm_proc.communicate()
+                if rm_proc.returncode != 0:
+                    logger.warning(
+                        "[burn_runner] git worktree remove 실패 (rc=%s): %s",
+                        rm_proc.returncode,
+                        rm_err.decode("utf-8", "replace").strip(),
+                    )
             if branch_name:
-                await asyncio.create_subprocess_exec("git", "-C", ROOT_DIR, "branch", "-D", branch_name)
+                br_proc = await asyncio.create_subprocess_exec(
+                    "git", "-C", ROOT_DIR, "branch", "-D", branch_name,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+                _, br_err = await br_proc.communicate()
+                if br_proc.returncode != 0:
+                    logger.warning(
+                        "[burn_runner] git branch -D 실패 (rc=%s): %s",
+                        br_proc.returncode,
+                        br_err.decode("utf-8", "replace").strip(),
+                    )
 
             burn_todo.update_task(
                 tid,

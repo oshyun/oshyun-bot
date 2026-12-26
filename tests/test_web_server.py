@@ -4567,9 +4567,9 @@ assert.strictEqual(app.state().roomsRefreshCount, 1);
         cur_room_block = content.split("function getCurrentRoom(")[1].split("function getWorkdirForRoom(")[0]
         self.assertIn("orchIds.includes(currentRoomId)", cur_room_block)
 
-        # 5. visibilitychange 이벤트 리스너의 룸 컨텍스트 보존(preservedRoomId) 및 복구
-        self.assertIn("const preservedRoomId = currentRoomId;", content)
-        self.assertIn("currentRoomId = preservedRoomId;", content)
+        # 5. visibilitychange 이벤트 리스너의 통합 라이프사이클 동기화 (수동 방 전환 롤백 없이 갱신)
+        self.assertIn("triggerAppLifecycleRoomSync", content)
+        self.assertNotIn("currentRoomId = preservedRoomId;", content)
 
     def test_memory_rebalance_dynamic_parent_ui_wiring(self):
         """웹 UI 메모리 리밸런싱이 선택 에이전트(master/second_brain/bot_dev)에 따라 동적 parentAgentId로 스폰하는지 검증."""

@@ -32,21 +32,9 @@ function _connectSseFallback() {
       try {
         const parsed = JSON.parse(ev.data);
         if (parsed && parsed.type === 'snapshot' && Array.isArray(parsed.activeRuns)) {
-          parsed.activeRuns.forEach(run => {
-            if (!run || !run.roomId) return;
-            const live = roomLiveStates[run.roomId] || (roomLiveStates[run.roomId] = {});
-            live.isRunning = Boolean(run.isRunning);
-            if (run.jobId) live.jobId = run.jobId;
-            if (run.taskId) live.taskId = run.taskId;
-            if (typeof run.streamText === 'string' && run.streamText.length >= (live.streamText || '').length) {
-              live.streamText = run.streamText;
-            }
-            if (Array.isArray(run.steps) && run.steps.length > 0) live.steps = run.steps;
-            if (run.feed) live.feed = run.feed;
-            if (typeof scheduleSubAgentSlotLiveUpdate === 'function') {
-              scheduleSubAgentSlotLiveUpdate(run.roomId, run.taskId || '');
-            }
-          });
+          if (typeof applyActiveRunsSnapshot === 'function') {
+            applyActiveRunsSnapshot(parsed.activeRuns, true);
+          }
           return;
         }
         if (parsed && typeof handleWsEvent === 'function') {
@@ -118,6 +106,9 @@ function connectWs() {
       sendUserMessage(queued.text, queued.isVoiceTurn, {
         targetRoomId: queued.roomId,
         skipFocus: Boolean(queued.roomId && queued.roomId !== currentRoomId),
+        sendOptions: queued.sendOptions || null,
+        replyContext: queued.replyContext || null,
+        directSubRoom: Boolean(queued.directSubRoom),
       });
     }
   };
@@ -231,8 +222,10 @@ function upsertRoomMessage(room, msgObj, options = {}) {
       if (!m) continue;
       const mRole = m.sender || m.role || 'assistant';
       if (mRole !== incRole) continue;
+      const mClientId = m.clientMsgId ? String(m.clientMsgId).trim() : null;
+      if (incClientId && mClientId && incClientId !== mClientId) continue;
       const mHasId = (m.id !== undefined && m.id !== null && m.id !== '');
-      const sameUnidentified = (!mHasId && !m.clientMsgId) || (incId !== null && !mHasId) || Boolean(m.queued && !incClientId);
+      const sameUnidentified = (!mHasId && !mClientId) || (incId !== null && !mHasId) || Boolean(m.queued && !incClientId);
       if (sameUnidentified && String(m.text || '').trim() === incText) {
         matchIdx = i;
         break;
@@ -631,10 +624,6 @@ function resolveChatRoomStatus(room, roomIdOrDisplay = '') {
       if (isLiveForNewerTask) {
         return 'running';
       }
-      if (checkLive) {
-        checkLive.isRunning = false;
-        checkLive.feed = '';
-      }
       const isErr = Boolean(bypassMsg.isError || (typeof bypassMsg.text === 'string' && (bypassMsg.text.startsWith('⚠️') || bypassMsg.text.startsWith('🛑'))));
       return isErr ? 'failed' : 'done';
     }
@@ -650,8 +639,6 @@ function resolveChatRoomStatus(room, roomIdOrDisplay = '') {
       if (hasServerActive && !isActiveInServer) {
         const keepOpt = typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(live);
         if (keepOpt) return 'running';
-        // 서버의 활성 실행 목록(activeRuns)에 없는 고착된 클라이언트 상태 자동 치유
-        _clearLiveStateSafe(roomId, { markTerminal: true });
       } else {
         return 'running';
       }
@@ -1580,7 +1567,7 @@ function handleWsEvent(data) {
       dispLive.isRunning = true;
       dispLive.optimisticPendingAt = localMountedAt;
       if (data.taskId) dispLive.taskId = String(data.taskId);
-      if (!dispLive.startedAt) dispLive.startedAt = localMountedAt;
+      dispLive.startedAt = localMountedAt;
       if (!dispLive.feed || data.steered) {
         dispLive.feed = data.steered ? '방향 전환(steer) 실행 중…' : '생각하는 중…';
       }
@@ -1803,16 +1790,22 @@ function handleWsEvent(data) {
   }
 
   function _handleWsTurnSteered(data, targetRoom, liveState, isCurrentRoom, isThreadRoom) {
-    if (typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer();
+    if (isCurrentRoom && typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer(targetRoom.id);
+    const oldJobId = liveState.jobId ? String(liveState.jobId) : '';
+    if (oldJobId && typeof markJobTerminal === 'function') {
+      markJobTerminal(oldJobId);
+    }
+    const steerNow = Date.now();
+    liveState.jobId = '';
     liveState.isRunning = true;
-    liveState.optimisticPendingAt = Date.now();
+    liveState.optimisticPendingAt = steerNow;
     liveState.isAdvancingQueue = false;
     liveState.taskId = data.taskId || '';
     liveState.feed = '방향 전환(steer) 실행 중…';
     liveState.steps = [];
     liveState.streamText = '';
     targetRoom.status = 'running';
-    if (!liveState.startedAt) liveState.startedAt = Date.now();
+    liveState.startedAt = steerNow;
     syncLiveElapsedTimer();
     if (Array.isArray(targetRoom.messages) && (data.text || data.clientMsgId || data.userMsgId)) {
       const sRole = data.channel === 'task_report' ? 'sub-agent' : 'user';
@@ -1871,7 +1864,7 @@ function handleWsEvent(data) {
     }
     if (isCurrentRoom) {
       setOrbState('thinking', liveState.feed);
-      updateLiveStreamMarkdownDom(liveState.streamText);
+      updateLiveStreamMarkdownDom(liveState.streamText, targetRoom.id);
       updateLiveFeedDom(liveState.feed);
     }
     if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();
@@ -1964,8 +1957,8 @@ function handleWsEvent(data) {
   }
 
   function _handleWsTurnCancelled(data, targetRoom, liveState, isCurrentRoom, isThreadRoom) {
-    if (typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer();
     if (data.steered) {
+      if (isCurrentRoom && typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer(targetRoom.id);
       liveState.steps = [];
       liveState.streamText = '';
       if (isCurrentRoom) {
@@ -1975,6 +1968,12 @@ function handleWsEvent(data) {
       if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();
       return;
     }
+    const isStaleJob = Boolean(data.jobId && liveState.jobId && data.jobId !== liveState.jobId);
+    if (isStaleJob) {
+      if (typeof markJobTerminal === 'function') markJobTerminal(data.jobId);
+      return;
+    }
+    if (isCurrentRoom && typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer(targetRoom.id);
     if (data.jobId && typeof markJobTerminal === 'function') {
       markJobTerminal(data.jobId);
     }
@@ -2132,8 +2131,11 @@ function handleWsEvent(data) {
       }
     }
     if (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks)) {
+      const cleanTaskId = taskId ? String(taskId).trim() : '';
       latestMasterTasks.forEach(t => {
-        if (t && (t.roomId === subRoomId || (taskId && t.id === taskId))) {
+        if (!t) return;
+        const matched = cleanTaskId ? (t.id === cleanTaskId) : (t.roomId === subRoomId);
+        if (matched) {
           t.status = finalStatus;
           if (finalStatus !== 'running') t.finishedAt = Date.now() / 1000;
         }
@@ -2142,8 +2144,21 @@ function handleWsEvent(data) {
   }
 
   function _handleWsTurnResult(data, targetRoom, liveState, isCurrentRoom, isThreadRoom) {
-    if (typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer();
     const isDelegationResult = data.turnType === 'delegation_result';
+    const isStaleJobResult = Boolean(
+      !isDelegationResult &&
+      liveState.isRunning &&
+      liveState.jobId &&
+      data.jobId &&
+      data.jobId !== liveState.jobId
+    );
+    if (isStaleJobResult) {
+      if (data.jobId && typeof markJobTerminal === 'function') {
+        markJobTerminal(data.jobId);
+      }
+      return;
+    }
+    if (isCurrentRoom && typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer(targetRoom.id);
     const replyText = data.text || data.result || '';
     const finalSteps = filterToolSteps((Array.isArray(data.steps) && data.steps.length > 0) ? data.steps : (isDelegationResult ? [] : [...liveState.steps]));
     const remainingQueued = getQueuedMessagesCount(targetRoom);
@@ -2176,14 +2191,7 @@ function handleWsEvent(data) {
       }
     }
 
-    const isStaleJobResult = Boolean(
-      !isDelegationResult &&
-      liveState.isRunning &&
-      liveState.jobId &&
-      data.jobId &&
-      data.jobId !== liveState.jobId
-    );
-    if (!isDelegationResult && !isStaleJobResult) {
+    if (!isDelegationResult) {
       targetRoom.status = remainingQueued > 0 ? 'running' : (data.interrupted ? 'failed' : 'completed');
       _finishLiveInEvent(targetRoom.id, remainingQueued);
     }
@@ -2250,6 +2258,7 @@ function handleWsEvent(data) {
         }
         if (oldRoomId !== data.sessionId && roomLiveStates[oldRoomId]) {
           roomLiveStates[data.sessionId] = roomLiveStates[oldRoomId];
+          delete roomLiveStates[oldRoomId];
         }
       }
     }
@@ -2375,6 +2384,11 @@ function handleWsEvent(data) {
   }
 
   function _handleWsTurnError(data, targetRoom, liveState, isCurrentRoom) {
+    const isStaleJob = Boolean(data.jobId && liveState.jobId && data.jobId !== liveState.jobId);
+    if (isStaleJob) {
+      if (typeof markJobTerminal === 'function') markJobTerminal(data.jobId);
+      return;
+    }
     const errMsg = '⚠️ ' + (data.message || data.error || '실행 중 오류가 발생했습니다.');
     const remainingQueued = getQueuedMessagesCount(targetRoom);
     if (data.jobId && typeof markJobTerminal === 'function') markJobTerminal(data.jobId);
@@ -2569,8 +2583,7 @@ function handleTurnContainerAssigned(data) {
         const mCid = m.containerId || m.groupId || m.group_id || null;
         const matchById = Boolean(m.id && msgIdSet.has(m.id));
         const matchByOldCid = Boolean(oldCid && mCid === oldCid);
-        const matchPendingLive = Boolean(!oldCid && !mCid && msgIdSet.size === 0);
-        const matched = Boolean(matchById || matchByOldCid || matchPendingLive);
+        const matched = Boolean(matchById || matchByOldCid);
         if (matched || (resolvedTitle && mCid === newCid)) {
           if (matched) {
             m.groupId = newCid;

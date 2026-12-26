@@ -143,9 +143,47 @@ function updateLiveAgentStepInDom(stepIndex, step, allSteps) {
   }
 }
 
-let _liveStreamTargetText = '';
-let _liveStreamRenderedText = '';
-let _liveStreamRafId = null;
+const _liveStreamStateByRoom = Object.create(null);
+let _activeLiveStreamRoomId = null;
+
+function _resolveLiveStreamRoomId(roomId) {
+  if (roomId !== undefined && roomId !== null && String(roomId).trim() !== '') {
+    return String(roomId).trim();
+  }
+  if (typeof currentRoomId !== 'undefined' && currentRoomId) {
+    return String(currentRoomId);
+  }
+  return '__default__';
+}
+
+function _getLiveStreamState(roomId) {
+  const rid = _resolveLiveStreamRoomId(roomId);
+  if (!_liveStreamStateByRoom[rid]) {
+    _liveStreamStateByRoom[rid] = { targetText: '', renderedText: '', rafId: null };
+  }
+  return { rid, state: _liveStreamStateByRoom[rid] };
+}
+
+function resetLiveStreamBuffer(roomId = null) {
+  const clearOne = (rid) => {
+    const st = _liveStreamStateByRoom[rid];
+    if (!st) return;
+    if (st.rafId) {
+      cancelAnimationFrame(st.rafId);
+      st.rafId = null;
+    }
+    st.targetText = '';
+    st.renderedText = '';
+  };
+  if (roomId !== undefined && roomId !== null && String(roomId).trim() !== '') {
+    const rid = String(roomId).trim();
+    clearOne(rid);
+    if (_activeLiveStreamRoomId === rid) _activeLiveStreamRoomId = null;
+  } else {
+    Object.keys(_liveStreamStateByRoom).forEach(clearOne);
+    _activeLiveStreamRoomId = null;
+  }
+}
 
 function syncLiveThinkingVisibility(isStreaming) {
   const thinkingEl = document.getElementById('live-thinking-line');
@@ -165,8 +203,19 @@ function _applyLiveStreamDom(streamEl, text, isStreaming) {
   }
 }
 
-function _runSmoothStreamTick() {
-  _liveStreamRafId = null;
+function _runSmoothStreamTick(roomId) {
+  const rid = _resolveLiveStreamRoomId(roomId);
+  const st = _liveStreamStateByRoom[rid];
+  if (!st) return;
+  st.rafId = null;
+
+  if (
+    (_activeLiveStreamRoomId && _activeLiveStreamRoomId !== rid) ||
+    (typeof currentRoomId !== 'undefined' && currentRoomId && rid !== '__default__' && rid !== String(currentRoomId))
+  ) {
+    return;
+  }
+
   let streamEl = document.getElementById('live-stream-md');
   if (!streamEl) {
     if (typeof renderMessagesForCurrentRoom === 'function') {
@@ -176,14 +225,14 @@ function _runSmoothStreamTick() {
     if (!streamEl) return;
   }
 
-  const targetLen = _liveStreamTargetText.length;
-  const renderedLen = _liveStreamRenderedText.length;
+  const targetLen = st.targetText.length;
+  const renderedLen = st.renderedText.length;
   const remaining = targetLen - renderedLen;
 
   if (remaining <= 0) {
-    if (_liveStreamRenderedText !== _liveStreamTargetText) {
-      _liveStreamRenderedText = _liveStreamTargetText;
-      _applyLiveStreamDom(streamEl, _liveStreamRenderedText, true);
+    if (st.renderedText !== st.targetText) {
+      st.renderedText = st.targetText;
+      _applyLiveStreamDom(streamEl, st.renderedText, true);
     }
     return;
   }
@@ -207,37 +256,62 @@ function _runSmoothStreamTick() {
   }
 
   const nextLen = Math.min(targetLen, renderedLen + step);
-  _liveStreamRenderedText = _liveStreamTargetText.slice(0, nextLen);
+  st.renderedText = st.targetText.slice(0, nextLen);
 
-  _applyLiveStreamDom(streamEl, _liveStreamRenderedText, true);
+  _applyLiveStreamDom(streamEl, st.renderedText, true);
 
-  if (_liveStreamRenderedText.length < targetLen) {
-    _liveStreamRafId = requestAnimationFrame(_runSmoothStreamTick);
+  if (st.renderedText.length < targetLen) {
+    st.rafId = requestAnimationFrame(() => _runSmoothStreamTick(rid));
   }
 }
 
-function updateLiveStreamMarkdownDom(streamText) {
-  _liveStreamTargetText = streamText || '';
-  if (!_liveStreamRafId) {
-    _liveStreamRafId = requestAnimationFrame(_runSmoothStreamTick);
-  }
-}
-
-function flushLiveStreamBuffer() {
-  if (_liveStreamRafId) {
-    cancelAnimationFrame(_liveStreamRafId);
-    _liveStreamRafId = null;
-  }
-  _liveStreamRenderedText = _liveStreamTargetText;
-  const streamEl = document.getElementById('live-stream-md');
-  if (streamEl) {
-    streamEl.classList.remove('is-streaming');
-    if (_liveStreamTargetText) {
-      _applyLiveStreamDom(streamEl, _liveStreamTargetText, false);
+function updateLiveStreamMarkdownDom(streamText, roomId = null) {
+  const { rid, state } = _getLiveStreamState(roomId);
+  if (_activeLiveStreamRoomId && _activeLiveStreamRoomId !== rid) {
+    const prev = _liveStreamStateByRoom[_activeLiveStreamRoomId];
+    if (prev && prev.rafId) {
+      cancelAnimationFrame(prev.rafId);
+      prev.rafId = null;
     }
   }
-  _liveStreamTargetText = '';
-  _liveStreamRenderedText = '';
+  _activeLiveStreamRoomId = rid;
+  state.targetText = streamText || '';
+  if (!state.rafId) {
+    state.rafId = requestAnimationFrame(() => _runSmoothStreamTick(rid));
+  }
+}
+
+function flushLiveStreamBuffer(roomId = null) {
+  const hasExplicitRoom = roomId !== undefined && roomId !== null && String(roomId).trim() !== '';
+  const targetRid = hasExplicitRoom
+    ? String(roomId).trim()
+    : (_activeLiveStreamRoomId || _resolveLiveStreamRoomId(null));
+  const st = _liveStreamStateByRoom[targetRid];
+  if (!st) return;
+
+  if (st.rafId) {
+    cancelAnimationFrame(st.rafId);
+    st.rafId = null;
+  }
+  st.renderedText = st.targetText;
+  const isCurrentDomRoom = !hasExplicitRoom ||
+    typeof currentRoomId === 'undefined' ||
+    !currentRoomId ||
+    targetRid === String(currentRoomId);
+  if (isCurrentDomRoom) {
+    const streamEl = document.getElementById('live-stream-md');
+    if (streamEl) {
+      streamEl.classList.remove('is-streaming');
+      if (st.targetText) {
+        _applyLiveStreamDom(streamEl, st.targetText, false);
+      }
+    }
+  }
+  st.targetText = '';
+  st.renderedText = '';
+  if (_activeLiveStreamRoomId === targetRid) {
+    _activeLiveStreamRoomId = null;
+  }
 }
 
 function decodeSafeUrlPart(val) {

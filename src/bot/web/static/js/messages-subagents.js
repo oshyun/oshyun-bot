@@ -1112,29 +1112,49 @@ function extractSlotMetadata(m) {
     }
     const taskSt = matchedTask ? String(matchedTask.status || '').toLowerCase() : '';
     const stepSt = bypassStepObj ? String(bypassStepObj.status || '').toLowerCase() : '';
+    const slotSt = String(m.slotStatus || '').toLowerCase();
     const subRoomSt = subRoom ? String(subRoom.status || '').toLowerCase() : '';
     const isTaskTerminal = ['done', 'completed', 'failed', 'error', 'cancelled', 'stalled', 'superseded'].includes(taskSt)
-      || ['done', 'completed', 'failed', 'error', 'cancelled', 'superseded', 'lost'].includes(stepSt);
+      || ['done', 'completed', 'failed', 'error', 'cancelled', 'superseded', 'lost'].includes(stepSt)
+      || ['done', 'completed', 'failed', 'error', 'cancelled', 'superseded', 'lost'].includes(slotSt);
     const isRoomTerminal = ['completed', 'failed', 'error', 'cancelled'].includes(subRoomSt);
-    const rawCreated = Number(m.createdAt || 0);
-    const createdMs = rawCreated > 0 ? (rawCreated < 1e12 ? rawCreated * 1000 : rawCreated) : 0;
-    const effectiveCreatedMs = Number(m._localMountedAt || createdMs || 0);
-    const slotAgeMs = effectiveCreatedMs > 0 ? (Date.now() - effectiveCreatedMs) : 0;
+    const createdMs = typeof parseTimestampMs === 'function'
+      ? parseTimestampMs(m.createdAt)
+      : (() => {
+        const rawCreated = Number(m.createdAt || 0);
+        if (Number.isFinite(rawCreated) && rawCreated > 0) return rawCreated < 1e12 ? rawCreated * 1000 : rawCreated;
+        const parsed = m.createdAt ? Date.parse(String(m.createdAt)) : NaN;
+        return Number.isFinite(parsed) ? parsed : 0;
+      })();
     const isExplicitlyActiveSlot = Boolean(
-      m.isSlotPlaceholder === true && (stepSt === 'running' || stepSt === 'queued' || !stepSt)
+      m.isSlotPlaceholder === true && (
+        stepSt === 'running' || stepSt === 'queued' ||
+        slotSt === 'running' || slotSt === 'queued' ||
+        (!stepSt && !slotSt)
+      )
     );
-    const isFreshSlot = effectiveCreatedMs > 0 && slotAgeMs >= 0 && slotAgeMs <= 15000;
-    const isSlotAgedOut = hasServerActive && Boolean(childRoomId) && stepSt !== 'queued' && effectiveCreatedMs > 0 && slotAgeMs > 15000;
     const isChildOptPending = Boolean(childLive && typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(childLive));
-    if (childLive && childLive.isRunning && !isChildServerRunning && !isTaskTerminal && isRoomTerminal && !(isExplicitlyActiveSlot && isFreshSlot)) {
-      if (!isChildOptPending) {
-        if (typeof clearRoomLiveState === 'function') clearRoomLiveState(childRoomId, { markTerminal: true });
-        else childLive.isRunning = false;
-      }
-    }
-    const isChildLiveRunning = isLiveStateOwnedBySlot(childLive, targetThreadTaskId, bypassStepObj);
-    const isRoomTerminalStale = isRoomTerminal && isExplicitlyActiveSlot && !isTaskTerminal && (isFreshSlot || isChildOptPending);
-    const isAuthoritativelyFinished = isTaskTerminal || (!isChildLiveRunning && !isChildServerRunning && ((isRoomTerminal && !isRoomTerminalStale) || isSlotAgedOut));
+    const hasExplicitActiveTask = Boolean(
+      matchedTask && ['running', 'queued', 'in_progress', 'processing'].includes(taskSt)
+    );
+    const hasMatchingActiveTaskId = Boolean(
+      targetThreadTaskId && childLive && childLive.isRunning && childLive.taskId && String(childLive.taskId) === String(targetThreadTaskId)
+    );
+    const isChildLiveRunning = Boolean(
+      isLiveStateOwnedBySlot(childLive, targetThreadTaskId, bypassStepObj) &&
+      (isChildServerRunning || !hasServerActive || isChildOptPending || hasExplicitActiveTask || !isRoomTerminal)
+    );
+    const localMountedMs = Number(m._localMountedAt || 0);
+    const isFreshLocalSlot = Boolean(
+      localMountedMs > 0 && (Date.now() - localMountedMs) >= 0 && (Date.now() - localMountedMs) < 15000
+    );
+    const isRoomTerminalStale = Boolean(
+      isRoomTerminal && isExplicitlyActiveSlot && !isTaskTerminal &&
+      (isChildOptPending || hasExplicitActiveTask || hasMatchingActiveTaskId || isFreshLocalSlot)
+    );
+    const isAuthoritativelyFinished = isTaskTerminal || (
+      !isChildLiveRunning && !isChildServerRunning && !hasExplicitActiveTask && isRoomTerminal && !isRoomTerminalStale
+    );
 
     isSlotPending = !String(m.text || '').trim() && !isAuthoritativelyFinished && (
       Boolean(m.isSlotPlaceholder) ||

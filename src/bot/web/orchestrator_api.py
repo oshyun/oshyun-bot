@@ -457,7 +457,7 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
 
     if task_id and channel == "task_report" and master_tasks.get_task(task_id) and not master_tasks.claim_report(task_id):
         return web.json_response({"ok": True, "status": "duplicate", "taskId": task_id})
-    if not task_id and channel == "task_report" and room_id and is_room_completion_recently_reported(room_id):
+    if not task_id and channel == "task_report" and room_id and is_room_completion_recently_reported(room_id, content=message):
         return web.json_response({"ok": True, "status": "duplicate", "roomId": room_id})
 
     current_enqueue = _get_mod_attr("enqueue_room_turn", enqueue_room_turn)
@@ -613,6 +613,25 @@ def _build_task_event_prompt(
     return "\n".join(event_lines)
 
 
+_seen_task_event_keys: dict[tuple[str, str, int], float] = {}
+_TASK_EVENT_IDEMPOTENCY_TTL = 600.0
+
+
+def _claim_task_event_idempotency(task_id: str, event_type: str, attempt: int) -> bool:
+    """(task_id, event_type, attempt) 멱등 키를 선점한다. 이미 처리된 경우 False."""
+    key = (task_id, event_type, attempt)
+    now_mono = time.monotonic()
+    prev = _seen_task_event_keys.get(key)
+    if prev is not None and (now_mono - prev) <= _TASK_EVENT_IDEMPOTENCY_TTL:
+        return False
+    _seen_task_event_keys[key] = now_mono
+    if len(_seen_task_event_keys) > 512:
+        expired = [k for k, ts in _seen_task_event_keys.items() if (now_mono - ts) > _TASK_EVENT_IDEMPOTENCY_TTL]
+        for k in expired:
+            _seen_task_event_keys.pop(k, None)
+    return True
+
+
 async def handle_task_events_callback(request: web.Request) -> web.Response:
     """POST /v1/callbacks/task-events — `agy_wrapper.py` 가 보내는 서브 태스크 보고를 수신한다."""
     payload, err = await parse_json_dict(request)
@@ -633,6 +652,15 @@ async def handle_task_events_callback(request: web.Request) -> web.Response:
         attempt = max(1, int(payload.get("attempt") or 1))
     except (TypeError, ValueError):
         attempt = 1
+
+    if not _claim_task_event_idempotency(task_id, event_type, attempt):
+        return web.json_response({
+            "ok": True,
+            "status": "duplicate",
+            "task_id": task_id,
+            "event_type": event_type,
+            "attempt": attempt,
+        })
 
     summary = cap_summary_text(str(payload.get("summary") or ""))
     missing_raw = payload.get("missing_reason") if "missing_reason" in payload else payload.get("missingReason")
@@ -679,7 +707,14 @@ async def handle_task_events_callback(request: web.Request) -> web.Response:
     master_tasks.update_task(task_id, note=note_text, **ledger_fields)
 
     if event_type == "COMPLETED" and not requires_intervention:
-        master_tasks.claim_report(task_id)
+        if not master_tasks.claim_report(task_id):
+            return web.json_response({
+                "ok": True,
+                "status": "duplicate",
+                "task_id": task_id,
+                "event_type": event_type,
+                "attempt": attempt,
+            })
 
     try:
         event_summary = master_memory.format_task_event_memory(

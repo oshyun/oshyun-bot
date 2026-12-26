@@ -397,17 +397,14 @@ window.addEventListener('DOMContentLoaded', () => {
           if (typeof renderMessagesForCurrentRoom === 'function') renderMessagesForCurrentRoom(true);
           markAppReady();
         }
-        const navigated = checkUrlRoomAndNavigate();
-        const preservedRoomId = currentRoomId;
+        checkUrlRoomAndNavigate();
         if (!isFilePickerActive) {
-          cleanUnusedEmptyRooms(preservedRoomId);
+          cleanUnusedEmptyRooms(currentRoomId);
         }
-        loadChatRoomsFromServer(false).then(() => {
-          if (!navigated && preservedRoomId && currentRoomId !== preservedRoomId) {
-            currentRoomId = preservedRoomId;
-            renderRoomList();
-            renderMessagesForCurrentRoom(true);
-          }
+        const syncPromise = typeof triggerAppLifecycleRoomSync === 'function'
+          ? triggerAppLifecycleRoomSync({ includeUsage: true })
+          : loadChatRoomsFromServer(false);
+        Promise.resolve(syncPromise).finally(() => {
           if (isFilePickerActive) {
             setTimeout(() => { isFilePickerActive = false; }, 300);
           }
@@ -419,6 +416,9 @@ window.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) {
         checkUrlRoomAndNavigate();
+      }
+      if (typeof triggerAppLifecycleRoomSync === 'function') {
+        triggerAppLifecycleRoomSync({ includeUsage: true });
       }
     });
 

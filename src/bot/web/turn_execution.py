@@ -68,9 +68,11 @@ from bot.web.runtime_state import (
     _user_cancelled_rooms,
     broadcast_ws_json,
     clear_room_live_runtime,
+    consume_job_cancel_reason,
     filter_dev_steps,
     format_simple_loading_feed,
     is_dev_task_room,
+    is_job_user_cancelled,
     is_shutting_down,
     poke_master_supervisor,
     resolve_progress_feed,
@@ -608,7 +610,12 @@ async def execute_chat_turn(
                 update_preview=True,
             )
         _remove_web_job(job_id)
-        clear_room_live_runtime(room_key)
+        clear_room_live_runtime(room_key, job_id=job_id)
+        if current_chat_db and hasattr(current_chat_db, "update_room_status"):
+            try:
+                current_chat_db.update_room_status(room_key, "failed", active_job_id=None, run_updated_at=err_ts)
+            except Exception:
+                pass
         await _finalize_orchestrator_completion(
             room_id=room_key,
             task_id=task_id,
@@ -634,28 +641,44 @@ async def execute_chat_turn(
             await current_broadcast(build_status_fn())
         return {"ok": False, "error": str(exc), "roomId": room_id}
 
+    current_pid: int | None = agent_proc.pid
+    active_out_file = out_file_path
+    active_err_file = err_file_path
+    active_temp_files: list[str] = [out_file_path, err_file_path]
     _active_agent_pids[room_key] = agent_proc.pid
     _save_web_job(job_id, {**job_meta_base, "pid": agent_proc.pid})
 
-    tail_stop_event = asyncio.Event()
-    tail_task = asyncio.create_task(
-        _run_stream_tail_loop(
-            out_file_path=out_file_path,
-            tail_stop_event=tail_stop_event,
-            room_key=room_key,
-            room_id=room_id,
-            job_id=job_id,
-            asst_msg_id=asst_msg_id,
-            start_timestamp=start_timestamp,
-            collected_steps=collected_steps,
-            live_snapshot=live_snapshot,
-            agy_conv_id=current_session_id,
-            current_broadcast=current_broadcast,
-            current_chat_db=current_chat_db,
-            initial_offset=0,
-            is_dev_task=is_dev_task,
+    def _start_stream_tail(target_out: str, target_sid: str | None) -> tuple[asyncio.Event, asyncio.Task[Any]]:
+        stop_ev = asyncio.Event()
+        t_task = asyncio.create_task(
+            _run_stream_tail_loop(
+                out_file_path=target_out,
+                tail_stop_event=stop_ev,
+                room_key=room_key,
+                room_id=room_id,
+                job_id=job_id,
+                asst_msg_id=asst_msg_id,
+                start_timestamp=start_timestamp,
+                collected_steps=collected_steps,
+                live_snapshot=live_snapshot,
+                agy_conv_id=target_sid,
+                current_broadcast=current_broadcast,
+                current_chat_db=current_chat_db,
+                initial_offset=0,
+                is_dev_task=is_dev_task,
+            )
         )
-    )
+        return stop_ev, t_task
+
+    async def _stop_stream_tail(stop_ev: asyncio.Event | None, t_task: asyncio.Task[Any] | None) -> None:
+        if stop_ev is not None:
+            stop_ev.set()
+        if t_task is not None:
+            t_task.cancel()
+            try:
+                await t_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
     async def on_progress_callback(progress_feed: str) -> None:
         elapsed_secs = int(time.time() - start_timestamp)
@@ -689,12 +712,10 @@ async def execute_chat_turn(
         await current_broadcast(progress_payload)
 
     async def _handle_watch_cancelled() -> None:
-        is_steer_interrupt = (room_key in _steered_rooms) and not is_shutting_down()
-        _steered_rooms.discard(room_key)
-        is_user_cancel = (room_key in _user_cancelled_rooms) and not is_shutting_down()
-        _user_cancelled_rooms.discard(room_key)
-        _room_live_feeds.pop(room_key, None)
-        _room_live_snapshots.pop(room_key, None)
+        cancel_reason = consume_job_cancel_reason(job_id, room_key=room_key)
+        is_steer_interrupt = (cancel_reason == "steer") and not is_shutting_down()
+        is_user_cancel = (cancel_reason == "user_cancel") and not is_shutting_down()
+        clear_room_live_runtime(room_key, job_id=job_id, pid=current_pid)
         if is_steer_interrupt or is_user_cancel:
             await finalize_cancelled_watch_turn(
                 room_id=room_id,
@@ -714,47 +735,12 @@ async def execute_chat_turn(
                 current_broadcast=current_broadcast,
                 current_chat_db=current_chat_db,
                 remove_job_fn=_remove_web_job,
-                temp_paths=(out_file_path, err_file_path),
+                temp_paths=tuple(dict.fromkeys(active_temp_files)),
             )
         else:
-            logger.info("[web_jobs] 서버 종료 감지 — 작업 보존(detach): %s (room=%s, pid=%s)", job_id, room_key, agent_proc.pid)
+            logger.info("[web_jobs] 서버 종료 감지 — 작업 보존(detach): %s (room=%s, pid=%s)", job_id, room_key, current_pid)
             if task_id:
                 master_tasks.update_task(task_id, feed="서버 재시작 중 (백그라운드 유지)…")
-
-    try:
-        agent_output = await current_watch_agent(
-            out_file_path,
-            pid=agent_proc.pid,
-            start_ts=start_timestamp,
-            timeout=0,
-            on_progress=on_progress_callback,
-            err_file=err_file_path,
-            proc=agent_proc,
-            session_id=current_session_id,
-        )
-    except asyncio.CancelledError:
-        await _handle_watch_cancelled()
-        raise
-    finally:
-        tail_stop_event.set()
-        tail_task.cancel()
-        try:
-            await tail_task
-        except (asyncio.CancelledError, Exception):
-            pass
-
-        if _active_agent_pids.get(room_key) == agent_proc.pid:
-            _active_agent_pids.pop(room_key, None)
-        if _active_watch_tasks.get(room_key) == asyncio.current_task():
-            _active_watch_tasks.pop(room_key, None)
-        _room_live_feeds.pop(room_key, None)
-
-    reply_text = str(agent_output.get("result") or "").strip()
-    sync_global_session = _should_sync_global_session(
-        room_id,
-        current_session_id,
-        current_get_session(ns=session_namespace),
-    )
 
     async def _retry_turn(
         feed_msg: str,
@@ -762,6 +748,10 @@ async def execute_chat_turn(
         *,
         model_override: str | None = None,
     ) -> dict[str, Any] | None:
+        nonlocal current_pid, active_out_file, active_err_file
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            _active_watch_tasks[room_key] = cur_task
         await current_broadcast({
             "type": "progress",
             "jobId": job_id,
@@ -777,9 +767,28 @@ async def execute_chat_turn(
         if model_override is not None:
             retry_kwargs["model"] = model_override
         retry_proc = None
+        retry_tail_stop: asyncio.Event | None = None
+        retry_tail_task: asyncio.Task[Any] | None = None
         try:
             retry_proc = current_spawn_agent(effective_prompt, retry_session_id, **retry_kwargs)
+            current_pid = retry_proc.pid
+            active_out_file = retry_out_file
+            active_err_file = retry_err_file
+            active_temp_files.extend([retry_out_file, retry_err_file])
             _active_agent_pids[room_key] = retry_proc.pid
+            live_snapshot["pid"] = retry_proc.pid
+            _save_web_job(
+                job_id,
+                {
+                    **job_meta_base,
+                    "pid": retry_proc.pid,
+                    "out_file": retry_out_file,
+                    "err_file": retry_err_file,
+                    "session_id": retry_session_id,
+                    "model": model_override or active_model,
+                },
+            )
+            retry_tail_stop, retry_tail_task = _start_stream_tail(retry_out_file, retry_session_id)
             watch_kwargs: dict[str, Any] = {
                 "pid": retry_proc.pid,
                 "start_ts": time.time(),
@@ -802,98 +811,131 @@ async def execute_chat_turn(
             logger.error("[voice-web] 자동 재실행 실패: %s", retry_exc)
             return None
         finally:
-            if retry_proc is not None and _active_agent_pids.get(room_key) == retry_proc.pid:
-                _active_agent_pids.pop(room_key, None)
-            for temp_p in (retry_out_file, retry_err_file):
-                try:
-                    if os.path.exists(temp_p):
-                        os.remove(temp_p)
-                except OSError:
-                    pass
+            await _stop_stream_tail(retry_tail_stop, retry_tail_task)
+            if not is_shutting_down():
+                for temp_p in (retry_out_file, retry_err_file):
+                    try:
+                        if os.path.exists(temp_p):
+                            os.remove(temp_p)
+                    except OSError:
+                        pass
 
-    if current_session_id and (
-        is_session_stale_error(reply_text)
-        or _has_missing_workdir_error(collected_steps, reply_text)
-    ):
-        logger.warning(
-            "[voice-web] 세션 유실/접근불가 또는 구 workdir 오류 감지 (%s) - 새 세션으로 즉시 자동 복구 재실행합니다: %s",
-            current_session_id,
-            reply_text,
-        )
-        if sync_global_session or hasattr(current_clear_session, "_mock_name"):
-            current_clear_session(ns=session_namespace)
-        current_session_id = None
-        retried = await _retry_turn("이전 세션이 만료되어 새 대화 세션으로 자동 연결합니다...", None)
-        if retried is not None:
-            agent_output = retried["output"]
-            reply_text = retried["reply_text"]
-
-    current_get_engine = _get_mod_attr("get_engine", get_engine)
-    current_get_model = _get_mod_attr("get_model", get_model)
-    current_set_model = _get_mod_attr("set_model", set_model)
-    current_is_quota_exhausted_error = _get_mod_attr("is_quota_exhausted_error", is_quota_exhausted_error)
-    if (
-        current_is_quota_exhausted_error(reply_text)
-        and current_get_engine() == "agy"
-        and active_model != AGY_DEFAULT_MODEL
-    ):
-        exhausted_model = active_model
-        logger.warning(
-            "[voice-web] 모델 쿼터 소진 감지 (%s) - %s 모델로 자동 전환하여 재실행합니다: %s",
-            exhausted_model,
-            AGY_DEFAULT_MODEL,
-            reply_text,
-        )
-        active_model = AGY_DEFAULT_MODEL
-        if current_get_model() == exhausted_model:
-            current_set_model(AGY_DEFAULT_MODEL)
-        if room_model and room_key != "__default__":
-            current_chat_db.update_room(room_key, model=AGY_DEFAULT_MODEL)
-        retried = await _retry_turn(
-            f"모델 쿼터 소진 감지 — {AGY_DEFAULT_MODEL} 모델로 자동 전환하여 재실행합니다...",
-            current_session_id,
-            model_override=AGY_DEFAULT_MODEL,
-        )
-        if retried is not None:
-            agent_output = retried["output"]
-            reply_text = retried["reply_text"]
-
-    elapsed_seconds = int(time.time() - start_timestamp)
-    new_session_id = agent_output.get("session_id")
-    if new_session_id:
-        if sync_global_session or hasattr(current_set_session, "_mock_name"):
-            current_set_session(new_session_id, ns=session_namespace)
-            current_update_last_activity(ns=session_namespace)
-        _room_session_ids[room_key] = new_session_id
-    elif current_session_id:
-        _room_session_ids[room_key] = current_session_id
-
-    resolved_session_id = new_session_id or current_session_id
-    if resolved_session_id and (sync_global_session or hasattr(current_set_session_workdir, "_mock_name")):
-        current_set_session_workdir(target_workdir, ns=session_namespace)
-
-    reply_text = _recover_reply_text(reply_text, agent_output, live_snapshot, resolved_session_id, collected_steps)
-
-    if (
-        reply_text == "(응답 없음)"
-        and not collected_steps
-        and not agent_output.get("interrupted")
-        and room_key not in _user_cancelled_rooms
-        and not is_shutting_down()
-    ):
-        logger.warning("[voice-web] 빈 응답 감지 (room=%s, session=%s) — 1회 자동 재실행합니다.", room_key, resolved_session_id)
-        retried_empty = await _retry_turn("빈 응답이 감지되어 자동으로 다시 요청합니다...", resolved_session_id)
-        if retried_empty is not None:
-            agent_output = retried_empty["output"]
-            retried_sid = agent_output.get("session_id") or resolved_session_id
-            if retried_sid:
-                resolved_session_id = retried_sid
-                _room_session_ids[room_key] = retried_sid
-            recovered = _recover_reply_text(
-                retried_empty["reply_text"], agent_output, live_snapshot, resolved_session_id, collected_steps
+    tail_stop_event, tail_task = _start_stream_tail(out_file_path, current_session_id)
+    try:
+        try:
+            agent_output = await current_watch_agent(
+                out_file_path,
+                pid=agent_proc.pid,
+                start_ts=start_timestamp,
+                timeout=0,
+                on_progress=on_progress_callback,
+                err_file=err_file_path,
+                proc=agent_proc,
+                session_id=current_session_id,
             )
-            if recovered not in ("(응답 없음)", "⚠️ 응답이 중단되었습니다.") or collected_steps:
-                reply_text = recovered
+        except asyncio.CancelledError:
+            await _handle_watch_cancelled()
+            raise
+        finally:
+            await _stop_stream_tail(tail_stop_event, tail_task)
+
+        reply_text = str(agent_output.get("result") or "").strip()
+        sync_global_session = _should_sync_global_session(
+            room_id,
+            current_session_id,
+            current_get_session(ns=session_namespace),
+        )
+
+        if current_session_id and (
+            is_session_stale_error(reply_text)
+            or _has_missing_workdir_error(collected_steps, reply_text)
+        ):
+            logger.warning(
+                "[voice-web] 세션 유실/접근불가 또는 구 workdir 오류 감지 (%s) - 새 세션으로 즉시 자동 복구 재실행합니다: %s",
+                current_session_id,
+                reply_text,
+            )
+            if sync_global_session or hasattr(current_clear_session, "_mock_name"):
+                current_clear_session(ns=session_namespace)
+            current_session_id = None
+            retried = await _retry_turn("이전 세션이 만료되어 새 대화 세션으로 자동 연결합니다...", None)
+            if retried is not None:
+                agent_output = retried["output"]
+                reply_text = retried["reply_text"]
+
+        current_get_engine = _get_mod_attr("get_engine", get_engine)
+        current_get_model = _get_mod_attr("get_model", get_model)
+        current_set_model = _get_mod_attr("set_model", set_model)
+        current_is_quota_exhausted_error = _get_mod_attr("is_quota_exhausted_error", is_quota_exhausted_error)
+        if (
+            current_is_quota_exhausted_error(reply_text)
+            and current_get_engine() == "agy"
+            and active_model != AGY_DEFAULT_MODEL
+        ):
+            exhausted_model = active_model
+            logger.warning(
+                "[voice-web] 모델 쿼터 소진 감지 (%s) - %s 모델로 자동 전환하여 재실행합니다: %s",
+                exhausted_model,
+                AGY_DEFAULT_MODEL,
+                reply_text,
+            )
+            active_model = AGY_DEFAULT_MODEL
+            if current_get_model() == exhausted_model:
+                current_set_model(AGY_DEFAULT_MODEL)
+            if room_model and room_key != "__default__":
+                current_chat_db.update_room(room_key, model=AGY_DEFAULT_MODEL)
+            retried = await _retry_turn(
+                f"모델 쿼터 소진 감지 — {AGY_DEFAULT_MODEL} 모델로 자동 전환하여 재실행합니다...",
+                current_session_id,
+                model_override=AGY_DEFAULT_MODEL,
+            )
+            if retried is not None:
+                agent_output = retried["output"]
+                reply_text = retried["reply_text"]
+
+        elapsed_seconds = int(time.time() - start_timestamp)
+        new_session_id = agent_output.get("session_id")
+        if new_session_id:
+            if sync_global_session or hasattr(current_set_session, "_mock_name"):
+                current_set_session(new_session_id, ns=session_namespace)
+                current_update_last_activity(ns=session_namespace)
+            _room_session_ids[room_key] = new_session_id
+        elif current_session_id:
+            _room_session_ids[room_key] = current_session_id
+
+        resolved_session_id = new_session_id or current_session_id
+        if resolved_session_id and (sync_global_session or hasattr(current_set_session_workdir, "_mock_name")):
+            current_set_session_workdir(target_workdir, ns=session_namespace)
+
+        reply_text = _recover_reply_text(reply_text, agent_output, live_snapshot, resolved_session_id, collected_steps)
+
+        if (
+            reply_text == "(응답 없음)"
+            and not collected_steps
+            and not agent_output.get("interrupted")
+            and not is_job_user_cancelled(job_id, room_key=room_key)
+            and not is_shutting_down()
+        ):
+            logger.warning("[voice-web] 빈 응답 감지 (room=%s, session=%s) — 1회 자동 재실행합니다.", room_key, resolved_session_id)
+            retried_empty = await _retry_turn("빈 응답이 감지되어 자동으로 다시 요청합니다...", resolved_session_id)
+            if retried_empty is not None:
+                agent_output = retried_empty["output"]
+                retried_sid = agent_output.get("session_id") or resolved_session_id
+                if retried_sid:
+                    resolved_session_id = retried_sid
+                    _room_session_ids[room_key] = retried_sid
+                recovered = _recover_reply_text(
+                    retried_empty["reply_text"], agent_output, live_snapshot, resolved_session_id, collected_steps
+                )
+                if recovered not in ("(응답 없음)", "⚠️ 응답이 중단되었습니다.") or collected_steps:
+                    reply_text = recovered
+    finally:
+        if current_pid is not None and _active_agent_pids.get(room_key) == current_pid:
+            _active_agent_pids.pop(room_key, None)
+        if _active_watch_tasks.get(room_key) == asyncio.current_task():
+            _active_watch_tasks.pop(room_key, None)
+        if (_room_live_snapshots.get(room_key) or {}).get("jobId") in (None, "", job_id):
+            _room_live_feeds.pop(room_key, None)
 
     speech_text = clean_text_for_speech(reply_text)
     hidden_now = _load_hidden_rooms()
@@ -943,10 +985,11 @@ async def execute_chat_turn(
             preview=reply_text[:60],
             delta_msgs=1,
             session_id=resolved_session_id,
+            channel=channel,
         )
 
     _remove_web_job(job_id)
-    for temp_path in (out_file_path, err_file_path):
+    for temp_path in tuple(dict.fromkeys(active_temp_files)):
         try:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -962,7 +1005,7 @@ async def execute_chat_turn(
     is_turn_success = bool(reply_text) and not is_turn_error
 
     # 완료 보고·status 브로드캐스트 전에 반드시 실시간 런타임 상태와 DB 룸 상태를 선제 정리한다.
-    clear_room_live_runtime(room_key, pid=agent_proc.pid)
+    clear_room_live_runtime(room_key, job_id=job_id, pid=current_pid)
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
         try:
             final_turn_st = "failed" if is_turn_error else "completed"

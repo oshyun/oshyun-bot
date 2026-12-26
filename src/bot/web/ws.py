@@ -32,8 +32,8 @@ ORCHESTRATOR_ROOM_IDS = (
 
 async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
     """GET /ws — 실시간 대화·음성 모드·진행 상태 스트리밍·즉시 취소 WebSocket 핸들러."""
-    from bot.web.room_queue import cancel_active_run, enqueue_room_turn
-    from bot.web.runtime_state import _get_mod_attr, _connected_websockets, _active_watch_tasks, _active_agent_pids, _room_live_snapshots, _room_queues, _room_session_ids, _last_chat_requests, broadcast_ws_json
+    from bot.web.room_queue import _get_room_queue_lock, cancel_active_run, enqueue_room_turn
+    from bot.web.runtime_state import _get_mod_attr, _connected_websockets, _active_watch_tasks, _active_agent_pids, _room_live_snapshots, _room_queues, _room_session_ids, _last_chat_requests, broadcast_ws_json, unregister_websocket
 
     t_start = time.time()
     from bot.web.auth import _get_client_ip
@@ -106,56 +106,24 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                     q = _room_queues.get(r_key)
                     removed_count = 0
                     cancelled_client_ids = []
-                    if q is not None and not q.empty():
-                        items = []
-                        while not q.empty():
-                            try:
-                                items.append(q.get_nowait())
-                                q.task_done()
-                            except Exception:
-                                break
-                        if cancel_all:
-                            for it in items:
-                                fut = it.get("result_future") if isinstance(it, dict) else None
-                                if fut is not None and not fut.done():
-                                    fut.set_exception(asyncio.CancelledError("대기열이 취소되었습니다."))
-                                c_id = it.get("client_msg_id") if isinstance(it, dict) else None
-                                if c_id:
-                                    cancelled_client_ids.append(c_id)
-                                queued_tid = it.get("task_id") if isinstance(it, dict) else None
-                                if queued_tid:
-                                    try:
-                                        from bot.web.agent_reporting import cancel_slot_message_for_task
-                                        cancel_slot_message_for_task(queued_tid, r_key, reason="대기열에서 취소됨")
-                                    except Exception:
-                                        pass
-                            removed_count = len(items)
+                    async with _get_room_queue_lock(r_key):
+                        q = _room_queues.get(r_key)
+                        if q is not None and not q.empty():
                             items = []
-                        else:
-                            removed = False
-                            kept = []
-                            for i, it in enumerate(items):
-                                it_client_id = it.get("client_msg_id") if isinstance(it, dict) else None
-                                it_user_id = it.get("user_msg_id") if isinstance(it, dict) else None
-                                is_match = False
-                                if cancel_client_id and it_client_id == cancel_client_id:
-                                    is_match = True
-                                elif cancel_user_id and it_user_id == cancel_user_id:
-                                    is_match = True
-                                elif not cancel_client_id and not cancel_user_id:
-                                    if cancel_text and it.get("user_text") == cancel_text:
-                                        is_match = True
-                                    elif isinstance(cancel_idx, int) and i == cancel_idx:
-                                        is_match = True
-
-                                if not removed and is_match:
-                                    removed = True
-                                    removed_count += 1
-                                    if it_client_id:
-                                        cancelled_client_ids.append(it_client_id)
+                            while not q.empty():
+                                try:
+                                    items.append(q.get_nowait())
+                                    q.task_done()
+                                except Exception:
+                                    break
+                            if cancel_all:
+                                for it in items:
                                     fut = it.get("result_future") if isinstance(it, dict) else None
                                     if fut is not None and not fut.done():
-                                        fut.set_exception(asyncio.CancelledError("대기열 항목이 취소되었습니다."))
+                                        fut.set_exception(asyncio.CancelledError("대기열이 취소되었습니다."))
+                                    c_id = it.get("client_msg_id") if isinstance(it, dict) else None
+                                    if c_id:
+                                        cancelled_client_ids.append(c_id)
                                     queued_tid = it.get("task_id") if isinstance(it, dict) else None
                                     if queued_tid:
                                         try:
@@ -163,27 +131,61 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                                             cancel_slot_message_for_task(queued_tid, r_key, reason="대기열에서 취소됨")
                                         except Exception:
                                             pass
-                                    continue
-                                kept.append(it)
-                            if not removed and kept and not cancel_client_id:
-                                popped = kept.pop()
-                                pop_client_id = popped.get("client_msg_id") if isinstance(popped, dict) else None
-                                if pop_client_id:
-                                    cancelled_client_ids.append(pop_client_id)
-                                fut = popped.get("result_future") if isinstance(popped, dict) else None
-                                if fut is not None and not fut.done():
-                                    fut.set_exception(asyncio.CancelledError("대기열 항목이 취소되었습니다."))
-                                pop_tid = popped.get("task_id") if isinstance(popped, dict) else None
-                                if pop_tid:
-                                    try:
-                                        from bot.web.agent_reporting import cancel_slot_message_for_task
-                                        cancel_slot_message_for_task(pop_tid, r_key, reason="대기열에서 취소됨")
-                                    except Exception:
-                                        pass
-                                removed_count += 1
-                            items = kept
-                        for it in items:
-                            await q.put(it)
+                                removed_count = len(items)
+                                items = []
+                            else:
+                                removed = False
+                                kept = []
+                                for i, it in enumerate(items):
+                                    it_client_id = it.get("client_msg_id") if isinstance(it, dict) else None
+                                    it_user_id = it.get("user_msg_id") if isinstance(it, dict) else None
+                                    is_match = False
+                                    if cancel_client_id and it_client_id == cancel_client_id:
+                                        is_match = True
+                                    elif cancel_user_id and it_user_id == cancel_user_id:
+                                        is_match = True
+                                    elif not cancel_client_id and not cancel_user_id:
+                                        if cancel_text and it.get("user_text") == cancel_text:
+                                            is_match = True
+                                        elif isinstance(cancel_idx, int) and i == cancel_idx:
+                                            is_match = True
+
+                                    if not removed and is_match:
+                                        removed = True
+                                        removed_count += 1
+                                        if it_client_id:
+                                            cancelled_client_ids.append(it_client_id)
+                                        fut = it.get("result_future") if isinstance(it, dict) else None
+                                        if fut is not None and not fut.done():
+                                            fut.set_exception(asyncio.CancelledError("대기열 항목이 취소되었습니다."))
+                                        queued_tid = it.get("task_id") if isinstance(it, dict) else None
+                                        if queued_tid:
+                                            try:
+                                                from bot.web.agent_reporting import cancel_slot_message_for_task
+                                                cancel_slot_message_for_task(queued_tid, r_key, reason="대기열에서 취소됨")
+                                            except Exception:
+                                                pass
+                                        continue
+                                    kept.append(it)
+                                if not removed and kept and not cancel_client_id:
+                                    popped = kept.pop()
+                                    pop_client_id = popped.get("client_msg_id") if isinstance(popped, dict) else None
+                                    if pop_client_id:
+                                        cancelled_client_ids.append(pop_client_id)
+                                    fut = popped.get("result_future") if isinstance(popped, dict) else None
+                                    if fut is not None and not fut.done():
+                                        fut.set_exception(asyncio.CancelledError("대기열 항목이 취소되었습니다."))
+                                    pop_tid = popped.get("task_id") if isinstance(popped, dict) else None
+                                    if pop_tid:
+                                        try:
+                                            from bot.web.agent_reporting import cancel_slot_message_for_task
+                                            cancel_slot_message_for_task(pop_tid, r_key, reason="대기열에서 취소됨")
+                                        except Exception:
+                                            pass
+                                    removed_count += 1
+                                items = kept
+                            for it in items:
+                                q.put_nowait(it)
 
                     # 경쟁 상태 방어(Race Condition Fallback):
                     # 큐에서 매칭 항목을 찾지 못했으나 현재 방에서 턴이 막 실행 시작된 경우
@@ -228,6 +230,8 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         }
                     )
                 elif message_type in ("delete_room", "delete_session", "delete_rooms", "batch_delete_rooms"):
+                    from bot.web.rooms_lifecycle import delete_rooms_and_sessions
+
                     target_room = incoming.get("roomId")
                     if isinstance(target_room, str):
                         target_room = target_room.strip() or None
@@ -240,45 +244,21 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         session_id = None
                     raw_rids = incoming.get("roomIds")
                     raw_sids = incoming.get("sessionIds")
-                    if isinstance(raw_rids, list) and raw_rids:
-                        for rid in raw_rids:
-                            crid = str(rid or "").strip()
-                            if crid:
-                                cancel_run_fn(crid)
-                    else:
-                        cancel_run_fn(target_room)
-                    if target_room in ORCHESTRATOR_ROOM_IDS or (target_room and str(target_room).startswith("__custom_")):
-                        ns = (
-                            "core_" if target_room == CORE_ORCHESTRATOR_ROOM_ID
-                            else ("general_" if target_room == EXPERT_GENERAL_ROOM_ID
-                            else ("vault_" if target_room == EXPERT_VAULT_ROOM_ID
-                            else ("coding_" if target_room == EXPERT_CODING_ROOM_ID else f"{str(target_room).strip('_')}_")))
-                        )
-                        clear_session_fn(ns=ns)
-                        _room_session_ids.pop(target_room, None)
-                    if isinstance(raw_sids, list) and raw_sids:
-                        for sid in raw_sids:
-                            csid = str(sid or "").strip()
-                            if csid:
-                                delete_session_files_fn(csid)
-                        del_result = {"deleted": True, "count": len(raw_sids)}
-                    else:
-                        del_result = delete_session_files_fn(session_id)
-                    vault_log_fn(
-                        "🗑️ 세션 삭제",
-                        f"[대화방 삭제] roomId={target_room}, sessionId={session_id} (삭제됨: {del_result.get('deleted')})",
+                    target_rids = [str(r).strip() for r in raw_rids if str(r or "").strip()] if isinstance(raw_rids, list) else []
+                    target_sids = [str(s).strip() for s in raw_sids if str(s or "").strip()] if isinstance(raw_sids, list) else []
+                    await delete_rooms_and_sessions(
+                        target_room_ids=target_rids,
+                        target_session_ids=target_sids,
+                        room_id=target_room,
+                        session_id=session_id,
+                        source_label="WebSocket",
+                        cancel_run_fn=cancel_run_fn,
+                        clear_session_fn=clear_session_fn,
+                        delete_session_files_fn=delete_session_files_fn,
+                        broadcast_fn=broadcast_fn,
+                        build_status_fn=build_status_fn,
+                        vault_log_fn=vault_log_fn,
                     )
-                    await broadcast_fn({
-                        "type": "session_deleted",
-                        "roomId": target_room,
-                        "sessionId": session_id,
-                        "roomIds": raw_rids if isinstance(raw_rids, list) else ([target_room] if target_room else []),
-                        "sessionIds": raw_sids if isinstance(raw_sids, list) else ([session_id] if session_id else []),
-                        "ok": True,
-                        "result": del_result,
-                    })
-                    if build_status_fn:
-                        await broadcast_fn(build_status_fn())
                 elif message_type in ("delete_message", "delete_turn"):
                     target_room = str(incoming.get("roomId") or "").strip()
                     if not target_room:
@@ -405,7 +385,7 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         is_new_session = False
 
                     room_key = room_id or "__default__"
-                    now_ts = time.time()
+                    now_ts = time.monotonic()
                     last_req = _last_chat_requests.get(room_key)
                     if (
                         last_req is not None
@@ -497,7 +477,7 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
             elif ws_msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
     finally:
-        _connected_websockets.discard(websocket)
+        unregister_websocket(websocket)
         duration = time.time() - t_start
         close_code = websocket.close_code
         if close_code and close_code not in (1000, 1001):

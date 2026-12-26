@@ -21,7 +21,7 @@ object NotificationHelper {
     private const val UPDATE_NOTIFICATION_ID = 999001
 
     fun notificationIdForRoom(roomId: String): Int {
-        val key = roomId.ifBlank { "__default__" }
+        val key = AppState.keyForRoom(roomId)
         return (key.hashCode() and 0x3fffffff).coerceAtLeast(1)
     }
 
@@ -35,9 +35,13 @@ object NotificationHelper {
         roomId: String,
         channelId: String,
         isError: Boolean = false,
+        cancelProgress: Boolean = true,
     ) {
         // 완료/오류 알림 표시 시 기존 진행 중 알림을 먼저 제거해 잔존 방지
-        cancelProgressNotification(context, roomId)
+        if (cancelProgress) {
+            cancelProgressNotification(context, roomId)
+        }
+        AppState.bumpRoomNotificationGen(roomId)
 
         NotificationChannels.ensureAll(context)
         val resolvedChannel = if (isError) {
@@ -99,7 +103,7 @@ object NotificationHelper {
             .setContentIntent(openPendingIntent)
             .addAction(replyAction)
             .setCategory(if (isError) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_MESSAGE)
-            .setGroup("oshyun_room_${roomId.ifBlank { "default" }}")
+            .setGroup("oshyun_room_${AppState.keyForRoom(roomId)}")
             .setPriority(
                 if (resolvedChannel == NotificationChannels.CHANNEL_ERROR ||
                     resolvedChannel == NotificationChannels.CHANNEL_MASTER
@@ -148,6 +152,9 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val now = System.currentTimeMillis()
+        val safeWhen = if (startedAtMs > 0L) minOf(startedAtMs, now) else now
+
         val notification = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.brand_accent))
@@ -158,7 +165,7 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setUsesChronometer(true)
-            .setWhen(if (startedAtMs > 0L) startedAtMs else System.currentTimeMillis())
+            .setWhen(safeWhen)
             .setShowWhen(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)

@@ -29,7 +29,29 @@ import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _notify_master_agent, _sync_child_followup_to_parent
 from bot.web.room_queue import enqueue_room_turn
 from bot.web.stream_watch import _watch_and_finish_web_job, extract_stream_events_from_line
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, build_active_runs_payload, poke_master_supervisor, is_shutting_down
+from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, build_active_runs_payload, consume_job_cancel_reason, is_job_user_cancelled, poke_master_supervisor, is_shutting_down
+
+_zombie_mono_tracker: dict[str, dict[str, Any]] = {}
+
+
+def _fetch_latest_messages(current_chat_db: Any, room_id: str, limit: int) -> list[dict]:
+    """대화방의 최신 N건 메시지를 시간순으로 안전하게 조회한다."""
+    if hasattr(current_chat_db, "get_recent_messages"):
+        try:
+            recent = current_chat_db.get_recent_messages(room_id, limit=limit)
+            if isinstance(recent, list):
+                return recent
+        except Exception:
+            pass
+    if hasattr(current_chat_db, "get_messages_page"):
+        try:
+            page = current_chat_db.get_messages_page(room_id, limit=limit)
+            if isinstance(page, dict) and isinstance(page.get("messages"), list):
+                return page["messages"]
+        except Exception:
+            pass
+    msgs = current_chat_db.get_messages(room_id) or []
+    return msgs[-limit:] if limit > 0 else msgs
 
 
 
@@ -318,6 +340,7 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
                 preview=reply_text[:60],
                 delta_msgs=1,
                 session_id=resolved_session_id,
+                channel=rec.get("channel") or "web",
             )
         except Exception as db_err:
             logger.warning("[web_jobs] 복구 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
@@ -327,6 +350,12 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
         and not agent_output.get("interrupted")
         and reply_text not in ("⚠️ 서버 재시작으로 답변이 중단되었습니다.", "⚠️ 작업이 중단되었습니다.")
     )
+    if current_chat_db and hasattr(current_chat_db, "update_room_status"):
+        try:
+            final_rec_st = "completed" if is_success else "failed"
+            current_chat_db.update_room_status(room_id, final_rec_st, active_job_id=None, run_updated_at=time.time())
+        except Exception:
+            pass
     is_user_cancelled_reply = bool(
         reply_text and ("🛑" in reply_text or "사용자에 의해 실행이 중단되었습니다" in reply_text or "작업이 취소되었습니다" in reply_text)
     )
@@ -435,7 +464,10 @@ async def _recover_startup_placeholders() -> int:
         active_room_ids = set(_active_agent_pids.keys()) | set(_room_live_snapshots.keys())
         if hasattr(current_chat_db, "cleanup_stale_slot_messages"):
             try:
-                slot_cleaned = current_chat_db.cleanup_stale_slot_messages(active_room_ids)
+                try:
+                    slot_cleaned = current_chat_db.cleanup_stale_slot_messages(active_room_ids, max_age_sec=0.0)
+                except TypeError:
+                    slot_cleaned = current_chat_db.cleanup_stale_slot_messages(active_room_ids)
                 if isinstance(slot_cleaned, int) and slot_cleaned > 0:
                     fixed_count += slot_cleaned
                     logger.info("[web_jobs] 기동 시 고아 슬롯 플레이스홀더 메시지 %d건 정리/복구 완료", slot_cleaned)
@@ -447,7 +479,7 @@ async def _recover_startup_placeholders() -> int:
             rid = str(r.get("id") or "").strip()
             if not rid or rid in active_room_ids:
                 continue
-            msgs = current_chat_db.get_messages(rid, limit=5)
+            msgs = _fetch_latest_messages(current_chat_db, rid, limit=5)
             if not msgs:
                 continue
             last_msg = msgs[-1]
@@ -487,6 +519,7 @@ async def reap_zombie_sessions(
     3. 최대 실행시간 초과: 총 경과 시간이 max_elapsed_seconds (기본 30분)를 초과한 경우
     """
     now = time.time()
+    now_mono = time.monotonic()
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
     kill_job_fn = _get_mod_attr("kill_job", kill_job)
@@ -498,6 +531,10 @@ async def reap_zombie_sessions(
         r_id = rec.get("room_id")
         if r_id:
             candidate_rooms.add(r_id)
+
+    for stale_rid in list(_zombie_mono_tracker.keys()):
+        if stale_rid not in candidate_rooms:
+            _zombie_mono_tracker.pop(stale_rid, None)
 
     reaped_rooms: list[str] = []
 
@@ -518,7 +555,7 @@ async def reap_zombie_sessions(
             or (job_rec.get("started_at") if job_rec else None)
             or now
         )
-        elapsed = max(0.0, now - started_at)
+        wall_elapsed = max(0.0, now - started_at)
 
         # 활동 시각(activity) 추정: 파일 mtime 또는 스냅샷 타임스탬프
         last_activity_time = started_at
@@ -540,7 +577,37 @@ async def reap_zombie_sessions(
                 except OSError:
                     pass
 
-        inactive_seconds = max(0.0, now - last_activity_time)
+        wall_inactive = max(0.0, now - last_activity_time)
+
+        # wall-clock 점프(NTP 역행/급점프) 방어: monotonic 기준 경과·비활동 추적
+        track_key = f"{job_id or ''}:{pid or ''}:{int(started_at)}"
+        tr = _zombie_mono_tracker.get(room_id)
+        if tr is None or tr.get("key") != track_key:
+            tr = {
+                "key": track_key,
+                "base_mono": now_mono - wall_elapsed,
+                "last_act_mono": now_mono - wall_inactive,
+                "last_wall_act": last_activity_time,
+                "last_wall_now": now,
+            }
+            _zombie_mono_tracker[room_id] = tr
+        else:
+            if last_activity_time > tr["last_wall_act"] + 0.001:
+                tr["last_wall_act"] = last_activity_time
+                tr["last_act_mono"] = now_mono
+            tr["last_wall_now"] = now
+
+        mono_elapsed = max(0.0, now_mono - tr["base_mono"])
+        mono_inactive = max(0.0, now_mono - tr["last_act_mono"])
+        # wall-clock이 monotonic과 크게 어긋나면(역행 또는 급점프 > 60초) monotonic 값을 신뢰한다.
+        if now < started_at or abs(wall_elapsed - mono_elapsed) > 60.0:
+            elapsed = mono_elapsed
+        else:
+            elapsed = wall_elapsed
+        if now < last_activity_time or abs(wall_inactive - mono_inactive) > 60.0:
+            inactive_seconds = mono_inactive
+        else:
+            inactive_seconds = wall_inactive
 
         is_zombie = False
         reap_reason = ""
@@ -584,6 +651,7 @@ async def reap_zombie_sessions(
         _active_agent_pids.pop(room_id, None)
         _room_live_snapshots.pop(room_id, None)
         _room_live_feeds.pop(room_id, None)
+        _zombie_mono_tracker.pop(room_id, None)
         watch_task = _active_watch_tasks.pop(room_id, None)
         if watch_task and not watch_task.done():
             watch_task.cancel()
@@ -602,7 +670,7 @@ async def reap_zombie_sessions(
         if current_chat_db:
             if not asst_msg_id:
                 try:
-                    msgs = current_chat_db.get_messages(room_id, limit=3)
+                    msgs = _fetch_latest_messages(current_chat_db, room_id, limit=3)
                     for m in reversed(msgs):
                         if m.get("role") in ("assistant", "agent") and not str(m.get("text") or "").strip():
                             asst_msg_id = m.get("id")
@@ -623,13 +691,21 @@ async def reap_zombie_sessions(
                 except Exception as db_err:
                     logger.warning("[zombie_reaper] DB 메시지 회수 갱신 실패 (%s): %s", asst_msg_id, db_err)
 
+            if hasattr(current_chat_db, "update_room_status"):
+                try:
+                    current_chat_db.update_room_status(room_id, "failed", active_job_id=None, run_updated_at=now)
+                except Exception:
+                    pass
+
         task_id = (snap.get("taskId") if snap else None) or (job_rec.get("task_id") if job_rec else None)
         task_rec = master_tasks.get_task(task_id) if task_id else None
+        effective_job_id = job_id or (snap.get("jobId") if isinstance(snap, dict) else None)
         is_user_aborted = (
-            room_id in _user_cancelled_rooms
+            is_job_user_cancelled(effective_job_id, room_key=room_id)
             or (task_rec and _is_task_rec_aborted(task_rec))
             or (stream_txt and ("🛑" in stream_txt or "사용자에 의해 실행이 중단되었습니다" in stream_txt))
         )
+        consume_job_cancel_reason(effective_job_id, room_key=room_id)
         if is_user_aborted:
             if task_id:
                 try:

@@ -68,30 +68,61 @@ def _get_followup_sync_lock(room_id: str) -> asyncio.Lock:
         _followup_sync_locks[rid] = lock
     return lock
 
-def mark_room_completion_reported(room_id: str | None) -> None:
-    """서버 완료 훅이 해당 대화방의 완료 보고를 전송했음을 기록(중복 보고 방지용)."""
+def _build_report_dedup_key(
+    room_id: str | None,
+    *,
+    content: str | None = None,
+    msg_id: int | str | None = None,
+) -> str:
     rid = str(room_id or "").strip()
     if not rid:
+        return ""
+    if msg_id is not None and str(msg_id).strip():
+        return f"{rid}:msg:{str(msg_id).strip()}"
+    if content is not None and str(content).strip():
+        digest = hashlib.sha256(str(content).strip().encode("utf-8")).hexdigest()[:16]
+        return f"{rid}:h:{digest}"
+    return rid
+
+
+def mark_room_completion_reported(
+    room_id: str | None,
+    *,
+    content: str | None = None,
+    msg_id: int | str | None = None,
+) -> None:
+    """서버 완료 훅이 해당 대화방의 완료 보고를 전송했음을 기록(중복 보고 방지용)."""
+    key = _build_report_dedup_key(room_id, content=content, msg_id=msg_id)
+    if not key:
         return
     now = time.monotonic()
-    _recent_reported_rooms[rid] = now
+    _recent_reported_rooms[key] = now
     if len(_recent_reported_rooms) > 256:
         # 만료 정리 기준을 읽기 TTL(120초, is_room_completion_recently_reported 기본값)과 일치시킨다.
         expired = [k for k, ts in _recent_reported_rooms.items() if now - ts > 120.0]
         for k in expired:
             _recent_reported_rooms.pop(k, None)
 
-def is_room_completion_recently_reported(room_id: str | None, ttl: float = 120.0) -> bool:
-    """최근 TTL 이내에 서버 완료 훅이 해당 방을 이미 보고했는지 확인한다."""
+def is_room_completion_recently_reported(
+    room_id: str | None,
+    ttl: float = 120.0,
+    *,
+    content: str | None = None,
+    msg_id: int | str | None = None,
+) -> bool:
+    """최근 TTL 이내에 서버 완료 훅이 해당 방(동일 내용/메시지 또는 방 전체 마킹)을 이미 보고했는지 확인한다."""
     rid = str(room_id or "").strip()
-    if not rid:
+    key = _build_report_dedup_key(room_id, content=content, msg_id=msg_id)
+    if not key:
         return False
-    ts = _recent_reported_rooms.get(rid)
-    if ts is None:
-        return False
-    if time.monotonic() - ts <= ttl:
-        return True
-    _recent_reported_rooms.pop(rid, None)
+    now = time.monotonic()
+    for candidate in (key, rid) if key != rid else (key,):
+        ts = _recent_reported_rooms.get(candidate)
+        if ts is None:
+            continue
+        if now - ts <= ttl:
+            return True
+        _recent_reported_rooms.pop(candidate, None)
     return False
 
 async def _invoke_on_complete_hook(
@@ -213,6 +244,38 @@ def cancel_slot_message_for_task(
             current_chat_db.update_room_status(room_id, room_st, active_job_id=None, run_updated_at=_now_done)
         except Exception:
             pass
+    batch_id = str(_rec.get("batchId") or "").strip()
+    if batch_id:
+        try:
+            from bot.web.fanout_coordinator import on_batch_child_completed
+
+            coro = on_batch_child_completed(
+                batch_id=batch_id,
+                task_id=task_id,
+                room_id=room_id,
+                room_title=str(_rec.get("title") or room_id),
+                status=status,
+                is_success=False,
+                result_text="",
+                error_text=reason,
+            )
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(coro)
+            except RuntimeError:
+                coro.close()
+                master_tasks.record_batch_task_result(
+                    batch_id,
+                    task_id=task_id,
+                    room_id=room_id,
+                    room_title=str(_rec.get("title") or room_id),
+                    status=status,
+                    is_success=False,
+                    result_text="",
+                    error_text=reason,
+                )
+        except Exception as batch_err:
+            logger.debug("[agent_reporting] 취소 배치 동기화 경고 (task=%s): %s", task_id, batch_err)
     poke_master_supervisor()
 
 
@@ -243,7 +306,13 @@ async def finalize_cancelled_watch_turn(
     db = current_chat_db or _get_mod_attr("chat_db", chat_db)
     bcast = current_broadcast or _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
     # 취소 상태 브로드캐스트(status/activeRuns 포함) 전에 런타임 실행 상태를 먼저 비운다.
-    clear_room_live_runtime(room_key)
+    if job_id:
+        try:
+            clear_room_live_runtime(room_key, job_id=job_id)
+        except TypeError:
+            clear_room_live_runtime(room_key)
+    else:
+        clear_room_live_runtime(room_key)
     cancel_status = "superseded" if is_steer_interrupt else "cancelled"
     cancel_reason = (
         "후속 지시(steer)로 방향 전환되었습니다."
@@ -748,15 +817,25 @@ async def _notify_master_agent(
         if not (t_orig and t_orig != room_id and _is_orchestrator_room_id(t_orig)):
             return
     current_chat_db = _get_mod_attr("chat_db", chat_db)
+    raw_task_rec = master_tasks.get_task(task_id) if task_id else None
+    task_rec = raw_task_rec if isinstance(raw_task_rec, dict) else {}
+    bypass_done = isinstance(task_rec.get("bypassedAt"), (int, float))
+    error_report_done = isinstance(task_rec.get("errorReportedAt"), (int, float))
+    batch_id = str(task_rec.get("batchId") or "").strip()
+    batch_aggregates = bool((task_rec or {}).get("aggregateOnComplete"))
     already_reported = False
-    task_rec = master_tasks.get_task(task_id) if task_id else None
     if task_id and not master_tasks.claim_report(task_id):
         unhydrated_slot = (
             current_chat_db.find_unhydrated_slot_msg(room_id, task_id)
             if current_chat_db and hasattr(current_chat_db, "find_unhydrated_slot_msg")
             else None
         )
-        if not unhydrated_slot:
+        needs_error_retry = (
+            not is_success
+            and not error_report_done
+            and not (batch_id and batch_aggregates)
+        )
+        if not unhydrated_slot and not needs_error_retry:
             return  # 이미 보고됨(중복 방지)
         already_reported = True if task_rec is not None else False
     # task_id 없는(UI 직접 생성) 방의 오류는 (방, 원문) 단위로 멱등 처리
@@ -870,7 +949,7 @@ async def _notify_master_agent(
     }]
 
     # 1. 마스터/발주처 메모리에 하위 작업 결과 요약 등록 (다음 질문 시 맥락 인지용)
-    if not already_reported:
+    if not already_reported and not bypass_done:
         try:
             status_label = "성공" if is_success else "실패"
             notify_summary = master_memory.format_notify_memory(
@@ -923,7 +1002,7 @@ async def _notify_master_agent(
 
     completed_at = time.time()
     steps[0]["completedAt"] = completed_at
-    if current_chat_db:
+    if current_chat_db and not bypass_done:
         try:
             if slot_msg_id and hasattr(current_chat_db, "update_message"):
                 prev_meta = _extract_existing_slot_meta(current_chat_db, slot_msg_id)
@@ -959,67 +1038,67 @@ async def _notify_master_agent(
             logger.error("[web_jobs] 대상 방(%s) 바이패스 메시지 저장 실패: %s", target_ui_room_id, exc)
 
     # 3. 실시간 웹소켓 브로드캐스트 (사용자 화면에 0초 딜레이 즉시 표출)
-    try:
-        current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
-        if current_broadcast:
-            active_runs_fn = _get_mod_attr("build_active_runs_payload", build_active_runs_payload)
-            raw_active_runs = active_runs_fn() if active_runs_fn else []
-            active_runs = [
-                r for r in raw_active_runs
-                if not (isinstance(r, dict) and r.get("roomId") == room_id and not r.get("queueCount"))
-            ]
-            bypass_payload: dict[str, Any] = {
-                "type": "result",
-                "roomId": target_ui_room_id,
-                "msgId": msg_id,
-                "slotMsgId": slot_msg_id,
-                "taskId": task_id,
-                "inPlaceHydrated": in_place_hydrated,
-                "text": msg_text,
-                "steps": steps,
-                "agentName": subagent_name,
-                "subagentTitle": room_title,
-                "model": model,
-                "effort": effort,
-                "bypassedFromRoomId": room_id,
-                "turnType": "delegation_result",
-                "notifyLevel": "silent" if silent_notification else "alert",
-                "silentNotification": bool(silent_notification),
-                "delegatedRooms": delegated_rooms,
-                "isSuccess": is_success,
-                "activeRuns": active_runs,
-                "createdAt": completed_at,
-            }
-            if bypass_group_id:
-                bypass_payload["groupId"] = bypass_group_id
-            await current_broadcast(bypass_payload)
-            poke_master_supervisor()
-    except Exception as exc:
-        logger.error("[web_jobs] 대상 방(%s) 바이패스 웹소켓 브로드캐스트 실패: %s", target_ui_room_id, exc)
+    if not bypass_done:
+        try:
+            current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+            if current_broadcast:
+                active_runs_fn = _get_mod_attr("build_active_runs_payload", build_active_runs_payload)
+                raw_active_runs = active_runs_fn() if active_runs_fn else []
+                active_runs = [
+                    r for r in raw_active_runs
+                    if not (isinstance(r, dict) and r.get("roomId") == room_id and not r.get("queueCount"))
+                ]
+                bypass_payload: dict[str, Any] = {
+                    "type": "result",
+                    "roomId": target_ui_room_id,
+                    "msgId": msg_id,
+                    "slotMsgId": slot_msg_id,
+                    "taskId": task_id,
+                    "inPlaceHydrated": in_place_hydrated,
+                    "text": msg_text,
+                    "steps": steps,
+                    "agentName": subagent_name,
+                    "subagentTitle": room_title,
+                    "model": model,
+                    "effort": effort,
+                    "bypassedFromRoomId": room_id,
+                    "turnType": "delegation_result",
+                    "notifyLevel": "silent" if silent_notification else "alert",
+                    "silentNotification": bool(silent_notification),
+                    "delegatedRooms": delegated_rooms,
+                    "isSuccess": is_success,
+                    "activeRuns": active_runs,
+                    "createdAt": completed_at,
+                }
+                if bypass_group_id:
+                    bypass_payload["groupId"] = bypass_group_id
+                await current_broadcast(bypass_payload)
+                poke_master_supervisor()
+        except Exception as exc:
+            logger.error("[web_jobs] 대상 방(%s) 바이패스 웹소켓 브로드캐스트 실패: %s", target_ui_room_id, exc)
 
     # 3-1. 백그라운드 경량 요약 생성 후 DB 갱신 및 WS 푸시 (마스터 화면 요약 전체 노출용)
-    try:
-        from bot.web.bypass_summary import schedule_bypass_summary_update
-        schedule_bypass_summary_update(
-            room_id=target_ui_room_id,
-            msg_id=msg_id,
-            task_id=task_id,
-            child_room_id=room_id,
-            room_title=room_title,
-            result_text=clean_res,
-            steps=steps,
-            is_success=is_success,
-            chat_db_mod=current_chat_db,
-            broadcast_fn=_get_mod_attr("broadcast_ws_json", broadcast_ws_json),
-            agent_name=subagent_name,
-        )
-    except Exception as exc:
-        logger.debug("[web_jobs] 바이패스 백그라운드 요약 스케줄 실패: %s", exc)
+    if not bypass_done:
+        try:
+            from bot.web.bypass_summary import schedule_bypass_summary_update
+            schedule_bypass_summary_update(
+                room_id=target_ui_room_id,
+                msg_id=msg_id,
+                task_id=task_id,
+                child_room_id=room_id,
+                room_title=room_title,
+                result_text=clean_res,
+                steps=steps,
+                is_success=is_success,
+                chat_db_mod=current_chat_db,
+                broadcast_fn=_get_mod_attr("broadcast_ws_json", broadcast_ws_json),
+                agent_name=subagent_name,
+            )
+        except Exception as exc:
+            logger.debug("[web_jobs] 바이패스 백그라운드 요약 스케줄 실패: %s", exc)
 
     # 3-2. Fan-out 배치 소속 작업이면 완료 결과 수집 및(aggregate=True 시) 전원 완료 후 마스터 집계 Wake-up
-    batch_id = str((task_rec or {}).get("batchId") or "").strip()
-    batch_aggregates = bool((task_rec or {}).get("aggregateOnComplete"))
-    if task_id and batch_id and not already_reported:
+    if task_id and batch_id and not already_reported and not bypass_done:
         try:
             from bot.web.fanout_coordinator import on_batch_child_completed
             await on_batch_child_completed(
@@ -1035,11 +1114,18 @@ async def _notify_master_agent(
         except Exception as exc:
             logger.debug("[web_jobs] Fan-out 배치 완료 수집 오류 (batch=%s, task=%s): %s", batch_id, task_id, exc)
 
+    if task_id and not bypass_done:
+        try:
+            master_tasks.update_task(task_id, bypassedAt=completed_at)
+            bypass_done = True
+        except Exception:
+            pass
+
     # 4. 완료 보고 vs 오류 보고 분기:
     # 정상 완료(is_success=True) 시: 마스터가 다시 정리해서 보고하지 않고 사용자에게 100% 바이패스 (2차 턴 차단)
     # 오류 발생(is_success=False) 시: 부모 에이전트(또는 마스터)에게 오류 보고를 전달하여 후속 조치/알림
     # (단, aggregateOnComplete 배치는 전원 완료 시 통합 Wake-up으로 보고되므로 단건 오류 중복 보고를 생략)
-    if not is_success and not already_reported and not (batch_id and batch_aggregates):
+    if not is_success and not error_report_done and not (batch_id and batch_aggregates):
         try:
             if not (model or effort) and room_record:
                 raw_m = room_record.get("model")
@@ -1068,15 +1154,20 @@ async def _notify_master_agent(
                 channel="task_report",
                 task_id=task_id,
             )
+            if task_id:
+                try:
+                    master_tasks.update_task(task_id, errorReportedAt=time.time())
+                except Exception:
+                    pass
             logger.info("[web_jobs] %s 에이전트(%s)에게 오류 보고 전달 완료 (task_id=%s, room=%s)", parent_label, target_parent_id, task_id, room_id)
         except Exception as exc:
             logger.error("[web_jobs] %s 에이전트 오류 보고 전달 실패: %s", parent_label, exc)
             if task_id:
-                master_tasks.release_report(task_id)  # 감독 루프 안전망이 재시도
+                master_tasks.release_report(task_id)  # 감독 루프 안전망이 재시도 (bypassedAt 유지되어 1~3-2단계는 스킵)
             elif error_claimed:
                 child_error_report.release_error_report(room_id, result_text)
 
-    mark_room_completion_reported(room_id)
+    mark_room_completion_reported(room_id, content=clean_res)
     logger.info(
         "[web_jobs] %s 에이전트(%s) 방에 하위 작업(%s) 결과 바이패스 전달 완료 (task_id=%s, msg_id=%s)",
         parent_label,

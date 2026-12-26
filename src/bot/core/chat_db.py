@@ -73,6 +73,7 @@ from bot.core.chat_db_messages import (  # noqa: F401
     get_message,
     get_messages,
     get_messages_page,
+    get_recent_messages,
     get_room_lazy_history,
     list_containers,
     list_expert_containers,

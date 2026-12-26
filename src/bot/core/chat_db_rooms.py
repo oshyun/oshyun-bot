@@ -166,10 +166,10 @@ def update_room(
     force_title: bool = True,
     clear_session_id: bool = False,
     db_path: str | None = None,
-) -> None:
-    """방 메타데이터를 갱신한다."""
+) -> bool:
+    """방 메타데이터를 갱신하고 실제 갱신 여부를 반환한다."""
     if not room_id:
-        return
+        return False
     now = _parse_timestamp(updated_at, default=time.time())
     clean_target = str(room_id).strip()
     clean_sid = sanitize_session_id(session_id, room_id=clean_target)
@@ -182,7 +182,7 @@ def update_room(
         )
         row = cur.fetchone()
         if not row:
-            return
+            return False
 
         actual_id = row["id"]
         updates = ["updated_at = ?"]
@@ -233,7 +233,8 @@ def update_room(
             params.append(1 if is_archived else 0)
 
         params.append(actual_id)
-        conn.execute(f"UPDATE rooms SET {', '.join(updates)} WHERE id = ?;", params)
+        cur.execute(f"UPDATE rooms SET {', '.join(updates)} WHERE id = ?;", params)
+        updated = bool(cur.rowcount and cur.rowcount > 0)
 
         if clean_sid and clean_sid != actual_id:
             cur.execute(
@@ -246,6 +247,7 @@ def update_room(
                 conn.execute("DELETE FROM rooms WHERE id = ?;", (dup_id,))
 
         conn.commit()
+        return updated
 
 
 def _extract_match_snippet(text: str, query: str, radius: int = 32) -> str:
@@ -441,6 +443,8 @@ def cleanup_stale_running_rooms(
 def cleanup_stale_slot_messages(
     active_room_ids: set[str] | list[str] | None = None,
     db_path: str | None = None,
+    *,
+    max_age_sec: float | None = 30.0,
 ) -> int:
     """서버 기동 또는 복구 시, 비어있거나 중단된 채 방치된 thread_bypass 슬롯 메시지들을 안전하게 정리한다."""
     active_rids = {str(r).strip() for r in (active_room_ids or []) if r and str(r).strip()}
@@ -448,13 +452,21 @@ def cleanup_stale_slot_messages(
     now = time.time()
     with get_connection(db_path) as conn:
         cur = conn.cursor()
-        cur.execute("""
-            SELECT id, room_id, steps_json, created_at
-            FROM messages
-            WHERE channel = 'thread_bypass'
-              AND (text IS NULL OR trim(text) = '')
-              AND created_at < ?;
-        """, (now - 30.0,))
+        if max_age_sec is not None and float(max_age_sec) > 0:
+            cur.execute("""
+                SELECT id, room_id, steps_json, created_at
+                FROM messages
+                WHERE channel = 'thread_bypass'
+                  AND (text IS NULL OR trim(text) = '')
+                  AND created_at < ?;
+            """, (now - float(max_age_sec),))
+        else:
+            cur.execute("""
+                SELECT id, room_id, steps_json, created_at
+                FROM messages
+                WHERE channel = 'thread_bypass'
+                  AND (text IS NULL OR trim(text) = '');
+            """)
         for row in cur.fetchall():
             mid = row["id"]
             rid = row["room_id"]

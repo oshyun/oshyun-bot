@@ -132,5 +132,6 @@ async def on_batch_child_completed(
                 )
             except Exception as exc:
                 logger.error("[fanout] 배치(%s) 집계 턴 Wake-up 실패: %s", batch_id, exc)
+                master_tasks.release_batch_aggregation(batch_id)
 
     return snapshot

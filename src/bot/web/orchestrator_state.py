@@ -17,12 +17,11 @@ import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
 from bot.core.bot_logger import logger, vault_log
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import MASTER_STATE_FILE
+from bot.core.paths import AGY_BRAIN_DIR, MASTER_STATE_FILE
 from bot.engine.agent_engine import clear_session, get_session
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL, build_graph as build_master_graph
 from bot.web.runtime_state import _get_mod_attr, get_master_supervisor
 
-AGY_BRAIN_DIR = os.path.expanduser("~/.gemini/antigravity/brain")
 CORE_ORCHESTRATOR_ROOM_ID = "__core__"
 CORE_ORCHESTRATOR_TITLE = "마스터 에이전트"
 EXPERT_GENERAL_ROOM_ID = "__expert_general__"
@@ -127,10 +126,29 @@ class _WebServerSupervisorHost:
             return None
         current_chat_db = _get_mod_attr("chat_db", chat_db)
         try:
-            msgs = current_chat_db.get_messages(room_id, limit=5)
+            from bot.web.rooms import _normalize_room_ts
+
+            msgs: list[dict[str, Any]] = []
+            if hasattr(current_chat_db, "get_messages_page"):
+                page = current_chat_db.get_messages_page(room_id, limit=20)
+                if isinstance(page, dict) and isinstance(page.get("messages"), list):
+                    msgs = page["messages"]
+            if not msgs and hasattr(current_chat_db, "get_messages"):
+                raw_msgs = current_chat_db.get_messages(room_id)
+                if isinstance(raw_msgs, list):
+                    msgs = raw_msgs
+
+            min_ts = float(since_ts or 0)
             for m in reversed(msgs):
-                if m.get("role") == "assistant" and m.get("text"):
-                    return str(m["text"])
+                if not isinstance(m, dict):
+                    continue
+                if m.get("role") != "assistant" or not m.get("text"):
+                    continue
+                if min_ts > 0:
+                    msg_ts = _normalize_room_ts(m.get("createdAt"))
+                    if msg_ts < min_ts:
+                        continue
+                return str(m["text"])
         except Exception:
             pass
         return None

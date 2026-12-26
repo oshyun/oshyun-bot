@@ -486,6 +486,7 @@ def _update_room_metadata(
     preview: str | None = None,
     delta_msgs: int = 1,
     session_id: str | None = None,
+    channel: str | None = None,
 ) -> None:
     """대화방 메타데이터를 오직 SQLite DB(chat_db)에만 갱신한다 (단일 SSOT)."""
     if not room_id:
@@ -507,13 +508,13 @@ def _update_room_metadata(
         if cfg:
             title = cfg.get("title") or cfg.get("name") or title
     try:
-        current_chat_db.get_or_create_room(clean_rid, session_id=clean_sid, title=title, channel="web")
+        current_chat_db.get_or_create_room(clean_rid, session_id=clean_sid, title=title, channel=channel or "web")
         current_chat_db.update_room(
             room_id=clean_rid,
             title=title,
             preview=preview,
             session_id=clean_sid,
-            channel="web",
+            channel=channel,
             force_title=is_orch,
         )
     except Exception as exc:

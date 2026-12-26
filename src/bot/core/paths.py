@@ -163,6 +163,27 @@ RUNTIME_INSTRUCTIONS_DIR = os.path.join(STATE_DIR, "agent_instructions")
 IDLE_COMPACT_STATE_FILE = os.path.join(STATE_DIR, "idle_compact_state.json")
 
 
+def resolve_agy_brain_dir() -> str:
+    """AGY 세션 brain 디렉토리 단일 해석 함수.
+
+    우선순위: `AGY_BRAIN_DIR` 환경변수 -> `~/.gemini/antigravity-cli/brain` (존재 시)
+    -> `~/.gemini/antigravity/brain` (존재 시) -> 기본값 `~/.gemini/antigravity-cli/brain`.
+    """
+    override = (os.getenv("AGY_BRAIN_DIR") or "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    cli_dir = os.path.expanduser("~/.gemini/antigravity-cli/brain")
+    legacy_dir = os.path.expanduser("~/.gemini/antigravity/brain")
+    if os.path.isdir(cli_dir):
+        return cli_dir
+    if os.path.isdir(legacy_dir):
+        return legacy_dir
+    return cli_dir
+
+
+AGY_BRAIN_DIR = resolve_agy_brain_dir()
+
+
 def _resolve_google_auth_path(env_key: str, default_filename: str, legacy_filename: str) -> str:
     """Google OAuth 자격증명/토큰 경로 해석. 환경변수 -> 신규 표준(또는 레거시 파일 존재 시 호환) -> 기본 경로."""
     raw = os.getenv(env_key, "").strip()

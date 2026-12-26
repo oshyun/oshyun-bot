@@ -269,9 +269,11 @@ class TestUsageHtmlUi(unittest.TestCase):
         self.assertRegex(html, r"rooms-sync\.js\?v=(?:[3-9]|\d{2,})", "rooms-sync.js의 캐시 버스팅 파라미터가 갱신되어야 함")
         self.assertRegex(html, r"responsive\.css\?v=(?:[2-9]|\d{2,})", "responsive.css의 캐시 버스팅 파라미터가 갱신되어야 함")
 
+        with open(os.path.join(static_dir, "js", "init.js"), encoding="utf-8") as f:
+            init_js = f.read()
         # 3. PWA 라이프사이클 (pageshow, focus, visibilitychange) 복귀 시 갱신 리스너 검증
-        self.assertIn("addEventListener('pageshow'", rooms_sync_js)
-        self.assertIn("addEventListener('focus'", rooms_sync_js)
+        self.assertIn("addEventListener('pageshow'", init_js + "\n" + rooms_sync_js)
+        self.assertIn("addEventListener('focus'", init_js + "\n" + rooms_sync_js)
         self.assertIn("fetchAgyUsage(true)", rooms_sync_js, "최초 실행 시 강제 갱신으로 document.hidden 여부와 무관하게 즉시 조회해야 함")
 
         # 4. SW 등록 시 백그라운드 갱신 검사(update) 및 제어권 교체(controllerchange)
