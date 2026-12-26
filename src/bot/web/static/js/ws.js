@@ -6,6 +6,65 @@ let _wsReconnectDelayMs = 1500;
 const WS_RECONNECT_MAX_DELAY_MS = 8000;
 const CONN_BANNER_DELAY_MS = 1200;
 const pendingChatQueue = [];
+let _sseFallbackSource = null;
+
+function _disconnectSseFallback() {
+  if (_sseFallbackSource) {
+    try { _sseFallbackSource.close(); } catch (_) {}
+    _sseFallbackSource = null;
+  }
+}
+
+function _connectSseFallback() {
+  if (_sseFallbackSource || typeof EventSource !== 'function') return;
+  if (socket && socket.readyState === WebSocket.OPEN) return;
+  try {
+    const token = typeof getGatewayToken === 'function' ? getGatewayToken() : '';
+    const sseUrl = '/api/stream/events' + (token ? `?token=${encodeURIComponent(token)}` : '');
+    const es = new EventSource(sseUrl);
+    _sseFallbackSource = es;
+
+    const dispatchSse = (ev) => {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        _disconnectSseFallback();
+        return;
+      }
+      try {
+        const parsed = JSON.parse(ev.data);
+        if (parsed && parsed.type === 'snapshot' && Array.isArray(parsed.activeRuns)) {
+          parsed.activeRuns.forEach(run => {
+            if (!run || !run.roomId) return;
+            const live = roomLiveStates[run.roomId] || (roomLiveStates[run.roomId] = {});
+            live.isRunning = Boolean(run.isRunning);
+            if (run.jobId) live.jobId = run.jobId;
+            if (run.taskId) live.taskId = run.taskId;
+            if (typeof run.streamText === 'string' && run.streamText.length >= (live.streamText || '').length) {
+              live.streamText = run.streamText;
+            }
+            if (Array.isArray(run.steps) && run.steps.length > 0) live.steps = run.steps;
+            if (run.feed) live.feed = run.feed;
+            if (typeof scheduleSubAgentSlotLiveUpdate === 'function') {
+              scheduleSubAgentSlotLiveUpdate(run.roomId, run.taskId || '');
+            }
+          });
+          return;
+        }
+        if (parsed && typeof handleWsEvent === 'function') {
+          handleWsEvent(parsed);
+        }
+      } catch (_) {}
+    };
+
+    ['snapshot', 'stream_delta', 'stream_chunk', 'agent_step', 'agent_step_update', 'progress', 'result', 'cancelled'].forEach(evName => {
+      es.addEventListener(evName, dispatchSse);
+    });
+    es.onerror = () => {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        _disconnectSseFallback();
+      }
+    };
+  } catch (_) {}
+}
 
 function _clearWsTimers() {
   if (_wsReconnectTimer) {
@@ -32,6 +91,7 @@ function connectWs() {
   socket = new WebSocket(wsUrl);
 
   socket.onopen = () => {
+    _disconnectSseFallback();
     if (typeof addBreadcrumb === 'function') addBreadcrumb('ws', 'WebSocket 연결 수립');
     _clearWsTimers();
     _wsReconnectDelayMs = 1500;
@@ -69,6 +129,7 @@ function connectWs() {
   };
 
   socket.onclose = (e) => {
+    _connectSseFallback();
     if (typeof addBreadcrumb === 'function') addBreadcrumb('ws_close', `소켓 연결 해제 (code=${e?.code || 'unknown'}, clean=${e?.wasClean})`);
     if (!_connBannerTimer) {
       _connBannerTimer = setTimeout(() => {
@@ -1742,13 +1803,19 @@ function handleWsEvent(data) {
   }
 
   function _handleWsStreamTextUpdate(targetRoom, liveState, isCurrentRoom, isThreadRoom, nextText, activeTaskId = '') {
+    const hadStream = Boolean(liveState.streamText && liveState.streamText.trim());
     liveState.isRunning = true;
     if (activeTaskId) liveState.taskId = activeTaskId;
     liveState.streamText = nextText;
     liveState.feed = '답변 작성 중…';
     setAgentAvatarStatus('working', liveState.feed);
-    if (typeof updateSubAgentChipsStatus === 'function') {
-      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, activeTaskId || liveState.taskId || '');
+    const resolvedTaskId = activeTaskId || liveState.taskId || '';
+    if (!hadStream && typeof updateSubAgentChipsStatus === 'function') {
+      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, resolvedTaskId);
+    } else if (typeof scheduleSubAgentSlotLiveUpdate === 'function') {
+      scheduleSubAgentSlotLiveUpdate(targetRoom.id, resolvedTaskId);
+    } else if (typeof updateSubAgentChipsStatus === 'function') {
+      updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, resolvedTaskId);
     }
     if (isCurrentRoom) {
       setOrbState('thinking', liveState.feed);

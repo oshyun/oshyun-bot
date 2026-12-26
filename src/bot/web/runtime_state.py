@@ -181,6 +181,28 @@ def resolve_progress_feed(
 WEB_PORT = int(os.getenv("WEB_PORT", os.getenv("VOICE_WEB_PORT", "8765")).strip() or "8765")
 
 _connected_websockets: set[web.WebSocketResponse] = set()
+# SSE 실시간 스트림 구독자 목록: (asyncio.Queue[dict], 허용 room_id 집합 또는 None=전체)
+_sse_subscribers: set[tuple[asyncio.Queue[dict[str, Any]], frozenset[str] | None]] = set()
+
+
+def register_sse_subscriber(
+    room_ids: set[str] | list[str] | None = None,
+    *,
+    maxsize: int = 256,
+) -> tuple[asyncio.Queue[dict[str, Any]], frozenset[str] | None]:
+    """SSE 클라이언트 구독 큐를 등록한다."""
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
+    room_filter = frozenset(str(r).strip() for r in room_ids if str(r).strip()) if room_ids else None
+    entry = (q, room_filter)
+    _sse_subscribers.add(entry)
+    return entry
+
+
+def unregister_sse_subscriber(
+    entry: tuple[asyncio.Queue[dict[str, Any]], frozenset[str] | None],
+) -> None:
+    """SSE 클라이언트 구독 큐를 해제한다."""
+    _sse_subscribers.discard(entry)
 _active_watch_tasks: dict[str, asyncio.Task] = {}
 _active_agent_pids: dict[str, int] = {}
 _last_chat_requests: dict[str, tuple[str, float]] = {}
@@ -495,7 +517,7 @@ def build_active_runs_payload() -> list[dict[str, Any]]:
     return active_runs
 
 async def broadcast_ws_json(message_dict: dict) -> None:
-    """연결된 모든 WebSocket 클라이언트에 JSON 이벤트를 브로드캐스트한다."""
+    """연결된 모든 WebSocket 및 SSE 클라이언트에 JSON 이벤트를 브로드캐스트한다."""
     payload = dict(message_dict)
     if "seq" not in payload:
         payload["seq"] = next_ws_seq()
@@ -504,6 +526,25 @@ async def broadcast_ws_json(message_dict: dict) -> None:
         schedule_push_for_ws_payload(payload)
     except Exception:
         pass
+
+    # SSE 구독자에게 non-blocking fan-out
+    if _sse_subscribers:
+        ev_room = str(payload.get("roomId") or "").strip()
+        for q, room_filter in list(_sse_subscribers):
+            if room_filter is not None and ev_room and ev_room not in room_filter:
+                continue
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                try:
+                    q.get_nowait()
+                except Exception:
+                    pass
+                try:
+                    q.put_nowait(payload)
+                except Exception:
+                    pass
+
     if not _connected_websockets:
         return
     payload_str = json.dumps(payload, ensure_ascii=False)
