@@ -642,6 +642,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
       // 3. 오직 서버 SQLite DB(data.rooms)만을 단일 진실 원천(SSOT)으로 대화방 목록 구성
       const newChatRooms = [];
       const seenCanonicalIds = new Set();
+      const persistedPinnedIds = typeof loadPinnedRoomIds === 'function' ? loadPinnedRoomIds() : new Set();
 
       for (const sRoom of data.rooms) {
         const sId = String(sRoom.id || sRoom.roomId || '').trim();
@@ -709,7 +710,8 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
           totalMessageCount: (prevMeta && typeof prevMeta.totalMessageCount === 'number') ? prevMeta.totalMessageCount : null,
           lazyContainers: (prevMeta && prevMeta.lazyContainers) || null,
           loadedContainerIds: (prevMeta && prevMeta.loadedContainerIds) || null,
-          pinned: Boolean(sRoom.pinned),
+          unread: Boolean(sRoom.unread !== undefined ? sRoom.unread : (prevMeta && prevMeta.unread)),
+          pinned: Boolean(sRoom.pinned !== undefined ? sRoom.pinned : (persistedPinnedIds.has(canonId) || (prevMeta && prevMeta.pinned))),
           isArchived: Boolean(sRoom.isArchived),
           model: sRoom.model || null,
           effort: sRoom.effort || null,
@@ -785,7 +787,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
             const keepOptimistic = Boolean(
               typeof isOptimisticRunPending === 'function' &&
               isOptimisticRunPending(live) &&
-              live.startedAt > reqStartedAt
+              Number(live.optimisticPendingAt || 0) > reqStartedAt
             );
             if (!keepOptimistic) {
               if (typeof clearRoomLiveState === 'function') clearRoomLiveState(rm.id, { markTerminal: true });
@@ -1003,9 +1005,13 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
                 }
                 const mRole = m.sender || m.role || 'user';
                 const mText = String(m.text || '').trim();
-                const alreadyInServerTail = serverRecentTail.some(
-                  sm => (sm.sender || sm.role || '') === mRole && String(sm.text || '').trim() === mText
-                );
+                const alreadyInServerTail = serverRecentTail.some(sm => {
+                  if (!sm || (sm.sender || sm.role || '') !== mRole) return false;
+                  if (String(sm.text || '').trim() !== mText) return false;
+                  if (sm.clientMsgId && m.clientMsgId && String(sm.clientMsgId) !== String(m.clientMsgId)) return false;
+                  if (sm.id && prevMsgs.some(pm => pm && pm !== m && pm.id === sm.id)) return false;
+                  return true;
+                });
                 return !alreadyInServerTail;
               }
               return false;
@@ -1027,7 +1033,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
               !asstCompletedInServer &&
               typeof isOptimisticRunPending === 'function' &&
               isOptimisticRunPending(staleLive) &&
-              staleLive.startedAt > reqStartedAt
+              Number(staleLive.optimisticPendingAt || 0) > reqStartedAt
             );
             if (!keepOptimistic) {
               if (typeof clearRoomLiveState === 'function') {
@@ -1678,13 +1684,39 @@ function deleteSelectedRooms() {
   );
 }
 
+const PINNED_ROOMS_STORAGE_KEY = 'oshyun_pinned_room_ids_v1';
+
+function loadPinnedRoomIds() {
+  try {
+    const raw = localStorage.getItem(PINNED_ROOMS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.map(x => String(x))) : new Set();
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function savePinnedRoomIds(idSet) {
+  try {
+    localStorage.setItem(PINNED_ROOMS_STORAGE_KEY, JSON.stringify(Array.from(idSet || [])));
+  } catch (_) {}
+}
+
 function togglePinSelectedRooms() {
   const ids = Array.from(selectedRoomIds);
   if (ids.length === 0) return;
   const targets = chatRooms.filter(r => r && selectedRoomIds.has(String(r.id)));
   if (targets.length === 0) return;
   const shouldPin = targets.some(r => !r.pinned);
-  targets.forEach(r => { r.pinned = shouldPin; });
+  const pinnedSet = loadPinnedRoomIds();
+  targets.forEach(r => {
+    r.pinned = shouldPin;
+    const rid = String(r.id);
+    if (shouldPin) pinnedSet.add(rid);
+    else pinnedSet.delete(rid);
+  });
+  savePinnedRoomIds(pinnedSet);
   saveChatRoomsToStorage();
   exitRoomSelectionMode();
   showToast(shouldPin ? `${targets.length}개 대화를 상단에 고정했습니다.` : '상단 고정을 해제했습니다.');
@@ -2195,6 +2227,27 @@ async function fetchAgyUsage(forceRefresh = false) {
   } catch (_) {}
 }
 
+let _lastAppLifecycleSyncAt = 0;
+function triggerAppLifecycleRoomSync(options = {}) {
+  const opts = options || {};
+  const minIntervalMs = typeof opts.minIntervalMs === 'number' ? opts.minIntervalMs : 3000;
+  if (opts.includeUsage !== false && typeof fetchAgyUsage === 'function') {
+    fetchAgyUsage(false);
+  }
+  const now = Date.now();
+  if (!opts.force && (now - _lastAppLifecycleSyncAt) < minIntervalMs) {
+    return Promise.resolve(false);
+  }
+  _lastAppLifecycleSyncAt = now;
+  if (typeof loadChatRoomsFromServer === 'function') {
+    return Promise.resolve(loadChatRoomsFromServer(false)).then(() => true).catch(() => false);
+  }
+  if (typeof syncRoomsWithServer === 'function') {
+    return Promise.resolve(syncRoomsWithServer()).then(() => true).catch(() => false);
+  }
+  return Promise.resolve(false);
+}
+
 let usagePollingInitialized = false;
 function initUsagePolling() {
   if (usagePollingInitialized) return;
@@ -2210,32 +2263,9 @@ function initUsagePolling() {
     }
   }, USAGE_POLL_INTERVAL_MS);
 
-  // 안드로이드 PWA(standalone) 및 모바일 브라우저 라이프사이클 대응:
-  let _lastLifecycleSync = 0;
-  const triggerLifecycleSync = () => {
-    fetchAgyUsage(false);
-    const now = Date.now();
-    if (now - _lastLifecycleSync > 3000) {
-      _lastLifecycleSync = now;
-      if (typeof syncRoomsWithServer === 'function') {
-        syncRoomsWithServer().catch(() => {});
-      }
-    }
-  };
-
-  // 1) 탭/앱 전환 및 화면 켜짐 (visibilitychange)
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      triggerLifecycleSync();
-    }
-  });
-
-  // 2) PWA 백그라운드 복귀 및 창 포커스 복원 (focus, pageshow)
+  // 창 포커스 복원(focus)은 단일 디바운스 동기화 함수로 위임 (visibilitychange/pageshow 중복 방지)
   window.addEventListener('focus', () => {
-    triggerLifecycleSync();
-  });
-  window.addEventListener('pageshow', () => {
-    triggerLifecycleSync();
+    triggerAppLifecycleRoomSync({ includeUsage: true });
   });
 }
 
@@ -2385,7 +2415,7 @@ function showToast(msg, options = {}) {
   toast.onclick = (e) => {
     if (hasTargetRoom) {
       const targetRoom = typeof getRoomById === 'function' ? getRoomById(targetRoomId) : null;
-      if (targetRoom && targetRoom.parentId && typeof openThreadPanel === 'function') {
+      if (targetRoom && targetRoom.parentAgentId && typeof openThreadPanel === 'function') {
         openThreadPanel(null, targetRoomId, targetRoom.title || '하위 작업');
       } else if (typeof selectRoom === 'function') {
         selectRoom(targetRoomId);

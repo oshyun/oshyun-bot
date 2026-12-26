@@ -20,14 +20,17 @@ class ReplyActionReceiver : BroadcastReceiver() {
         if (replyText.isEmpty()) return
 
         val roomId = intent.getStringExtra(NotificationHelper.EXTRA_ROOM_ID).orEmpty()
+        val roomKey = AppState.keyForRoom(roomId)
         val notifId = intent.getIntExtra(
             NotificationHelper.EXTRA_NOTIFICATION_ID,
-            NotificationHelper.notificationIdForRoom(roomId)
+            NotificationHelper.notificationIdForRoom(roomKey)
         )
         val channelId = intent.getStringExtra(NotificationHelper.EXTRA_CHANNEL_ID)
             ?: NotificationChannels.CHANNEL_CHAT
         val originalTitle = intent.getStringExtra(NotificationHelper.EXTRA_ORIGINAL_TITLE)
             ?: "second-bot"
+
+        val replyGen = AppState.bumpRoomNotificationGen(roomKey)
 
         NotificationHelper.updateNotificationStatus(
             context = context,
@@ -45,6 +48,9 @@ class ReplyActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val ok = ServerApiClient.sendQuickReply(serverUrl, roomId, replyText)
+                if (AppState.getRoomNotificationGen(roomKey) != replyGen) {
+                    return@launch
+                }
                 if (ok) {
                     NotificationHelper.updateNotificationStatus(
                         context = appContext,
@@ -55,7 +61,9 @@ class ReplyActionReceiver : BroadcastReceiver() {
                         autoCancel = true,
                     )
                     delay(2000)
-                    NotificationManagerCompat.from(appContext).cancel(notifId)
+                    if (AppState.getRoomNotificationGen(roomKey) == replyGen) {
+                        NotificationManagerCompat.from(appContext).cancel(notifId)
+                    }
                 } else {
                     NotificationHelper.updateNotificationStatus(
                         context = appContext,

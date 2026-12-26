@@ -408,6 +408,17 @@ class ACPStreamJsonWriter:
         }
         if error:
             res_payload["error"] = error
+        if status == "ERROR":
+            self._emit({
+                "event": "step_update",
+                "step_update": {
+                    "step_type": "error_message",
+                    "state": "ERROR",
+                    "conversation_id": self.session_id,
+                    "text": error or final_text or "실행 오류",
+                },
+            })
+            res_payload["turn_error"] = True
         self._emit({"event": "result", "result": res_payload})
 
     @property
@@ -444,8 +455,10 @@ class ACPClient:
         self._write_lock = asyncio.Lock()
         self._closed = False
         self._eof = False
-        # 상주 세션 메타 캐시: sid -> {"cwd": str, "add_dirs": tuple, "model": str|None, "effort": str|None, "lock": Lock}
+        # 상주 세션 메타 캐시: sid -> {"cwd": str, "add_dirs": tuple, "model": str|None, "effort": str|None, "last_used": float}
         self._open_sessions: dict[str, dict[str, Any]] = {}
+        # 세션 락은 캐시 퇴출 시에도 유실되지 않도록 별도 맵으로 관리
+        self._session_locks: dict[str, asyncio.Lock] = {}
         self._last_used_at = time.monotonic()
 
     @property
@@ -554,11 +567,10 @@ class ACPClient:
         )
 
     def get_session_lock(self, session_id: str) -> asyncio.Lock:
-        meta = self._open_sessions.setdefault(session_id, {})
-        lock = meta.get("lock")
+        lock = self._session_locks.get(session_id)
         if lock is None:
             lock = asyncio.Lock()
-            meta["lock"] = lock
+            self._session_locks[session_id] = lock
         return lock
 
     async def open_session(
@@ -571,39 +583,46 @@ class ACPClient:
         """세션을 재사용(0ms)·재개(`session/resume` ~6ms)·신규 생성(`session/new` ~12ms) 순으로 확보한다."""
         add_tuple = tuple(additional_directories or ())
         if session_id:
-            cached = self._open_sessions.get(session_id)
-            if cached and cached.get("opened") and cached.get("cwd") == cwd and cached.get("add_dirs") == add_tuple:
-                self._last_used_at = time.monotonic()
-                return session_id
-            if cached and cached.get("opened"):
-                try:
-                    await self.request("session/close", {"sessionId": session_id}, timeout=5.0)
-                except Exception:
-                    pass
-                cached["opened"] = False
+            sess_lock = self.get_session_lock(session_id)
+            async with sess_lock:
+                cached = self._open_sessions.get(session_id)
+                if cached and cached.get("opened") and cached.get("cwd") == cwd and cached.get("add_dirs") == add_tuple:
+                    now_mono = time.monotonic()
+                    self._last_used_at = now_mono
+                    cached["last_used"] = now_mono
+                    return session_id
+                if cached and cached.get("opened"):
+                    try:
+                        await self.request("session/close", {"sessionId": session_id}, timeout=5.0)
+                    except Exception:
+                        pass
+                    cached["opened"] = False
 
-            resume_params: dict[str, Any] = {
-                "sessionId": session_id,
-                "cwd": cwd,
-                "mcpServers": [],
-            }
-            if add_tuple:
-                resume_params["additionalDirectories"] = list(add_tuple)
-            for method in ("session/resume", "session/load"):
-                try:
-                    res = await self.request(method, resume_params, timeout=20.0)
-                    resolved_sid = str(res.get("sessionId") or session_id)
-                    self._open_sessions[resolved_sid] = {
-                        "opened": True,
-                        "cwd": cwd,
-                        "add_dirs": add_tuple,
-                        "model": None,
-                        "effort": None,
-                        "lock": self.get_session_lock(resolved_sid),
-                    }
-                    return resolved_sid
-                except Exception as exc:
-                    logger.debug("[agy_acp] %s(%s) 실패: %s", method, session_id, exc)
+                resume_params: dict[str, Any] = {
+                    "sessionId": session_id,
+                    "cwd": cwd,
+                    "mcpServers": [],
+                }
+                if add_tuple:
+                    resume_params["additionalDirectories"] = list(add_tuple)
+                for method in ("session/resume", "session/load"):
+                    try:
+                        res = await self.request(method, resume_params, timeout=20.0)
+                        resolved_sid = str(res.get("sessionId") or session_id)
+                        now_mono = time.monotonic()
+                        self._last_used_at = now_mono
+                        self._open_sessions[resolved_sid] = {
+                            "opened": True,
+                            "cwd": cwd,
+                            "add_dirs": add_tuple,
+                            "model": None,
+                            "effort": None,
+                            "last_used": now_mono,
+                        }
+                        self._trim_open_sessions(keep_sid=resolved_sid)
+                        return resolved_sid
+                    except Exception as exc:
+                        logger.debug("[agy_acp] %s(%s) 실패: %s", method, session_id, exc)
 
         new_params: dict[str, Any] = {"cwd": cwd, "mcpServers": []}
         if add_tuple:
@@ -619,7 +638,6 @@ class ACPClient:
             "model": None,
             "effort": None,
             "last_used": time.monotonic(),
-            "lock": self.get_session_lock(new_sid),
         }
         self._trim_open_sessions(keep_sid=new_sid)
         return new_sid
@@ -630,7 +648,9 @@ class ACPClient:
         victims = [
             (float(m.get("last_used") or 0.0), sid)
             for sid, m in self._open_sessions.items()
-            if sid != keep_sid and sid not in self._session_queues
+            if sid != keep_sid
+            and sid not in self._session_queues
+            and not (self._session_locks.get(sid) and self._session_locks[sid].locked())
         ]
         victims.sort()
         for _, old_sid in victims[: max(0, len(self._open_sessions) - max_sessions)]:

@@ -268,7 +268,8 @@ class TestTurnAccordionContainer(unittest.TestCase):
         # 1. messages.js 의 lastCreatedAt 최신화 및 재정렬
         self.assertIn("currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);", messages_js)
         self.assertIn("target.lastCreatedAt = Math.max(targetLastMs, turnLastMs);", messages_js)
-        self.assertIn("mergedTurns.sort((a, b) => toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt));", messages_js)
+        self.assertIn("mergedTurns.sort((a, b) => {", messages_js)
+        self.assertIn("toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt)", messages_js)
 
         # 2. 최하단 턴 강제 언콜랩스 및 30분 이내 병합 턴 펼침 보장
         self.assertIn("if (isLastTurn || isTargetReplyNow)", messages_js)

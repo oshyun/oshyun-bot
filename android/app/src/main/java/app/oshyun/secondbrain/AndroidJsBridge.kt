@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import com.google.firebase.FirebaseApp
+import org.json.JSONArray
 
 class AndroidJsBridge(
     private val context: Context,
@@ -98,38 +99,116 @@ class AndroidJsBridge(
         statusText: String?,
         isRunning: Boolean,
     ) {
+        onGenerationStateChanged(roomId, title, statusText, isRunning, null, 0L)
+    }
+
+    @JavascriptInterface
+    fun onGenerationStateChanged(
+        roomId: String?,
+        title: String?,
+        statusText: String?,
+        isRunning: Boolean,
+        turnId: String?,
+    ) {
+        onGenerationStateChanged(roomId, title, statusText, isRunning, turnId, 0L)
+    }
+
+    @JavascriptInterface
+    fun onGenerationStateChanged(
+        roomId: String?,
+        title: String?,
+        statusText: String?,
+        isRunning: Boolean,
+        turnId: String?,
+        startedAtMs: Long,
+    ) {
         val cleanRoom = roomId?.trim().orEmpty()
         val roomKey = AppState.keyForRoom(cleanRoom)
+        val cleanTurnId = turnId?.trim().orEmpty()
+        val now = System.currentTimeMillis()
+
         if (!isRunning) {
-            AppState.runningRooms.remove(roomKey)
-            NotificationHelper.cancelProgressNotification(context, cleanRoom)
-            if (cleanRoom.isEmpty() || cleanRoom == WidgetIntents.MASTER_ROOM_ID) {
+            val cleared = synchronized(AppState.progressLock) {
+                val prev = AppState.runningRooms[roomKey]
+                if (prev != null &&
+                    cleanTurnId.isNotEmpty() &&
+                    prev.turnId.isNotEmpty() &&
+                    prev.turnId != cleanTurnId
+                ) {
+                    return@synchronized false
+                }
+                AppState.runningRooms.remove(roomKey)
+                NotificationHelper.cancelProgressNotification(context, roomKey)
+                true
+            }
+            if (cleared && roomKey == WidgetIntents.MASTER_ROOM_ID) {
                 MasterResponseWidgetProvider.refreshAllAsync(context)
             }
             return
         }
-        val prev = AppState.runningRooms[roomKey]
-        val resolvedTitle = title?.trim().orEmpty().ifEmpty { prev?.title ?: "second-bot" }
-        val resolvedStatus = statusText?.trim().orEmpty().ifEmpty { "응답 생성 중…" }
-        val startedAtMs = prev?.startedAtMs ?: System.currentTimeMillis()
-        AppState.runningRooms[roomKey] = RunningRoomInfo(
-            roomId = cleanRoom,
-            title = resolvedTitle,
-            statusText = resolvedStatus,
-            startedAtMs = startedAtMs,
-        )
 
-        val mode = AppPrefs.getNotificationMode(context)
-        if (mode == "off") return
-        val viewingSameRoom = AppState.isForeground && cleanRoom.isNotEmpty() && AppState.activeRoomId == cleanRoom
-        if (mode == "background" && viewingSameRoom) return
-        NotificationHelper.showProgressNotification(
-            context = context,
-            roomId = cleanRoom,
-            title = resolvedTitle,
-            statusText = resolvedStatus,
-            startedAtMs = startedAtMs,
-        )
+        synchronized(AppState.progressLock) {
+            val prev = AppState.runningRooms[roomKey]
+            val isSameTurn = prev != null && (
+                (cleanTurnId.isNotEmpty() && prev.turnId == cleanTurnId) ||
+                    (cleanTurnId.isEmpty() && prev.turnId.isEmpty())
+                )
+            val resolvedTitle = title?.trim().orEmpty().ifEmpty { if (isSameTurn) prev?.title ?: "second-bot" else "second-bot" }
+            val resolvedStatus = statusText?.trim().orEmpty().ifEmpty { "응답 생성 중…" }
+            val fallbackStart = if (isSameTurn) prev!!.startedAtMs else now
+            val resolvedStartedAtMs = AppState.normalizeStartedAtMs(
+                startedAtMs = if (startedAtMs > 0L) startedAtMs else null,
+                fallbackMs = fallbackStart,
+            )
+            val resolvedTurnId = cleanTurnId.ifEmpty { if (isSameTurn) prev?.turnId.orEmpty() else "" }
+
+            AppState.runningRooms[roomKey] = RunningRoomInfo(
+                roomId = roomKey,
+                title = resolvedTitle,
+                statusText = resolvedStatus,
+                startedAtMs = resolvedStartedAtMs,
+                turnId = resolvedTurnId,
+                seq = AppState.nextProgressSeq(),
+                updatedAtMs = now,
+            )
+
+            val mode = AppPrefs.getNotificationMode(context)
+            if (mode == "off") return
+            val viewingSameRoom = AppState.isForeground &&
+                AppState.activeRoomId.isNotEmpty() &&
+                AppState.keyForRoom(AppState.activeRoomId) == roomKey
+            if (mode == "background" && viewingSameRoom) return
+            NotificationHelper.showProgressNotification(
+                context = context,
+                roomId = roomKey,
+                title = resolvedTitle,
+                statusText = resolvedStatus,
+                startedAtMs = resolvedStartedAtMs,
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun syncRunningRooms(activeRoomIdsJson: String?) {
+        val activeKeys = mutableSetOf<String>()
+        if (!activeRoomIdsJson.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(activeRoomIdsJson)
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotEmpty()) {
+                        activeKeys.add(AppState.keyForRoom(id))
+                    }
+                }
+            }
+        }
+        synchronized(AppState.progressLock) {
+            val staleKeys = AppState.runningRooms.keys.filter { it !in activeKeys }
+            for (key in staleKeys) {
+                AppState.runningRooms.remove(key)
+                NotificationHelper.cancelProgressNotification(context, key)
+            }
+        }
     }
 
     @JavascriptInterface

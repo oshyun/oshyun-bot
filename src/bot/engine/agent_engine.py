@@ -129,7 +129,7 @@ def detached_pid_alive(pid: int | None) -> bool:
     from bot.engine.acp_daemon import get_acp_job_status_sync, is_acp_job_handle
     if is_acp_job_handle(num_pid):
         alive, _ = get_acp_job_status_sync(num_pid)
-        return alive
+        return bool(alive)
     if num_pid < 0:
         return False
     try:
@@ -457,14 +457,30 @@ async def watch_agent(
                     last_emit = now
                     await on_progress("\n".join(feed[-30:]))
 
-    def _alive() -> bool:
-        return (proc.poll() is None) if proc is not None else detached_pid_alive(pid)
+    from bot.engine.acp_daemon import get_acp_job_status_sync, is_acp_job_handle
+
+    start_mono = time.monotonic()
+    initial_elapsed = max(0.0, time.time() - float(start_ts))
+    unknown_status_streak = 0
+    max_unknown_streak = 3
+
+    def _alive_state() -> str:
+        """'alive' | 'dead' | 'unknown' 상태를 반환한다."""
+        if proc is not None:
+            return "alive" if proc.poll() is None else "dead"
+        if is_acp_job_handle(pid):
+            alive, rc = get_acp_job_status_sync(pid)
+            if alive is None and rc is None:
+                return "unknown"
+            return "alive" if (alive is True and rc is None) else "dead"
+        return "alive" if detached_pid_alive(pid) else "dead"
 
     dead_confirmed = False
     while not done:
         chunk = _read_new()
         if chunk:
             dead_confirmed = False
+            unknown_status_streak = 0
             buf += chunk
             parts = buf.split(b"\n")
             buf = parts.pop()
@@ -473,13 +489,21 @@ async def watch_agent(
                 if done:
                     break
             continue
-        if not _alive():
+        state = _alive_state()
+        if state == "unknown":
+            unknown_status_streak += 1
+            if unknown_status_streak >= max_unknown_streak:
+                break
+            await asyncio.sleep(_POLL_INTERVAL)
+            continue
+        unknown_status_streak = 0
+        if state == "dead":
             if dead_confirmed:
                 break
             dead_confirmed = True
             await asyncio.sleep(0.1)
             continue
-        if timeout and timeout > 0 and time.time() - start_ts > timeout:
+        if timeout and timeout > 0 and ((time.monotonic() - start_mono) + initial_elapsed) > timeout:
             timed_out = True
             kill_job(pid)
             break

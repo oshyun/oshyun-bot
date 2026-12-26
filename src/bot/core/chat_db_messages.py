@@ -338,6 +338,39 @@ def get_messages(
         return [_row_to_message_dict(row, turn_titles_map) for row in rows]
 
 
+def get_recent_messages(
+    room_id_or_session_id: str,
+    limit: int = 5,
+    db_path: str | None = None,
+) -> list[dict]:
+    """특정 방(또는 세션)의 최신 N건 메시지를 시간순(오래된 것 -> 최신 순)으로 반환한다."""
+    target = str(room_id_or_session_id).strip()
+    if not target:
+        return []
+
+    room = get_room(target, db_path=db_path)
+    if not room or room.get("isHidden") == 1:
+        return []
+    actual_room_id = room["id"]
+    lim = max(1, int(limit or 5))
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT {_MESSAGE_SELECT_COLS}
+            FROM messages
+            WHERE room_id = ?
+            ORDER BY id DESC
+            LIMIT ?;
+            """,
+            (actual_room_id, lim),
+        )
+        rows = list(reversed(cur.fetchall()))
+        turn_titles_map = _load_turn_titles_map(cur, actual_room_id)
+        return [_row_to_message_dict(row, turn_titles_map) for row in rows]
+
+
 def get_messages_page(
     room_id_or_session_id: str,
     limit: int = 50,
@@ -700,7 +733,6 @@ def upsert_container(
         return
     now = time.time()
     meta_json = _serialize_json_meta(meta)
-    init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute(
             """

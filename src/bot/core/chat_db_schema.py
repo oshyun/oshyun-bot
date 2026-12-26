@@ -401,22 +401,25 @@ def cleanup_duplicate_rooms(db_path: str | None = None) -> int:
                     cur.execute("DELETE FROM rooms WHERE id = ?;", (dup_id,))
                     merged_count += 1
 
+            # 정상 반복 메시지("응", "확인" 등)를 보존하되, 동일 방·동일 초(1초 이내)에
+            # steps 보유 어시스턴트 응답과 steps 없는 단순 복제 어시스턴트 행이 겹친 경우만 정리한다.
             cur.execute("""
                 DELETE FROM messages
-                WHERE text IS NOT NULL
+                WHERE role = 'assistant'
+                  AND text IS NOT NULL
                   AND TRIM(text) != ''
-                  AND id NOT IN (
-                    SELECT id FROM (
-                        SELECT id,
-                               ROW_NUMBER() OVER (
-                                   PARTITION BY room_id, role, text
-                                   ORDER BY (steps_json IS NOT NULL AND steps_json != '[]') DESC, id ASC
-                               ) AS rn
-                        FROM messages
-                        WHERE text IS NOT NULL AND TRIM(text) != ''
-                    )
-                    WHERE rn = 1
-                );
+                  AND (steps_json IS NULL OR steps_json = '' OR steps_json = '[]')
+                  AND EXISTS (
+                      SELECT 1 FROM messages m2
+                      WHERE m2.room_id = messages.room_id
+                        AND m2.role = 'assistant'
+                        AND m2.text = messages.text
+                        AND m2.id != messages.id
+                        AND m2.steps_json IS NOT NULL
+                        AND m2.steps_json != ''
+                        AND m2.steps_json != '[]'
+                        AND ABS(m2.created_at - messages.created_at) < 1.0
+                  );
             """)
             cur.execute("""
                 DELETE FROM rooms

@@ -14,7 +14,13 @@ function isTurnCollapsed(roomId, turnId, lastCreatedAt = null) {
   const key = `${roomId}__${turnId}`;
   const lastMs = typeof parseTimestampMs === 'function'
     ? parseTimestampMs(lastCreatedAt)
-    : Number(lastCreatedAt);
+    : (() => {
+      if (lastCreatedAt == null || lastCreatedAt === '') return 0;
+      const n = Number(lastCreatedAt);
+      if (Number.isFinite(n) && n > 0) return n < 1e12 ? n * 1000 : n;
+      const parsed = Date.parse(String(lastCreatedAt));
+      return Number.isFinite(parsed) ? parsed : 0;
+    })();
   const isRecent = (lastMs > 0 && (Date.now() - lastMs) < TURN_AUTO_COLLAPSE_MS);
   const prevSeenMs = window._roomTurnLastSeenAtMap[key] || 0;
 
@@ -343,7 +349,26 @@ function groupEntriesIntoTurns(activeEntries) {
 
   const mergedTurns = mergeTurnsByChildRoom(turns);
   const toMs = (ts) => (typeof parseTimestampMs === 'function' ? parseTimestampMs(ts) : Number(ts)) || 0;
-  mergedTurns.sort((a, b) => toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt));
+  const turnOrderMap = new Map(mergedTurns.map((t, idx) => [t, idx]));
+  const getFirstMsgId = (t) => {
+    const candidates = [];
+    if (t && t.userEntry && t.userEntry.m && t.userEntry.m.id != null) candidates.push(Number(t.userEntry.m.id));
+    if (t && Array.isArray(t.responses)) {
+      t.responses.forEach(r => { if (r && r.m && r.m.id != null) candidates.push(Number(r.m.id)); });
+    }
+    if (t && Array.isArray(t.subAgentSlots)) {
+      t.subAgentSlots.forEach(s => { if (s && s.m && s.m.id != null) candidates.push(Number(s.m.id)); });
+    }
+    const valid = candidates.filter(n => Number.isFinite(n));
+    return valid.length > 0 ? Math.min(...valid) : Number.MAX_SAFE_INTEGER;
+  };
+  mergedTurns.sort((a, b) => {
+    const diff = toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt);
+    if (diff !== 0) return diff;
+    const idDiff = getFirstMsgId(a) - getFirstMsgId(b);
+    if (idDiff !== 0) return idDiff;
+    return (turnOrderMap.get(a) || 0) - (turnOrderMap.get(b) || 0);
+  });
   return mergedTurns;
 }
 
@@ -1057,8 +1082,10 @@ function _getEntryGroupId(obj) {
   return String((obj && (obj.groupId || obj.containerId || obj.group_id)) || '').trim();
 }
 
-function resolveFlatQuestionBucket(m, entryPos, activeEntries, resolvedBucketsByPos, userEpoch) {
-  if (!m || typeof m !== 'object') return { bucketKey: `solo:${entryPos}`, userPos: -1 };
+function resolveFlatQuestionBucket(m, entryPos, activeEntries, resolvedBucketsByPos, userEpoch, roomId = '') {
+  const keyPrefix = roomId ? `${roomId}:` : '';
+  const makeKey = (raw) => `${keyPrefix}${raw}`;
+  if (!m || typeof m !== 'object') return { bucketKey: makeKey(`solo:${entryPos}`), userPos: -1 };
   const isUserEntry = (e) => e && e.m && (e.m.sender || e.m.role || 'assistant') === 'user';
 
   // (1) 명시적 replyToMsgId / userMsgId 매칭
@@ -1066,7 +1093,7 @@ function resolveFlatQuestionBucket(m, entryPos, activeEntries, resolvedBucketsBy
   if (targetMsgId !== null && targetMsgId !== undefined && targetMsgId !== '') {
     for (let i = entryPos - 1; i >= 0; i--) {
       if (isUserEntry(activeEntries[i]) && String(activeEntries[i].m.id) === String(targetMsgId)) {
-        return { bucketKey: `u:${i}`, userPos: i };
+        return { bucketKey: makeKey(`u:${i}`), userPos: i };
       }
     }
   }
@@ -1077,7 +1104,7 @@ function resolveFlatQuestionBucket(m, entryPos, activeEntries, resolvedBucketsBy
     for (let i = entryPos - 1; i >= 0; i--) {
       if (!isUserEntry(activeEntries[i])) continue;
       if (_getEntryGroupId(activeEntries[i].m) === targetGid) {
-        return { bucketKey: `u:${i}`, userPos: i };
+        return { bucketKey: makeKey(`u:${i}`), userPos: i };
       }
     }
   }
@@ -1106,18 +1133,18 @@ function resolveFlatQuestionBucket(m, entryPos, activeEntries, resolvedBucketsBy
   if (!targetGid) {
     for (let i = entryPos - 1; i >= 0; i--) {
       if (isUserEntry(activeEntries[i])) {
-        return { bucketKey: `u:${i}`, userPos: i };
+        return { bucketKey: makeKey(`u:${i}`), userPos: i };
       }
     }
   }
 
   // (5) groupId가 있지만 일치하는 이전 사용자 질문이 없음 (독립 정기 스케줄/드리밍 보고)
   if (targetGid) {
-    return { bucketKey: `g:${targetGid}:${userEpoch}`, userPos: -1 };
+    return { bucketKey: makeKey(`g:${targetGid}:${userEpoch}`), userPos: -1 };
   }
 
   // (6) 폴백
-  return { bucketKey: `solo:${entryPos}`, userPos: -1 };
+  return { bucketKey: makeKey(`solo:${entryPos}`), userPos: -1 };
 }
 
 function _compareFlatBucketItems(a, b) {
@@ -1147,7 +1174,7 @@ function buildFlatTimelineRenderItems(activeEntries, room) {
       userItems.push({ kind: 'user', orderPos: pos, entry });
       continue;
     }
-    const resolved = resolveFlatQuestionBucket(m, pos, activeEntries, resolvedBucketsByPos, userEpoch);
+    const resolved = resolveFlatQuestionBucket(m, pos, activeEntries, resolvedBucketsByPos, userEpoch, room && room.id ? String(room.id) : '');
     resolvedBucketsByPos.set(pos, resolved);
     let bucket = bucketMap.get(resolved.bucketKey);
     if (!bucket) {
@@ -1679,7 +1706,13 @@ function openAllResponsesModal(bucketKey) {
 
 function renderFlatChronologicalThread(thread, activeEntries, queuedEntries, room, liveState, appendDateDividerIfNeeded, options = {}) {
   thread.classList.add('is-flat-timeline');
-  window._flatResponseBucketMap = {};
+  window._flatResponseBucketMap = window._flatResponseBucketMap || {};
+  if (room && room.id) {
+    const roomPrefix = `${room.id}:`;
+    Object.keys(window._flatResponseBucketMap).forEach(k => {
+      if (k.startsWith(roomPrefix)) delete window._flatResponseBucketMap[k];
+    });
+  }
 
   const renderItems = buildFlatTimelineRenderItems(activeEntries, room);
   const isServerPaged = typeof room.hasMoreHistory === 'boolean';

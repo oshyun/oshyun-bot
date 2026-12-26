@@ -433,7 +433,12 @@ def report_to_master(
 
     # 방식 A: HTTP 웹훅 콜백 (지수 백오프 재시도)
     auth_token = token or os.getenv("WEB_TOKEN", os.getenv("OSHYUN_ORCHESTRATOR_TOKEN", os.getenv("VOICE_WEB_TOKEN", ""))).strip()
-    headers = {"Content-Type": "application/json; charset=utf-8"}
+    event_type = str(payload.get("event_type") or "").strip().upper()
+    attempt_num = payload.get("attempt") or 1
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": f"{task_id}:{event_type}:{attempt_num}",
+    }
     if auth_token:
         headers["Authorization"] = f"Bearer {auth_token}"
 

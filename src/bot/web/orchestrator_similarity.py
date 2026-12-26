@@ -298,6 +298,7 @@ def _find_similar_orchestrator_room(
     parent_agent_id: str | None = None,
     exclude_orchestrator_rooms: bool = True,
     require_messages: bool = True,
+    exclude_room_ids: set[str] | frozenset[str] | None = None,
 ) -> tuple[dict | None, float]:
     """기존 활성 채팅방 중 질문/주제가 가장 유사한 방과 유사도 점수를 반환한다.
 
@@ -332,6 +333,8 @@ def _find_similar_orchestrator_room(
     for r in candidate_rooms:
         rid = str(r.get("id") or r.get("roomId") or "").strip()
         if not rid or rid == CORE_ORCHESTRATOR_ROOM_ID:
+            continue
+        if exclude_room_ids and rid in exclude_room_ids:
             continue
         if exclude_orchestrator_rooms and _is_orchestrator_room_id(rid):
             continue

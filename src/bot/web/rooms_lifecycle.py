@@ -103,42 +103,64 @@ def _collect_delete_targets(request: web.Request, payload: dict[str, Any]) -> tu
     return target_room_ids, target_session_ids, room_id, session_id
 
 
-async def handle_api_delete_session(request: web.Request) -> web.Response:
-    """POST /api/session/delete (및 /api/session/batch-delete) — 대화방 삭제 후 SQLite 영구 삭제 및 브로드캐스트."""
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+async def delete_rooms_and_sessions(
+    *,
+    target_room_ids: list[str] | None = None,
+    target_session_ids: list[str] | None = None,
+    room_id: str | None = None,
+    session_id: str | None = None,
+    source_label: str = "REST API",
+    cancel_run_fn: Any = None,
+    clear_session_fn: Any = None,
+    delete_session_files_fn: Any = None,
+    broadcast_fn: Any = None,
+    build_status_fn: Any = None,
+    vault_log_fn: Any = None,
+) -> dict[str, Any]:
+    """REST / WebSocket 공용 대화방·세션 삭제 및 정리 로직."""
+    from bot.web.orchestrator_state import _resolve_agent_reset_meta
 
-    target_room_ids, target_session_ids, room_id, session_id = _collect_delete_targets(request, payload)
+    norm_rids: list[str] = []
+    for rid in ([room_id] if room_id else []) + list(target_room_ids or []):
+        crid = str(rid or "").strip()
+        if crid and crid not in norm_rids:
+            norm_rids.append(crid)
+    norm_sids: list[str] = []
+    for sid in ([session_id] if session_id else []) + list(target_session_ids or []):
+        csid = str(sid or "").strip()
+        if csid and csid not in norm_sids:
+            norm_sids.append(csid)
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
-    for key in list(dict.fromkeys(target_room_ids + target_session_ids)):
+    for key in list(dict.fromkeys(norm_rids + norm_sids)):
         try:
             row = current_chat_db.get_room(key)
             if row:
                 db_rid = str(row.get("id") or "").strip()
                 db_sid = str(row.get("sessionId") or "").strip()
-                if db_rid and db_rid not in target_room_ids:
-                    target_room_ids.append(db_rid)
-                if db_sid and db_sid not in target_session_ids:
-                    target_session_ids.append(db_sid)
+                if db_rid and db_rid not in norm_rids:
+                    norm_rids.append(db_rid)
+                if db_sid and db_sid not in norm_sids:
+                    norm_sids.append(db_sid)
         except Exception:
             pass
 
-    all_target_keys = list(dict.fromkeys(target_room_ids + target_session_ids))
+    all_target_keys = list(dict.fromkeys(norm_rids + norm_sids))
     target_set = set(all_target_keys)
 
-    cancel_run_fn = _get_mod_attr("cancel_active_run", None)
+    active_cancel_fn = cancel_run_fn or _get_mod_attr("cancel_active_run", None)
+    active_clear_fn = clear_session_fn or _get_mod_attr("clear_session", clear_session)
+    active_del_files_fn = delete_session_files_fn or _get_mod_attr("delete_session_files", delete_session_files)
+    active_broadcast_fn = broadcast_fn or _get_mod_attr("broadcast_ws_json", None)
+    active_status_fn = build_status_fn or _get_mod_attr("build_status_payload", None)
+    active_vlog_fn = vault_log_fn or _get_mod_attr("vault_log", vault_log)
     load_jobs_fn = _get_mod_attr("_load_web_jobs", None)
     remove_job_fn = _get_mod_attr("_remove_web_job", None)
     mod = sys.modules.get("bot.web.server")
 
     for k in all_target_keys:
-        if cancel_run_fn:
-            cancel_run_fn(k)
+        if active_cancel_fn:
+            active_cancel_fn(k)
         if mod and hasattr(mod, "_room_session_ids"):
             mod._room_session_ids.pop(k, None)
 
@@ -156,22 +178,19 @@ async def handle_api_delete_session(request: web.Request) -> web.Response:
                     kill_job_fn(j_pid)
                 remove_job_fn(jid)
 
-    hideable_keys = [k for k in all_target_keys if k not in ORCHESTRATOR_ROOM_IDS]
+    hideable_keys = [k for k in all_target_keys if not _is_orchestrator_room_id(k)]
     if hideable_keys:
         save_hidden_fn = _get_mod_attr("_save_hidden_rooms", _save_hidden_rooms)
         save_hidden_fn(hideable_keys)
 
-    for orch_id, ns in (
-        (CORE_ORCHESTRATOR_ROOM_ID, "core_"),
-        (EXPERT_VAULT_ROOM_ID, "vault_"),
-        (EXPERT_CODING_ROOM_ID, "coding_"),
-    ):
-        if orch_id in all_target_keys:
-            clear_session(ns=ns)
+    for k in all_target_keys:
+        if _is_orchestrator_room_id(k):
+            ns, _, _ = _resolve_agent_reset_meta(k)
+            active_clear_fn(ns=ns)
             if mod and hasattr(mod, "_room_session_ids"):
-                mod._room_session_ids.pop(orch_id, None)
+                mod._room_session_ids.pop(k, None)
 
-    deletable_keys = [k for k in all_target_keys if k not in ORCHESTRATOR_ROOM_IDS]
+    deletable_keys = [k for k in all_target_keys if not _is_orchestrator_room_id(k)]
     if deletable_keys:
         try:
             if len(deletable_keys) == 1:
@@ -203,50 +222,69 @@ async def handle_api_delete_session(request: web.Request) -> web.Response:
             except OSError:
                 pass
 
-    if len(target_session_ids) > 1:
-        del_results = [delete_session_files(sid) for sid in target_session_ids if sid]
+    if len(norm_sids) > 1:
+        del_results = [active_del_files_fn(sid) for sid in norm_sids if sid]
         del_result = {"deleted": True, "count": len(del_results), "details": del_results}
     elif session_id:
-        del_result = delete_session_files(session_id)
-    elif target_session_ids:
-        del_result = delete_session_files(target_session_ids[0])
+        del_result = active_del_files_fn(session_id)
+    elif norm_sids:
+        del_result = active_del_files_fn(norm_sids[0])
     else:
         del_result = {"deleted": True}
 
-    deleted_count = max(len(target_room_ids), len(target_session_ids), len(all_target_keys))
-    vault_log(
-        "🗑️ 대화방 삭제",
-        f"[REST API] count={deleted_count}, roomIds={target_room_ids}, sessionIds={target_session_ids} (대화방 및 메시지 영구 삭제 완료)",
-    )
+    deleted_count = max(len(norm_rids), len(norm_sids), len(all_target_keys))
+    if active_vlog_fn:
+        active_vlog_fn(
+            "🗑️ 대화방 삭제",
+            f"[{source_label}] count={deleted_count}, roomIds={norm_rids}, sessionIds={norm_sids} (대화방 및 메시지 영구 삭제 완료)",
+        )
 
-    primary_rid = room_id or (target_room_ids[0] if target_room_ids else None)
-    primary_sid = session_id or (target_session_ids[0] if target_session_ids else None)
+    primary_rid = room_id or (norm_rids[0] if norm_rids else None)
+    primary_sid = session_id or (norm_sids[0] if norm_sids else None)
 
-    broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
-    if broadcast_fn:
-        await broadcast_fn({
+    if active_broadcast_fn:
+        await active_broadcast_fn({
             "type": "session_deleted",
             "roomId": primary_rid,
             "sessionId": primary_sid,
-            "roomIds": target_room_ids,
-            "sessionIds": target_session_ids,
+            "roomIds": norm_rids,
+            "sessionIds": norm_sids,
             "ok": True,
             "result": del_result,
         })
-        build_status_fn = _get_mod_attr("build_status_payload", None)
-        if build_status_fn:
-            await broadcast_fn(build_status_fn())
+        if active_status_fn:
+            await active_broadcast_fn(active_status_fn())
 
-    return web.json_response({
+    return {
         "ok": True,
         "roomId": primary_rid,
         "sessionId": primary_sid,
-        "roomIds": target_room_ids,
-        "sessionIds": target_session_ids,
+        "roomIds": norm_rids,
+        "sessionIds": norm_sids,
         "deletedCount": deleted_count,
         "hidden": True,
         "result": del_result,
-    })
+    }
+
+
+async def handle_api_delete_session(request: web.Request) -> web.Response:
+    """POST /api/session/delete (및 /api/session/batch-delete) — 대화방 삭제 후 SQLite 영구 삭제 및 브로드캐스트."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+
+    target_room_ids, target_session_ids, room_id, session_id = _collect_delete_targets(request, payload)
+    result = await delete_rooms_and_sessions(
+        target_room_ids=target_room_ids,
+        target_session_ids=target_session_ids,
+        room_id=room_id,
+        session_id=session_id,
+        source_label="REST API",
+    )
+    return web.json_response(result)
 
 
 async def handle_archive_chat_room(request: web.Request) -> web.Response:

@@ -98,6 +98,7 @@ async def _resolve_spawn_room_and_container(
     parent_agent_id: str,
     force_new: bool,
     current_chat_db: Any,
+    exclude_room_ids: set[str] | None = None,
 ) -> tuple[dict | None, float, str | None, str | None, dict[str, Any] | None]:
     """스폰 요청에 대해 기존 방 재사용 여부 및 명시적 컨테이너 지정을 판별한다(미지정 시 지연 분류)."""
     from bot.web.container_classifier import make_container_id
@@ -114,7 +115,22 @@ async def _resolve_spawn_room_and_container(
     sim_score = 0.0
     if not force_new:
         find_similar_fn = _get_mod_attr("_find_similar_orchestrator_room", _find_similar_orchestrator_room)
-        matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
+        if exclude_room_ids:
+            try:
+                matched_room, sim_score = find_similar_fn(
+                    room_title,
+                    message,
+                    parent_agent_id=parent_agent_id,
+                    exclude_room_ids=exclude_room_ids,
+                )
+            except TypeError:
+                matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
+                if matched_room is not None:
+                    m_rid = str(matched_room.get("id") or matched_room.get("roomId") or "").strip()
+                    if m_rid in exclude_room_ids:
+                        matched_room, sim_score = None, 0.0
+        else:
+            matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
 
     assigned_cid: str | None = req_cid
     assigned_ctitle: str | None = req_ctitle
@@ -278,6 +294,8 @@ async def _prepare_spawn_target(
     opts: dict[str, Any],
     current_chat_db: Any,
     current_broadcast: Any,
+    *,
+    exclude_room_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """action == 'spawn' 에 대해 기존 유사 방 재사용 또는 신규 하위 방 생성을 수행한다."""
     message = opts["message"]
@@ -302,6 +320,7 @@ async def _prepare_spawn_target(
         parent_agent_id=parent_agent_id,
         force_new=opts["force_new"],
         current_chat_db=current_chat_db,
+        exclude_room_ids=exclude_room_ids,
     )
 
     if matched_room is not None:
@@ -971,15 +990,39 @@ async def handle_orchestrator_fanout(request: web.Request) -> web.Response:
     current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
     current_enqueue = _get_mod_attr("enqueue_room_turn", enqueue_room_turn)
 
-    async def _prep_one(item_payload: dict[str, Any], opts: dict[str, Any]) -> tuple[dict[str, Any] | None, web.Response | None]:
+    # 같은 배치 내 유사 spawn 여러 건이 동일한 유휴 방을 중복 매칭하지 않도록 순차 예약(claimed_room_ids)한다.
+    claimed_room_ids: set[str] = set()
+    prepped: list[tuple[dict[str, Any] | None, web.Response | None]] = []
+    for item_payload, opts in parsed_items:
         if opts["action"] == "spawn":
-            return await _prepare_spawn_target(item_payload, opts, current_chat_db, current_broadcast), None
-        return await _prepare_send_target(request, item_payload, opts, current_chat_db)
-
-    prepped = await asyncio.gather(*[_prep_one(p, o) for p, o in parsed_items])
-    for _, prep_err in prepped:
+            tgt = await _prepare_spawn_target(
+                item_payload,
+                opts,
+                current_chat_db,
+                current_broadcast,
+                exclude_room_ids=claimed_room_ids,
+            )
+            prep_err = None
+        else:
+            tgt, prep_err = await _prepare_send_target(request, item_payload, opts, current_chat_db)
         if prep_err is not None:
             return prep_err
+        if tgt is not None and tgt.get("room_id"):
+            claimed_room_ids.add(str(tgt["room_id"]))
+        prepped.append((tgt, None))
+
+    # 배치 사전 등록(미봉인 + expectedCount 지정)으로 조기 allDone 판정을 차단한다.
+    master_tasks.create_batch(
+        batch_id,
+        origin_room_id=default_origin,
+        parent_agent_id=default_parent,
+        task_ids=[],
+        group_id=group_id,
+        aggregate=aggregate,
+        aggregate_prompt=aggregate_prompt,
+        expected_count=len(parsed_items),
+        sealed=False,
+    )
 
     # 슬롯 생성 및 배치 등록은 순서(1..N)대로 확정해 UI 타임라인 순서를 보장한다.
     contexts: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]] = []
@@ -999,15 +1042,27 @@ async def handle_orchestrator_fanout(request: web.Request) -> web.Response:
         group_id=group_id,
         aggregate=aggregate,
         aggregate_prompt=aggregate_prompt,
+        expected_count=len(task_ids),
+        sealed=True,
     )
 
-    # 실제 큐 적재는 병렬로 수행하되, WS dispatch_event 브로드캐스트는 발주 순서(1..N)대로 직렬 전송해 UI 순서 흔들림을 차단한다.
-    responses = await asyncio.gather(*[
-        _finalize_dispatch_response(
-            opts, tgt, ctx, cmid, current_enqueue, current_broadcast, defer_broadcast=True
-        )
-        for opts, tgt, ctx, cmid in contexts
-    ])
+    # 서로 다른 room_id 는 병렬 적재하되, 동일 room_id 대상 적재는 발주 순서(1..N)대로 직렬화한다.
+    room_chains: dict[str, list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any], str]]] = {}
+    for idx, (opts, tgt, ctx, cmid) in enumerate(contexts):
+        room_chains.setdefault(str(tgt["room_id"]), []).append((idx, opts, tgt, ctx, cmid))
+
+    responses_by_idx: dict[int, web.Response] = {}
+
+    async def _enqueue_room_chain(
+        chain: list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any], str]],
+    ) -> None:
+        for idx, opts, tgt, ctx, cmid in chain:
+            responses_by_idx[idx] = await _finalize_dispatch_response(
+                opts, tgt, ctx, cmid, current_enqueue, current_broadcast, defer_broadcast=True
+            )
+
+    await asyncio.gather(*[_enqueue_room_chain(chain) for chain in room_chains.values()])
+    responses = [responses_by_idx[i] for i in range(len(contexts))]
     for _, _, ctx, _ in contexts:
         await current_broadcast(ctx["dispatch_event"])
 

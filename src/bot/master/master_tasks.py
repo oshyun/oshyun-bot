@@ -448,6 +448,8 @@ def create_batch(
     group_id: str | None = None,
     aggregate: bool = False,
     aggregate_prompt: str = "",
+    expected_count: int | None = None,
+    sealed: bool = True,
 ) -> dict[str, Any]:
     """Fan-out 병렬 발주 배치 레코드를 생성/갱신한다."""
     clean_id = str(batch_id or "").strip()
@@ -467,16 +469,24 @@ def create_batch(
             existing["aggregateOnComplete"] = bool(aggregate or existing.get("aggregateOnComplete"))
             if aggregate_prompt:
                 existing["aggregatePrompt"] = str(aggregate_prompt).strip()
+            if expected_count is not None:
+                existing["expectedCount"] = max(0, int(expected_count))
+            elif sealed and existing.get("expectedCount") is None:
+                existing["expectedCount"] = len(merged_ids)
+            existing["sealed"] = bool(sealed)
             existing["updatedAt"] = now
             batch = existing
         else:
+            clean_tids = [str(tid).strip() for tid in task_ids if str(tid).strip()]
             batch = {
                 "batchId": clean_id,
                 "groupId": clean_group,
                 "originRoomId": origin_room_id or parent_agent_id or _CORE_ROOM_ID,
                 "parentAgentId": parent_agent_id or _CORE_ROOM_ID,
-                "taskIds": [str(tid).strip() for tid in task_ids if str(tid).strip()],
+                "taskIds": clean_tids,
                 "results": {},
+                "expectedCount": max(0, int(expected_count)) if expected_count is not None else len(clean_tids),
+                "sealed": bool(sealed),
                 "aggregateOnComplete": bool(aggregate),
                 "aggregatePrompt": str(aggregate_prompt or "").strip(),
                 "aggregationTriggered": False,
@@ -534,8 +544,16 @@ def record_batch_task_result(
         done_count = sum(1 for r in results.values() if isinstance(r, dict) and r.get("isSuccess"))
         failed_count = sum(1 for r in results.values() if isinstance(r, dict) and not r.get("isSuccess"))
         completed_count = len(results)
-        total_count = len(task_ids)
-        all_done = total_count > 0 and all(tid in results for tid in task_ids)
+        raw_expected = batch.get("expectedCount")
+        expected_count = int(raw_expected) if raw_expected is not None else None
+        is_sealed = bool(batch.get("sealed", True))
+        total_count = max(len(task_ids), expected_count) if expected_count is not None else len(task_ids)
+        all_done = (
+            is_sealed
+            and total_count > 0
+            and len(task_ids) >= total_count
+            and all(tid in results for tid in task_ids)
+        )
         batch["allDone"] = all_done
         _save(data)
         return {
@@ -567,6 +585,24 @@ def claim_batch_aggregation(batch_id: str) -> bool:
         batch["updatedAt"] = now
         _save(data)
         return True
+
+
+def release_batch_aggregation(batch_id: str) -> None:
+    """배치 Fan-in 집계 턴 적재 실패 시 선점 상태를 롤백해 재시도할 수 있게 한다."""
+    clean_batch = str(batch_id or "").strip()
+    if not clean_batch:
+        return
+    now = _now()
+    with _lock:
+        data = _load()
+        batch = (data.get("batches") or {}).get(clean_batch)
+        if not isinstance(batch, dict):
+            return
+        if batch.get("aggregationTriggered"):
+            batch["aggregationTriggered"] = False
+            batch.pop("aggregationTriggeredAt", None)
+            batch["updatedAt"] = now
+            _save(data)
 
 
 def get_task(task_id: str) -> dict | None:
@@ -680,9 +716,9 @@ def update_task(task_id: str, *, note: str | None = None, **fields: Any) -> dict
             raise ValueError(f"알 수 없는 작업 상태: {new_status}")
 
         # 사용자가 이미 명시적으로 중단한 작업은 force=True 가 아니면
-        # active(queued/running/stalled) 상태로 부활시키거나 덮어쓰지 못하도록 엄격히 차단한다.
+        # active(queued/running/stalled) 및 done/failed/lost 상태로 부활시키거나 덮어쓰지 못하도록 엄격히 차단한다.
         if is_task_aborted(task) and not fields.get("force", False):
-            if new_status and new_status in ACTIVE_STATUSES:
+            if new_status and (new_status in ACTIVE_STATUSES or new_status in ("done", "failed", "lost")):
                 fields.pop("status", None)
                 new_status = task.get("status")
 
@@ -694,13 +730,12 @@ def update_task(task_id: str, *, note: str | None = None, **fields: Any) -> dict
             fields["reviewed"] = True
             if "reviewedAt" not in fields:
                 fields["reviewedAt"] = now
-        # 작업이 cancelled 로 변경되거나 명시적 취소 플래그가 들어온 경우:
-        # user_cancelled, user_confirmed, reviewed 를 True 로 강제 확정하여
-        # 상위 에이전트 감독/재시도 루프에서 영구 배제한다.
+        # 작업이 cancelled 로 변경되거나 명시적 취소 플래그(user_cancelled)가 들어온 경우에만
+        # status="cancelled" 를 강제 확정하여 상위 에이전트 감독/재시도 루프에서 영구 배제한다.
+        # (user_confirmed 단독 설정은 기존 status 를 cancelled 로 덮어쓰지 않는다.)
         elif (
             new_status == "cancelled"
             or fields.get("user_cancelled")
-            or fields.get("user_confirmed")
         ):
             fields["status"] = "cancelled"
             fields["user_cancelled"] = True

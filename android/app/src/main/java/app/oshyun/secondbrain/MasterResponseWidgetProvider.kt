@@ -16,7 +16,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 자유 리사이즈(소형~대형) 가능한 '최근 마스터 응답' 홈 화면 위젯.
@@ -84,6 +88,7 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                 val payload = intent.getStringExtra(EXTRA_ACTION_PAYLOAD).orEmpty()
                 val label = intent.getStringExtra(EXTRA_ACTION_LABEL).orEmpty()
                 if (payload.isBlank()) return
+                if (!inFlightSendPayloads.add(payload)) return
                 val pendingResult = goAsync()
                 widgetScope.launch {
                     try {
@@ -99,6 +104,7 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                             }
                         }
                     } finally {
+                        inFlightSendPayloads.remove(payload)
                         pendingResult.finish()
                     }
                 }
@@ -138,6 +144,9 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
         private const val COMPACT_HEIGHT_THRESHOLD_DP = 140
 
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val fetchSeq = AtomicLong(0L)
+        private val fetchMutex = Mutex()
+        private val inFlightSendPayloads = ConcurrentHashMap.newKeySet<String>()
 
         fun refreshAllAsync(context: Context) {
             val appCtx = context.applicationContext
@@ -159,53 +168,58 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
         }
 
         private suspend fun fetchAndRender(context: Context) {
-            val serverUrl = AppPrefs.getServerUrl(context)
-            val json = ServerApiClient.fetchMasterLatest(serverUrl)
-            if (json != null && json.optBoolean("ok", false)) {
-                val msgId = if (json.has("messageId") && !json.isNull("messageId")) {
-                    json.optString("messageId", "").trim()
+            val reqSeq = fetchSeq.incrementAndGet()
+            fetchMutex.withLock {
+                if (reqSeq < fetchSeq.get()) return
+                val serverUrl = AppPrefs.getServerUrl(context)
+                val json = ServerApiClient.fetchMasterLatest(serverUrl)
+                if (reqSeq < fetchSeq.get()) return
+                if (json != null && json.optBoolean("ok", false)) {
+                    val msgId = if (json.has("messageId") && !json.isNull("messageId")) {
+                        json.optString("messageId", "").trim()
+                    } else {
+                        ""
+                    }
+                    val summary = json.optString("summary", "").trim()
+                    val body = json.optString("body", "").trim()
+                    val blocksJson = json.optJSONArray("blocks")?.toString() ?: ""
+                    val timeLabel = json.optString("createdAtLabel", "").trim()
+                    val available = json.optBoolean("available", body.isNotEmpty() || summary.isNotEmpty())
+                    if (available) {
+                        AppPrefs.setMasterWidgetCache(
+                            context = context,
+                            messageId = msgId,
+                            summary = summary,
+                            body = body.ifEmpty { summary },
+                            blocksJson = blocksJson,
+                            timeLabel = timeLabel,
+                            statusText = "",
+                        )
+                    } else {
+                        AppPrefs.setMasterWidgetCache(
+                            context = context,
+                            messageId = "",
+                            summary = "",
+                            body = "",
+                            blocksJson = "",
+                            timeLabel = timeLabel,
+                            statusText = "아직 마스터 응답이 없습니다.",
+                        )
+                    }
                 } else {
-                    ""
-                }
-                val summary = json.optString("summary", "").trim()
-                val body = json.optString("body", "").trim()
-                val blocksJson = json.optJSONArray("blocks")?.toString() ?: ""
-                val timeLabel = json.optString("createdAtLabel", "").trim()
-                val available = json.optBoolean("available", body.isNotEmpty() || summary.isNotEmpty())
-                if (available) {
-                    AppPrefs.setMasterWidgetCache(
+                    AppPrefs.setMasterWidgetStatus(
                         context = context,
-                        messageId = msgId,
-                        summary = summary,
-                        body = body.ifEmpty { summary },
-                        blocksJson = blocksJson,
-                        timeLabel = timeLabel,
-                        statusText = "",
-                    )
-                } else {
-                    AppPrefs.setMasterWidgetCache(
-                        context = context,
-                        messageId = "",
-                        summary = "",
-                        body = "",
-                        blocksJson = "",
-                        timeLabel = timeLabel,
-                        statusText = "아직 마스터 응답이 없습니다.",
+                        statusText = "불러오지 못했습니다. 새로고침(↻) 또는 앱 로그인을 확인해 주세요.",
                     )
                 }
-            } else {
-                AppPrefs.setMasterWidgetStatus(
-                    context = context,
-                    statusText = "불러오지 못했습니다. 새로고침(↻) 또는 앱 로그인을 확인해 주세요.",
-                )
-            }
 
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, MasterResponseWidgetProvider::class.java))
-            if (ids.isNotEmpty()) {
-                updateWidgets(context, manager, ids)
-                @Suppress("DEPRECATION")
-                manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_master_list)
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(ComponentName(context, MasterResponseWidgetProvider::class.java))
+                if (ids.isNotEmpty()) {
+                    updateWidgets(context, manager, ids)
+                    @Suppress("DEPRECATION")
+                    manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_master_list)
+                }
             }
         }
 

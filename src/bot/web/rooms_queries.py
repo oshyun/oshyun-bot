@@ -430,7 +430,7 @@ async def handle_chat_history(request: web.Request) -> web.Response:
     containers: list[dict] | None = None
     page_meta: dict[str, Any] | None = None
     if is_lazy:
-        active_gid = live_run.get("replyGroupId") if isinstance(live_run, dict) else None
+        active_gid = (live_run.get("groupId") or live_run.get("replyGroupId")) if isinstance(live_run, dict) else None
         lazy_data = current_chat_db.get_room_lazy_history(
             resolved_room_id,
             recent_seconds=3600,

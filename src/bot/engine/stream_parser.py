@@ -162,8 +162,16 @@ def extract_agy_transcript_final_response(
     """
     if not conversation_id:
         return None
+    from bot.core.paths import AGY_BRAIN_DIR
+
     transcript_path = os.path.expanduser(
-        f"~/.gemini/antigravity-cli/brain/{conversation_id}/.system_generated/logs/transcript.jsonl"
+        os.path.join(
+            AGY_BRAIN_DIR,
+            str(conversation_id),
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+        )
     )
     if not os.path.exists(transcript_path):
         return None
@@ -302,10 +310,13 @@ def _parse_stream(
                 if res_obj.get("status") == "ERROR":
                     # AGY는 기존 세션을 재개할 때 과거 턴에 발생한 error_message가 남아있으면
                     # 현재 턴이 정상 응답을 반환해도 result.status="ERROR" 및 과거 error를 집계한다.
+                    # 반면 ACPStreamJsonWriter 등 명시적 turn_error=True 또는 현재 턴 error_message 스텝이 있으면
+                    # 부분 텍스트가 존재하더라도 오류로 판정한다.
                     has_valid_turn_response = bool(
                         result_text or "".join(agy_text_deltas).strip()
                     )
-                    if agy_turn_has_error or not has_valid_turn_response:
+                    explicit_turn_error = bool(res_obj.get("turn_error")) or agy_turn_has_error
+                    if explicit_turn_error or not has_valid_turn_response:
                         err = res_obj.get("error")
                         result_text = f"⚠️ {err or result_text or '실행 오류'}"
                 usage = res_obj.get("usage") or {}

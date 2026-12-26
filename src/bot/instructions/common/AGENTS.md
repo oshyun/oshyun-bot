@@ -26,7 +26,7 @@
      - `metrics`: `{"c":"metrics","d":{"title":"제목","items":[{"k":"지표명","v":"96%","p":96,"sub":"보조 설명"}]}}`
      - `kv`: `{"c":"kv","d":{"title":"제목","items":[{"k":"항목","v":"값","badge":"태그(선택)"}]}}`
      - `accordion`: `{"c":"accordion","d":{"title":"상세 근거","content":"본문"}}`
-     - `actions`: `{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent|danger"}]}}` (외부 버튼에서 특정 `steps` 선택 항목을 보낼 때는 `target:"<steps.id>"` 또는 `withSelected:true` 지정)
+     - `actions`: `{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent|danger"}]}}` (외부 버튼에서 특정 `steps` 선택 항목을 보낼 때는 `target:"<steps.id>"` 또는 `withSelected:true` 지정). 복수의 수정·개선 제안이나 리뷰 결과를 A2UI `actions` 버튼으로 제시할 때는 개별/영역별 버튼과 함께 반드시 `[전부 다 수정]`(또는 `[모두 적용]`) 일괄 실행 버튼을 함께 포함한다.
 
 ---
 

@@ -372,6 +372,7 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
     norm_agent = normalize_agent_id(agent_id)
     now = _now()
     candidates: list[dict[str, Any]] = []
+    candidate_updated_at: dict[str, Any] = {}
     if LLM_SUMMARY_ENABLED:
         with _lock:
             data = _load_unlocked(norm_agent)
@@ -382,6 +383,11 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
                 pool.extend(data["tiers"][t])
             pool.extend(data["tiers"]["freeze"][-12:])
             candidates = [dict(it) for it in pool[:60]]
+            candidate_updated_at = {
+                str(it["id"]): it.get("updatedAt")
+                for it in candidates
+                if it.get("id")
+            }
 
     decisions: dict[str, dict[str, str]] = {}
     if candidates:
@@ -398,6 +404,7 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
     purged_cnt = 0
 
     with _lock:
+        now = _now()
         data = _load_unlocked(norm_agent)
         if decisions:
             id_to_item: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -411,6 +418,8 @@ async def rebalance_memory_with_llm(*, agent_id: str = "master") -> dict[str, An
                 if not found:
                     continue
                 cur_tier, it = found
+                if eid in candidate_updated_at and it.get("updatedAt") != candidate_updated_at[eid]:
+                    continue
                 target_tier = dec.get("tier") or ""
                 if target_tier == "delete":
                     if it in data["tiers"][cur_tier]:

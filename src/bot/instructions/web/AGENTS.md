@@ -18,4 +18,4 @@
 - **`metrics`**: 수치/쿼터/진행률 그리드 (`{"c":"metrics","d":{"title":"제목","items":[{"k":"지표명","v":"96%","p":96,"sub":"보조 설명"}]}}`)
 - **`kv`**: 키-값 요약 (`{"c":"kv","d":{"title":"제목","items":[{"k":"항목","v":"값","badge":"태그(선택)"}]}}`)
 - **`accordion`**: 접이식 상세 (`{"c":"accordion","d":{"title":"상세 근거","content":"본문"}}`)
-- **`actions`**: 후속 단축 버튼 (`{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent|danger"}]}}`, 외부 연결 시 `target:"<steps.id>"` / `withSelected:true`)
+- **`actions`**: 후속 단축 버튼 (`{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent|danger"}]}}`, 외부 연결 시 `target:"<steps.id>"` / `withSelected:true`). 복수의 수정·개선 제안이나 리뷰 결과를 A2UI `actions` 버튼으로 제시할 때는 개별/영역별 버튼과 함께 반드시 `[전부 다 수정]`(또는 `[모두 적용]`) 일괄 실행 버튼을 함께 포함한다.

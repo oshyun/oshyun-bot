@@ -961,6 +961,9 @@ async function selectRoom(roomId, options = {}) {
     : 0;
   // 방금 띄운 빈 새 대화방에서 아무런 말도 하지 않고 다른 대화방으로 이동할 때 목록에서 제거
   cleanUnusedEmptyRooms(roomId);
+  if (typeof resetLiveStreamBuffer === 'function') {
+    resetLiveStreamBuffer();
+  }
   currentRoomId = roomId;
 
   // [낙관적 UI] 열람한 대화방의 읽음(unread) 및 연결된 태스크 검토(reviewed) 즉시 해제
@@ -1025,6 +1028,7 @@ async function selectRoom(roomId, options = {}) {
   if (!room || !room.userCreatedEmpty) {
     await loadChatHistoryFromServer(roomId, room ? room.sessionId : null);
   }
+  if (currentRoomId !== roomId) return;
 
   const liveState = ensureRoomLiveState(roomId);
   if (liveState.isRunning) {
@@ -1267,7 +1271,9 @@ function renderMasterSubtaskTree(masterChildRooms) {
   for (const r of visibleRooms) {
     const cid = r && r.containerId ? String(r.containerId).trim() : '';
     const ctitle = r && r.containerTitle ? String(r.containerTitle).trim() : '';
-    const ts = Number(r.updatedAt || r.createdAt || 0);
+    const ts = typeof getRoomTimestamp === 'function'
+      ? getRoomTimestamp(r)
+      : (typeof parseTimestampMs === 'function' ? parseTimestampMs(r.updatedAt || r.createdAt) : Number(r.updatedAt || r.createdAt || 0));
     if (cid && ctitle) {
       if (!containerBlocks.has(cid)) {
         const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [], latestTs: ts };
@@ -1843,6 +1849,7 @@ async function openThreadPanel(taskId, roomId, title = '') {
     if (!roomByTitle && typeof syncRoomsWithServer === 'function') {
       try {
         await syncRoomsWithServer();
+        if (_threadReqCounter !== reqSeq) return;
         roomByTitle = (typeof findChatRoom === 'function' ? findChatRoom(title) : null) ||
           (Array.isArray(chatRooms) ? chatRooms.find(r => r && (r.title === title || (r.title && r.title.trim().toLowerCase() === title.trim().toLowerCase()))) : null);
       } catch (_) {}
