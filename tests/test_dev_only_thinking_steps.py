@@ -143,7 +143,9 @@ class TestStreamTailDevGating(unittest.IsolatedAsyncioTestCase):
             }
         ]
         steps, events = await self._run_tail_with_lines("__expert_vault__", False, lines)
-        self.assertEqual(steps, [])
+        # 비개발 턴에서는 thinking 단계와 UI 브로드캐스트(agent_step/agent_step_update)를 억제한다
+        # (tool_call 은 내부 오케스트레이터 위임 추출용으로만 수집)
+        self.assertFalse(any(s.get("kind") == "thinking" for s in steps))
         self.assertFalse(any(e.get("type") in ("agent_step", "agent_step_update") for e in events))
 
     async def test_dev_tail_emits_agent_steps(self):

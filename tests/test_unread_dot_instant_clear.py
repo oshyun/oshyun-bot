@@ -113,9 +113,9 @@ class TestStaticBundleUnreadOptimisticAndResurrectionDefense(unittest.TestCase):
         self.assertIn("fetch('/api/orchestrator/room/mark-read'", self.bundle)
 
     def test_current_room_unread_defense_in_tree_and_list(self):
-        """현재 보고 있는 방(!isCur)은 파란 점이 렌더링되지 않도록 방어하는 로직 검증."""
-        self.assertIn("const isCur = (r.id === currentRoomId);", self.bundle)
-        self.assertIn("const isUnread = !isCur && Boolean(r.unread || hasPendingTask);", self.bundle)
+        """현재 보고 있는 방은 파란 점이 렌더링되지 않도록 방어하는 로직 검증."""
+        self.assertIn("if (!r || r.id === currentRoomId) return false;", self.bundle)
+        self.assertIn("const isUnread = isRoomUnread(r);", self.bundle)
 
     def test_resurrection_defense_in_polling_and_ws(self):
         """태스크 폴링(loadMasterTasksFromServer) 및 방 동기화 시 현재 방의 unread/reviewed 상태 보존 검증."""
@@ -127,9 +127,8 @@ class TestStaticBundleUnreadOptimisticAndResurrectionDefense(unittest.TestCase):
     def test_running_indicator_and_unread_dot_coexistence(self):
         """실행 중(isRunning) 표시와 확인 필요(isUnread) 파란 점이 분리되어 공존 및 우선순위 검증."""
         self.assertIn(".run-spinner", self.bundle)
-        self.assertIn(".run-label", self.bundle)
         self.assertIn(".sb-tree-dot", self.bundle)
-        self.assertIn("isRunning ? '<span class=\"run-label\">실행 중</span><span class=\"run-spinner\"", self.bundle)
+        self.assertIn("isRunning ? '<span class=\"run-spinner\"", self.bundle)
 
 
 if __name__ == "__main__":

@@ -266,7 +266,7 @@ class TestTurnAccordionContainer(unittest.TestCase):
         composer_js = (self.static_dir / "js" / "composer.js").read_text(encoding="utf-8")
 
         # 1. messages.js 의 lastCreatedAt 최신화 및 재정렬
-        self.assertIn("currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);", messages_js)
+        self.assertIn("turn.lastCreatedAt = Math.max(prevMs, entryMs);", messages_js)
         self.assertIn("target.lastCreatedAt = Math.max(targetLastMs, turnLastMs);", messages_js)
         self.assertIn("mergedTurns.sort((a, b) => {", messages_js)
         self.assertIn("toMs(a.lastCreatedAt || a.createdAt) - toMs(b.lastCreatedAt || b.createdAt)", messages_js)

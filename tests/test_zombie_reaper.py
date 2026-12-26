@@ -160,16 +160,19 @@ class TestZombieSessionReaper(unittest.IsolatedAsyncioTestCase):
     async def test_recover_startup_placeholders(self) -> None:
         """서버 기동 시 web_jobs에 없지만 DB에 빈 플레이스홀더로 남아있던 고아 메시지가 일괄 복구되는지 검증."""
         mock_db = MagicMock()
+        mock_db.cleanup_stale_slot_messages.return_value = 0
         mock_db.get_rooms.return_value = [
             {"id": "room-orphan-1"},
             {"id": "room-normal-2"},
         ]
         # room-orphan-1: 마지막 메시지가 빈 어시스턴트 메시지
         # room-normal-2: 이미 정상 텍스트가 있는 메시지
-        mock_db.get_messages.side_effect = lambda rid, limit=5: (
+        _msgs_fn = lambda rid, limit=5: (
             [{"id": 101, "role": "assistant", "text": ""}] if rid == "room-orphan-1"
             else [{"id": 102, "role": "assistant", "text": "정상 응답입니다."}]
         )
+        mock_db.get_messages.side_effect = _msgs_fn
+        mock_db.get_recent_messages.side_effect = _msgs_fn
 
         with patch("bot.web.execution._get_mod_attr") as mock_attr:
             def side_effect(name, fallback):

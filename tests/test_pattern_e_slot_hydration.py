@@ -243,6 +243,13 @@ class FakeElement {{
   hasAttribute(k) {{ return k in this.attrs; }}
   removeAttribute(k) {{ delete this.attrs[k]; }}
   appendChild(c) {{ this.children.push(c); return c; }}
+  get firstChild() {{ return this.children.length > 0 ? this.children[0] : null; }}
+  insertBefore(newNode, refNode) {{
+    const idx = refNode ? this.children.indexOf(refNode) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, newNode);
+    else this.children.push(newNode);
+    return newNode;
+  }}
   addEventListener(ev, fn) {{
     if (!this.listeners[ev]) this.listeners[ev] = [];
     this.listeners[ev].push(fn);

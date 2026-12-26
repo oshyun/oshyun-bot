@@ -77,6 +77,10 @@ class TestFrontendDateFormat(unittest.TestCase):
             core_src = f.read()
         with open(rooms_sync_path, "r", encoding="utf-8") as f:
             rooms_sync_src = f.read()
+        usage_quota_path = os.path.join(os.path.dirname(rooms_sync_path), "usage-quota.js")
+        if os.path.isfile(usage_quota_path):
+            with open(usage_quota_path, "r", encoding="utf-8") as f:
+                rooms_sync_src += "\n" + f.read()
 
         # 필요한 헬퍼 함수 블록만 추출해 Node VM에서 실행
         script = f"""
