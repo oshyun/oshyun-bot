@@ -28,6 +28,8 @@ _sync_domain_env() {
   _sync_env_pair "AGENT__TIMEOUT" "AGENT_TIMEOUT"
   _sync_env_pair "AGENT__MODEL" "AGENT_MODEL"
   _sync_env_pair "AGENT__EXTRA_ARGS" "AGENT_EXTRA_ARGS"
+  _sync_env_pair "AGENT__ACP_DAEMON_ENABLED" "AGY_ACP_DAEMON_ENABLED"
+  _sync_env_pair "AGENT__ACP_SOCKET" "AGY_ACP_SOCKET"
   _sync_env_pair "AGENT__LOG_PATH" "BOT_LOG_PATH"
   _sync_env_pair "CALENDAR__ICAL_URL" "GOOGLE_ICAL_URL"
   _sync_env_pair "CALENDAR__NOTE_PATH" "CAL_NOTE_PATH"
@@ -109,6 +111,15 @@ WEB_PIDFILE="${LOGS_DIR}/web-server.pid"
 WEB_LOGFILE="${LOGS_DIR}/web-server.log"
 WEB_ERRFILE="${LOGS_DIR}/web-server.err.log"
 
+# 상주 ACP 사이드카 데몬(bot.engine.acp_daemon) — 웹 서버 재시작과 독립 유지.
+ACP_KILL_PATTERN_MODULE="${PY} -m bot\.engine\.acp_daemon"
+kill_acp_processes() {
+  pkill -f "$ACP_KILL_PATTERN_MODULE" 2>/dev/null || true
+}
+ACP_PIDFILE="${LOGS_DIR}/acp-daemon.pid"
+ACP_LOGFILE="${LOGS_DIR}/acp-daemon.log"
+ACP_ERRFILE="${LOGS_DIR}/acp-daemon.err.log"
+
 # 범용: pidfile 의 프로세스가 살아 있으면 PID 출력 후 0, 아니면 1.
 proc_pid() {
   local pidfile="$1" pid
@@ -121,6 +132,7 @@ proc_pid() {
 # 서비스가 실행 중이면 PID 를 stdout 으로 출력하고 0, 아니면 1 을 반환한다.
 web_pid() { proc_pid "$WEB_PIDFILE"; }
 cal_pid() { proc_pid "$CAL_PIDFILE"; }
+acp_pid() { proc_pid "$ACP_PIDFILE"; }
 
 # 범용 종료: <라벨> <pidfile>. 정상 종료(최대 ~6초) 후 안 죽으면 SIGKILL.
 stop_proc() {

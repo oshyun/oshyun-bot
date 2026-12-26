@@ -27,7 +27,7 @@ from bot.engine.usage_pricing import fmt_cost, format_token_usage, get_agy_usage
 logger = logging.getLogger("oshyun-bot.agent_engine")
 
 _PROGRESS_EMIT_INTERVAL = 1.5
-_POLL_INTERVAL = 0.3
+_POLL_INTERVAL = 0.05
 
 
 def _build_invocation(
@@ -117,20 +117,43 @@ def is_quota_exhausted_error(text: str | None) -> bool:
 
 
 def detached_pid_alive(pid: int | None) -> bool:
-    """분리 실행 프로세스가 살아 있는지 확인 (setsid 라 pid==pgid 검증)."""
-    if not pid or int(pid) <= 0:
+    """분리 실행 프로세스(또는 상주 ACP 가상 Job 핸들)가 살아 있는지 확인한다."""
+    if pid is None:
         return False
     try:
-        return os.getpgid(int(pid)) == int(pid)
+        num_pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if num_pid == 0:
+        return False
+    from bot.engine.acp_daemon import get_acp_job_status_sync, is_acp_job_handle
+    if is_acp_job_handle(num_pid):
+        alive, _ = get_acp_job_status_sync(num_pid)
+        return alive
+    if num_pid < 0:
+        return False
+    try:
+        return os.getpgid(num_pid) == num_pid
     except (OSError, TypeError, ValueError):
         return False
 
 
 def kill_job(pid: int | None) -> None:
-    """분리 실행된 프로세스 그룹을 강제 종료한다."""
-    if not pid or int(pid) <= 0:
+    """분리 실행된 프로세스 그룹(또는 상주 ACP 가상 Job 핸들)을 강제 종료/취소한다."""
+    if pid is None:
         return
-    num_pid = int(pid)
+    try:
+        num_pid = int(pid)
+    except (TypeError, ValueError):
+        return
+    if num_pid == 0:
+        return
+    from bot.engine.acp_daemon import cancel_acp_job_sync, is_acp_job_handle
+    if is_acp_job_handle(num_pid):
+        cancel_acp_job_sync(num_pid)
+        return
+    if num_pid < 0:
+        return
     killed_pg = False
     try:
         pgid = os.getpgid(num_pid)
@@ -198,6 +221,67 @@ def get_full_raw_prompt(
     )
 
 
+def _build_acp_daemon_spec(
+    effective_prompt: str,
+    session_id: str | None,
+    *,
+    workdir: str,
+    model: str = "",
+    effort: str | None = None,
+    slash_commands: bool = False,
+    sandbox: bool | None = None,
+    orchestrator: bool = False,
+    expert_vault: bool = False,
+    expert_coding: bool = False,
+    web: bool = False,
+    extra_env: dict[str, str] | None = None,
+    agent_id: str | None = None,
+    add_dirs: list[str] | None = None,
+    out_file: str | None = None,
+    err_file: str | None = None,
+) -> dict[str, Any]:
+    """상주 ACP 사이드카 데몬에 전달할 정규화 요청 스펙을 조립한다."""
+    from bot.engine.agy_acp import AGYACPEngine
+
+    resolved_workdir = os.path.realpath(workdir)
+    if not os.path.isdir(resolved_workdir):
+        from bot.core.paths import ROOT_DIR, WORKDIR
+        fallback = ROOT_DIR if expert_coding else WORKDIR
+        if not (fallback and os.path.isdir(fallback)):
+            fallback = ROOT_DIR if os.path.isdir(ROOT_DIR) else WORKDIR
+        if fallback and os.path.isdir(fallback):
+            resolved_workdir = os.path.realpath(fallback)
+
+    effective_model = (model or get_model()).strip()
+    effective_effort = effort if effort is not None else get_effort()
+    inv = AGYACPEngine().build_cmd(
+        effective_prompt,
+        session_id,
+        workdir=resolved_workdir,
+        model=effective_model,
+        effort=effective_effort,
+        extra_args=None,
+        slash_commands=slash_commands,
+        sandbox=sandbox,
+        orchestrator=orchestrator,
+        expert_vault=expert_vault,
+        expert_coding=expert_coding,
+        web=web,
+        extra_env=extra_env,
+        agent_id=agent_id,
+        add_dirs=add_dirs,
+    )
+    spec = dict(inv.get("acp_params") or {})
+    spec["workdir"] = inv.get("workdir") or resolved_workdir
+    if extra_env:
+        spec["extra_env"] = dict(extra_env)
+    if out_file:
+        spec["out_file"] = out_file
+    if err_file:
+        spec["err_file"] = err_file
+    return spec
+
+
 def spawn_agent(
     prompt: str,
     session_id: str | None,
@@ -217,8 +301,8 @@ def spawn_agent(
     extra_env: dict[str, str] | None = None,
     agent_id: str | None = None,
     add_dirs: list[str] | None = None,
-) -> subprocess.Popen:
-    """에이전트를 **분리된 세션(setsid)** 으로 띄우고 stream-json 을 out_file 에 기록한다."""
+) -> Any:
+    """에이전트를 상주 ACP 사이드카(우선) 또는 분리 CLI 세션(폴백)으로 실행한다."""
     effective_prompt = _inject_quota_alert_for_agy(
         prompt,
         slash_commands=slash_commands,
@@ -227,6 +311,45 @@ def spawn_agent(
         expert_coding=expert_coding,
         agent_id=agent_id,
     )
+    os.makedirs(os.path.dirname(out_file), exist_ok=True)
+
+    # 초고성능 경로: 상주 ACP 사이드카 데몬 소켓이 살아 있고 일반 턴이면 즉시 발주
+    from bot.core.paths import get_acp_socket_path
+    from bot.engine.acp_daemon import (
+        ACPJobProcess,
+        is_acp_daemon_enabled,
+        start_acp_job_sync,
+    )
+    if (
+        is_acp_daemon_enabled()
+        and not slash_commands
+        and not extra_args
+        and os.path.exists(get_acp_socket_path())
+    ):
+        try:
+            spec = _build_acp_daemon_spec(
+                effective_prompt,
+                session_id,
+                workdir=workdir,
+                model=model,
+                effort=effort,
+                slash_commands=slash_commands,
+                sandbox=sandbox,
+                orchestrator=orchestrator,
+                expert_vault=expert_vault,
+                expert_coding=expert_coding,
+                web=web,
+                extra_env=extra_env,
+                agent_id=agent_id,
+                add_dirs=add_dirs,
+                out_file=out_file,
+                err_file=err_file,
+            )
+            handle_id = start_acp_job_sync(spec)
+            return ACPJobProcess(handle_id)
+        except Exception as exc:
+            logger.warning("[agent_engine] 상주 ACP 사이드카 발주 실패 — CLI 모드로 폴백합니다: %s", exc)
+
     invocation = _build_invocation(
         effective_prompt,
         session_id,
@@ -245,7 +368,6 @@ def spawn_agent(
         add_dirs=add_dirs,
         force_cli=True,
     )
-    os.makedirs(os.path.dirname(out_file), exist_ok=True)
     out_handle = open(out_file, "wb")
     err_handle = open(err_file, "wb")
     try:
@@ -507,7 +629,7 @@ async def run_agent(
     add_dirs: list[str] | None = None,
     on_progress: ProgressCb | None = None,
 ) -> dict:
-    """엔진 1회 동기식 실행(ACP 또는 CLI PIPE 기반, 장애 시 CLI 폴백)."""
+    """엔진 1회 동기식 실행(상주 ACP 사이드카 우선 → ACP/CLI 안전 폴백)."""
     effective_prompt = _inject_quota_alert_for_agy(
         prompt,
         slash_commands=slash_commands,
@@ -516,6 +638,36 @@ async def run_agent(
         expert_coding=expert_coding,
         agent_id=agent_id,
     )
+
+    from bot.core.paths import get_acp_socket_path
+    from bot.engine.acp_daemon import is_acp_daemon_enabled, run_acp_daemon_turn
+    if (
+        is_acp_daemon_enabled()
+        and not slash_commands
+        and not extra_args
+        and on_progress is None
+        and os.path.exists(get_acp_socket_path())
+    ):
+        try:
+            spec = _build_acp_daemon_spec(
+                effective_prompt,
+                session_id,
+                workdir=workdir,
+                model=model,
+                effort=effort,
+                slash_commands=slash_commands,
+                sandbox=sandbox,
+                orchestrator=orchestrator,
+                expert_vault=expert_vault,
+                expert_coding=expert_coding,
+                web=web,
+                agent_id=agent_id,
+                add_dirs=add_dirs,
+            )
+            return await run_acp_daemon_turn(spec, timeout=timeout)
+        except Exception as daemon_err:
+            logger.warning("[agent_engine] 상주 ACP 사이드카 실행 실패 — 기본 경로로 폴백합니다: %s", daemon_err)
+
     build_kwargs: dict[str, Any] = {
         "workdir": workdir,
         "model": model,
