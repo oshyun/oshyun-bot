@@ -203,7 +203,10 @@ class TestPatternESlotHydrationFrontend(unittest.TestCase):
             self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
             for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         ]
-        self.ws_js_path = self.repo_root / "src" / "bot" / "web" / "static" / "js" / "ws.js"
+        self.ws_js_files = [
+            self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
+            for fname in ("ws-chips.js", "ws-live-state.js", "ws.js")
+        ]
 
     def test_frontend_pattern_e_slot_lifecycle_and_accordion(self):
         js_script = f"""
@@ -337,7 +340,9 @@ const sandbox = {{
 }};
 
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync('{self.ws_js_path}', 'utf8'), sandbox);
+for (const wf of {json.dumps([str(p) for p in self.ws_js_files])}) {{
+  vm.runInContext(fs.readFileSync(wf, 'utf8'), sandbox);
+}}
 for (const mf of {json.dumps([str(p) for p in self.messages_js_files])}) {{
   vm.runInContext(fs.readFileSync(mf, 'utf8'), sandbox);
 }}
@@ -402,15 +407,21 @@ assert.strictEqual(masterRoom.messages.length, 4);
 assert.deepStrictEqual(masterRoom.messages.map(m => m.id), [100, 201, 202, 203]);
 assert.strictEqual(masterRoom.messages[3].text, longReport3);
 
-// 완료된 #3번 슬롯 DOM 렌더링 시 2줄 요약(.sub-agent-preview) + 접힌 아코디언(.sub-agent-details) 구조인지 확인
+// 완료된 #3번 슬롯 DOM 렌더링 시 원문 무손실 렌더링(.sub-agent-original) 구조 및 별도 요약 존재 시 접힌 아코디언(.sub-agent-details) 확인
 const slot3Dom = sandbox.buildMessageRowDom(masterRoom.messages[3], 3);
 const mdContainer = slot3Dom.children.find(c => c.className && c.className.includes('sub-agent-md'));
 assert.ok(mdContainer, '완료된 슬롯은 sub-agent-md 컨테이너를 가져야 함');
-const previewEl = mdContainer.children.find(c => c.className === 'sub-agent-preview');
-const detailsEl = mdContainer.children.find(c => c.className === 'sub-agent-details');
-assert.ok(previewEl, '긴 완료 보고는 2줄 요약 프리뷰를 가져야 함');
-assert.ok(detailsEl, '긴 완료 보고는 전체 보고 보기 아코디언(details)을 가져야 함');
-assert.strictEqual(detailsEl.open, false, '초기 하이드레이션 시 아코디언은 접힌 상태(CLS 방지)여야 함');
+const origEl = mdContainer.children.find(c => c.className === 'sub-agent-original');
+assert.ok(origEl, '완료 보고는 원문 무손실 렌더링 컨테이너(.sub-agent-original)를 가져야 함');
+assert.ok(origEl.innerHTML.includes('상세 내역 6번째 줄'), '원문 텍스트가 잘리지 않고 무손실 렌더링되어야 함');
+
+// 별도 summaryText 가 있는 경우 접힌 요약 아코디언(.sub-agent-details)이 생성되는지 확인
+masterRoom.messages[3].summaryText = '3번 모듈 보안 감사 이상 없음.';
+const slot3WithSummaryDom = sandbox.buildMessageRowDom(masterRoom.messages[3], 3);
+const mdWithSummary = slot3WithSummaryDom.children.find(c => c.className && c.className.includes('sub-agent-md'));
+const detailsEl = mdWithSummary.children.find(c => c.className && c.className.includes('sub-agent-details'));
+assert.ok(detailsEl, '별도 요약 텍스트가 있을 때 핵심 요약 보기 아코디언(details)을 가져야 함');
+assert.strictEqual(detailsEl.open, false, '초기 하이드레이션 시 요약 아코디언은 접힌 상태(CLS 방지)여야 함');
 
 console.log('PATTERN_E_FRONTEND_PASSED');
 """

@@ -2513,12 +2513,12 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertIn("즉시 비동기 위임", orch_content)
         self.assertIn("gemini-helium", orch_content)
 
-        # common 지침 파일에 볼트 최우선 및 Gemini API 자문 원칙이 포함되어 있는지 검증
+        # common 지침 파일에 Vault-First 및 참고문서 숨김/A2UI 우선 원칙이 포함되어 있는지 검증
         common_agents_md = os.path.join(common_dir, "AGENTS.md")
         with open(common_agents_md, "r", encoding="utf-8") as f:
             common_content = f.read()
-        self.assertIn("볼트 최우선", common_content)
-        self.assertIn("Gemini API", common_content)
+        self.assertIn("Vault-First", common_content)
+        self.assertIn("A2UI 우선 원칙", common_content)
 
         step_list_info = web_server._format_tool_step_info("run_command", {"CommandLine": "session-ctl list"})
         self.assertEqual(step_list_info["title"], "session-ctl list: all")
@@ -2605,7 +2605,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertIn("워크트리", coding_prompt)
         self.assertIn("__expert_coding__", coding_prompt)
         self.assertIn("session-ctl spawn", coding_prompt)
-        self.assertIn("하위 코딩 세션", coding_prompt)
+        self.assertIn("하위 코딩 워커", coding_prompt)
 
         # 2. AGYEngine 빌드 검증 - 세컨브레인
         engine = agent_engine.AGYEngine()
@@ -3392,13 +3392,14 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             ), patch(
                 'bot.web.execution._notify_master_agent', new_callable=AsyncMock
             ):
-                # 1. 첫 턴 시작
+                # 1. 첫 턴 시작 (비코어 방 직접 실행은 rawPrompt=True 사용)
                 await ws.send_json({
                     "type": "chat",
                     "roomId": room_id,
                     "sessionId": "sess-orch-q",
                     "text": "계속해",
                     "clientMsgId": "c-repeat-1",
+                    "rawPrompt": True,
                 })
                 await asyncio.wait_for(turn1_started.wait(), timeout=3.0)
 
@@ -3436,6 +3437,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
                     "sessionId": "sess-orch-q",
                     "text": "계속해",
                     "clientMsgId": "c-repeat-2",
+                    "rawPrompt": True,
                 })
                 for _ in range(10):
                     ev = await ws.receive_json(timeout=3.0)
@@ -3745,7 +3747,8 @@ class TestWebCrashRecovery(unittest.TestCase):
         self.assertIn(".room-item.active .room-actions-inline { display: inline-flex; }", content)
         self.assertIn("touch-action: manipulation;", content)
         self.assertIn("Date.now() - lastTouchTime < windowMs", content)
-        self.assertIn("targetItem.classList.add('pressing');\n        }, 260);", content)
+        self.assertIn("VISUAL_DELAY_MS: 180", content)
+        self.assertIn("ctx.target.classList.add('pressing')", content)
 
     def test_status_payload_contains_model_supported_efforts(self):
         """status 페이로드의 availableModels 각 항목이 모델별 실제 supportedEfforts를 포함하는지 검증."""
@@ -3985,8 +3988,9 @@ console.log(JSON.stringify(out));
         self.assertIn('sub-agent-room-btn', content)
         self.assertIn('sub-agent-details', content)
 
-        # 6. 마스터 하위 태스크 트리 뷰, 초기화 버튼 및 4계층 메모리 시각화 파이프라인 검증
-        self.assertIn('id="master-subtask-tree"', content)
+        # 6. 마스터 하위 작업 플랫 리스트, 초기화 버튼 및 4계층 메모리 시각화 파이프라인 검증
+        self.assertIn('id="sb-flat-room-list"', content)
+        self.assertIn('id="sb-agent-chip-bar"', content)
         self.assertIn('id="btn-core-agent-reset"', content)
         self.assertIn('function isMasterSubtaskRoom(', content)
         self.assertIn('function renderMasterSubtaskTree(', content)

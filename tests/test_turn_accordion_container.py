@@ -277,8 +277,9 @@ class TestTurnAccordionContainer(unittest.TestCase):
         self.assertIn("window._roomTurnCollapsedMap[key] = false;", messages_js)
 
         # 3. composer.js 의 지연 병합(Lazy Grouping: 명시적 답장 외 null 시작) 검증
-        self.assertIn("groupId: targetGroupId || null", composer_js)
-        self.assertIn("containerId: targetGroupId || null", composer_js)
+        self.assertIn("const optimisticGroupId = (isExplicitReply && !isFlatTimeline) ? (targetGroupId || null) : null;", composer_js)
+        self.assertIn("groupId: optimisticGroupId", composer_js)
+        self.assertIn("containerId: optimisticGroupId", composer_js)
 
     def test_collapsed_container_shows_running_chats(self):
         """접힘(is-collapsed) 상태에서도 내부에 실행 중인 채팅이 있으면 노출되는지 검증."""

@@ -219,7 +219,11 @@ const ctx = {
 ctx.window = ctx;
 vm.createContext(ctx);
 for (const fp of process.argv.slice(1)) {
-  vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx);
+  let code = fs.readFileSync(fp, 'utf8');
+  if (fp.endsWith('messages-flat-timeline.js')) {
+    code = code.replace('const FLAT_CHAT_TIMELINE_MODE = true;', 'const FLAT_CHAT_TIMELINE_MODE = false;');
+  }
+  vm.runInContext(code, ctx);
 }
 
 // Case 1: Parent finished + 2 child slots in same turn -> both nested inside parent .md > .sub-agent-dock

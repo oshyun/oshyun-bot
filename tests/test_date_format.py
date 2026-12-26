@@ -102,6 +102,7 @@ function extractFn(src, name) {{
 
 const ctx = vm.createContext({{ Date, String, Number, Math }});
 vm.runInContext(extractFn(coreSrc, 'parseTimestampMs'), ctx);
+vm.runInContext(extractFn(coreSrc, 'formatMonthDay'), ctx);
 vm.runInContext(extractFn(coreSrc, 'formatDate'), ctx);
 vm.runInContext(extractFn(coreSrc, 'formatRelativeTime'), ctx);
 vm.runInContext(extractFn(roomsSyncSrc, 'formatAgyResetTooltip'), ctx);

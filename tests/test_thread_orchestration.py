@@ -120,9 +120,11 @@ class TestThreadOrchestration(unittest.TestCase):
         self.assertIn("silentNotification", ws_code)
         self.assertIn("isOrchestratorChild", ws_code)
 
-        settings_js_path = os.path.join(self.static_dir, "js", "settings.js")
-        with open(settings_js_path, "r", encoding="utf-8") as f:
-            settings_code = f.read()
+        settings_code = ""
+        for settings_fname in ("settings.js", "settings-notifications.js"):
+            settings_js_path = os.path.join(self.static_dir, "js", settings_fname)
+            with open(settings_js_path, "r", encoding="utf-8") as f:
+                settings_code += f.read() + "\n"
         self.assertIn("isOrchestratorChild", settings_code)
 
     def test_thread_js_functions_defined(self):

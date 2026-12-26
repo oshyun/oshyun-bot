@@ -6,7 +6,7 @@ import asyncio
 import os
 import time
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import bot.core.chat_db as chat_db
 import bot.web.execution as web_execution
@@ -187,8 +187,10 @@ class TestZombieSessionReaper(unittest.IsolatedAsyncioTestCase):
         mock_db.update_message.assert_called_once_with(
             101,
             text="⚠️ 서버 재시작으로 답변이 중단되었습니다.",
+            created_at=ANY,
             update_preview=True,
         )
+        self.assertIsInstance(mock_db.update_message.call_args.kwargs["created_at"], float)
 
 
 if __name__ == "__main__":

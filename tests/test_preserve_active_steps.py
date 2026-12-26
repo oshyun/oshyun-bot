@@ -113,7 +113,7 @@ class TestPreserveActiveSteps(unittest.TestCase):
         self.assertIn("serverStream.length >= localStream.length", content)
         self.assertIn("wasStepsOpen", content)
         self.assertIn("openStepIndices", content)
-        self.assertIn("isWsActive", content)
+        self.assertIn("isOptimisticRunPending", content)
 
 
 if __name__ == "__main__":

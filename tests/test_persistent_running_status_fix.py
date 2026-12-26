@@ -469,7 +469,8 @@ class TestPersistentRunningStatusFrontend(unittest.TestCase):
           assert.ok(coreRoom.messages.some(m => m.id === 20404 && m.text.includes('진행 중입니다')), '20404 must NOT be spliced out');
           const renderedJson = JSON.stringify(domById['messages-container'], (k, v) => (k === 'parentNode' ? undefined : v));
           assert.ok(!renderedJson.includes('live-generating'), 'live-generating loading bubble must NOT remain after completion');
-          assert.ok(renderedJson.includes('봇개발 에이전트에서 마스터 자체 드리밍 스케줄 신설 작업을 진행 중입니다'), '20404 text must render');
+          assert.ok(renderedJson.includes('결론: master-dreaming 스케줄 신설 완료'), '20405 final result must render in flat timeline');
+          assert.ok(renderedJson.includes('모든 응답 보기 (2)'), '20404 delegation ack must remain accessible via view-all-responses bucket');
 
           // ── 시나리오 2: 15초 미만 턴 종료 후 activeRuns=[] 수신 시 즉시 해제 + 종결 jobId 재활성화 차단 ──
           const fastLive = ctx.ensureRoomLiveState('__core__');
@@ -534,7 +535,10 @@ class TestPersistentRunningStatusFrontend(unittest.TestCase):
             steps: [{ kind: 'subagent_bypass', tool: 'bypass', roomId: 'room-reused-1', taskId: 'mt-new', status: 'running', isSlotPlaceholder: true }],
           });
           assert.strictEqual(meta.isSlotPending, false, 'completed reused slot must NOT show running');
-          assert.strictEqual(ctx.ensureRoomLiveState('room-reused-1').isRunning, false, 'stale child liveState must be self-healed');
+          // extractSlotMetadata 는 순수 렌더 함수로 상태를 변이하지 않으며, 서버 activeRuns 스냅샷 반영 시 고착 childLive 가 정리됨
+          assert.strictEqual(ctx.ensureRoomLiveState('room-reused-1').isRunning, true, 'pure extractSlotMetadata must not mutate roomLiveStates');
+          ctx.applyActiveRunsSnapshot([], true);
+          assert.strictEqual(ctx.ensureRoomLiveState('room-reused-1').isRunning, false, 'stale child liveState must be cleared by activeRuns snapshot');
         }
 
         runTests().catch(err => {
