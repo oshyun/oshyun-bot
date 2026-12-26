@@ -432,9 +432,6 @@
   color: var(--text);
   font-weight: 600;
 }
-.sb-tree-icon {
-  display: none;
-}
 .sb-tree-title {
   flex: 1;
   min-width: 0;
@@ -494,11 +491,6 @@
   .sb-tree-item:not(.running):hover .sb-tree-time { display: none; }
   .sb-tree-del-btn:hover { background: var(--bg-hover); color: #ef4444; }
 }
-.sb-core-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 6px 2px 6px;
-}
 .sb-general-header {
   display: flex;
   align-items: center;
@@ -512,37 +504,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.new-chat-inline-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: calc(11px * var(--ui-scale, 1));
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: background .12s, color .12s, border-color .12s;
-}
-.new-chat-inline-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-  border-color: var(--border-strong);
-}
-.new-chat-inline-btn svg.i {
-  width: 12px;
-  height: 12px;
-}
-.new-chat-inline-btn kbd {
-  font-family: var(--font);
-  font-size: calc(9.5px * var(--ui-scale, 1));
-  color: var(--text-3);
-  font-weight: 500;
-  margin-left: 2px;
 }
 .core-agent-icon {
   width: 24px; height: 24px; border-radius: 7px;

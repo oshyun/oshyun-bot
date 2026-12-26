@@ -246,7 +246,6 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .notice:last-child { border-bottom: none; }
 .notice b { color: var(--text); font-weight: 600; }
 .notice.warn { background: var(--warning-soft); color: var(--warning); }
-.copy-pill { font-family: var(--mono); font-size: calc(12px * var(--ui-scale, 1)); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; cursor: pointer; }
 
 /* ═══ 볼트 ═══ */
 .vault-layout { flex: 1; min-height: 0; display: flex; }
@@ -364,12 +363,6 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   height: 18px;
   stroke-width: 1.75;
 }
-.agent-cfg-avatar-symbol {
-  font-size: 13px;
-  font-weight: 700;
-  font-family: var(--mono);
-  color: var(--accent-text);
-}
 .agent-cfg-subtitle {
   display: flex;
   align-items: center;
@@ -479,21 +472,6 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   height: 14px;
   stroke-width: 1.75;
 }
-.agent-cfg-symbol {
-  font-size: 11px;
-  font-family: var(--mono);
-  font-weight: 700;
-}
-.agent-cfg-chip-tag {
-  font-size: calc(10px * var(--ui-scale, 1));
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 600;
-  line-height: 1.2;
-}
-
 /* Tabs */
 .agent-cfg-view-tabs {
   display: flex;

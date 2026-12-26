@@ -47,8 +47,7 @@
 [data-topbar-hidden="true"],
 .topbar-actions [data-topbar-hidden="true"],
 .topbar [data-topbar-hidden="true"],
-.topbar-usage-badge[data-topbar-hidden="true"],
-.topbar-item-hidden {
+.topbar-usage-badge[data-topbar-hidden="true"] {
   display: none !important;
 }
 
@@ -539,11 +538,9 @@
   white-space: nowrap;
 }
 
-.mobile-only { display: none !important; }
-
 .conn-banner {
   position: absolute;
-  top: calc(78px + env(safe-area-inset-top, 0px));
+  top: calc(52px + env(safe-area-inset-top, 0px));
   left: 0;
   right: 0;
   z-index: 30;

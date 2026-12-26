@@ -191,7 +191,7 @@
 }
 
 /* 드래그 앤 드롭 하이라이트 */
-.chat-view.drag-over {
+#view-chat.drag-over {
   outline: 2px dashed var(--accent);
   outline-offset: -8px;
 }

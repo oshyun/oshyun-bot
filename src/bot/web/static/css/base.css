@@ -41,6 +41,7 @@
   --radius-lg: 20px;
   --sidebar-w: 276px;
   --right-sidebar-w: 410px;
+  --app-height: 100dvh;
   --drawer-glass-bg: rgba(255, 255, 255, 0.96);
   --drawer-scrim: rgba(15, 23, 42, 0.16);
   --drawer-border: #ECEEF2;
