@@ -50,8 +50,8 @@
 }
 
 .a2ui-callout.is-tip {
-  background: var(--accent-soft);
-  border-color: rgba(16, 185, 129, 0.28);
+  background: var(--bg);
+  border-color: var(--border);
   border-left-color: var(--accent-strong);
 }
 
@@ -100,9 +100,9 @@
   border-radius: 999px;
   font-size: 0.78em;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
-  color: var(--accent-text);
+  color: var(--text-2);
 }
 
 /* StepList (루틴/절차/체크리스트) */
