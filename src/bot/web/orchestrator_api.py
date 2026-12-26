@@ -336,11 +336,19 @@ async def handle_orchestrator_summary_update(request: web.Request) -> web.Respon
 
 
 async def handle_orchestrator_graph(request: web.Request) -> web.Response:
-    """GET /api/orchestrator/graph — 실시간 마스터-슬레이브 관계도 및 감독 상태 반환."""
+    """GET /api/orchestrator/graph — 실시간 마스터-슬레이브 관계도 및 감독 상태 반환.
+
+    `?compact=1` 쿼리가 지정되면 웹 UI에 필요한 경량 요약(`master`, `summary`, `memory`)만 반환한다.
+    """
     supervisor = get_master_supervisor()
     if supervisor is None:
         return web.json_response({"ok": False, "error": "Supervisor not initialized"}, status=503)
-    return web.json_response({"ok": True, "graph": supervisor.current_graph()})
+    graph = supervisor.current_graph()
+    compact_flag = str(request.query.get("compact") or "").strip().lower()
+    if compact_flag in ("1", "true", "yes"):
+        from bot.master.master_supervisor import compact_graph_for_ws
+        graph = compact_graph_for_ws(graph, include_memory=True)
+    return web.json_response({"ok": True, "graph": graph})
 
 
 async def handle_orchestrator_tasks(request: web.Request) -> web.Response:

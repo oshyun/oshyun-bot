@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
-
 from unittest import mock
 
 from bot.core.paths import AGY_BRAIN_DIR, get_agy_transcript_path
@@ -16,8 +16,14 @@ from bot.engine.engine_drivers import (
     build_clean_agy_env,
     normalize_agy_model_alias,
 )
+from bot.master.master_supervisor import MasterSupervisor, compact_graph_for_ws
 from bot.master.memory_store import _parse_positive_int
 from bot.web.jobs import is_user_cancelled_reply_text
+from bot.web.runtime_state import (
+    broadcast_ws_json,
+    register_sse_subscriber,
+    unregister_sse_subscriber,
+)
 from bot.web.ws import _normalize_ws_str
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -99,6 +105,83 @@ assert.deepStrictEqual(arr.map(x => x.id), [2, 5, 10, "temp"]);
     def test_automation_esc_escapes_single_quotes(self):
         src = _AUTOMATION_JS.read_text(encoding="utf-8")
         self.assertIn("&#39;", src)
+
+    def test_compact_graph_for_ws_strips_heavy_fields(self):
+        full = {
+            "master": {"id": "__core__", "status": "idle"},
+            "nodes": [{"id": "room-1", "summary": "huge" * 1000, "queries": ["q1"]}],
+            "edges": [{"from": "__core__", "to": "room-1"}],
+            "patrol": {"enabled": True},
+            "summary": {"children": 1, "running": 0, "activeTasks": 0, "attention": 0, "archived": 0},
+            "memory": {"tiers": {"hot": {"items": [{"id": "m1", "text": "x"}]}}},
+        }
+        without_mem = compact_graph_for_ws(full, include_memory=False)
+        self.assertEqual(set(without_mem.keys()), {"master", "summary"})
+        self.assertNotIn("nodes", without_mem)
+        self.assertNotIn("edges", without_mem)
+        self.assertNotIn("patrol", without_mem)
+        self.assertNotIn("memory", without_mem)
+
+        with_mem = compact_graph_for_ws(full, include_memory=True)
+        self.assertEqual(set(with_mem.keys()), {"master", "summary", "memory"})
+
+    def test_supervisor_broadcast_graph_omits_unchanged_memory_and_nodes(self):
+        sent: list[dict] = []
+
+        class _Host:
+            async def broadcast(self, payload: dict) -> None:
+                sent.append(payload)
+
+        g1 = {
+            "master": {"id": "__core__", "status": "running"},
+            "nodes": [{"id": "r1", "summary": "big"}],
+            "edges": [{"from": "__core__", "to": "r1"}],
+            "summary": {"children": 1, "running": 1, "activeTasks": 1, "attention": 0, "archived": 0},
+            "memory": {"tiers": {"hot": {"items": [{"id": "m1"}]}}},
+        }
+        g2 = {
+            **g1,
+            "nodes": [{"id": "r1", "summary": "changed-unused-node-only"}],
+        }
+        g3 = {
+            **g2,
+            "summary": {"children": 1, "running": 0, "activeTasks": 0, "attention": 0, "archived": 0},
+        }
+
+        async def _run():
+            sup = MasterSupervisor(_Host())
+            with mock.patch.object(sup, "current_graph", side_effect=[g1, g2, g3]):
+                await sup.broadcast_graph_if_changed()
+                await sup.broadcast_graph_if_changed()
+                await sup.broadcast_graph_if_changed()
+
+        asyncio.run(_run())
+
+        # g1: 최초 전송(memory 포함), g2: nodes만 변경되어 전송 생략, g3: summary만 변경(memory 미포함)
+        self.assertEqual(len(sent), 2)
+        self.assertNotIn("nodes", sent[0]["graph"])
+        self.assertIn("memory", sent[0]["graph"])
+        self.assertNotIn("nodes", sent[1]["graph"])
+        self.assertNotIn("memory", sent[1]["graph"])
+        self.assertEqual(sent[1]["graph"]["summary"]["running"], 0)
+
+    def test_sse_subscriber_filters_out_master_graph_and_keeps_stream_delta(self):
+        async def _run():
+            entry = register_sse_subscriber(None)
+            q, _ = entry
+            try:
+                await broadcast_ws_json({"type": "master_graph", "graph": {"summary": {"running": 1}}})
+                await broadcast_ws_json({"type": "stream_delta", "roomId": "room-1", "delta": "안녕"})
+                received = []
+                while not q.empty():
+                    received.append(q.get_nowait())
+                return received
+            finally:
+                unregister_sse_subscriber(entry)
+
+        received = asyncio.run(_run())
+        self.assertEqual([ev["type"] for ev in received], ["stream_delta"])
+        self.assertEqual(received[0]["delta"], "안녕")
 
 
 if __name__ == "__main__":

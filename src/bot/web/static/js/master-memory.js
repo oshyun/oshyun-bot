@@ -208,7 +208,7 @@ function toggleMasterSidebar(forceState = null, options = {}) {
 
 async function loadMasterGraphFromServer() {
   try {
-    const res = await fetch('/api/orchestrator/graph');
+    const res = await fetch('/api/orchestrator/graph?compact=1');
     const data = await res.json();
     if (data.ok && data.graph) {
       latestMasterGraph = data.graph;
@@ -245,7 +245,8 @@ async function loadMasterTasksFromServer() {
 
 function handleMasterGraphWsEvent(graph) {
   if (!graph) return;
-  latestMasterGraph = graph;
+  const prevMemory = (latestMasterGraph && latestMasterGraph.memory) || null;
+  latestMasterGraph = graph.memory ? graph : { ...graph, memory: prevMemory };
   // 현재 보고 있는 방은 낙관적 읽음(reviewed) 상태 유지
   if (currentRoomId && Array.isArray(latestMasterTasks)) {
     latestMasterTasks.forEach(t => {

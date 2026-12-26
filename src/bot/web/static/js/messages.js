@@ -118,10 +118,6 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
       const t = latestMasterTasks.find(task => task && (task.roomId === rId || (room && task.roomId === room.id)));
       if (t && t.parentAgentId) pId = String(t.parentAgentId).trim();
     }
-    if (!pId && latestMasterGraph && Array.isArray(latestMasterGraph.nodes)) {
-      const node = latestMasterGraph.nodes.find(n => n && n.id === rId);
-      if (node && node.parentAgentId) pId = String(node.parentAgentId).trim();
-    }
 
     let workerName = '하위 일꾼';
     let avatarIcon = ICONS.spark;

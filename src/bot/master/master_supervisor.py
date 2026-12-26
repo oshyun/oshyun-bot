@@ -443,6 +443,24 @@ def graph_signature(graph: dict) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
+def compact_graph_for_ws(graph: dict | None, *, include_memory: bool = False) -> dict:
+    """웹 프론트엔드 실시간 브로드캐스트용 경량 master_graph 페이로드를 생성한다.
+
+    웹 UI는 상단 배지·요약(`summary`), 마스터 상태(`master`), 그리고 변경 시의
+    메모리 스냅샷(`memory`)만 사용하므로 100KB+에 달하는 `nodes`·`edges`·`patrol`을
+    매 브로드캐스트에서 제외한다.
+    """
+    src = graph if isinstance(graph, dict) else {}
+    compact: dict[str, Any] = {}
+    if "master" in src:
+        compact["master"] = src["master"]
+    if "summary" in src:
+        compact["summary"] = src["summary"]
+    if include_memory and "memory" in src:
+        compact["memory"] = src["memory"]
+    return compact
+
+
 # ── 4. 감독 루프 ─────────────────────────────────────────────────────────
 
 class MasterSupervisor:
@@ -464,6 +482,7 @@ class MasterSupervisor:
         self._wake_loop: asyncio.AbstractEventLoop | None = None
         self._patrol_task: asyncio.Task | None = None
         self._last_signature = ""
+        self._last_memory_sig = ""
         self._last_graph: dict | None = None
         self._last_patrol_mono: float | None = None
         self._activity_mono: dict[str, float] = {}
@@ -603,11 +622,17 @@ class MasterSupervisor:
 
     async def broadcast_graph_if_changed(self, *, force: bool = False) -> dict:
         graph = self.current_graph()
-        sig = graph_signature(graph)
-        if force or sig != self._last_signature:
-            self._last_signature = sig
+        base_compact = compact_graph_for_ws(graph, include_memory=False)
+        ws_sig = graph_signature(base_compact)
+        mem_sig = graph_signature(graph.get("memory") or {})
+        base_changed = ws_sig != self._last_signature
+        mem_changed = mem_sig != self._last_memory_sig
+        if force or base_changed or mem_changed:
+            self._last_signature = ws_sig
+            self._last_memory_sig = mem_sig
             self._last_graph = graph
-            await self.host.broadcast({"type": "master_graph", "graph": graph})
+            ws_payload = compact_graph_for_ws(graph, include_memory=(force or mem_changed))
+            await self.host.broadcast({"type": "master_graph", "graph": ws_payload})
         return graph
 
     async def start_patrol(self, *, reason: str, targets: list[dict] | None = None, force: bool = False) -> dict:
