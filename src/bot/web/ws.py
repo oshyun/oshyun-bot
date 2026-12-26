@@ -423,8 +423,8 @@ async def _handle_ws_chat(incoming: dict, *, send_json_safe, enqueue_turn_fn) ->
 
 async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
     """GET /ws — 실시간 대화·음성 모드·진행 상태 스트리밍·즉시 취소 WebSocket 핸들러."""
-    from bot.web.room_queue import _get_room_queue_lock, cancel_active_run, enqueue_room_turn
-    from bot.web.runtime_state import _get_mod_attr, _connected_websockets, _active_watch_tasks, _active_agent_pids, _room_live_snapshots, _room_queues, _room_session_ids, _last_chat_requests, broadcast_ws_json, unregister_websocket
+    from bot.web.room_queue import cancel_active_run, enqueue_room_turn
+    from bot.web.runtime_state import _connected_websockets, _get_mod_attr, broadcast_ws_json, unregister_websocket
 
     t_start = time.time()
     from bot.web.auth import _get_client_ip

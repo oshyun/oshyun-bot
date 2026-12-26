@@ -32,8 +32,8 @@ from bot.web.runtime_state import (
     EXPERT_GENERAL_TITLE,
     EXPERT_VAULT_ROOM_ID,
     EXPERT_VAULT_TITLE,
-    ORCHESTRATOR_ROOM_IDS,
-    _all_orchestrator_room_ids,
+    ORCHESTRATOR_ROOM_IDS,  # noqa: F401 — orchestrator facade 재노출
+    _all_orchestrator_room_ids,  # noqa: F401 — orchestrator facade 재노출
     _get_mod_attr,
     _is_orchestrator_room_id,
     get_master_supervisor,

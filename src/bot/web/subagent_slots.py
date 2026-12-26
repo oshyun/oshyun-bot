@@ -178,8 +178,6 @@ async def finalize_cancelled_watch_turn(
     temp_paths: tuple[str, ...] = (),
 ) -> None:
     """실행 중 취소(또는 steer 중단)된 턴의 DB·작업원장·브로드캐스트 정리를 일원화한다."""
-    import os
-
     db = current_chat_db or _get_mod_attr("chat_db", chat_db)
     bcast = current_broadcast or _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
     # 취소 상태 브로드캐스트(status/activeRuns 포함) 전에 런타임 실행 상태를 먼저 비운다.

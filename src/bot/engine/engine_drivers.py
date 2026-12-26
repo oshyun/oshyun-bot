@@ -14,8 +14,8 @@ from bot.engine.agy_models import (
     FALLBACK_AGY_MODELS,
     get_agy_models,
     get_agy_supported_efforts,
-    refresh_agy_models_cache,
-    run_agy_models_refresh_loop,
+    refresh_agy_models_cache,  # noqa: F401 — agent_engine facade 재노출
+    run_agy_models_refresh_loop,  # noqa: F401 — agent_engine facade 재노출
     strip_agy_effort_suffix,
 )
 from bot.engine.usage_pricing import _resolve_agy_bin, get_cached_agy_usage

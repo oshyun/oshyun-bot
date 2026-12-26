@@ -651,13 +651,6 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.sub-agent-preview {
-  display: block;
-}
-.sub-agent-md.is-expanded .sub-agent-preview,
-.sub-agent-md:has(.sub-agent-details[open]) .sub-agent-preview {
-  display: none !important;
-}
 .sub-agent-details {
   margin-top: 8px;
   border-top: 1px solid var(--border);
@@ -1147,7 +1140,7 @@
 
 /* 작업 과정 (도구 실행 단계) — 개발 작업(dev)은 소프트 화이트 아코디언, 비개발 작업(non-dev)은 상세 단계 숨김 */
 .steps { margin-bottom: 10px; font-size: calc(13px * var(--ui-scale, 1)); animation: msgFadeIn .16s ease-out; }
-.msg.assistant:not(#live-assistant-row) > .steps { display: none; }
+.msg.assistant:not(.live-generating) > .steps { display: none; }
 .msg.assistant:has(.sub-agent-details[open]) > .steps { display: block; }
 .msg.assistant.is-non-dev-live > .steps,
 .msg.assistant[data-task-mode="non-dev"] > .steps { display: none !important; }

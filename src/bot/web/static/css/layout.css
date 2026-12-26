@@ -367,9 +367,6 @@
 .room-row-top {
   display: flex; align-items: center; gap: 6px; min-width: 0;
 }
-.room-pin {
-  font-size: calc(11px * var(--ui-scale, 1)); color: var(--accent-text); flex-shrink: 0; line-height: 1;
-}
 .room-title {
   flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

@@ -11,6 +11,7 @@ from unittest.mock import patch
 import bot.core.chat_db as chat_db
 import bot.core.chat_db_schema as chat_db_schema
 import bot.master.master_memory as master_memory
+import bot.master.memory_batch as memory_batch
 import bot.master.memory_rebalance as memory_rebalance
 import bot.master.memory_store as memory_store
 import bot.web.orchestrator as web_orchestrator
@@ -39,8 +40,10 @@ class TestModuleFacadeAndSplit(unittest.TestCase):
         orig_llm_enabled = memory_rebalance.LLM_SUMMARY_ENABLED
 
         with patch("bot.master.master_memory.MASTER_MEMORY_FILE", "/tmp/patched_mem.json"), \
+             patch("bot.master.master_memory._now", return_value=1234.0), \
              patch.object(master_memory, "LLM_SUMMARY_ENABLED", not orig_llm_enabled):
             self.assertEqual(memory_store.MASTER_MEMORY_FILE, "/tmp/patched_mem.json")
+            self.assertEqual(memory_batch._now(), 1234.0)
             self.assertEqual(memory_rebalance.LLM_SUMMARY_ENABLED, not orig_llm_enabled)
 
         self.assertEqual(memory_store.MASTER_MEMORY_FILE, orig_mem_file)

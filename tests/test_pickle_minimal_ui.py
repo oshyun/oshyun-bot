@@ -46,6 +46,8 @@ class TestPickleMinimalWhiteUI(unittest.TestCase):
     def test_non_dev_simple_loading_styles_and_hooks(self):
         """비개발 작업의 Thinking 상세 숨김 및 단순 로딩 칩 스타일·JS 분기 검증."""
         chat_css = self._read("css", "chat.css")
+        self.assertIn(".msg.assistant:not(.live-generating) > .steps", chat_css)
+        self.assertNotIn("#live-assistant-row", chat_css)
         self.assertIn(".msg.assistant.is-non-dev-live > .steps", chat_css)
         self.assertIn(".msg.assistant.is-non-dev-live .thinking-line", chat_css)
 
