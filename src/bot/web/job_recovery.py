@@ -21,15 +21,15 @@ from bot.core.bot_logger import logger
 from bot.core.json_store import read_json, write_json_atomic
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL
 import bot.master.master_tasks as master_tasks
-from bot.core.paths import JOBS_DIR
+from bot.core.paths import JOBS_DIR, get_agy_transcript_path
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extract_agy_transcript_final_response
-from bot.web.jobs import _is_task_rec_aborted, extract_steps_from_jsonl as _extract_steps_from_jsonl, load_web_jobs as _load_web_jobs_from_file, remove_job_files as _remove_job_files, remove_web_job as _remove_web_job_from_file, save_web_job as _save_web_job_to_file, sweep_orphan_job_files as _sweep_orphan_job_files
+from bot.web.jobs import _is_task_rec_aborted, extract_steps_from_jsonl as _extract_steps_from_jsonl, is_user_cancelled_reply_text, load_web_jobs as _load_web_jobs_from_file, remove_job_files as _remove_job_files, remove_web_job as _remove_web_job_from_file, save_web_job as _save_web_job_to_file, sweep_orphan_job_files as _sweep_orphan_job_files
 
 import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _notify_master_agent, _sync_child_followup_to_parent
 from bot.web.room_queue import enqueue_room_turn
 from bot.web.stream_watch import _watch_and_finish_web_job, extract_stream_events_from_line
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, build_active_runs_payload, consume_job_cancel_reason, is_job_user_cancelled, poke_master_supervisor, is_shutting_down
+from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, broadcast_ws_json, build_active_runs_payload, consume_job_cancel_reason, is_job_user_cancelled, poke_master_supervisor, is_shutting_down
 
 _zombie_mono_tracker: dict[str, dict[str, Any]] = {}
 
@@ -305,12 +305,7 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
                 reply_text = t_resp
 
     if not reply_text or reply_text in (_EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, "(결과 없음)", "(빈 출력)"):
-        if steps:
-            reply_text = "(도구 실행이 완료되었습니다)"
-        elif agent_output.get("interrupted"):
-            reply_text = "⚠️ 서버 재시작으로 답변이 중단되었습니다."
-        else:
-            reply_text = "⚠️ 서버 재시작으로 답변이 중단되었습니다."
+        reply_text = "(도구 실행이 완료되었습니다)" if steps else "⚠️ 서버 재시작으로 답변이 중단되었습니다."
     elif agent_output.get("interrupted"):
         if not extract_agy_transcript_final_response(resolved_session_id):
             reply_text = f"{reply_text}\n\n⚠️ 서버 재시작으로 답변이 중단되었습니다."
@@ -356,9 +351,7 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
             current_chat_db.update_room_status(room_id, final_rec_st, active_job_id=None, run_updated_at=time.time())
         except Exception:
             pass
-    is_user_cancelled_reply = bool(
-        reply_text and ("🛑" in reply_text or "사용자에 의해 실행이 중단되었습니다" in reply_text or "작업이 취소되었습니다" in reply_text)
-    )
+    is_user_cancelled_reply = is_user_cancelled_reply_text(reply_text)
     if task_id:
         if is_user_cancelled_reply or (task_rec and _is_task_rec_aborted(task_rec)):
             master_tasks.update_task(
@@ -568,10 +561,8 @@ async def reap_zombie_sessions(
 
         session_id = (snap.get("sessionId") if snap else None) or (job_rec.get("session_id") if job_rec else None)
         if session_id:
-            transcript_path = os.path.expanduser(
-                f"~/.gemini/antigravity-cli/brain/{session_id}/.system_generated/logs/transcript.jsonl"
-            )
-            if os.path.exists(transcript_path):
+            transcript_path = get_agy_transcript_path(session_id)
+            if transcript_path and os.path.exists(transcript_path):
                 try:
                     last_activity_time = max(last_activity_time, os.path.getmtime(transcript_path))
                 except OSError:
@@ -703,7 +694,7 @@ async def reap_zombie_sessions(
         is_user_aborted = (
             is_job_user_cancelled(effective_job_id, room_key=room_id)
             or (task_rec and _is_task_rec_aborted(task_rec))
-            or (stream_txt and ("🛑" in stream_txt or "사용자에 의해 실행이 중단되었습니다" in stream_txt))
+            or is_user_cancelled_reply_text(stream_txt)
         )
         consume_job_cancel_reason(effective_job_id, room_key=room_id)
         if is_user_aborted:

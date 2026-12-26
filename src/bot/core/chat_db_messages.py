@@ -14,7 +14,6 @@ from bot.core.chat_db_schema import (
     _resolve_message_role,
     _serialize_json_meta,
     get_connection,
-    init_db,
     sanitize_session_id,
 )
 

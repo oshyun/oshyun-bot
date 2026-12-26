@@ -6,10 +6,8 @@ BaseEngine, AGYEngine 및 엔진 레지스트리(AGY 단일 엔진)를 정의한
 from __future__ import annotations
 
 import os
-import shutil
-import sys
 from abc import ABC, abstractmethod
-from typing import Any, Awaitable, Callable
+from typing import Awaitable, Callable
 
 from bot.core.paths import INSTRUCTIONS_DIR as _INSTRUCTIONS_DIR, LOGS_DIR as _LOGS_DIR, ROOT_DIR as _ROOT_DIR
 from bot.engine.agy_models import (
@@ -293,9 +291,130 @@ _LEGACY_AGY_MODEL_ALIASES: dict[str, str] = {
 
 AGY_MODELS: dict[str, str] = FALLBACK_AGY_MODELS
 AGY_MODEL_CANDIDATES: tuple[str, ...] = tuple(AGY_MODELS.keys())
+
+_ANTIGRAVITY_ENV_KEYS: tuple[str, ...] = (
+    "ANTIGRAVITY_AGENT",
+    "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_CSRF_TOKEN",
+    "ANTIGRAVITY_PROJECT_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_TRAJECTORY_ID",
+)
+
+
+def normalize_agy_model_alias(model: str, *, default: str = "gemini-helium") -> str:
+    """레거시 AGY 모델 별칭과 effort 접미사를 표준 모델 식별자로 정규화한다."""
+    m = (model or "").strip()
+    if not m:
+        return default
+    if m in _LEGACY_AGY_MODEL_ALIASES:
+        m = _LEGACY_AGY_MODEL_ALIASES[m]
+    elif m.lower() in _LEGACY_AGY_MODEL_ALIASES:
+        m = _LEGACY_AGY_MODEL_ALIASES[m.lower()]
+    base = strip_agy_effort_suffix(m)
+    if base in _LEGACY_AGY_MODEL_ALIASES:
+        return _LEGACY_AGY_MODEL_ALIASES[base]
+    lower_base = base.lower()
+    if lower_base in _LEGACY_AGY_MODEL_ALIASES or "hydrogen" in lower_base:
+        return _LEGACY_AGY_MODEL_ALIASES.get(lower_base, "gemini-helium")
+    return base
+
+
+def build_clean_agy_env(
+    *,
+    is_agent_mode: bool = False,
+    extra_env: dict[str, str] | None = None,
+    strip_pythonpath: bool = True,
+) -> dict[str, str]:
+    """AGY 자식 프로세스(CLI/ACP/wrapper)용 오염 없는 환경변수 사전을 구성한다."""
+    env = os.environ.copy()
+    if strip_pythonpath:
+        env.pop("PYTHONPATH", None)
+    for k in _ANTIGRAVITY_ENV_KEYS:
+        env.pop(k, None)
+    if is_agent_mode:
+        scripts_dir = os.path.join(_ROOT_DIR, "scripts")
+        env["PATH"] = f"{scripts_dir}:{env.get('PATH', '')}"
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
+def collect_agy_mount_dirs(
+    *,
+    workdir: str,
+    orchestrator: bool = False,
+    expert_vault: bool = False,
+    expert_coding: bool = False,
+    agent_id: str | None = None,
+    add_dirs: list[str] | None = None,
+    exclude_workdir_on_common: bool = False,
+) -> tuple[list[str], str]:
+    """공통/모드 지침 디렉토리와 추가 마운트 디렉토리 목록을 단일 규칙으로 수집한다."""
+    common_dir = get_instruction_dir("common")
+    mode_name = (
+        "orchestrator"
+        if orchestrator
+        else (
+            "expert_vault"
+            if expert_vault
+            else ("expert_coding" if expert_coding else "web")
+        )
+    )
+    mode_dir = get_instruction_dir(mode_name)
+    target_agent_id = agent_id or (
+        "__core__"
+        if orchestrator
+        else ("__expert_vault__" if expert_vault else ("__expert_coding__" if expert_coding else None))
+    )
+    if target_agent_id:
+        try:
+            import bot.core.agent_configs as agent_configs
+            rt_dir = agent_configs.get_runtime_instruction_dir(target_agent_id)
+            if rt_dir and os.path.isdir(rt_dir):
+                mode_dir = rt_dir
+        except Exception:
+            pass
+
+    mounted: list[str] = []
+    seen: set[str] = set()
+    real_workdir = os.path.realpath(workdir) if workdir else ""
+    is_agent_mode = bool(orchestrator or expert_vault or expert_coding or agent_id)
+
+    def _add(path_val: str | None, *, skip_if_workdir: bool = False, keep_raw: bool = False) -> None:
+        if not path_val or not isinstance(path_val, str):
+            return
+        raw = path_val.strip()
+        if not raw:
+            return
+        rp = os.path.realpath(os.path.expanduser(raw))
+        if not os.path.isdir(rp):
+            return
+        if skip_if_workdir and rp == real_workdir:
+            return
+        if rp in seen:
+            return
+        seen.add(rp)
+        mounted.append(raw if keep_raw else rp)
+
+    _add(common_dir, skip_if_workdir=exclude_workdir_on_common, keep_raw=not exclude_workdir_on_common)
+    _add(mode_dir, skip_if_workdir=True, keep_raw=not exclude_workdir_on_common)
+
+    if add_dirs is not None:
+        for d in add_dirs:
+            _add(d, skip_if_workdir=exclude_workdir_on_common)
+    else:
+        if workdir and not orchestrator:
+            _add(workdir, skip_if_workdir=exclude_workdir_on_common, keep_raw=not exclude_workdir_on_common)
+        if is_agent_mode:
+            _add(os.path.join(_ROOT_DIR, "scripts"), skip_if_workdir=exclude_workdir_on_common, keep_raw=not exclude_workdir_on_common)
+
+    return mounted, mode_dir
+
+
 AGY_DEFAULT_MODEL = (
-    _LEGACY_AGY_MODEL_ALIASES.get(_AGY_DEFAULT_MODEL_ENV, _AGY_DEFAULT_MODEL_ENV)
-    if _AGY_DEFAULT_MODEL_ENV and "hydrogen" not in _AGY_DEFAULT_MODEL_ENV.lower()
+    normalize_agy_model_alias(_AGY_DEFAULT_MODEL_ENV, default="gemini-helium")
+    if _AGY_DEFAULT_MODEL_ENV
     else "gemini-helium"
 )
 
@@ -369,16 +488,7 @@ class AGYEngine(BaseEngine):
     def resolve_model_and_effort(
         self, model: str, effort: str | None
     ) -> tuple[str, str | None]:
-        m = (model or self.get_default_model()).strip()
-        if m in _LEGACY_AGY_MODEL_ALIASES:
-            m = _LEGACY_AGY_MODEL_ALIASES[m]
-        elif m.lower() in _LEGACY_AGY_MODEL_ALIASES:
-            m = _LEGACY_AGY_MODEL_ALIASES[m.lower()]
-        base = strip_agy_effort_suffix(m)
-        if base in _LEGACY_AGY_MODEL_ALIASES:
-            base = _LEGACY_AGY_MODEL_ALIASES[base]
-        elif base.lower() in _LEGACY_AGY_MODEL_ALIASES or "hydrogen" in base.lower():
-            base = _LEGACY_AGY_MODEL_ALIASES.get(base.lower(), "gemini-helium")
+        base = normalize_agy_model_alias(model or self.get_default_model(), default=self.get_default_model())
         supported = self.get_supported_efforts(base)
         if not supported:
             return base, None
@@ -420,62 +530,17 @@ class AGYEngine(BaseEngine):
         cmd += ["--log-file", agy_log]
 
         common_dir = get_instruction_dir("common")
-        mode_name = (
-            "orchestrator"
-            if orchestrator
-            else (
-                "expert_vault"
-                if expert_vault
-                else ("expert_coding" if expert_coding else "web")
-            )
+        mounted_dirs, mode_dir = collect_agy_mount_dirs(
+            workdir=workdir,
+            orchestrator=orchestrator,
+            expert_vault=expert_vault,
+            expert_coding=expert_coding,
+            agent_id=agent_id,
+            add_dirs=add_dirs,
+            exclude_workdir_on_common=False,
         )
-        mode_dir = get_instruction_dir(mode_name)
-        target_agent_id = agent_id or (
-            "__core__" if orchestrator else ("__expert_vault__" if expert_vault else ("__expert_coding__" if expert_coding else None))
-        )
-        if target_agent_id:
-            try:
-                import bot.core.agent_configs as agent_configs
-                rt_dir = agent_configs.get_runtime_instruction_dir(target_agent_id)
-                if rt_dir and os.path.isdir(rt_dir):
-                    mode_dir = rt_dir
-            except Exception:
-                pass
-
-        mounted_dirs: set[str] = set()
-        real_workdir = os.path.realpath(workdir) if workdir else ""
-        if os.path.isdir(common_dir):
-            cmd += ["--add-dir", common_dir]
-            mounted_dirs.add(os.path.realpath(common_dir))
-        if os.path.isdir(mode_dir):
-            real_mode = os.path.realpath(mode_dir)
-            if real_mode != real_workdir and real_mode not in mounted_dirs:
-                cmd += ["--add-dir", mode_dir]
-                mounted_dirs.add(real_mode)
-
-        # 사전에 정의되거나 지정된 add_dirs 목록이 있으면 유효성 검증 후 --add-dir 마운트
-        if add_dirs is not None:
-            for d in add_dirs:
-                if not d or not isinstance(d, str):
-                    continue
-                resolved_d = os.path.realpath(os.path.expanduser(d.strip()))
-                if os.path.isdir(resolved_d) and resolved_d not in mounted_dirs:
-                    cmd += ["--add-dir", resolved_d]
-                    mounted_dirs.add(resolved_d)
-        else:
-            # 하위 호환 기본 폴백
-            # orchestrator(마스터)는 볼트를 직접 읽거나 수정하지 않고 하위 에이전트에 위임하므로,
-            # 수천 개 파일이 있는 거대 볼트 디렉토리를 --add-dir에 마운트하여 발생하는 watcher/인덱싱 I/O 부하를 원천 차단한다.
-            if workdir and not orchestrator:
-                real_w = os.path.realpath(workdir)
-                if real_w not in mounted_dirs:
-                    cmd += ["--add-dir", workdir]
-                    mounted_dirs.add(real_w)
-            if is_agent_mode:
-                scripts_dir = os.path.join(_ROOT_DIR, "scripts")
-                if os.path.isdir(scripts_dir) and os.path.realpath(scripts_dir) not in mounted_dirs:
-                    cmd += ["--add-dir", scripts_dir]
-                    mounted_dirs.add(os.path.realpath(scripts_dir))
+        for d in mounted_dirs:
+            cmd += ["--add-dir", d]
         if not slash_commands:
             cmd += ["--disable-slash-commands"]
         if session_id:
@@ -493,30 +558,11 @@ class AGYEngine(BaseEngine):
         if extra_args:
             cmd += extra_args
 
-        env = os.environ.copy()
-        # 기동 스크립트가 심은 PYTHONPATH(<repo>/src)가 agy 자식으로 누수되지 않게 제거한다.
-        env.pop("PYTHONPATH", None)
-        for k in (
-            "ANTIGRAVITY_AGENT",
-            "ANTIGRAVITY_LS_ADDRESS",
-            "ANTIGRAVITY_CSRF_TOKEN",
-            "ANTIGRAVITY_PROJECT_ID",
-            "ANTIGRAVITY_CONVERSATION_ID",
-            "ANTIGRAVITY_TRAJECTORY_ID",
-        ):
-            env.pop(k, None)
-
-        if is_agent_mode:
-            scripts_dir = os.path.join(_ROOT_DIR, "scripts")
-            env["PATH"] = f"{scripts_dir}:{env.get('PATH', '')}"
-        if extra_env:
-            env.update(extra_env)
-
+        env = build_clean_agy_env(is_agent_mode=is_agent_mode, extra_env=extra_env)
         return {"cmd": cmd, "env": env, "workdir": workdir or (mode_dir if orchestrator else common_dir)}
 
     def get_placement_warnings(self, workdir: str) -> list[str]:
-        found = shutil.which("agy") or os.path.join(_HOME, ".local", "bin", "agy")
-        if not os.path.exists(found):
+        if not os.path.exists(_resolve_agy_bin()):
             return ["PATH에 agy 실행 파일이 없습니다."]
         return []
 

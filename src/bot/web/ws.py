@@ -17,16 +17,411 @@ from bot.web.speech import (
     strip_voice_send_trigger,
 )
 
-CORE_ORCHESTRATOR_ROOM_ID = "__core__"
-EXPERT_GENERAL_ROOM_ID = "__expert_general__"
-EXPERT_VAULT_ROOM_ID = "__expert_vault__"
-EXPERT_CODING_ROOM_ID = "__expert_coding__"
-ORCHESTRATOR_ROOM_IDS = (
+from bot.web.runtime_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
+    EXPERT_CODING_ROOM_ID,
     EXPERT_GENERAL_ROOM_ID,
     EXPERT_VAULT_ROOM_ID,
-    EXPERT_CODING_ROOM_ID,
+    ORCHESTRATOR_ROOM_IDS,
+    _is_orchestrator_room_id,
 )
+
+
+def _normalize_ws_str(val: object) -> str | None:
+    if isinstance(val, str):
+        cleaned = val.strip()
+        return cleaned or None
+    return None
+
+
+def _cancel_queued_item(
+    item: object,
+    room_key: str,
+    cancelled_client_ids: list[str],
+    *,
+    cancel_reason: str = "대기열 항목이 취소되었습니다.",
+) -> None:
+    """대기열에서 제거된 단일 항목의 future 를 취소하고 슬롯/클라이언트 ID 를 정리한다."""
+    if not isinstance(item, dict):
+        return
+    c_id = item.get("client_msg_id")
+    if c_id:
+        cancelled_client_ids.append(c_id)
+    fut = item.get("result_future")
+    if fut is not None and not fut.done():
+        fut.set_exception(asyncio.CancelledError(cancel_reason))
+    queued_tid = item.get("task_id")
+    if queued_tid:
+        try:
+            from bot.web.agent_reporting import cancel_slot_message_for_task
+            cancel_slot_message_for_task(queued_tid, room_key, reason="대기열에서 취소됨")
+        except Exception:
+            pass
+
+
+async def _handle_ws_cancel_queued(
+    incoming: dict,
+    *,
+    cancel_run_fn,
+    broadcast_fn,
+) -> None:
+    from bot.web.room_queue import _get_room_queue_lock
+    from bot.web.runtime_state import (
+        _active_agent_pids,
+        _active_watch_tasks,
+        _room_live_snapshots,
+        _room_queues,
+    )
+
+    target_room = _normalize_ws_str(incoming.get("roomId"))
+    r_key = target_room or "__default__"
+    cancel_text = str(incoming.get("text") or "").strip()
+    cancel_idx = incoming.get("queueIndex")
+    cancel_client_id = str(incoming.get("clientMsgId") or "").strip()
+    cancel_user_id = incoming.get("userMsgId")
+    cancel_all = bool(incoming.get("all") or incoming.get("clearAll"))
+    q = _room_queues.get(r_key)
+    removed_count = 0
+    cancelled_client_ids: list[str] = []
+
+    async with _get_room_queue_lock(r_key):
+        q = _room_queues.get(r_key)
+        if q is not None and not q.empty():
+            items = []
+            while not q.empty():
+                try:
+                    items.append(q.get_nowait())
+                    q.task_done()
+                except Exception:
+                    break
+            if cancel_all:
+                for it in items:
+                    _cancel_queued_item(
+                        it,
+                        r_key,
+                        cancelled_client_ids,
+                        cancel_reason="대기열이 취소되었습니다.",
+                    )
+                removed_count = len(items)
+                items = []
+            else:
+                removed = False
+                kept = []
+                for i, it in enumerate(items):
+                    it_client_id = it.get("client_msg_id") if isinstance(it, dict) else None
+                    it_user_id = it.get("user_msg_id") if isinstance(it, dict) else None
+                    is_match = False
+                    if cancel_client_id and it_client_id == cancel_client_id:
+                        is_match = True
+                    elif cancel_user_id and it_user_id == cancel_user_id:
+                        is_match = True
+                    elif not cancel_client_id and not cancel_user_id:
+                        if cancel_text and isinstance(it, dict) and it.get("user_text") == cancel_text:
+                            is_match = True
+                        elif isinstance(cancel_idx, int) and i == cancel_idx:
+                            is_match = True
+
+                    if not removed and is_match:
+                        removed = True
+                        removed_count += 1
+                        _cancel_queued_item(it, r_key, cancelled_client_ids)
+                        continue
+                    kept.append(it)
+                if not removed and kept and not cancel_client_id:
+                    popped = kept.pop()
+                    _cancel_queued_item(popped, r_key, cancelled_client_ids)
+                    removed_count += 1
+                items = kept
+            for it in items:
+                q.put_nowait(it)
+
+    # 경쟁 상태 방어: 큐에서 매칭 항목을 못 찾았으나 막 실행이 시작된 경우 현재 실행 턴을 취소
+    fallback_active_cancelled = False
+    if removed_count == 0:
+        is_active_run = (
+            r_key in _active_watch_tasks
+            or r_key in _active_agent_pids
+            or r_key in _room_live_snapshots
+        )
+        snap = _room_live_snapshots.get(r_key)
+        snap_matches = False
+        if snap and isinstance(snap, dict):
+            if cancel_client_id and snap.get("clientMsgId") == cancel_client_id:
+                snap_matches = True
+            elif cancel_text and snap.get("userText") == cancel_text:
+                snap_matches = True
+            elif cancel_user_id and snap.get("userMsgId") == cancel_user_id:
+                snap_matches = True
+
+        if cancel_all or snap_matches or (is_active_run and not cancel_client_id):
+            cancel_run_fn(target_room)
+            fallback_active_cancelled = True
+            await broadcast_fn(
+                {
+                    "type": "cancelled",
+                    "jobId": snap.get("jobId") if snap else None,
+                    "roomId": target_room,
+                    "sessionTerminated": False,
+                }
+            )
+
+    await broadcast_fn(
+        {
+            "type": "queued_cancelled",
+            "roomId": target_room,
+            "removedCount": removed_count,
+            "queueSize": q.qsize() if q is not None else 0,
+            "cancelledClientMsgIds": cancelled_client_ids,
+            "fallbackActiveCancelled": fallback_active_cancelled,
+        }
+    )
+
+
+async def _handle_ws_delete_rooms(
+    incoming: dict,
+    *,
+    cancel_run_fn,
+    clear_session_fn,
+    delete_session_files_fn,
+    broadcast_fn,
+    build_status_fn,
+    vault_log_fn,
+) -> None:
+    from bot.web.rooms_lifecycle import delete_rooms_and_sessions
+
+    raw_rids = incoming.get("roomIds")
+    raw_sids = incoming.get("sessionIds")
+    target_rids = [str(r).strip() for r in raw_rids if str(r or "").strip()] if isinstance(raw_rids, list) else []
+    target_sids = [str(s).strip() for s in raw_sids if str(s or "").strip()] if isinstance(raw_sids, list) else []
+    await delete_rooms_and_sessions(
+        target_room_ids=target_rids,
+        target_session_ids=target_sids,
+        room_id=_normalize_ws_str(incoming.get("roomId")),
+        session_id=_normalize_ws_str(incoming.get("sessionId")),
+        source_label="WebSocket",
+        cancel_run_fn=cancel_run_fn,
+        clear_session_fn=clear_session_fn,
+        delete_session_files_fn=delete_session_files_fn,
+        broadcast_fn=broadcast_fn,
+        build_status_fn=build_status_fn,
+        vault_log_fn=vault_log_fn,
+    )
+
+
+async def _handle_ws_delete_message(incoming: dict, *, send_json_safe) -> None:
+    target_room = str(incoming.get("roomId") or "").strip()
+    if not target_room:
+        await send_json_safe({"type": "error", "message": "삭제 대상 roomId 가 필요합니다."})
+        return
+    from bot.web.rooms import _parse_int_list, delete_room_messages_and_context
+
+    raw_msg_id = incoming.get("messageId")
+    parsed_id = None
+    if raw_msg_id is not None and str(raw_msg_id).strip():
+        try:
+            parsed_id = int(raw_msg_id)
+        except (TypeError, ValueError):
+            await send_json_safe({"type": "error", "message": "messageId 형식이 올바르지 않습니다."})
+            return
+    parsed_ids = _parse_int_list(incoming.get("messageIds"))
+    raw_gid = str(incoming.get("groupId") or incoming.get("containerId") or "").strip() or None
+    raw_reset = incoming.get("resetSession")
+    reset_opt = bool(raw_reset) if raw_reset is not None else None
+    status_code, res_body = await delete_room_messages_and_context(
+        room_id=target_room,
+        message_id=parsed_id,
+        message_ids=parsed_ids or None,
+        group_id=raw_gid,
+        reset_session=reset_opt,
+    )
+    if status_code >= 400:
+        await send_json_safe({"type": "error", "message": res_body.get("error") or "메시지 삭제에 실패했습니다."})
+
+
+async def _handle_ws_new_session(
+    incoming: dict,
+    *,
+    cancel_run_fn,
+    clear_session_fn,
+    get_session_fn,
+    broadcast_fn,
+    build_status_fn,
+    vault_log_fn,
+) -> None:
+    from bot.web.runtime_state import _get_mod_attr, _room_session_ids
+
+    target_room = _normalize_ws_str(incoming.get("roomId"))
+    if _is_orchestrator_room_id(target_room):
+        import bot.web.orchestrator as web_orchestrator
+
+        reset_fn = _get_mod_attr(
+            "reset_core_orchestrator_state",
+            web_orchestrator.reset_core_orchestrator_state,
+        )
+        if incoming.get("clearMemory") is True and "memoryMode" not in incoming and "memory_mode" not in incoming:
+            mem_mode = "clear"
+        else:
+            mem_mode = str(incoming.get("memoryMode") or incoming.get("memory_mode") or "cascade").strip().lower()
+        clear_done = bool(incoming.get("clearDoneTasks") or incoming.get("clear_done_tasks"))
+        try:
+            await reset_fn(target_room_id=target_room, memory_mode=mem_mode, clear_done_tasks=clear_done)
+        except (ValueError, TypeError):
+            await reset_fn(memory_mode="cascade", clear_done_tasks=clear_done)
+        return
+
+    cancel_run_fn(target_room)
+    session_namespace = ""
+    if target_room:
+        _room_session_ids.pop(target_room, None)
+    global_sid = get_session_fn(ns=session_namespace)
+    if (
+        not target_room
+        or target_room == "__default__"
+        or (global_sid and global_sid == target_room)
+        or hasattr(clear_session_fn, "_mock_name")
+    ):
+        clear_session_fn(ns=session_namespace)
+        vault_log_fn(
+            "🆕 세션 리셋",
+            f"[웹/음성앱] {session_namespace or 'vault'} 세션 초기화",
+        )
+    if build_status_fn:
+        await broadcast_fn(build_status_fn())
+
+
+async def _handle_ws_chat(incoming: dict, *, send_json_safe, enqueue_turn_fn) -> None:
+    from bot.web.runtime_state import (
+        _active_watch_tasks,
+        _get_mod_attr,
+        _last_chat_requests,
+        _room_queues,
+    )
+
+    raw_user_text = str(incoming.get("text") or incoming.get("prompt") or "").strip()
+    is_voice_mode = bool(incoming.get("voiceMode", False))
+    dedup_fn = _get_mod_attr("deduplicate_speech_text", deduplicate_speech_text)
+    user_text = dedup_fn(raw_user_text) if is_voice_mode else raw_user_text
+    if is_voice_mode and user_text:
+        strip_fn = _get_mod_attr("strip_voice_send_trigger", strip_voice_send_trigger)
+        user_text, _ = strip_fn(user_text)
+        if user_text:
+            correct_fn = _get_mod_attr("correct_speech_domain_terms", correct_speech_domain_terms)
+            user_text = correct_fn(user_text)
+            qmark_fn = _get_mod_attr("ensure_speech_question_mark", ensure_speech_question_mark)
+            user_text = qmark_fn(user_text)
+
+    raw_attached = incoming.get("attachedFiles") or incoming.get("attached_files") or []
+    attached_files = [str(f).strip() for f in raw_attached if str(f).strip()] if isinstance(raw_attached, list) else []
+    raw_attachments = incoming.get("attachments") or []
+    attachments = [a for a in raw_attachments if isinstance(a, dict)] if isinstance(raw_attachments, list) else []
+    for att in attachments:
+        att_path = str(att.get("path") or "").strip()
+        if att_path and att_path not in attached_files:
+            attached_files.append(att_path)
+
+    if not user_text and not attached_files:
+        return
+    client_session_id = _normalize_ws_str(incoming.get("sessionId"))
+    is_new_session = bool(incoming.get("newSession", False))
+    room_id = _normalize_ws_str(incoming.get("roomId"))
+
+    routed_from_room_id: str | None = None
+    routed_from_title: str | None = None
+    if not incoming.get("rawPrompt") and room_id and room_id != CORE_ORCHESTRATOR_ROOM_ID:
+        routed_from_room_id = room_id
+        routed_from_title = str(
+            incoming.get("routedFromTitle")
+            or incoming.get("replyToThreadTitle")
+            or ""
+        ).strip() or None
+        if not routed_from_title:
+            try:
+                from bot.core import chat_db as _chat_db
+                rec = _chat_db.get_room(routed_from_room_id)
+                if isinstance(rec, dict) and rec.get("title"):
+                    routed_from_title = str(rec.get("title")).strip() or None
+            except Exception:
+                pass
+        room_id = CORE_ORCHESTRATOR_ROOM_ID
+        client_session_id = None
+        is_new_session = False
+
+    room_key = room_id or "__default__"
+    now_ts = time.monotonic()
+    last_req = _last_chat_requests.get(room_key)
+    if (
+        last_req is not None
+        and last_req[0] == user_text
+        and (now_ts - last_req[1]) < 3.0
+        and not attached_files
+        and (
+            (room_key in _active_watch_tasks and not _active_watch_tasks[room_key].done())
+            or (room_key in _room_queues and not _room_queues[room_key].empty())
+        )
+    ):
+        logger.warning(
+            "[voice-web] 동일 텍스트 중복 요청 감지 — 기존 실행 유지 (경과 %.2f초): %s",
+            now_ts - last_req[1],
+            user_text[:40],
+        )
+        return
+
+    requested_model = _normalize_ws_str(incoming.get("model"))
+    requested_effort = _normalize_ws_str(incoming.get("effort"))
+    client_msg_id = _normalize_ws_str(incoming.get("clientMsgId"))
+
+    _last_chat_requests[room_key] = (user_text, now_ts)
+    extra_turn_kwargs = {}
+    if incoming.get("rawPrompt"):
+        extra_turn_kwargs["raw_prompt"] = True
+    if incoming.get("slashCommands"):
+        extra_turn_kwargs["slash_commands"] = True
+    if "orchestrator" in incoming and incoming.get("orchestrator") is not None:
+        extra_turn_kwargs["orchestrator"] = bool(incoming.get("orchestrator"))
+    if incoming.get("groupId") and not routed_from_room_id:
+        extra_turn_kwargs["group_id"] = str(incoming["groupId"]).strip() or None
+    if incoming.get("replyToGroupId") and not routed_from_room_id:
+        extra_turn_kwargs["reply_to_group_id"] = str(incoming["replyToGroupId"]).strip() or None
+    if incoming.get("replyToChildRoomId"):
+        extra_turn_kwargs["reply_to_child_room_id"] = str(incoming["replyToChildRoomId"]).strip() or None
+    elif routed_from_room_id:
+        extra_turn_kwargs["reply_to_child_room_id"] = routed_from_room_id
+    if incoming.get("replyToThreadTitle"):
+        extra_turn_kwargs["reply_to_thread_title"] = str(incoming["replyToThreadTitle"]).strip() or None
+    elif routed_from_title:
+        extra_turn_kwargs["reply_to_thread_title"] = routed_from_title
+
+    if routed_from_room_id:
+        await send_json_safe({
+            "type": "chat_routed",
+            "fromRoomId": routed_from_room_id,
+            "fromTitle": routed_from_title or routed_from_room_id,
+            "toRoomId": CORE_ORCHESTRATOR_ROOM_ID,
+            "clientMsgId": client_msg_id,
+        })
+    try:
+        await enqueue_turn_fn(
+            room_id=room_id,
+            user_text=user_text,
+            is_voice_mode=is_voice_mode,
+            client_session_id=client_session_id,
+            is_new_session=is_new_session,
+            channel="web",
+            attached_files=attached_files,
+            attachments=attachments,
+            model=requested_model,
+            effort=requested_effort,
+            client_msg_id=client_msg_id,
+            **extra_turn_kwargs,
+        )
+    except Exception as enqueue_err:
+        logger.exception("[voice-web] 턴 큐 적재 실패: %s", enqueue_err)
+        await send_json_safe({
+            "type": "error",
+            "roomId": room_id,
+            "clientMsgId": client_msg_id,
+            "message": f"요청 처리 시작에 실패했습니다: {enqueue_err}",
+        })
 
 
 
@@ -95,163 +490,14 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         vault_log_fn=vault_log_fn,
                     )
                 elif message_type == "cancel_queued":
-                    raw_room = incoming.get("roomId")
-                    target_room = raw_room.strip() or None if isinstance(raw_room, str) else None
-                    r_key = target_room or "__default__"
-                    cancel_text = str(incoming.get("text") or "").strip()
-                    cancel_idx = incoming.get("queueIndex")
-                    cancel_client_id = str(incoming.get("clientMsgId") or "").strip()
-                    cancel_user_id = incoming.get("userMsgId")
-                    cancel_all = bool(incoming.get("all") or incoming.get("clearAll"))
-                    q = _room_queues.get(r_key)
-                    removed_count = 0
-                    cancelled_client_ids = []
-                    async with _get_room_queue_lock(r_key):
-                        q = _room_queues.get(r_key)
-                        if q is not None and not q.empty():
-                            items = []
-                            while not q.empty():
-                                try:
-                                    items.append(q.get_nowait())
-                                    q.task_done()
-                                except Exception:
-                                    break
-                            if cancel_all:
-                                for it in items:
-                                    fut = it.get("result_future") if isinstance(it, dict) else None
-                                    if fut is not None and not fut.done():
-                                        fut.set_exception(asyncio.CancelledError("대기열이 취소되었습니다."))
-                                    c_id = it.get("client_msg_id") if isinstance(it, dict) else None
-                                    if c_id:
-                                        cancelled_client_ids.append(c_id)
-                                    queued_tid = it.get("task_id") if isinstance(it, dict) else None
-                                    if queued_tid:
-                                        try:
-                                            from bot.web.agent_reporting import cancel_slot_message_for_task
-                                            cancel_slot_message_for_task(queued_tid, r_key, reason="대기열에서 취소됨")
-                                        except Exception:
-                                            pass
-                                removed_count = len(items)
-                                items = []
-                            else:
-                                removed = False
-                                kept = []
-                                for i, it in enumerate(items):
-                                    it_client_id = it.get("client_msg_id") if isinstance(it, dict) else None
-                                    it_user_id = it.get("user_msg_id") if isinstance(it, dict) else None
-                                    is_match = False
-                                    if cancel_client_id and it_client_id == cancel_client_id:
-                                        is_match = True
-                                    elif cancel_user_id and it_user_id == cancel_user_id:
-                                        is_match = True
-                                    elif not cancel_client_id and not cancel_user_id:
-                                        if cancel_text and it.get("user_text") == cancel_text:
-                                            is_match = True
-                                        elif isinstance(cancel_idx, int) and i == cancel_idx:
-                                            is_match = True
-
-                                    if not removed and is_match:
-                                        removed = True
-                                        removed_count += 1
-                                        if it_client_id:
-                                            cancelled_client_ids.append(it_client_id)
-                                        fut = it.get("result_future") if isinstance(it, dict) else None
-                                        if fut is not None and not fut.done():
-                                            fut.set_exception(asyncio.CancelledError("대기열 항목이 취소되었습니다."))
-                                        queued_tid = it.get("task_id") if isinstance(it, dict) else None
-                                        if queued_tid:
-                                            try:
-                                                from bot.web.agent_reporting import cancel_slot_message_for_task
-                                                cancel_slot_message_for_task(queued_tid, r_key, reason="대기열에서 취소됨")
-                                            except Exception:
-                                                pass
-                                        continue
-                                    kept.append(it)
-                                if not removed and kept and not cancel_client_id:
-                                    popped = kept.pop()
-                                    pop_client_id = popped.get("client_msg_id") if isinstance(popped, dict) else None
-                                    if pop_client_id:
-                                        cancelled_client_ids.append(pop_client_id)
-                                    fut = popped.get("result_future") if isinstance(popped, dict) else None
-                                    if fut is not None and not fut.done():
-                                        fut.set_exception(asyncio.CancelledError("대기열 항목이 취소되었습니다."))
-                                    pop_tid = popped.get("task_id") if isinstance(popped, dict) else None
-                                    if pop_tid:
-                                        try:
-                                            from bot.web.agent_reporting import cancel_slot_message_for_task
-                                            cancel_slot_message_for_task(pop_tid, r_key, reason="대기열에서 취소됨")
-                                        except Exception:
-                                            pass
-                                    removed_count += 1
-                                items = kept
-                            for it in items:
-                                q.put_nowait(it)
-
-                    # 경쟁 상태 방어(Race Condition Fallback):
-                    # 큐에서 매칭 항목을 찾지 못했으나 현재 방에서 턴이 막 실행 시작된 경우
-                    # 사용자의 취소 의도를 보장하기 위해 실행 중인 턴을 즉시 취소 처리(cancel_active_run)
-                    fallback_active_cancelled = False
-                    if removed_count == 0:
-                        is_active_run = (
-                            r_key in _active_watch_tasks
-                            or r_key in _active_agent_pids
-                            or r_key in _room_live_snapshots
-                        )
-                        snap = _room_live_snapshots.get(r_key)
-                        snap_matches = False
-                        if snap and isinstance(snap, dict):
-                            if cancel_client_id and snap.get("clientMsgId") == cancel_client_id:
-                                snap_matches = True
-                            elif cancel_text and snap.get("userText") == cancel_text:
-                                snap_matches = True
-                            elif cancel_user_id and snap.get("userMsgId") == cancel_user_id:
-                                snap_matches = True
-
-                        if cancel_all or snap_matches or (is_active_run and not cancel_client_id):
-                            cancel_run_fn(target_room)
-                            fallback_active_cancelled = True
-                            await broadcast_fn(
-                                {
-                                    "type": "cancelled",
-                                    "jobId": snap.get("jobId") if snap else None,
-                                    "roomId": target_room,
-                                    "sessionTerminated": False,
-                                }
-                            )
-
-                    await broadcast_fn(
-                        {
-                            "type": "queued_cancelled",
-                            "roomId": target_room,
-                            "removedCount": removed_count,
-                            "queueSize": q.qsize() if q is not None else 0,
-                            "cancelledClientMsgIds": cancelled_client_ids,
-                            "fallbackActiveCancelled": fallback_active_cancelled,
-                        }
+                    await _handle_ws_cancel_queued(
+                        incoming,
+                        cancel_run_fn=cancel_run_fn,
+                        broadcast_fn=broadcast_fn,
                     )
                 elif message_type in ("delete_room", "delete_session", "delete_rooms", "batch_delete_rooms"):
-                    from bot.web.rooms_lifecycle import delete_rooms_and_sessions
-
-                    target_room = incoming.get("roomId")
-                    if isinstance(target_room, str):
-                        target_room = target_room.strip() or None
-                    else:
-                        target_room = None
-                    session_id = incoming.get("sessionId")
-                    if isinstance(session_id, str):
-                        session_id = session_id.strip() or None
-                    else:
-                        session_id = None
-                    raw_rids = incoming.get("roomIds")
-                    raw_sids = incoming.get("sessionIds")
-                    target_rids = [str(r).strip() for r in raw_rids if str(r or "").strip()] if isinstance(raw_rids, list) else []
-                    target_sids = [str(s).strip() for s in raw_sids if str(s or "").strip()] if isinstance(raw_sids, list) else []
-                    await delete_rooms_and_sessions(
-                        target_room_ids=target_rids,
-                        target_session_ids=target_sids,
-                        room_id=target_room,
-                        session_id=session_id,
-                        source_label="WebSocket",
+                    await _handle_ws_delete_rooms(
+                        incoming,
                         cancel_run_fn=cancel_run_fn,
                         clear_session_fn=clear_session_fn,
                         delete_session_files_fn=delete_session_files_fn,
@@ -260,220 +506,23 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         vault_log_fn=vault_log_fn,
                     )
                 elif message_type in ("delete_message", "delete_turn"):
-                    target_room = str(incoming.get("roomId") or "").strip()
-                    if not target_room:
-                        await send_json_safe({"type": "error", "message": "삭제 대상 roomId 가 필요합니다."})
-                        continue
-                    from bot.web.rooms import _parse_int_list, delete_room_messages_and_context
-                    raw_msg_id = incoming.get("messageId")
-                    parsed_id = None
-                    if raw_msg_id is not None and str(raw_msg_id).strip():
-                        try:
-                            parsed_id = int(raw_msg_id)
-                        except (TypeError, ValueError):
-                            await send_json_safe({"type": "error", "message": "messageId 형식이 올바르지 않습니다."})
-                            continue
-                    parsed_ids = _parse_int_list(incoming.get("messageIds"))
-                    raw_gid = str(incoming.get("groupId") or incoming.get("containerId") or "").strip() or None
-                    raw_reset = incoming.get("resetSession")
-                    reset_opt = bool(raw_reset) if raw_reset is not None else None
-                    status_code, res_body = await delete_room_messages_and_context(
-                        room_id=target_room,
-                        message_id=parsed_id,
-                        message_ids=parsed_ids or None,
-                        group_id=raw_gid,
-                        reset_session=reset_opt,
-                    )
-                    if status_code >= 400:
-                        await send_json_safe({"type": "error", "message": res_body.get("error") or "메시지 삭제에 실패했습니다."})
+                    await _handle_ws_delete_message(incoming, send_json_safe=send_json_safe)
                 elif message_type in ("new_session", "reset"):
-                    target_room = incoming.get("roomId")
-                    if isinstance(target_room, str):
-                        target_room = target_room.strip() or None
-                    else:
-                        target_room = None
-                    if target_room in ORCHESTRATOR_ROOM_IDS or (target_room and str(target_room).startswith("__custom_")):
-                        import bot.web.orchestrator as web_orchestrator
-                        reset_fn = _get_mod_attr(
-                            "reset_core_orchestrator_state",
-                            web_orchestrator.reset_core_orchestrator_state,
-                        )
-                        if incoming.get("clearMemory") is True and "memoryMode" not in incoming and "memory_mode" not in incoming:
-                            mem_mode = "clear"
-                        else:
-                            mem_mode = str(incoming.get("memoryMode") or incoming.get("memory_mode") or "cascade").strip().lower()
-                        clear_done = bool(incoming.get("clearDoneTasks") or incoming.get("clear_done_tasks"))
-                        try:
-                            await reset_fn(target_room_id=target_room, memory_mode=mem_mode, clear_done_tasks=clear_done)
-                        except (ValueError, TypeError):
-                            await reset_fn(memory_mode="cascade", clear_done_tasks=clear_done)
-                    else:
-                        cancel_run_fn(target_room)
-                        session_namespace = ""
-                        if target_room:
-                            _room_session_ids.pop(target_room, None)
-                        global_sid = get_session_fn(ns=session_namespace)
-                        if (
-                            not target_room
-                            or target_room == "__default__"
-                            or (global_sid and global_sid == target_room)
-                            or hasattr(clear_session_fn, "_mock_name")
-                        ):
-                            clear_session_fn(ns=session_namespace)
-                            vault_log_fn(
-                                "🆕 세션 리셋",
-                                f"[웹/음성앱] {session_namespace or 'vault'} 세션 초기화",
-                            )
-                        if build_status_fn:
-                            await broadcast_fn(build_status_fn())
+                    await _handle_ws_new_session(
+                        incoming,
+                        cancel_run_fn=cancel_run_fn,
+                        clear_session_fn=clear_session_fn,
+                        get_session_fn=get_session_fn,
+                        broadcast_fn=broadcast_fn,
+                        build_status_fn=build_status_fn,
+                        vault_log_fn=vault_log_fn,
+                    )
                 elif message_type == "chat":
-                    raw_user_text = str(incoming.get("text") or incoming.get("prompt") or "").strip()
-                    is_voice_mode = bool(incoming.get("voiceMode", False))
-                    dedup_fn = _get_mod_attr("deduplicate_speech_text", deduplicate_speech_text)
-                    user_text = dedup_fn(raw_user_text) if is_voice_mode else raw_user_text
-                    if is_voice_mode and user_text:
-                        strip_fn = _get_mod_attr("strip_voice_send_trigger", strip_voice_send_trigger)
-                        user_text, _ = strip_fn(user_text)
-                        if user_text:
-                            correct_fn = _get_mod_attr("correct_speech_domain_terms", correct_speech_domain_terms)
-                            user_text = correct_fn(user_text)
-                            qmark_fn = _get_mod_attr("ensure_speech_question_mark", ensure_speech_question_mark)
-                            user_text = qmark_fn(user_text)
-
-                    raw_attached = incoming.get("attachedFiles") or incoming.get("attached_files") or []
-                    attached_files = [str(f).strip() for f in raw_attached if str(f).strip()] if isinstance(raw_attached, list) else []
-                    raw_attachments = incoming.get("attachments") or []
-                    attachments = [a for a in raw_attachments if isinstance(a, dict)] if isinstance(raw_attachments, list) else []
-                    for att in attachments:
-                        att_path = str(att.get("path") or "").strip()
-                        if att_path and att_path not in attached_files:
-                            attached_files.append(att_path)
-
-                    if not user_text and not attached_files:
-                        continue
-                    client_session_id = incoming.get("sessionId")
-                    if isinstance(client_session_id, str):
-                        client_session_id = client_session_id.strip() or None
-                    else:
-                        client_session_id = None
-                    is_new_session = bool(incoming.get("newSession", False))
-                    room_id = incoming.get("roomId")
-                    if isinstance(room_id, str):
-                        room_id = room_id.strip() or None
-                    else:
-                        room_id = None
-
-                    routed_from_room_id: str | None = None
-                    routed_from_title: str | None = None
-                    if not incoming.get("rawPrompt") and room_id and room_id != CORE_ORCHESTRATOR_ROOM_ID:
-                        routed_from_room_id = room_id
-                        routed_from_title = str(
-                            incoming.get("routedFromTitle")
-                            or incoming.get("replyToThreadTitle")
-                            or ""
-                        ).strip() or None
-                        if not routed_from_title:
-                            try:
-                                from bot.core import chat_db as _chat_db
-                                rec = _chat_db.get_room(routed_from_room_id)
-                                if isinstance(rec, dict) and rec.get("title"):
-                                    routed_from_title = str(rec.get("title")).strip() or None
-                            except Exception:
-                                pass
-                        room_id = CORE_ORCHESTRATOR_ROOM_ID
-                        client_session_id = None
-                        is_new_session = False
-
-                    room_key = room_id or "__default__"
-                    now_ts = time.monotonic()
-                    last_req = _last_chat_requests.get(room_key)
-                    if (
-                        last_req is not None
-                        and last_req[0] == user_text
-                        and (now_ts - last_req[1]) < 3.0
-                        and not attached_files
-                        and (
-                            (room_key in _active_watch_tasks and not _active_watch_tasks[room_key].done())
-                            or (room_key in _room_queues and not _room_queues[room_key].empty())
-                        )
-                    ):
-                        logger.warning(
-                            "[voice-web] 동일 텍스트 중복 요청 감지 — 기존 실행 유지 (경과 %.2f초): %s",
-                            now_ts - last_req[1],
-                            user_text[:40],
-                        )
-                        continue
-
-                    requested_model = incoming.get("model")
-                    if not isinstance(requested_model, str) or not requested_model.strip():
-                        requested_model = None
-                    else:
-                        requested_model = requested_model.strip()
-
-                    requested_effort = incoming.get("effort")
-                    if not isinstance(requested_effort, str) or not requested_effort.strip():
-                        requested_effort = None
-                    else:
-                        requested_effort = requested_effort.strip()
-
-                    client_msg_id = incoming.get("clientMsgId")
-                    if not isinstance(client_msg_id, str) or not client_msg_id.strip():
-                        client_msg_id = None
-                    else:
-                        client_msg_id = client_msg_id.strip()
-
-                    _last_chat_requests[room_key] = (user_text, now_ts)
-                    extra_turn_kwargs = {}
-                    if incoming.get("rawPrompt"):
-                        extra_turn_kwargs["raw_prompt"] = True
-                    if incoming.get("slashCommands"):
-                        extra_turn_kwargs["slash_commands"] = True
-                    if "orchestrator" in incoming and incoming.get("orchestrator") is not None:
-                        extra_turn_kwargs["orchestrator"] = bool(incoming.get("orchestrator"))
-                    if incoming.get("groupId") and not routed_from_room_id:
-                        extra_turn_kwargs["group_id"] = str(incoming["groupId"]).strip() or None
-                    if incoming.get("replyToGroupId") and not routed_from_room_id:
-                        extra_turn_kwargs["reply_to_group_id"] = str(incoming["replyToGroupId"]).strip() or None
-                    if incoming.get("replyToChildRoomId"):
-                        extra_turn_kwargs["reply_to_child_room_id"] = str(incoming["replyToChildRoomId"]).strip() or None
-                    elif routed_from_room_id:
-                        extra_turn_kwargs["reply_to_child_room_id"] = routed_from_room_id
-                    if incoming.get("replyToThreadTitle"):
-                        extra_turn_kwargs["reply_to_thread_title"] = str(incoming["replyToThreadTitle"]).strip() or None
-                    elif routed_from_title:
-                        extra_turn_kwargs["reply_to_thread_title"] = routed_from_title
-
-                    if routed_from_room_id:
-                        await send_json_safe({
-                            "type": "chat_routed",
-                            "fromRoomId": routed_from_room_id,
-                            "fromTitle": routed_from_title or routed_from_room_id,
-                            "toRoomId": CORE_ORCHESTRATOR_ROOM_ID,
-                            "clientMsgId": client_msg_id,
-                        })
-                    try:
-                        await enqueue_turn_fn(
-                            room_id=room_id,
-                            user_text=user_text,
-                            is_voice_mode=is_voice_mode,
-                            client_session_id=client_session_id,
-                            is_new_session=is_new_session,
-                            channel="web",
-                            attached_files=attached_files,
-                            attachments=attachments,
-                            model=requested_model,
-                            effort=requested_effort,
-                            client_msg_id=client_msg_id,
-                            **extra_turn_kwargs,
-                        )
-                    except Exception as enqueue_err:
-                        logger.exception("[voice-web] 턴 큐 적재 실패: %s", enqueue_err)
-                        await send_json_safe({
-                            "type": "error",
-                            "roomId": room_id,
-                            "clientMsgId": client_msg_id,
-                            "message": f"요청 처리 시작에 실패했습니다: {enqueue_err}",
-                        })
+                    await _handle_ws_chat(
+                        incoming,
+                        send_json_safe=send_json_safe,
+                        enqueue_turn_fn=enqueue_turn_fn,
+                    )
             elif ws_msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
     finally:

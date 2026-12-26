@@ -184,6 +184,16 @@ def resolve_agy_brain_dir() -> str:
 AGY_BRAIN_DIR = resolve_agy_brain_dir()
 
 
+def get_agy_transcript_path(session_id: str | None) -> str | None:
+    """AGY 세션의 transcript.jsonl 경로를 단일 진실 원천(AGY_BRAIN_DIR) 기준으로 반환한다."""
+    if not session_id or not isinstance(session_id, str):
+        return None
+    cleaned = session_id.strip()
+    if not cleaned:
+        return None
+    return os.path.join(AGY_BRAIN_DIR, cleaned, ".system_generated", "logs", "transcript.jsonl")
+
+
 def _resolve_google_auth_path(env_key: str, default_filename: str, legacy_filename: str) -> str:
     """Google OAuth 자격증명/토큰 경로 해석. 환경변수 -> 신규 표준(또는 레거시 파일 존재 시 호환) -> 기본 경로."""
     raw = os.getenv(env_key, "").strip()

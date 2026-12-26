@@ -481,7 +481,7 @@
 /* 쿼터 인디케이터 — 사이드바 하단(설정 옆 2줄 콤팩트) & 모바일 상단바 공용 */
 .avatar-usage-badge {
   display: inline-flex; align-items: center; gap: 6px;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--mono);
   font-size: calc(10.5px * var(--ui-scale, 1));
   white-space: nowrap; flex-shrink: 0; line-height: 1;
   cursor: pointer;

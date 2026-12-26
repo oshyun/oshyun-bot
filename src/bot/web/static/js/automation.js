@@ -23,11 +23,16 @@
   ];
 
   function esc(str) {
-    return String(str ?? '')
+    const raw = String(str ?? '');
+    if (typeof escapeHtml === 'function') {
+      return escapeHtml(raw).replace(/'/g, '&#39;');
+    }
+    return raw
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   async function apiJson(url, options = {}) {

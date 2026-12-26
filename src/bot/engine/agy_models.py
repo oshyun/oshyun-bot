@@ -165,7 +165,7 @@ def _save_cached_models(
 ) -> None:
     target_file = _resolve_cache_file(cache_file)
     try:
-        os.makedirs(os.path.dirname(target_file), exist_ok=True)
+        from bot.core.json_store import write_json_atomic
         payload = {
             "timestamp": time.time(),
             "cached_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -173,10 +173,7 @@ def _save_cached_models(
             "models": dict(models),
             "efforts": {k: list(v) for k, v in efforts.items()},
         }
-        tmp_file = f"{target_file}.tmp.{os.getpid()}"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_file, target_file)
+        write_json_atomic(target_file, payload)
     except Exception as exc:
         logger.debug("[agy_models] 캐시 저장 실패: %s", exc)
 

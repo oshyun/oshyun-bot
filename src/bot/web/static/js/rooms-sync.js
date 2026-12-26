@@ -1,10 +1,6 @@
 // ─── 대화방 스토리지 & 서버 동기화 (SQLite chat.db 단일 SSOT) ───
 let isInitialRoomsLoading = true;
 
-function scheduleServerBackup() {
-  // SQLite DB 단일 진실 원천(SSOT) 원칙에 따라 브라우저 캐시의 서버 역동기화를 완전 비활성화
-}
-
 function getRoomTimestamp(r) {
   if (!r) return 0;
   const ts = r.updatedAt || r.createdAt || 0;
@@ -270,11 +266,6 @@ function getAgentSlotIconHtml(agentId) {
     : `<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>`;
 }
 
-function toggleAgentNodeCollapsed(event, agentId) {
-  if (event) event.stopPropagation();
-  if (agentId) setSidebarAgentFilter(agentId);
-}
-
 function updateCoreAgentSlotUi() {
   ensureCoreRoom();
   const agents = getAllSidebarAgents();
@@ -436,10 +427,6 @@ function applyOrchestratorSessionResetLocal(targetRoomId, data = {}) {
     updateSessionBar();
   }
   updateCoreAgentSlotUi();
-}
-
-function applyMasterSessionResetLocal(data = {}) {
-  applyOrchestratorSessionResetLocal(CORE_ROOM_ID, data);
 }
 
 async function resetCoreOrchestratorRoom(event, targetRoomId = CORE_ROOM_ID) {
@@ -912,6 +899,47 @@ window._lazyContainerFetchingMap = window._lazyContainerFetchingMap || {};
 window._lazyContainerFailedMap = window._lazyContainerFailedMap || {};
 window._olderHistoryFetchingMap = window._olderHistoryFetchingMap || {};
 
+function sortMessagesByServerId(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages.sort((a, b) => {
+    const aHasId = typeof a.id === 'number';
+    const bHasId = typeof b.id === 'number';
+    if (aHasId && bHasId) return a.id - b.id;
+    if (aHasId) return -1;
+    if (bHasId) return 1;
+    return 0;
+  });
+}
+
+function markRoomAndTasksReadOptimistic(roomId) {
+  if (!roomId) return;
+  const room = typeof getRoomById === 'function' ? getRoomById(roomId) : null;
+  if (room) room.unread = false;
+
+  if (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks)) {
+    const tasksToReview = latestMasterTasks.filter(t => t && (t.roomId === roomId || t.id === roomId) && !t.reviewed);
+    tasksToReview.forEach(t => {
+      t.reviewed = true;
+      t.reviewedAt = Date.now() / 1000;
+      if (t.id) {
+        fetch('/api/orchestrator/task/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: t.id, reviewed: true }),
+        }).catch(err => console.warn('태스크 검토 서버 동기화 실패:', err));
+      }
+    });
+    if (tasksToReview.length > 0 && typeof updateMasterTopbarBadge === 'function') {
+      updateMasterTopbarBadge();
+    }
+  }
+  fetch('/api/orchestrator/room/mark-read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId }),
+  }).catch(err => console.warn('대화방 읽음 처리 서버 동기화 실패:', err));
+}
+
 async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   const targetId = roomId || sessionId;
   if (!targetId) return;
@@ -981,8 +1009,8 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
           }
         }
         const nowMs = Date.now();
-        const localExtra = Array.isArray(room.messages)
-          ? room.messages.filter(m => {
+        const prevMsgs = Array.isArray(room.messages) ? room.messages : [];
+        const localExtra = prevMsgs.filter(m => {
               if (!m || typeof m !== 'object') return false;
               const mHasId = (m.id !== undefined && m.id !== null && m.id !== '');
               if (mHasId) {
@@ -1015,8 +1043,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
                 return !alreadyInServerTail;
               }
               return false;
-            })
-          : [];
+            });
 
         // 서버의 liveRun(SSOT)을 기준으로 클라이언트 liveState 를 선제 수렴시킨다.
         let reconciledHistoryLive = false;
@@ -1131,15 +1158,9 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
           room.totalMessageCount = null;
         }
 
-        const mergedMsgs = deduplicateMessagesList([...preservedOlderMsgs, ...preservedLazyMsgs, ...serverMsgs, ...localExtra]);
-        mergedMsgs.sort((a, b) => {
-          const aHasId = typeof a.id === 'number';
-          const bHasId = typeof b.id === 'number';
-          if (aHasId && bHasId) return a.id - b.id;
-          if (aHasId) return -1;
-          if (bHasId) return 1;
-          return 0;
-        });
+        const mergedMsgs = sortMessagesByServerId(
+          deduplicateMessagesList([...preservedOlderMsgs, ...preservedLazyMsgs, ...serverMsgs, ...localExtra])
+        );
         room.messages = mergedMsgs;
         if (isLazyResp) {
           room.messageCount = Math.max(room.messages.length, data.containers.reduce((acc, c) => acc + (Number(c.messageCount) || 0), 0));
@@ -1246,15 +1267,7 @@ async function loadContainerMessagesFromServer(roomId, containerId) {
         if (lc) lc.loaded = true;
       }
       const existingMsgs = Array.isArray(room.messages) ? room.messages : [];
-      const merged = deduplicateMessagesList([...existingMsgs, ...data.messages]);
-      merged.sort((a, b) => {
-        const aHasId = typeof a.id === 'number';
-        const bHasId = typeof b.id === 'number';
-        if (aHasId && bHasId) return a.id - b.id;
-        if (aHasId) return -1;
-        if (bHasId) return 1;
-        return 0;
-      });
+      const merged = sortMessagesByServerId(deduplicateMessagesList([...existingMsgs, ...data.messages]));
       room.messages = merged;
       saveChatRoomsToStorage(true);
       if (room.id === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
@@ -1300,15 +1313,7 @@ async function loadOlderFlatMessagesFromServer(roomId) {
 
       const olderMsgs = data.messages.filter(m => m && typeof m === 'object');
       const existingMsgs = Array.isArray(room.messages) ? room.messages : [];
-      const merged = deduplicateMessagesList([...olderMsgs, ...existingMsgs]);
-      merged.sort((a, b) => {
-        const aHasId = typeof a.id === 'number';
-        const bHasId = typeof b.id === 'number';
-        if (aHasId && bHasId) return a.id - b.id;
-        if (aHasId) return -1;
-        if (bHasId) return 1;
-        return 0;
-      });
+      const merged = sortMessagesByServerId(deduplicateMessagesList([...olderMsgs, ...existingMsgs]));
       room.messages = merged;
       room.hasMoreHistory = Boolean(data.hasMore);
       room.oldestMsgId = data.nextBeforeId || (merged[0] && merged[0].id) || null;

@@ -15,14 +15,13 @@ from bot.master.memory_text import (
     AGENT_LABELS,
     AUTO_SUMMARY_KINDS,
     AUTO_SUMMARY_MAX_CHARS,
-    AUTO_SUMMARY_TITLE_CHARS,
     CURRENT_VERSION,
-    MEMORY_CATEGORIES,
     NEXT_TIER,
     PREV_TIER,
     TIER_LABELS,
     TIERS,
     _RE_DISPATCH_TAG_PREFIX,
+    _RE_LEADING_BRACKET_TAG,
     _RE_ROOM_ID,
     _RE_TASK_ID,
     _clip_text,
@@ -255,9 +254,7 @@ def _compact_and_dedup_unlocked(
             it["text"] = new_text
             it["chars"] = len(new_text)
             it["tier"] = t
-            it.pop("title", None)
-            it.pop("userIntent", None)
-            it.pop("actionTaken", None)
+            _strip_legacy_item_fields(it)
 
             if kind == "dispatch" and task_id:
                 rep_match = _find_matching_report(task_id, room_id)
@@ -827,7 +824,7 @@ def _try_merge_report_unlocked(
 
             final_text = clean_text
             if ("실행 추적이 끊겼고" in final_text or "작업 중단됨" in final_text) and d_title and d_title not in final_text:
-                m_tag = re.match(r"^(\[[^\]]+\])\s*(.*)$", final_text, re.DOTALL)
+                m_tag = _RE_LEADING_BRACKET_TAG.match(final_text)
                 if m_tag:
                     final_text = _smart_clip(f"{m_tag.group(1)} {d_title} — {m_tag.group(2)}", summary_limit)
 
@@ -846,14 +843,15 @@ def _try_merge_report_unlocked(
                 text=clean_body,
                 status=final_status,
             )
+            clipped_body = _smart_clip(clean_body, summary_limit)
             folded = {
                 "id": disp.get("id") or f"mm-{uuid.uuid4().hex[:8]}",
                 "tier": target_tier,
                 "category": final_cat,
                 "kind": clean_kind,
                 "status": final_status if (final_cat == "task" or final_status in ("진행중", "실패")) else "",
-                "text": _smart_clip(clean_body, summary_limit),
-                "chars": len(_smart_clip(clean_body, summary_limit)),
+                "text": clipped_body,
+                "chars": len(clipped_body),
                 "roomId": clean_room or disp.get("roomId") or "",
                 "taskId": clean_task,
                 "createdAt": disp.get("createdAt") or now,
@@ -911,9 +909,7 @@ def _try_merge_child_followup_unlocked(
             if new_topic:
                 cand["topic"] = new_topic
             cand["category"] = normalize_category(str(cand.get("category") or ""), kind=clean_kind, text=clean_followup_body)
-            cand.pop("title", None)
-            cand.pop("userIntent", None)
-            cand.pop("actionTaken", None)
+            _strip_legacy_item_fields(cand)
             if search_tier != target_tier and target_tier == "hot":
                 items.pop(idx)
                 cand["tier"] = target_tier
@@ -922,6 +918,86 @@ def _try_merge_child_followup_unlocked(
                 data["tiers"][target_tier].append(cand)
             return cand
     return None
+
+
+def _strip_legacy_item_fields(item: dict[str, Any]) -> None:
+    """레거시 메모리 항목 키(title/userIntent/actionTaken)를 제거한다."""
+    item.pop("title", None)
+    item.pop("userIntent", None)
+    item.pop("actionTaken", None)
+
+
+def _find_item_by_id_unlocked(
+    data: dict[str, Any],
+    target_id: str,
+) -> tuple[str, int, dict[str, Any]] | None:
+    """4계층 전체에서 item_id 가 일치하는 (tier, index, item) 을 반환한다."""
+    for t in TIERS:
+        for idx, it in enumerate(data["tiers"][t]):
+            if it.get("id") == target_id:
+                return t, idx, it
+    return None
+
+
+def _skip_add_memory_unlocked(
+    data: dict[str, Any],
+    *,
+    reason: str,
+    target_tier: str,
+    clean_kind: str,
+    clean_task: str,
+    clean_room: str,
+    now: float,
+    norm_agent: str,
+) -> dict[str, Any]:
+    """add_memory 조기 스킵 시 대응 dispatch 항목을 정리하고 스냅샷을 반환한다."""
+    removed_disp = False
+    if clean_task and clean_kind in ("notify", "task_event"):
+        removed_disp = _pop_matching_dispatch_unlocked(
+            data, clean_task=clean_task, clean_room=clean_room
+        ) is not None
+    if removed_disp:
+        _save_unlocked(data, now=now, agent_id=norm_agent)
+    snap = _snapshot_unlocked(data, agent_id=norm_agent)
+    snap["addedItem"] = None
+    snap["lastOperation"] = {
+        "action": "skip",
+        "reason": reason,
+        "tier": target_tier,
+        "cascaded": 0,
+        "dropped": 0,
+    }
+    return snap
+
+
+def _run_compact_cycle_unlocked(
+    data: dict[str, Any],
+    *,
+    now: float,
+    agent_id: str,
+) -> tuple[dict[str, Any], dict[str, int], dict[str, Any]]:
+    """정합성 보정 → 압축/중복병합 → 캐스케이드 → 저장 후 스냅샷을 반환한다."""
+    _reconcile_task_statuses_unlocked(data, now=now, agent_id=agent_id)
+    compact_info = _compact_and_dedup_unlocked(data, now=now, agent_id=agent_id)
+    cascade_info = _cascade_overflow_unlocked(data, now=now)
+    _save_unlocked(data, now=now, agent_id=agent_id)
+    snap = _snapshot_unlocked(data, agent_id=agent_id)
+    return compact_info, cascade_info, snap
+
+
+def _parse_positive_int(value: Any, *, field_label: str = "") -> int | None:
+    """정수 변환 헬퍼. field_label 이 지정되면 잘못된 값에 ValueError 를 발생시킨다."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        if field_label:
+            raise ValueError(f"{field_label} 는 유효한 정수여야 합니다.") from exc
+        return None
+    if parsed <= 0:
+        if field_label:
+            raise ValueError(f"{field_label} 는 1 이상이어야 합니다.")
+        return None
+    return parsed
 
 
 def update_memory_item_text(
@@ -940,16 +1016,16 @@ def update_memory_item_text(
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
-        for t in TIERS:
-            for it in data["tiers"][t]:
-                if it.get("id") == target_id:
-                    it["text"] = cleaned
-                    it["chars"] = len(cleaned)
-                    if llm_summarized:
-                        it["llmSummarized"] = True
-                        it.pop("actionTaken", None)
-                    _save_unlocked(data, now=now, agent_id=norm_agent)
-                    return True
+        loc = _find_item_by_id_unlocked(data, target_id)
+        if loc is not None:
+            _, _, it = loc
+            it["text"] = cleaned
+            it["chars"] = len(cleaned)
+            if llm_summarized:
+                it["llmSummarized"] = True
+                it.pop("actionTaken", None)
+            _save_unlocked(data, now=now, agent_id=norm_agent)
+            return True
     return False
 
 
@@ -986,9 +1062,11 @@ def add_memory(
         if limits_override:
             for t_name, patch_vals in limits_override.items():
                 if t_name in TIERS and isinstance(patch_vals, dict):
-                    data["limits"][t_name].update(
-                        {k: int(v) for k, v in patch_vals.items() if k in ("maxChars", "maxItems", "itemMaxChars") and int(v) > 0}
-                    )
+                    for k, v in patch_vals.items():
+                        if k in ("maxChars", "maxItems", "itemMaxChars"):
+                            iv = _parse_positive_int(v)
+                            if iv is not None:
+                                data["limits"][t_name][k] = iv
 
         clean_kind = str(kind or "note").strip() or "note"
         clean_room = str(room_id or "").strip()
@@ -1016,23 +1094,16 @@ def add_memory(
 
         if not clean_text:
             if should_summarize or clean_kind in AUTO_SUMMARY_KINDS:
-                removed_disp = False
-                if clean_task and clean_kind in ("notify", "task_event"):
-                    removed_disp = _pop_matching_dispatch_unlocked(
-                        data, clean_task=clean_task, clean_room=clean_room
-                    ) is not None
-                if removed_disp:
-                    _save_unlocked(data, now=now, agent_id=norm_agent)
-                snap = _snapshot_unlocked(data, agent_id=norm_agent)
-                snap["addedItem"] = None
-                snap["lastOperation"] = {
-                    "action": "skip",
-                    "reason": "empty_meta_tag",
-                    "tier": target_tier,
-                    "cascaded": 0,
-                    "dropped": 0,
-                }
-                return snap
+                return _skip_add_memory_unlocked(
+                    data,
+                    reason="empty_meta_tag",
+                    target_tier=target_tier,
+                    clean_kind=clean_kind,
+                    clean_task=clean_task,
+                    clean_room=clean_room,
+                    now=now,
+                    norm_agent=norm_agent,
+                )
             raise ValueError("저장할 메모리 내용이 비어 있습니다.")
 
         clean_topic = extract_clean_topic(topic, title=clean_title, text=clean_text)
@@ -1044,23 +1115,16 @@ def add_memory(
                 clean_text, title=clean_title, kind=clean_kind, agent_id=norm_agent
             )
             if is_noise:
-                removed_disp = False
-                if clean_task and clean_kind in ("notify", "task_event"):
-                    removed_disp = _pop_matching_dispatch_unlocked(
-                        data, clean_task=clean_task, clean_room=clean_room
-                    ) is not None
-                if removed_disp:
-                    _save_unlocked(data, now=now, agent_id=norm_agent)
-                snap = _snapshot_unlocked(data, agent_id=norm_agent)
-                snap["addedItem"] = None
-                snap["lastOperation"] = {
-                    "action": "skip",
-                    "reason": noise_reason,
-                    "tier": target_tier,
-                    "cascaded": 0,
-                    "dropped": 0,
-                }
-                return snap
+                return _skip_add_memory_unlocked(
+                    data,
+                    reason=noise_reason,
+                    target_tier=target_tier,
+                    clean_kind=clean_kind,
+                    clean_task=clean_task,
+                    clean_room=clean_room,
+                    now=now,
+                    norm_agent=norm_agent,
+                )
 
         merged_item = _try_merge_report_unlocked(
             data,
@@ -1148,9 +1212,7 @@ def add_memory(
                 duplicate_item["updatedAt"] = now
                 if clean_topic:
                     duplicate_item["topic"] = clean_topic
-                duplicate_item.pop("title", None)
-                duplicate_item.pop("userIntent", None)
-                duplicate_item.pop("actionTaken", None)
+                _strip_legacy_item_fields(duplicate_item)
                 tier_list.append(duplicate_item)
                 item = dict(duplicate_item)
                 cascade_info = {"cascaded": 0, "dropped": 0}
@@ -1314,18 +1376,11 @@ def move_memory_item(item_id: str, to_tier: str, *, agent_id: str = "master") ->
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
-        found_item: dict[str, Any] | None = None
-        src_tier: str | None = None
-        for t in TIERS:
-            for idx, it in enumerate(data["tiers"][t]):
-                if it.get("id") == target_id:
-                    found_item = data["tiers"][t].pop(idx)
-                    src_tier = t
-                    break
-            if found_item is not None:
-                break
-        if found_item is None or src_tier is None:
+        loc = _find_item_by_id_unlocked(data, target_id)
+        if loc is None:
             raise ValueError(f"해당 메모리 항목을 찾을 수 없습니다: {item_id}")
+        src_tier, src_idx, _ = loc
+        found_item = data["tiers"][src_tier].pop(src_idx)
 
         dst_item_limit = int(data["limits"][dst_tier]["itemMaxChars"])
         tier_indices = {t: idx for idx, t in enumerate(TIERS)}
@@ -1362,19 +1417,11 @@ def delete_memory_item(item_id: str, *, agent_id: str = "master") -> dict[str, A
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
-        deleted = False
-        src_tier = None
-        for t in TIERS:
-            for idx, it in enumerate(data["tiers"][t]):
-                if it.get("id") == target_id:
-                    data["tiers"][t].pop(idx)
-                    deleted = True
-                    src_tier = t
-                    break
-            if deleted:
-                break
-        if not deleted:
+        loc = _find_item_by_id_unlocked(data, target_id)
+        if loc is None:
             raise ValueError(f"해당 메모리 항목을 찾을 수 없습니다: {item_id}")
+        src_tier, src_idx, _ = loc
+        data["tiers"][src_tier].pop(src_idx)
         _save_unlocked(data, now=now, agent_id=norm_agent)
         snap = _snapshot_unlocked(data, agent_id=norm_agent)
         snap["lastOperation"] = {
@@ -1391,11 +1438,7 @@ def compact_memory(*, agent_id: str = "master") -> dict[str, Any]:
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
-        _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent)
-        compact_info = _compact_and_dedup_unlocked(data, now=now, agent_id=norm_agent)
-        cascade_info = _cascade_overflow_unlocked(data, now=now)
-        _save_unlocked(data, now=now, agent_id=norm_agent)
-        snap = _snapshot_unlocked(data, agent_id=norm_agent)
+        compact_info, cascade_info, snap = _run_compact_cycle_unlocked(data, now=now, agent_id=norm_agent)
         snap["lastOperation"] = {
             "action": "compact",
             **compact_info,
@@ -1411,11 +1454,7 @@ def rebalance_memory(*, agent_id: str = "master") -> dict[str, Any]:
     now = _now()
     with _lock:
         data = _load_unlocked(norm_agent)
-        _reconcile_task_statuses_unlocked(data, now=now, agent_id=norm_agent)
-        compact_info = _compact_and_dedup_unlocked(data, now=now, agent_id=norm_agent)
-        cascade_info = _cascade_overflow_unlocked(data, now=now)
-        _save_unlocked(data, now=now, agent_id=norm_agent)
-        snap = _snapshot_unlocked(data, agent_id=norm_agent)
+        compact_info, cascade_info, snap = _run_compact_cycle_unlocked(data, now=now, agent_id=norm_agent)
         snap["lastOperation"] = {
             "action": "rebalance",
             "purged": compact_info.get("purged", 0),
@@ -1441,13 +1480,6 @@ def apply_memory_batch(operations: list[dict[str, Any]], *, agent_id: str = "mas
     with _lock:
         data = _load_unlocked(norm_agent)
 
-        def _locate(target_id: str) -> tuple[str, int, dict[str, Any]] | None:
-            for t in TIERS:
-                for idx, it in enumerate(data["tiers"][t]):
-                    if it.get("id") == target_id:
-                        return t, idx, it
-            return None
-
         for op in operations:
             if not isinstance(op, dict):
                 continue
@@ -1455,7 +1487,7 @@ def apply_memory_batch(operations: list[dict[str, Any]], *, agent_id: str = "mas
             eid = str(op.get("id") or op.get("itemId") or "").strip()
             if not eid:
                 continue
-            loc = _locate(eid)
+            loc = _find_item_by_id_unlocked(data, eid)
             if loc is None:
                 continue
             cur_tier, idx, it = loc
@@ -1485,9 +1517,7 @@ def apply_memory_batch(operations: list[dict[str, Any]], *, agent_id: str = "mas
                     cleaned_topic = extract_clean_topic(str(new_topic).strip(), text=str(it.get("text") or ""))
                     if cleaned_topic:
                         it["topic"] = cleaned_topic
-                it.pop("title", None)
-                it.pop("userIntent", None)
-                it.pop("actionTaken", None)
+                _strip_legacy_item_fields(it)
                 it["updatedAt"] = now
                 updated_cnt += 1
 
@@ -1554,13 +1584,9 @@ def upsert_extracted_memory(
         matched_tier: str | None = None
         matched_idx: int = -1
         if target_id:
-            for t in TIERS:
-                for idx, it in enumerate(data["tiers"][t]):
-                    if it.get("id") == target_id:
-                        matched_tier, matched_idx = t, idx
-                        break
-                if matched_tier is not None:
-                    break
+            loc = _find_item_by_id_unlocked(data, target_id)
+            if loc is not None:
+                matched_tier, matched_idx, _ = loc
 
         # 2) 동일 (category, topic) 또는 동일 텍스트 중복이 HOT/WARM에 있으면 제자리 갱신
         if matched_tier is None:
@@ -1595,9 +1621,7 @@ def upsert_extracted_memory(
                 item["taskId"] = task_id
             item["updatedAt"] = now
             item["llmSummarized"] = bool(llm_summarized)
-            item.pop("title", None)
-            item.pop("userIntent", None)
-            item.pop("actionTaken", None)
+            _strip_legacy_item_fields(item)
             if matched_tier != target_tier and target_tier == "hot":
                 item["fromTier"] = matched_tier
                 item["movedAt"] = now
@@ -1685,9 +1709,8 @@ def update_tier_limits(limits_patch: dict[str, Any], *, agent_id: str = "master"
                 continue
             for key in ("maxChars", "maxItems", "itemMaxChars"):
                 if key in patch_vals and patch_vals[key] is not None:
-                    val = int(patch_vals[key])
-                    if val <= 0:
-                        raise ValueError(f"{tier}.{key} 는 1 이상이어야 합니다.")
+                    val = _parse_positive_int(patch_vals[key], field_label=f"{tier}.{key}")
+                    assert val is not None
                     data["limits"][tier][key] = val
         cascade_info = _cascade_overflow_unlocked(data, now=now)
         _save_unlocked(data, now=now, agent_id=norm_agent)

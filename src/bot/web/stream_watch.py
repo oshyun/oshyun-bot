@@ -21,15 +21,15 @@ from typing import Any
 import bot.core.chat_db as chat_db
 from bot.engine.agent_engine import detached_pid_alive, get_effort, get_engine, get_model, kill_job, schedule_agy_quota_refresh_debounced, update_last_activity, watch_agent
 from bot.core.bot_logger import logger
-import bot.master.master_memory as master_memory
+from bot.core.paths import get_agy_transcript_path
 import bot.master.master_tasks as master_tasks
 from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extract_agy_transcript_final_response
-from bot.web.jobs import _is_task_rec_aborted, compute_remaining_timeout as _compute_remaining_timeout, remove_job_files as _remove_job_files
+from bot.web.jobs import _is_task_rec_aborted, compute_remaining_timeout as _compute_remaining_timeout, is_user_cancelled_reply_text, remove_job_files as _remove_job_files
 from bot.web.speech import clean_text_for_speech
 
 import bot.core.child_error_report as child_error_report
-from bot.web.agent_reporting import _finalize_orchestrator_completion, _notify_master_agent, _sync_child_followup_to_parent, finalize_cancelled_watch_turn
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _is_orchestrator_room_id, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, consume_job_cancel_reason, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
+from bot.web.agent_reporting import _finalize_orchestrator_completion, finalize_cancelled_watch_turn, record_orchestrator_memory_if_needed
+from bot.web.runtime_state import _get_mod_attr, _is_orchestrator_room_id, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, broadcast_ws_json, clear_room_live_runtime, consume_job_cancel_reason, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 
 
 
@@ -221,6 +221,25 @@ def extract_stream_events_from_line(raw_line: str) -> list[dict]:
 
     return extracted
 
+def _prescan_agy_transcript(conv_id: str | None, seen_step_indices: set[int]) -> int:
+    """AGY transcript.jsonl 의 기존 step_index 를 기록하고 현재 파일 끝 오프셋을 반환한다."""
+    t_path = get_agy_transcript_path(conv_id)
+    if not t_path or not os.path.exists(t_path):
+        return 0
+    try:
+        with open(t_path, "r", encoding="utf-8", errors="replace") as pre_tf:
+            for p_line in pre_tf:
+                try:
+                    p_obj = json.loads(p_line)
+                    if "step_index" in p_obj:
+                        seen_step_indices.add(p_obj["step_index"])
+                except Exception:
+                    pass
+            return pre_tf.tell()
+    except Exception:
+        return 0
+
+
 async def _run_stream_tail_loop(
     *,
     out_file_path: str,
@@ -240,24 +259,8 @@ async def _run_stream_tail_loop(
 ) -> None:
     """out_file_path 및 AGY transcript.jsonl 을 tail 하며 실시간 이벤트 브로드캐스트 및 DB 증분 커밋을 수행한다."""
     dev_task = is_dev_task if is_dev_task is not None else is_dev_task_room(room_id or room_key)
-    agy_transcript_offset = 0
     seen_step_indices: set[int] = set()
-
-    if agy_conv_id:
-        pre_t_path = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{agy_conv_id}/.system_generated/logs/transcript.jsonl")
-        if os.path.exists(pre_t_path):
-            try:
-                with open(pre_t_path, "r", encoding="utf-8", errors="replace") as pre_tf:
-                    for p_line in pre_tf:
-                        try:
-                            p_obj = json.loads(p_line)
-                            if "step_index" in p_obj:
-                                seen_step_indices.add(p_obj["step_index"])
-                        except Exception:
-                            pass
-                    agy_transcript_offset = pre_tf.tell()
-            except Exception:
-                pass
+    agy_transcript_offset = _prescan_agy_transcript(agy_conv_id, seen_step_indices) if agy_conv_id else 0
 
     offset = max(0, int(initial_offset))
     read_buffer = b""
@@ -362,20 +365,7 @@ async def _run_stream_tail_loop(
                                 c_id = ev_obj.get("conversation_id") or (ev_obj.get("step_update") or {}).get("conversation_id")
                                 if c_id and not agy_conv_id:
                                     agy_conv_id = c_id
-                                    pre_t_path = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{agy_conv_id}/.system_generated/logs/transcript.jsonl")
-                                    if os.path.exists(pre_t_path):
-                                        try:
-                                            with open(pre_t_path, "r", encoding="utf-8", errors="replace") as pre_tf:
-                                                for p_line in pre_tf:
-                                                    try:
-                                                        p_obj = json.loads(p_line)
-                                                        if "step_index" in p_obj:
-                                                            seen_step_indices.add(p_obj["step_index"])
-                                                    except Exception:
-                                                        pass
-                                                agy_transcript_offset = pre_tf.tell()
-                                        except Exception:
-                                            pass
+                                    agy_transcript_offset = _prescan_agy_transcript(agy_conv_id, seen_step_indices)
                             if isinstance(ev_obj, dict) and ev_obj.get("event") == "step_update":
                                 su = ev_obj.get("step_update") or {}
                                 st = su.get("step_type")
@@ -451,8 +441,8 @@ async def _run_stream_tail_loop(
                 pass
 
         if agy_conv_id:
-            t_path = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{agy_conv_id}/.system_generated/logs/transcript.jsonl")
-            if os.path.exists(t_path):
+            t_path = get_agy_transcript_path(agy_conv_id)
+            if t_path and os.path.exists(t_path):
                 try:
                     with open(t_path, "r", encoding="utf-8", errors="replace") as tf:
                         tf.seek(agy_transcript_offset)
@@ -714,9 +704,7 @@ async def _watch_and_finish_web_job(
             except Exception as db_err:
                 logger.warning("[web_jobs] 재부착 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
 
-        is_user_cancelled_reply = bool(
-            reply_text and ("🛑" in reply_text or "사용자에 의해 실행이 중단되었습니다" in reply_text or "작업이 취소되었습니다" in reply_text)
-        )
+        is_user_cancelled_reply = is_user_cancelled_reply_text(reply_text)
         is_success = bool(
             reply_text
             and not agent_output.get("interrupted")
@@ -763,31 +751,19 @@ async def _watch_and_finish_web_job(
             extract_fn=extract_delegated_subagents,
         )
 
-        if is_orchestrator and reply_text and not reply_text.startswith("⚠️"):
-            try:
-                orch_agent = master_memory.normalize_agent_id(room_id)
-                master_memory.record_orchestrator_turn_memory(
-                    user_text=rec.get("user_text") or "",
-                    reply_text=reply_text,
-                    channel=reattach_channel,
-                    task_id=task_id or "",
-                    room_id=room_id,
-                    agent_id=orch_agent,
-                    delegated_rooms=reattach_delegated,
-                )
-                if resolved_session_id:
-                    master_memory.commit_memory_prompt_checkpoint(resolved_session_id, agent_id=orch_agent)
-            except Exception:
-                pass
+        if is_orchestrator:
+            record_orchestrator_memory_if_needed(
+                room_id=room_id,
+                user_text=rec.get("user_text") or "",
+                reply_text=reply_text,
+                channel=reattach_channel,
+                task_id=task_id,
+                resolved_session_id=resolved_session_id,
+                delegated_rooms=reattach_delegated,
+            )
 
         poke_master_supervisor()
 
-        if current_chat_db and hasattr(current_chat_db, "update_room_status"):
-            try:
-                final_watch_st = "completed" if is_success else "failed"
-                current_chat_db.update_room_status(room_id, final_watch_st, active_job_id=None, run_updated_at=time.time())
-            except Exception:
-                pass
         reattach_payload: dict[str, Any] = {
             "type": "result",
             "jobId": job_id,

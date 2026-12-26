@@ -1094,7 +1094,7 @@ def summarize_memory_entry(
 
     if clean_kind == "turn":
         if raw.startswith(("[완료응답", "[정기점검", "[보고:")):
-            tag_m = re.match(r"^(\[[^\]]+\])\s*(.*)$", raw, re.DOTALL)
+            tag_m = _RE_LEADING_BRACKET_TAG.match(raw)
             if tag_m:
                 tag_str = tag_m.group(1)
                 body = _strip_boilerplate(tag_m.group(2), kind="turn")
@@ -1102,7 +1102,7 @@ def summarize_memory_entry(
                 condensed = _condense_segments(body, avail)
                 return _smart_clip(f"{tag_str} {condensed}" if condensed else tag_str, limit)
 
-        qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", raw, re.DOTALL)
+        qa_m = _RE_QA_TURN.match(raw)
         if qa_m:
             q_raw = qa_m.group(1).strip()
             a_raw = qa_m.group(2).strip()
@@ -1138,8 +1138,8 @@ def summarize_memory_entry(
 
 def _merge_texts(existing_text: str, incoming_text: str, *, max_chars: int) -> str:
     """동일 작업의 중복 보고/후속 응답을 1개 요약문으로 병합한다."""
-    ext_m = re.match(r"^(\[[^\]]+\])\s*(.*)$", existing_text.strip(), re.DOTALL)
-    inc_m = re.match(r"^(\[[^\]]+\])\s*(.*)$", incoming_text.strip(), re.DOTALL)
+    ext_m = _RE_LEADING_BRACKET_TAG.match(existing_text.strip())
+    inc_m = _RE_LEADING_BRACKET_TAG.match(incoming_text.strip())
 
     tag = ext_m.group(1) if ext_m else (inc_m.group(1) if inc_m else "")
     ext_body = ext_m.group(2).strip() if ext_m else existing_text.strip()
@@ -1213,7 +1213,7 @@ def is_internal_system_noise(
 
     if kind == "turn":
         ans_body = raw_t
-        qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", raw_t, re.DOTALL)
+        qa_m = _RE_QA_TURN.match(raw_t)
         if qa_m:
             ans_body = qa_m.group(2).strip()
         elif " — " in raw_t:
@@ -1302,6 +1302,29 @@ def _strip_prompt_noise(text: str) -> str:
     return re.sub(r"\s{2,}", " ", s).strip(" ·,;:-")
 
 
+_RE_QA_TURN = re.compile(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", re.DOTALL)
+_RE_LEADING_BRACKET_TAG = re.compile(r"^(\[[^\]]+\])\s*(.*)$", re.DOTALL)
+_RE_EXTRA_META_TAG = re.compile(
+    r"^\[(?:완료|진행중|실패|완료응답|후속대화(?:#\d+)?|보고:[^\]]+|위임:[^\]]+"
+    r"|COMPLETED:[^\]]+|FAILED:[^\]]+|PARTIAL_SUCCESS:[^\]]+|INTERIM_REPORT:[^\]]+)\]\s*"
+)
+_CATEGORY_ALIASES: dict[str, str] = {
+    "사실": "fact",
+    "선호": "preference",
+    "규칙": "rule",
+    "결정": "decision",
+    "q&a": "qa",
+    "질문": "qa",
+    "관심사": "interest",
+    "작업": "task",
+}
+_RE_CAT_RULE = re.compile(r"(?:절대|항상|금지|원칙|규칙|무조건|하지\s*마|해야\s*함|유지해야)")
+_RE_CAT_PREF = re.compile(r"(?:선호|좋아|싫어|취향|스타일|원함|선호함)")
+_RE_CAT_DECISION = re.compile(r"(?:확정|결정|채택|하기로\s*함|폐지|도입|전환|변경함)")
+_RE_CAT_INTEREST = re.compile(r"(?:궁금|관심|알아보|찾아보)")
+_RE_CAT_QA = re.compile(r"^(?:Q:|질문[:\s])")
+
+
 def normalize_category(
     category: str = "",
     *,
@@ -1311,17 +1334,7 @@ def normalize_category(
 ) -> str:
     """메모리 항목의 의미론적 카테고리(fact/preference/rule/decision/qa/interest/task)를 정규화한다."""
     raw = str(category or "").strip().lower()
-    alias = {
-        "사실": "fact",
-        "선호": "preference",
-        "규칙": "rule",
-        "결정": "decision",
-        "q&a": "qa",
-        "질문": "qa",
-        "관심사": "interest",
-        "작업": "task",
-    }
-    raw = alias.get(raw, raw)
+    raw = _CATEGORY_ALIASES.get(raw, raw)
     if raw in MEMORY_CATEGORIES:
         return raw
 
@@ -1331,15 +1344,15 @@ def normalize_category(
 
     if k == "dispatch" or s == "진행중":
         return "task"
-    if re.search(r"(?:절대|항상|금지|원칙|규칙|무조건|하지\s*마|해야\s*함|유지해야)", t):
+    if _RE_CAT_RULE.search(t):
         return "rule"
-    if re.search(r"(?:선호|좋아|싫어|취향|스타일|원함|선호함)", t):
+    if _RE_CAT_PREF.search(t):
         return "preference"
-    if re.search(r"(?:확정|결정|채택|하기로\s*함|폐지|도입|전환|변경함)", t):
+    if _RE_CAT_DECISION.search(t):
         return "decision"
-    if re.search(r"(?:궁금|관심|알아보|찾아보)", t):
+    if _RE_CAT_INTEREST.search(t):
         return "interest"
-    if re.match(r"^(?:Q:|질문[:\s])", t) or " → " in t:
+    if _RE_CAT_QA.match(t) or " → " in t:
         return "qa"
     if k in ("notify", "task_event") and s in ("완료", "실패"):
         return "fact"
@@ -1393,8 +1406,8 @@ def strip_memory_meta_tags(text: str) -> str:
         if not m:
             break
         s = s[m.end() :].strip()
-    s = re.sub(r"^\[(?:완료|진행중|실패|완료응답|후속대화(?:#\d+)?|보고:[^\]]+|위임:[^\]]+|COMPLETED:[^\]]+|FAILED:[^\]]+|PARTIAL_SUCCESS:[^\]]+|INTERIM_REPORT:[^\]]+)\]\s*", "", s)
-    qa_m = re.match(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", s, re.DOTALL)
+    s = _RE_EXTRA_META_TAG.sub("", s)
+    qa_m = _RE_QA_TURN.match(s)
     if qa_m:
         q_part = qa_m.group(1).strip()
         a_part = qa_m.group(2).strip()

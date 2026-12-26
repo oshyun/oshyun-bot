@@ -917,9 +917,9 @@ function openMessageContextMenu(msgEl, clientX, clientY) {
 
 function bindMessageLongPressEvents() {
   if (window._msgLongPressBound) return;
-  window._msgLongPressBound = true;
-
   const lpApi = window.OshyunLongPress;
+  if (!lpApi) return;
+  window._msgLongPressBound = true;
   const pressCtrl = lpApi.createController({
     holdMs: lpApi.DEFAULTS.LONG_PRESS_MS,
     visualDelayMs: lpApi.DEFAULTS.VISUAL_DELAY_MS,

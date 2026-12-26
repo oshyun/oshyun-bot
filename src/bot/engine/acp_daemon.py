@@ -152,7 +152,13 @@ class ACPDaemonServer:
         self._server: asyncio.AbstractServer | None = None
         self._maintenance_task: asyncio.Task[None] | None = None
         self._prewarm_task: asyncio.Task[None] | None = None
+        self._bg_close_tasks: set[asyncio.Task[None]] = set()
         self._shutting_down = False
+
+    def _schedule_client_close(self, client: ACPClient) -> None:
+        task = asyncio.create_task(client.close())
+        self._bg_close_tasks.add(task)
+        task.add_done_callback(self._bg_close_tasks.discard)
 
     def _alloc_handle(self) -> int:
         self._next_handle -= 1
@@ -257,7 +263,7 @@ class ACPDaemonServer:
         victim = candidates[0]
         self._workers.pop(victim.pool_key, None)
         if victim.client is not None:
-            asyncio.create_task(victim.client.close())
+            self._schedule_client_close(victim.client)
         logger.info("[acp_daemon] LRU 상주 워커 정리: pool=%s", victim.pool_key)
 
     async def _prewarm_core_workers(self) -> None:
@@ -321,7 +327,7 @@ class ACPDaemonServer:
                     if (now - slot.last_used_at) > self.idle_ttl:
                         self._workers.pop(key, None)
                         if slot.client is not None:
-                            asyncio.create_task(slot.client.close())
+                            self._schedule_client_close(slot.client)
                         logger.info("[acp_daemon] 유휴 워커 종료: pool=%s", key)
 
     def _resolve_safe_cwd(self, spec: dict[str, Any]) -> str:

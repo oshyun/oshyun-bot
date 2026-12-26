@@ -897,7 +897,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .shortcut-url-input {
   flex: 1;
   font-size: 12px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--mono);
   background: var(--bg);
   color: var(--text-2);
   border: 1px solid var(--border);

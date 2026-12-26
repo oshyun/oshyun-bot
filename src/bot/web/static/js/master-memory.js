@@ -982,21 +982,6 @@ function renderMasterSidebarContent(graph) {
 }
 
 
-async function triggerManualPatrol() {
-  try {
-    const res = await fetch('/api/orchestrator/patrol/trigger', { method: 'POST' });
-    const data = await res.json();
-    if (data.ok) {
-      showToast(data.message || '하위 에이전트 상태 점검이 완료되었습니다.');
-    } else {
-      showToast('하위 에이전트 점검 요청 실패: ' + (data.error || '실패'));
-    }
-    loadMasterGraphFromServer();
-  } catch (err) {
-    showToast('하위 에이전트 점검 요청 중 네트워크 오류: ' + err);
-  }
-}
-
 function openSpawnSessionModal() {
   if (typeof openModal === 'function') {
     openModal('modal-spawn-session');

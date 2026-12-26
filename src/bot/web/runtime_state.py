@@ -48,6 +48,14 @@ ORCHESTRATOR_ROOM_IDS = (
 )
 IDLE_RESET_SECONDS = 6 * 3600
 
+def _all_orchestrator_room_ids() -> tuple[str, ...]:
+    """등록된 전체 오케스트레이터(마스터·전문가·커스텀) 방 ID 튜플을 반환한다."""
+    try:
+        return agent_configs.get_orchestrator_room_ids()
+    except Exception:
+        return ORCHESTRATOR_ROOM_IDS
+
+
 def _is_orchestrator_room_id(room_id: str | None) -> bool:
     if not room_id:
         return False

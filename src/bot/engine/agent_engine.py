@@ -30,6 +30,25 @@ _PROGRESS_EMIT_INTERVAL = 1.5
 _POLL_INTERVAL = 0.05
 
 
+def _resolve_safe_workdir(workdir: str, *, expert_coding: bool = False, warn: bool = False) -> str:
+    """유효한 작업 디렉토리를 해석하고 존재하지 않으면 ROOT_DIR/WORKDIR 로 안전 폴백한다."""
+    resolved = os.path.realpath(workdir)
+    if os.path.isdir(resolved):
+        return resolved
+    from bot.core.paths import ROOT_DIR, WORKDIR
+    if warn:
+        logger.warning(
+            "[agent_engine] 지정된 workdir 경로가 존재하지 않습니다: %s (안전 폴백 적용)",
+            resolved,
+        )
+    fallback = ROOT_DIR if expert_coding else WORKDIR
+    if not (fallback and os.path.isdir(fallback)):
+        fallback = ROOT_DIR if os.path.isdir(ROOT_DIR) else WORKDIR
+    if fallback and os.path.isdir(fallback):
+        return os.path.realpath(fallback)
+    return resolved
+
+
 def _build_invocation(
     prompt: str,
     session_id: str | None,
@@ -50,18 +69,7 @@ def _build_invocation(
     force_cli: bool = False,
 ) -> dict:
     """AGY 엔진 호출의 명령행·환경변수·정규화된 workdir 를 담은 dict 를 만든다."""
-    workdir = os.path.realpath(workdir)
-    if not os.path.isdir(workdir):
-        from bot.core.paths import ROOT_DIR, WORKDIR
-        logger.warning(
-            "[agent_engine] 지정된 workdir 경로가 존재하지 않습니다: %s (안전 폴백 적용)",
-            workdir,
-        )
-        fallback = ROOT_DIR if expert_coding else WORKDIR
-        if not (fallback and os.path.isdir(fallback)):
-            fallback = ROOT_DIR if os.path.isdir(ROOT_DIR) else WORKDIR
-        if fallback and os.path.isdir(fallback):
-            workdir = os.path.realpath(fallback)
+    workdir = _resolve_safe_workdir(workdir, expert_coding=expert_coding, warn=True)
     engine_inst = get_engine_instance("agy" if force_cli else None)
     effective_model = (model or get_model()).strip()
     effective_effort = effort if effort is not None else get_effort()
@@ -243,14 +251,7 @@ def _build_acp_daemon_spec(
     """상주 ACP 사이드카 데몬에 전달할 정규화 요청 스펙을 조립한다."""
     from bot.engine.agy_acp import AGYACPEngine
 
-    resolved_workdir = os.path.realpath(workdir)
-    if not os.path.isdir(resolved_workdir):
-        from bot.core.paths import ROOT_DIR, WORKDIR
-        fallback = ROOT_DIR if expert_coding else WORKDIR
-        if not (fallback and os.path.isdir(fallback)):
-            fallback = ROOT_DIR if os.path.isdir(ROOT_DIR) else WORKDIR
-        if fallback and os.path.isdir(fallback):
-            resolved_workdir = os.path.realpath(fallback)
+    resolved_workdir = _resolve_safe_workdir(workdir, expert_coding=expert_coding)
 
     effective_model = (model or get_model()).strip()
     effective_effort = effort if effort is not None else get_effort()

@@ -818,10 +818,10 @@ function updateNotificationUi() {
 
   const perm = Notification.permission;
   if (perm === 'granted') {
-    if (permDesc) permDesc.innerHTML = '<span style="color:#2e9b3f; font-weight:600;">✓ 허용됨</span>';
+    if (permDesc) permDesc.innerHTML = '<span style="color:var(--accent-text); font-weight:600;">✓ 허용됨</span>';
     if (btnReq) btnReq.style.display = 'none';
   } else if (perm === 'denied') {
-    if (permDesc) permDesc.innerHTML = '<span style="color:#e03131; font-weight:600;">✕ 차단됨</span> (브라우저 주소창 설정에서 해제 필요)';
+    if (permDesc) permDesc.innerHTML = '<span style="color:var(--danger); font-weight:600;">✕ 차단됨</span> (브라우저 주소창 설정에서 해제 필요)';
     if (btnReq) {
       btnReq.style.display = 'inline-flex';
       btnReq.innerText = '재시도';
