@@ -17,7 +17,7 @@ class TestWebDateFormat(unittest.TestCase):
         )
         self.core_icons_js = os.path.join(self.static_dir, "js", "core-icons.js")
         self.core_js = os.path.join(self.static_dir, "js", "core.js")
-        self.rooms_sync_js = os.path.join(self.static_dir, "js", "rooms-sync.js")
+        self.rooms_sync_js = os.path.join(self.static_dir, "js", "usage-quota.js")
 
     def _run_node(self, fixed_now_expr: str, files: list[str], body_js: str) -> dict:
         files_json = json.dumps(files)

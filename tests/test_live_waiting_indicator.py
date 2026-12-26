@@ -38,7 +38,7 @@ class TestLiveWaitingIndicatorTransition(unittest.TestCase):
         self.assertIn("streamEl.classList.remove('is-streaming')", js)
 
     def test_ws_js_update_live_feed_respects_streaming_state(self):
-        js = self._read("js", "ws.js")
+        js = self._read("js", "ws-live-state.js")
         self.assertIn("const thinkingEl = document.getElementById('live-thinking-line');", js)
         self.assertIn("thinkingEl.style.display = hasStream ? 'none' : '';", js)
 

@@ -252,7 +252,7 @@ class TestUsageHtmlUi(unittest.TestCase):
             html = f.read()
         with open(os.path.join(static_dir, "sw.js"), encoding="utf-8") as f:
             sw_js = f.read()
-        with open(os.path.join(static_dir, "js", "rooms-sync.js"), encoding="utf-8") as f:
+        with open(os.path.join(static_dir, "js", "usage-quota.js"), encoding="utf-8") as f:
             rooms_sync_js = f.read()
         with open(os.path.join(static_dir, "js", "settings.js"), encoding="utf-8") as f:
             settings_js = f.read()
@@ -293,7 +293,7 @@ class TestUsageHtmlUi(unittest.TestCase):
             layout_css += "\n" + f.read()
         with open(os.path.join(static_dir, "css", "responsive.css"), encoding="utf-8") as f:
             responsive_css = f.read()
-        with open(os.path.join(static_dir, "js", "rooms-sync.js"), encoding="utf-8") as f:
+        with open(os.path.join(static_dir, "js", "usage-quota.js"), encoding="utf-8") as f:
             rooms_sync_js = f.read()
         with open(os.path.join(static_dir, "js", "rooms-ui.js"), encoding="utf-8") as f:
             rooms_ui_js = f.read()

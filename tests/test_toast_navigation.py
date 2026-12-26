@@ -16,7 +16,7 @@ class TestToastRoomClickNavigation(unittest.TestCase):
         self.css_path = os.path.join(_STATIC_DIR, "css", "views-modals.css")
         self.base_css_path = os.path.join(_STATIC_DIR, "css", "base.css")
         self.responsive_css_path = os.path.join(_STATIC_DIR, "css", "responsive.css")
-        self.sync_path = os.path.join(_STATIC_DIR, "js", "rooms-sync.js")
+        self.sync_path = os.path.join(_STATIC_DIR, "js", "toast-clipboard.js")
         self.ws_path = os.path.join(_STATIC_DIR, "js", "ws.js")
         self.memory_path = os.path.join(_STATIC_DIR, "js", "master-memory.js")
         self.html_path = os.path.join(_STATIC_DIR, "index.html")

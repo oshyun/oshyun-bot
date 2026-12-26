@@ -142,12 +142,11 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
             return f.read()
 
     def test_rooms_sync_enables_lazy_for_all_rooms_and_uses_swr_usage(self):
-        src = self._read_js("rooms-sync.js")
+        src = self._read_js("rooms-sync.js") + "\n" + self._read_js("usage-quota.js")
         self.assertIn("const useLazyHistory = !(options && options.forceFull);", src)
         self.assertNotIn("const isMasterLazy = (roomId === CORE_ROOM_ID || sessionId === CORE_ROOM_ID)", src)
         init_start = src.index("function initUsagePolling()")
-        init_end = src.index("if (typeof window.openRoom", init_start)
-        init_body = src[init_start:init_end]
+        init_body = src[init_start:]
         self.assertIn("fetchAgyUsage(false);", init_body)
         self.assertNotIn("fetchAgyUsage(true);", init_body)
 

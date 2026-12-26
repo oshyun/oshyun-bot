@@ -30,6 +30,8 @@ class TestOverlayHistoryStaticWiring(unittest.TestCase):
             "rooms-sync.js": [
                 "OverlayHistoryManager.open('modal-confirm'",
                 "OverlayHistoryManager.close('modal-confirm'",
+            ],
+            "rooms-selection.js": [
                 "OverlayHistoryManager.open('modal-rename-room'",
                 "OverlayHistoryManager.close('modal-rename-room'",
                 "OverlayHistoryManager.open(resolvedId",

@@ -303,8 +303,8 @@ class TestMessageTimestamps(unittest.IsolatedAsyncioTestCase):
 
     def test_frontend_ws_timestamp_handling(self):
         """프론트엔드 ws.js가 result/started/queued/activeRuns에서 실제 시각을 덮어쓰거나 보존한다."""
-        ws_js = Path(__file__).resolve().parent.parent / "src" / "bot" / "web" / "static" / "js" / "ws.js"
-        content = ws_js.read_text(encoding="utf-8")
+        js_dir = Path(__file__).resolve().parent.parent / "src" / "bot" / "web" / "static" / "js"
+        content = (js_dir / "ws-live-state.js").read_text(encoding="utf-8") + "\n" + (js_dir / "ws.js").read_text(encoding="utf-8")
         self.assertIn("updateTimestamp: true", content)
         self.assertNotIn("updateTimestamp: !data.inPlaceHydrated", content)
         self.assertIn("createdAt: data.userCreatedAt || Date.now()", content)
