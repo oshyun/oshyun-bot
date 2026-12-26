@@ -27,7 +27,6 @@ from bot.engine.stream_parser import _EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, extrac
 from bot.web.jobs import _is_task_rec_aborted, compute_remaining_timeout as _compute_remaining_timeout, is_user_cancelled_reply_text, remove_job_files as _remove_job_files
 from bot.web.speech import clean_text_for_speech
 
-import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _finalize_orchestrator_completion, finalize_cancelled_watch_turn, record_orchestrator_memory_if_needed
 from bot.web.runtime_state import _get_mod_attr, _is_orchestrator_room_id, _room_live_feeds, _room_live_snapshots, _room_session_ids, _sync_global_session_if_needed, broadcast_ws_json, clear_room_live_runtime, consume_job_cancel_reason, filter_dev_steps, format_simple_loading_feed, is_dev_task_room, poke_master_supervisor, resolve_progress_feed, is_shutting_down
 

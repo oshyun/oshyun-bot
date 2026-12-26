@@ -14,6 +14,7 @@ from bot.core.chat_db_schema import (
     _resolve_message_role,
     _serialize_json_meta,
     get_connection,
+    init_db,  # noqa: F401 — 테스트 patch 호환 유지
     sanitize_session_id,
 )
 

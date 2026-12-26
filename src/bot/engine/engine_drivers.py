@@ -349,14 +349,20 @@ def collect_agy_mount_dirs(
     real_workdir = os.path.realpath(workdir) if workdir else ""
     is_agent_mode = bool(orchestrator or expert_vault or expert_coding or agent_id)
 
-    def _add(path_val: str | None, *, skip_if_workdir: bool = False, keep_raw: bool = False) -> None:
+    def _add(
+        path_val: str | None,
+        *,
+        skip_if_workdir: bool = False,
+        keep_raw: bool = False,
+        require_exists: bool = True,
+    ) -> None:
         if not path_val or not isinstance(path_val, str):
             return
         raw = path_val.strip()
         if not raw:
             return
         rp = os.path.realpath(os.path.expanduser(raw))
-        if not os.path.isdir(rp):
+        if require_exists and not os.path.isdir(rp):
             return
         if skip_if_workdir and rp == real_workdir:
             return
@@ -373,7 +379,12 @@ def collect_agy_mount_dirs(
             _add(d, skip_if_workdir=exclude_workdir_on_common)
     else:
         if workdir and not orchestrator:
-            _add(workdir, skip_if_workdir=exclude_workdir_on_common, keep_raw=not exclude_workdir_on_common)
+            _add(
+                workdir,
+                skip_if_workdir=exclude_workdir_on_common,
+                keep_raw=not exclude_workdir_on_common,
+                require_exists=exclude_workdir_on_common,
+            )
         if is_agent_mode:
             _add(os.path.join(_ROOT_DIR, "scripts"), skip_if_workdir=exclude_workdir_on_common, keep_raw=not exclude_workdir_on_common)
 
