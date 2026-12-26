@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Awaitable, Callable
 
 import bot.core.schedules as schedules
+import bot.scheduler.burn_runner as burn_runner
 from bot.engine.agent_engine import fmt_cost, get_agy_usage_report, get_model, run_agent
 from bot.core.cron import Cron
 
@@ -314,6 +315,14 @@ async def run_scheduler(
                     )
                 )
                 task.add_done_callback(lambda t, _sid=sid: _on_fire_done(t, _sid))
+
+        # 토큰 버닝 드레인 예약 시각 도래/재시작 후 재개 확인
+        try:
+            await burn_runner.maybe_start_scheduled_drain(
+                bot=bot, chat_id=0, send_to_chat=send_to_chat, vault_log=vault_log,
+            )
+        except Exception:
+            logger.warning("버닝 드레인 예약 확인 실패", exc_info=True)
 
         # 오래된 fired 기록 정리 — 현재 분에 발사된 것만 남긴다(메모리 누수 방지).
         fired = {k: v for k, v in fired.items() if v == stamp}
