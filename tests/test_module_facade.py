@@ -86,7 +86,7 @@ class TestModuleFacadeAndSplit(unittest.TestCase):
                 "messages-subagents.js",
                 "messages-actions.js",
                 "messages.js",
-                "messages-turns.js",
+                "messages-flat-timeline.js", "messages-turns.js",
                 "settings-notifications.js",
                 "settings-google.js",
                 "settings.js",

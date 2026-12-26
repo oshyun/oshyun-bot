@@ -428,7 +428,7 @@ class TestFrontendCancelAndDeleteHooks(unittest.TestCase):
         voice_js = (STATIC_DIR / "js" / "voice.js").read_text(encoding="utf-8")
         messages_js = "\n".join(
             (STATIC_DIR / "js" / fname).read_text(encoding="utf-8")
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         )
         ws_js = (STATIC_DIR / "js" / "ws.js").read_text(encoding="utf-8")
         chat_css = "\n".join(

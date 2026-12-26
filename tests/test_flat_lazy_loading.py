@@ -167,8 +167,10 @@ class TestFlatLazyFrontendContract(unittest.TestCase):
         self.assertIn("&flat=1&limit=${FLAT_HISTORY_PAGE_SIZE}", sync_js)
         self.assertIn("preserveScrollForPrepend: true", sync_js)
 
-        with open(os.path.join(_JS_DIR, "messages-turns.js"), "r", encoding="utf-8") as fh:
-            turns_js = fh.read()
+        turns_js = ""
+        for fname in ("messages-flat-timeline.js", "messages-turns.js"):
+            with open(os.path.join(_JS_DIR, fname), "r", encoding="utf-8") as fh:
+                turns_js += fh.read() + "\n"
         self.assertIn("options && options.preserveScrollForPrepend", turns_js)
         self.assertIn("container.scrollHeight - prevScrollHeight", turns_js)
         self.assertIn("loadOlderFlatMessagesFromServer", turns_js)

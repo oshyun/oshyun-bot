@@ -17,7 +17,7 @@ class TestLiveWaitingIndicatorTransition(unittest.TestCase):
         with open(path, "r", encoding="utf-8") as f:
             content = f.read()
         if parts == ("js", "messages.js"):
-            for extra in ("messages-subagents.js", "messages-actions.js", "messages-turns.js"):
+            for extra in ("messages-subagents.js", "messages-actions.js", "messages-flat-timeline.js", "messages-turns.js"):
                 with open(os.path.join(self.static_dir, "js", extra), "r", encoding="utf-8") as ef:
                     content += "\n" + ef.read()
         return content

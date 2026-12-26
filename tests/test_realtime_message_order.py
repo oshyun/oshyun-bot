@@ -15,7 +15,7 @@ class TestRealtimeMessageOrder(unittest.TestCase):
     """실시간 upsertRoomMessage ID 오름차순 삽입 및 liveRow 배치 검증."""
 
     def test_js_syntax_valid(self) -> None:
-        for fname in ("ws.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js", "rooms-sync.js"):
+        for fname in ("ws.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js", "rooms-sync.js"):
             res = subprocess.run(
                 ["node", "--check", str(STATIC_JS / fname)],
                 capture_output=True,

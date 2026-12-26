@@ -185,7 +185,7 @@ class TestStaleRunningSlotFrontend(unittest.TestCase):
         repo_root = Path(__file__).resolve().parent.parent
         js_dir = repo_root / "src" / "bot" / "web" / "static" / "js"
         for fname in (
-            "messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js",
+            "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js",
             "ws.js", "settings-notifications.js", "settings-google.js", "settings.js",
         ):
             res = subprocess.run(["node", "-c", str(js_dir / fname)], capture_output=True, text=True)
@@ -248,7 +248,7 @@ class TestStaleRunningSlotFrontend(unittest.TestCase):
           renderMessageFooter: () => makeEl('div'),
         };
         vm.createContext(ctx);
-        for (const mf of ['src/bot/web/static/js/messages-subagents.js', 'src/bot/web/static/js/messages-actions.js', 'src/bot/web/static/js/messages.js', 'src/bot/web/static/js/messages-turns.js']) {
+        for (const mf of ['src/bot/web/static/js/messages-subagents.js', 'src/bot/web/static/js/messages-actions.js', 'src/bot/web/static/js/messages.js', 'src/bot/web/static/js/messages-flat-timeline.js', 'src/bot/web/static/js/messages-turns.js']) {
           vm.runInContext(fs.readFileSync(mf, 'utf8'), ctx);
         }
         const slotMsg = {

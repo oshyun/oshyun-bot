@@ -22,7 +22,7 @@ class TestPickleMinimalWhiteUI(unittest.TestCase):
                 with open(os.path.join(_STATIC_DIR, "css", extra), "r", encoding="utf-8") as ef:
                     content += "\n" + ef.read()
         elif parts == ("js", "messages.js"):
-            for extra in ("messages-subagents.js", "messages-actions.js", "messages-turns.js"):
+            for extra in ("messages-subagents.js", "messages-actions.js", "messages-flat-timeline.js", "messages-turns.js"):
                 with open(os.path.join(_STATIC_DIR, "js", extra), "r", encoding="utf-8") as ef:
                     content += "\n" + ef.read()
         return content
