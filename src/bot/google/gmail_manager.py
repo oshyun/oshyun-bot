@@ -16,6 +16,11 @@ from bot.core.bot_logger import logger, vault_log
 from bot.google.google_auth import GoogleAuthManager, default_google_auth
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import GMAIL_SYNC_STATE_FILE, GMAIL_VAULT_FILE
+from bot.google.gmail_filters import (
+    build_search_query,
+    evaluate_message_safety,
+    load_filter_registry,
+)
 
 _GMAIL_BASE_URL = "https://mail.google.com/mail/u/0/#inbox"
 
@@ -179,6 +184,177 @@ class GmailManager:
                 logger.warning("Gmail 메시지 [%s] 조회 실패: %s", ref.get("id"), exc)
 
         return results
+
+    def list_message_metadata(
+        self,
+        query: str,
+        max_results: int = 50,
+        paginate: bool = False,
+    ) -> list[dict[str, Any]]:
+        """지정된 쿼리로 메일 메타데이터(제목·발신자·일시)만 고속 조회한다."""
+        service = self.get_service()
+        msg_refs: list[dict[str, Any]] = []
+        page_token: str | None = None
+
+        while True:
+            remaining = max_results - len(msg_refs)
+            if not paginate and remaining <= 0:
+                break
+            page_size = min(500, remaining) if not paginate else min(500, max(1, max_results))
+            kwargs: dict[str, Any] = {
+                "userId": "me",
+                "q": query,
+                "maxResults": page_size,
+            }
+            if page_token:
+                kwargs["pageToken"] = page_token
+            res = service.users().messages().list(**kwargs).execute()
+            msg_refs.extend(res.get("messages", []) or [])
+            page_token = res.get("nextPageToken")
+            if not paginate or not page_token:
+                break
+
+        if not msg_refs:
+            return []
+
+        results: list[dict[str, Any]] = []
+        for ref in msg_refs:
+            try:
+                detail = service.users().messages().get(
+                    userId="me",
+                    id=ref["id"],
+                    format="metadata",
+                    metadataHeaders=["Subject", "From", "Date", "To"],
+                ).execute()
+                results.append(self._parse_message_detail(detail))
+            except Exception as exc:
+                logger.warning("Gmail 메타데이터 [%s] 조회 실패: %s", ref.get("id"), exc)
+
+        return results
+
+    def apply_filters(
+        self,
+        filter_ids: list[str] | None = None,
+        dry_run: bool = True,
+        max_results: int = 50,
+        extra_query: str = "",
+        paginate: bool = False,
+        filters_file: str | None = None,
+    ) -> dict[str, Any]:
+        """등록된 항목별 Gmail 서버측 검색 필터로 후보를 조회하고 안전 가드 후 처리한다."""
+        registry = load_filter_registry(filters_file)
+        global_excludes = registry["global_exclude_terms"]
+        all_filters = registry["filters"]
+
+        if filter_ids:
+            by_id = {f["id"]: f for f in all_filters}
+            missing = [fid for fid in filter_ids if fid not in by_id]
+            if missing:
+                available = ", ".join(by_id.keys())
+                raise KeyError(
+                    f"알 수 없는 필터 ID: {', '.join(missing)}. 사용 가능: {available}"
+                )
+            selected = [by_id[fid] for fid in filter_ids]
+        else:
+            selected = [f for f in all_filters if f["enabled"]]
+
+        seen_ids: set[str] = set()
+        per_filter: list[dict[str, Any]] = []
+        total_matched = 0
+        total_approved = 0
+        total_skipped = 0
+        total_trashed = 0
+        errors: list[dict[str, str]] = []
+
+        for fdef in selected:
+            fid = fdef["id"]
+            search_q = build_search_query(fdef, extra_query=extra_query)
+            candidates = self.list_message_metadata(
+                query=search_q,
+                max_results=max_results,
+                paginate=paginate,
+            )
+
+            approved: list[dict[str, Any]] = []
+            skipped: list[dict[str, Any]] = []
+            trashed_ids: list[str] = []
+
+            for msg in candidates:
+                mid = msg.get("id", "")
+                if not mid or mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                total_matched += 1
+
+                ok, reason = evaluate_message_safety(
+                    msg,
+                    fdef,
+                    global_exclude_terms=global_excludes,
+                )
+                entry = {
+                    "id": mid,
+                    "subject": msg.get("subject", ""),
+                    "from": msg.get("from", ""),
+                    "date": msg.get("date", ""),
+                    "reason": reason,
+                }
+                if ok:
+                    approved.append(entry)
+                    total_approved += 1
+                    if not dry_run and fdef.get("action") == "trash":
+                        try:
+                            self.trash_message(mid)
+                            trashed_ids.append(mid)
+                            total_trashed += 1
+                        except Exception as exc:
+                            errors.append({"filterId": fid, "messageId": mid, "error": str(exc)})
+                else:
+                    skipped.append(entry)
+                    total_skipped += 1
+
+            per_filter.append({
+                "id": fid,
+                "name": fdef["name"],
+                "action": fdef["action"],
+                "query": search_q,
+                "matchedCount": len(approved) + len(skipped),
+                "approvedCount": len(approved),
+                "skippedCount": len(skipped),
+                "trashedCount": len(trashed_ids),
+                "approved": approved,
+                "skipped": skipped,
+                "trashedIds": trashed_ids,
+            })
+
+        return {
+            "ok": len(errors) == 0,
+            "dryRun": dry_run,
+            "totalMatched": total_matched,
+            "totalApproved": total_approved,
+            "totalSkipped": total_skipped,
+            "totalTrashed": total_trashed,
+            "filters": per_filter,
+            "errors": errors,
+        }
+
+    def apply_filter(
+        self,
+        filter_id: str,
+        dry_run: bool = True,
+        max_results: int = 50,
+        extra_query: str = "",
+        paginate: bool = False,
+        filters_file: str | None = None,
+    ) -> dict[str, Any]:
+        """단일 항목별 필터를 실행한다."""
+        return self.apply_filters(
+            filter_ids=[filter_id],
+            dry_run=dry_run,
+            max_results=max_results,
+            extra_query=extra_query,
+            paginate=paginate,
+            filters_file=filters_file,
+        )
 
     def trash_message(self, message_id: str) -> bool:
         """메일을 휴지통으로 이동한다 (gmail.modify 권한 필요)."""

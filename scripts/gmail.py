@@ -18,6 +18,7 @@ if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
 from bot.google.google_auth import default_google_auth
+from bot.google.gmail_filters import list_filters
 from bot.google.gmail_manager import default_gmail_manager
 
 
@@ -50,6 +51,23 @@ def main() -> int:
     delete_parser = subparsers.add_parser("delete", help="메일을 영구 삭제")
     delete_parser.add_argument("message_id", help="메일 ID")
     delete_parser.add_argument("--json", action="store_true", help="JSON 포맷 출력")
+
+    # 6. filters (등록된 항목별 필터 목록 조회)
+    filters_parser = subparsers.add_parser("filters", help="등록된 항목별 Gmail 검색 필터 목록 조회")
+    filters_parser.add_argument("--json", action="store_true", help="JSON 포맷 출력")
+
+    # 7. filter-run (항목별 서버측 쿼리 실행 — 기본 dry-run)
+    filter_run_parser = subparsers.add_parser(
+        "filter-run",
+        help="항목별 Gmail 서버측 검색 필터 실행 (기본 dry-run, --apply 시 휴지통 이동)",
+    )
+    filter_run_parser.add_argument("--filter", "-f", action="append", dest="filter_ids", help="실행할 필터 ID (복수 지정 가능)")
+    filter_run_parser.add_argument("--all", action="store_true", help="활성화된 전체 필터 실행")
+    filter_run_parser.add_argument("--apply", action="store_true", help="실제로 휴지통 이동(trash) 수행 (미지정 시 dry-run)")
+    filter_run_parser.add_argument("--extra-query", "-q", default="", help="추가 Gmail 검색 조건 (예: is:unread, newer_than:7d)")
+    filter_run_parser.add_argument("--max", "-m", type=int, default=50, help="필터당 최대 조회 건수 (기본 50건)")
+    filter_run_parser.add_argument("--paginate", action="store_true", help="전체 페이지 순회")
+    filter_run_parser.add_argument("--json", action="store_true", help="JSON 포맷 출력")
 
     args = parser.parse_args()
 
@@ -122,6 +140,57 @@ def main() -> int:
             return 0
         except Exception as exc:
             print(f"❌ 메일 삭제 실패: {exc}", file=sys.stderr)
+            return 1
+
+    if args.command == "filters":
+        items = list_filters()
+        if args.json:
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            return 0
+        if not items:
+            print("등록된 필터가 없습니다.")
+            return 0
+        for item in items:
+            state = "활성" if item.get("enabled") else "비활성"
+            domains = ", ".join(item.get("allowed_sender_domains") or []) or "전체"
+            print(f"- [{state}] {item['id']} ({item['action']}): {item['name']}")
+            print(f"  발신 도메인 제한: {domains}")
+            print(f"  쿼리: {item['query']}")
+        return 0
+
+    if args.command == "filter-run":
+        if not args.filter_ids and not args.all:
+            print("❌ --filter <ID> 또는 --all 중 하나를 지정해야 합니다.", file=sys.stderr)
+            return 2
+        dry_run = not args.apply
+        try:
+            res = default_gmail_manager.apply_filters(
+                filter_ids=args.filter_ids or None,
+                dry_run=dry_run,
+                max_results=args.max,
+                extra_query=args.extra_query,
+                paginate=args.paginate,
+            )
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0 if res.get("ok") else 1
+            mode = "DRY-RUN" if dry_run else "APPLY(trash)"
+            print(
+                f"[{mode}] 후보 {res['totalMatched']}건 | 승인 {res['totalApproved']}건 | "
+                f"제외 {res['totalSkipped']}건 | 휴지통 이동 {res['totalTrashed']}건"
+            )
+            for f in res["filters"]:
+                print(
+                    f"- {f['id']} ({f['name']}): 후보 {f['matchedCount']} / "
+                    f"승인 {f['approvedCount']} / 제외 {f['skippedCount']} / 삭제 {f['trashedCount']}"
+                )
+                for m in f["approved"]:
+                    print(f"  [승인] {m['id']} | {m['from']} | {m['subject']}")
+                for m in f["skipped"]:
+                    print(f"  [제외] {m['id']} | {m['from']} | {m['subject']} ({m['reason']})")
+            return 0 if res.get("ok") else 1
+        except Exception as exc:
+            print(f"❌ 필터 실행 실패: {exc}", file=sys.stderr)
             return 1
 
     return 0

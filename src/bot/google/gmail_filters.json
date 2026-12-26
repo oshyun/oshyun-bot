@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "global_exclude_terms": [
+    "결제",
+    "구매",
+    "영수증",
+    "주문",
+    "정기결제",
+    "취소",
+    "환불",
+    "청구서",
+    "보안",
+    "비밀번호",
+    "로그인",
+    "2단계 인증",
+    "인증번호",
+    "invoice",
+    "receipt",
+    "billing",
+    "payment",
+    "security alert"
+  ],
+  "filters": [
+    {
+      "id": "notion_doc_updates",
+      "name": "Notion 문서 댓글·제안·업데이트 알림",
+      "description": "Notion 공식 발신 도메인(mail.notion.so / notion.so / makenotion.com)에서 발송된 협업 문서 댓글·제안·업데이트 알림에 한함. 타 서비스 및 Notion 결제/보안 메일 제외.",
+      "enabled": true,
+      "action": "trash",
+      "query": "(from:notify@mail.notion.so OR from:mail.notion.so OR from:notion.so OR from:makenotion.com) (업데이트 OR 댓글 OR 제안 OR 언급 OR comment OR mentioned OR updated OR suggested OR digest)",
+      "allowed_sender_domains": [
+        "mail.notion.so",
+        "notion.so",
+        "makenotion.com"
+      ],
+      "subject_include_any": [
+        "업데이트",
+        "댓글",
+        "제안",
+        "언급",
+        "comment",
+        "mentioned",
+        "updated",
+        "suggested",
+        "digest"
+      ],
+      "subject_exclude_any": [
+        "결제",
+        "청구",
+        "영수증",
+        "구독",
+        "요금",
+        "보안",
+        "비밀번호",
+        "로그인",
+        "인증",
+        "초대",
+        "invoice",
+        "receipt",
+        "billing",
+        "payment",
+        "security",
+        "password",
+        "verification"
+      ]
+    },
+    {
+      "id": "finance_openbanking_notice",
+      "name": "금융 오픈뱅킹·개인신용정보 정기 고지",
+      "description": "오픈뱅킹 금융거래정보/금융정보 제공사실 안내 및 개인신용정보 전송내역 정기 고지 메일.",
+      "enabled": true,
+      "action": "trash",
+      "query": "(\"오픈뱅킹\" AND (\"제공사실\" OR \"제공 사실\" OR \"금융거래정보\" OR \"금융정보\")) OR \"금융거래정보 제공 사실 안내\" OR \"금융거래정보 제공사실 안내\" OR \"개인신용정보 전송내역\"",
+      "allowed_sender_domains": [],
+      "subject_include_any": [
+        "오픈뱅킹",
+        "금융거래정보 제공사실",
+        "금융거래정보 제공 사실",
+        "금융정보 제공사실",
+        "금융정보 제공 사실",
+        "개인신용정보 전송내역"
+      ],
+      "subject_exclude_any": [
+        "결제",
+        "구매",
+        "승인",
+        "출금",
+        "입금",
+        "이체",
+        "환불",
+        "취소",
+        "해지",
+        "연체",
+        "보안",
+        "비밀번호",
+        "로그인",
+        "인증"
+      ]
+    },
+    {
+      "id": "terms_dormant_notice",
+      "name": "약관 변경·휴면회원 전환 사전 안내",
+      "description": "이용약관/서비스약관 변경·개정 안내 및 휴면회원/휴면계정 전환 사전 안내. 서비스 종료·구매·결제·휴면해제·삭제 메일 제외.",
+      "enabled": true,
+      "action": "trash",
+      "query": "(subject:약관 (subject:변경 OR subject:개정)) OR (subject:휴면 (subject:전환 OR subject:예정) (subject:안내 OR subject:사전))",
+      "allowed_sender_domains": [],
+      "subject_include_any": [
+        "약관 변경",
+        "약관변경",
+        "약관 개정",
+        "약관개정",
+        "휴면회원 전환",
+        "휴면계정 전환",
+        "휴면 계정 전환",
+        "휴면 전환",
+        "휴면 예정"
+      ],
+      "subject_exclude_any": [
+        "종료",
+        "결제",
+        "구매",
+        "영수증",
+        "주문",
+        "정기결제",
+        "취소",
+        "환불",
+        "삭제",
+        "해제",
+        "활성",
+        "보안",
+        "비밀번호",
+        "로그인",
+        "인증",
+        "공유하셨습니다"
+      ]
+    }
+  ]
+}
