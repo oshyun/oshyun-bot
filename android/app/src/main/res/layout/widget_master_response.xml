@@ -77,7 +77,7 @@
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:divider="@android:color/transparent"
-            android:dividerHeight="4dp"
+            android:dividerHeight="5dp"
             android:scrollbars="vertical" />
 
         <TextView

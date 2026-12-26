@@ -7,19 +7,22 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 자유 리사이즈(소형~대형) 가능한 '최근 마스터 응답' 홈 화면 위젯.
- * - 큰 크기에서 RemoteViewsService(ListView)로 본문 전체 스크롤 지원
+ * - 네이티브 A2UI 멀티 뷰타입 카드(callout/kv/metrics/steps/accordion/actions) 스크롤 렌더링
+ * - steps 체크 토글, accordion 펼침/접힘 토글, actions 버튼 즉시 전송 지원
  * - 작은 크기에서는 하단 액션 바를 숨겨 본문 공간 확보
- * - 헤더 새로고침(↻) 버튼 및 탭 시 마스터(__core__) 방 이동 지원
  */
 class MasterResponseWidgetProvider : AppWidgetProvider() {
 
@@ -44,20 +47,90 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) {
-            val pendingResult = goAsync()
-            widgetScope.launch {
-                try {
-                    fetchAndRender(context.applicationContext)
-                } finally {
-                    pendingResult.finish()
+        val appCtx = context.applicationContext
+        when (intent.action) {
+            ACTION_REFRESH -> {
+                val pendingResult = goAsync()
+                widgetScope.launch {
+                    try {
+                        fetchAndRender(appCtx)
+                    } finally {
+                        pendingResult.finish()
+                    }
                 }
             }
+            ACTION_ITEM_CLICK -> handleItemClick(appCtx, intent)
         }
+    }
+
+    private fun handleItemClick(context: Context, intent: Intent) {
+        val itemAction = intent.getStringExtra(EXTRA_ITEM_ACTION).orEmpty()
+        when (itemAction) {
+            ITEM_ACTION_TOGGLE_STEP -> {
+                val key = intent.getStringExtra(EXTRA_ITEM_KEY).orEmpty()
+                if (key.isNotEmpty()) {
+                    AppPrefs.toggleWidgetCheckedKey(context, key)
+                    notifyListChanged(context)
+                }
+            }
+            ITEM_ACTION_TOGGLE_ACCORDION -> {
+                val key = intent.getStringExtra(EXTRA_ITEM_KEY).orEmpty()
+                if (key.isNotEmpty()) {
+                    AppPrefs.toggleWidgetExpandedKey(context, key)
+                    notifyListChanged(context)
+                }
+            }
+            ITEM_ACTION_SEND -> {
+                val payload = intent.getStringExtra(EXTRA_ACTION_PAYLOAD).orEmpty()
+                val label = intent.getStringExtra(EXTRA_ACTION_LABEL).orEmpty()
+                if (payload.isBlank()) return
+                val pendingResult = goAsync()
+                widgetScope.launch {
+                    try {
+                        val serverUrl = AppPrefs.getServerUrl(context)
+                        val ok = ServerApiClient.sendQuickReply(serverUrl, WidgetIntents.MASTER_ROOM_ID, payload)
+                        withContext(Dispatchers.Main) {
+                            if (ok) {
+                                val msg = if (label.isNotBlank()) "전송됨: $label" else "마스터로 전송되었습니다."
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "전송 실패 — 마스터 방을 엽니다.", Toast.LENGTH_SHORT).show()
+                                openMasterRoom(context)
+                            }
+                        }
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+            else -> openMasterRoom(context)
+        }
+    }
+
+    private fun openMasterRoom(context: Context) {
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(NotificationHelper.EXTRA_ROOM_ID, WidgetIntents.MASTER_ROOM_ID)
+        }
+        runCatching { context.startActivity(openIntent) }
     }
 
     companion object {
         const val ACTION_REFRESH = "app.oshyun.secondbrain.ACTION_REFRESH_MASTER_WIDGET"
+        const val ACTION_ITEM_CLICK = "app.oshyun.secondbrain.ACTION_MASTER_WIDGET_ITEM_CLICK"
+        const val EXTRA_ITEM_ACTION = "extra_widget_item_action"
+        const val EXTRA_ITEM_KEY = "extra_widget_item_key"
+        const val EXTRA_ACTION_PAYLOAD = "extra_widget_action_payload"
+        const val EXTRA_ACTION_LABEL = "extra_widget_action_label"
+
+        const val ITEM_ACTION_OPEN_MASTER = "open_master"
+        const val ITEM_ACTION_TOGGLE_STEP = "toggle_step"
+        const val ITEM_ACTION_TOGGLE_ACCORDION = "toggle_accordion"
+        const val ITEM_ACTION_SEND = "action_send"
+
         private const val REQ_OPEN_MASTER = 3001
         private const val REQ_VOICE = 3002
         private const val REQ_REFRESH = 3003
@@ -76,27 +149,46 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun notifyListChanged(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, MasterResponseWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                @Suppress("DEPRECATION")
+                manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_master_list)
+            }
+        }
+
         private suspend fun fetchAndRender(context: Context) {
             val serverUrl = AppPrefs.getServerUrl(context)
             val json = ServerApiClient.fetchMasterLatest(serverUrl)
             if (json != null && json.optBoolean("ok", false)) {
+                val msgId = if (json.has("messageId") && !json.isNull("messageId")) {
+                    json.optString("messageId", "").trim()
+                } else {
+                    ""
+                }
                 val summary = json.optString("summary", "").trim()
                 val body = json.optString("body", "").trim()
+                val blocksJson = json.optJSONArray("blocks")?.toString() ?: ""
                 val timeLabel = json.optString("createdAtLabel", "").trim()
                 val available = json.optBoolean("available", body.isNotEmpty() || summary.isNotEmpty())
                 if (available) {
                     AppPrefs.setMasterWidgetCache(
                         context = context,
+                        messageId = msgId,
                         summary = summary,
                         body = body.ifEmpty { summary },
+                        blocksJson = blocksJson,
                         timeLabel = timeLabel,
                         statusText = "",
                     )
                 } else {
                     AppPrefs.setMasterWidgetCache(
                         context = context,
+                        messageId = "",
                         summary = "",
                         body = "",
+                        blocksJson = "",
                         timeLabel = timeLabel,
                         statusText = "아직 마스터 응답이 없습니다.",
                     )
@@ -112,6 +204,7 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(ComponentName(context, MasterResponseWidgetProvider::class.java))
             if (ids.isNotEmpty()) {
                 updateWidgets(context, manager, ids)
+                @Suppress("DEPRECATION")
                 manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_master_list)
             }
         }
@@ -196,17 +289,20 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(R.id.widget_master_list, serviceIntent)
             views.setEmptyView(R.id.widget_master_list, R.id.widget_master_empty)
 
-            val listClickTemplate = Intent(context, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // API 31+에서 fillInIntent extras가 병합되려면 템플릿은 FLAG_MUTABLE이어야 함
+            val listTemplateIntent = Intent(context, MasterResponseWidgetProvider::class.java).apply {
+                action = ACTION_ITEM_CLICK
             }
-            val listTemplatePendingIntent = PendingIntent.getActivity(
+            val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val listTemplatePendingIntent = PendingIntent.getBroadcast(
                 context,
                 REQ_LIST_TEMPLATE,
-                listClickTemplate,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                listTemplateIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
             )
             views.setPendingIntentTemplate(R.id.widget_master_list, listTemplatePendingIntent)
 

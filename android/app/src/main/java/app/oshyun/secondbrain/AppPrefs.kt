@@ -9,8 +9,12 @@ object AppPrefs {
     private const val KEY_NOTIFICATION_MODE = "notification_mode"
     private const val KEY_MASTER_WIDGET_SUMMARY = "master_widget_summary"
     private const val KEY_MASTER_WIDGET_BODY = "master_widget_body"
+    private const val KEY_MASTER_WIDGET_BLOCKS = "master_widget_blocks_json"
+    private const val KEY_MASTER_WIDGET_MSG_ID = "master_widget_message_id"
     private const val KEY_MASTER_WIDGET_TIME = "master_widget_time"
     private const val KEY_MASTER_WIDGET_STATUS = "master_widget_status"
+    private const val KEY_MASTER_WIDGET_CHECKED_KEYS = "master_widget_checked_keys"
+    private const val KEY_MASTER_WIDGET_EXPANDED_KEYS = "master_widget_expanded_keys"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -42,8 +46,10 @@ object AppPrefs {
     }
 
     data class MasterWidgetCache(
+        val messageId: String,
         val summary: String,
         val body: String,
+        val blocksJson: String,
         val timeLabel: String,
         val statusText: String,
     )
@@ -51,8 +57,10 @@ object AppPrefs {
     fun getMasterWidgetCache(context: Context): MasterWidgetCache {
         val p = prefs(context)
         return MasterWidgetCache(
+            messageId = p.getString(KEY_MASTER_WIDGET_MSG_ID, "") ?: "",
             summary = p.getString(KEY_MASTER_WIDGET_SUMMARY, "") ?: "",
             body = p.getString(KEY_MASTER_WIDGET_BODY, "") ?: "",
+            blocksJson = p.getString(KEY_MASTER_WIDGET_BLOCKS, "") ?: "",
             timeLabel = p.getString(KEY_MASTER_WIDGET_TIME, "") ?: "",
             statusText = p.getString(KEY_MASTER_WIDGET_STATUS, "") ?: "",
         )
@@ -60,17 +68,61 @@ object AppPrefs {
 
     fun setMasterWidgetCache(
         context: Context,
+        messageId: String = "",
         summary: String,
         body: String,
+        blocksJson: String = "",
         timeLabel: String,
         statusText: String = "",
     ) {
-        prefs(context).edit()
+        val prevMsgId = prefs(context).getString(KEY_MASTER_WIDGET_MSG_ID, "") ?: ""
+        val editor = prefs(context).edit()
+            .putString(KEY_MASTER_WIDGET_MSG_ID, messageId)
             .putString(KEY_MASTER_WIDGET_SUMMARY, summary)
             .putString(KEY_MASTER_WIDGET_BODY, body)
+            .putString(KEY_MASTER_WIDGET_BLOCKS, blocksJson)
             .putString(KEY_MASTER_WIDGET_TIME, timeLabel)
             .putString(KEY_MASTER_WIDGET_STATUS, statusText)
-            .apply()
+        // 새 메시지가 도착하면 이전 메시지 전용 토글 상태를 정리해 누적 방지
+        if (messageId.isNotEmpty() && messageId != prevMsgId) {
+            editor.remove(KEY_MASTER_WIDGET_CHECKED_KEYS)
+            editor.remove(KEY_MASTER_WIDGET_EXPANDED_KEYS)
+        }
+        editor.apply()
+    }
+
+    fun getWidgetCheckedKeys(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_MASTER_WIDGET_CHECKED_KEYS, emptySet())?.toSet() ?: emptySet()
+
+    fun toggleWidgetCheckedKey(context: Context, key: String): Boolean {
+        if (key.isBlank()) return false
+        val next = getWidgetCheckedKeys(context).toMutableSet()
+        val nowChecked = if (next.contains(key)) {
+            next.remove(key)
+            false
+        } else {
+            next.add(key)
+            true
+        }
+        prefs(context).edit().putStringSet(KEY_MASTER_WIDGET_CHECKED_KEYS, next).apply()
+        return nowChecked
+    }
+
+    fun getWidgetExpandedKeys(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_MASTER_WIDGET_EXPANDED_KEYS, emptySet())?.toSet() ?: emptySet()
+
+    fun toggleWidgetExpandedKey(context: Context, key: String): Boolean {
+        if (key.isBlank()) return false
+        val next = getWidgetExpandedKeys(context).toMutableSet()
+        val nowExpanded = if (next.contains(key)) {
+            next.remove(key)
+            false
+        } else {
+            next.add(key)
+            true
+        }
+        prefs(context).edit().putStringSet(KEY_MASTER_WIDGET_EXPANDED_KEYS, next).apply()
+        return nowExpanded
     }
 
     fun setMasterWidgetStatus(context: Context, statusText: String) {
