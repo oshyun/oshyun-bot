@@ -85,6 +85,37 @@ class TestStreamlinedInstructions(unittest.TestCase):
             }
             rendered = build_agent_runtime_instruction(sample_agent, agents_map={})
             self.assertIn("A2UI 우선 원칙", rendered)
+            self.assertIn("참고문서·파일링크·출처 기본 숨김", rendered)
+
+    def test_hide_references_by_default_and_compact_policy(self) -> None:
+        """참고문서/파일링크/출처 기본 숨김 및 컴팩트 출력 정책이 전체 지침과 폴백에 일원화되었는지 검증."""
+        from bot.core.agent_defaults import (
+            CORE_ORCHESTRATOR_ROOM_ID,
+            EXPERT_CODING_ROOM_ID,
+            EXPERT_VAULT_ROOM_ID,
+            _builtin_defaults,
+            _needs_stale_prompt_refresh,
+        )
+        from bot.engine.engine_drivers import _FALLBACK_WEB_PROMPT, _VAULT_FIRST_DIRECTIVE
+
+        common = _load_instruction_file("common")
+        web = _load_instruction_file("web")
+        self.assertIn("참고문서·파일링크·출처 기본 숨김", common)
+        self.assertIn("참고문서·파일링크·출처 기본 숨김", web)
+        self.assertIn("기본 숨김", _FALLBACK_WEB_PROMPT)
+        self.assertNotIn("공유 링크를 제공한다", _FALLBACK_WEB_PROMPT)
+        self.assertIn("참고문서·파일링크·출처 기본 숨김", _VAULT_FIRST_DIRECTIVE)
+
+        defaults = _builtin_defaults()
+        vault_tpl = defaults[EXPERT_VAULT_ROOM_ID]["childPromptTemplate"]
+        self.assertNotIn("obsid.net 공유 링크와 함께", vault_tpl)
+        self.assertIn("기본 숨김", vault_tpl)
+        self.assertIn("기본 숨김", defaults[CORE_ORCHESTRATOR_ROOM_ID]["childPromptTemplate"])
+        self.assertIn("컴팩트", defaults[EXPERT_CODING_ROOM_ID]["childPromptTemplate"])
+
+        self.assertTrue(_needs_stale_prompt_refresh("obsid.net 공유 링크와 함께"))
+        self.assertTrue(_needs_stale_prompt_refresh("gemini-4-hydrogen"))
+        self.assertFalse(_needs_stale_prompt_refresh(vault_tpl))
 
 
 class TestRuntimeMetadataInjection(unittest.IsolatedAsyncioTestCase):

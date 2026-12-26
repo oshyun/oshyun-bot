@@ -42,6 +42,9 @@ _STALE_PROMPT_MARKERS: tuple[str, ...] = (
     "12/31까지 Flash 50% 할인",
     "gemini-3.8-flash",
     "gemini-4-argon",
+    "gemini-4-hydrogen",
+    "obsid.net 공유 링크와 함께",
+    "참고하거나 수정한 볼트 노트는",
 )
 
 _BUILTIN_REPO_MODE_MAP: dict[str, str] = {
@@ -91,10 +94,10 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "low",
             "systemPrompt": _read_repo_instruction("orchestrator"),
             "childPromptTemplate": (
-                "[마스터 직속 하위 세션 동작 규칙]\n"
-                "1. 불필요한 서론 없이 핵심 결론과 수치·근거부터 명확히 보고하라.\n"
-                "2. 볼트 정보 조회 시 `_bot/컨텍스트.md`를 우선 확인하고, 웹 검색은 볼트에 정보가 없을 때만 최소한으로 수행하라.\n"
-                "3. 구조화된 완료 보고·요약·목록·비교는 가능하면 A2UI 카드(```a2ui: callout/kv/steps/metrics 등)를 우선 사용하라."
+                "[마스터 직속 하위 세션 규칙]\n"
+                "1. 참고문서·파일링크·출처 목록은 기본 숨김(명시 요청 시에만 표시). 서론·배경·부가 팁·중복 카드 없이 결론·핵심 수치만 컴팩트 출력.\n"
+                "2. 볼트 조회는 `_bot/컨텍스트.md` 우선, 웹 검색은 볼트에 없을 때만 최소화.\n"
+                "3. 구조화 보고·목록·비교는 가능하면 A2UI 카드(```a2ui) 우선 사용."
             ),
             "injectChildTemplate": False,
             "delegationMode": "pure_orchestrator",
@@ -144,10 +147,10 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_vault"),
             "childPromptTemplate": (
-                "[세컨브레인 하위 워커 동작 규칙]\n"
-                "1. 탐색 우선순위: `_bot/컨텍스트.md`(L1→L2→L3) 우선 확인 후 `grep -rni` 검색을 활용하라 (웹 검색은 볼트에 없을 때만 최소화).\n"
-                "2. 5대 도메인 동시 동기화: 건강/실손보험, 할일, 식재료/살림, 금융/카드/자산, 자동차/유지비 변동 시 연관 노트를 일괄 갱신하라.\n"
-                "3. 문서 및 보고 컨벤션: 볼트 노트(.md) 내 마크다운 표 위키링크 별칭은 `\\|` 이스케이프를 준수하고, 채팅 보고 시에는 위키링크 `[[노트명]]`·`obsid.net` 공유 링크와 함께 구조화된 요약·목록·비교는 가능하면 A2UI 카드(```a2ui)를 우선 사용하라."
+                "[세컨브레인 하위 워커 규칙]\n"
+                "1. `_bot/컨텍스트.md`(L1→L2→L3) 우선 확인 후 `grep -rni` 탐색(웹 검색은 볼트에 없을 때만 최소화).\n"
+                "2. 5대 도메인(건강/실손·할일·식재료·금융/카드·차량) 변동 시 연관 노트 일괄 갱신.\n"
+                "3. 볼트 `.md` 파일 표 위키링크 별칭은 `\\|` 이스케이프 준수. 채팅 보고 시 참고문서·위키링크·`obsid.net` 링크·출처 목록은 기본 숨김(명시 요청 시에만 표시)하고, 결론·핵심 수치만 컴팩트하게 A2UI 카드(```a2ui) 우선 출력."
             ),
             "injectChildTemplate": True,
             "delegationMode": "pure_orchestrator",
@@ -173,10 +176,10 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_coding"),
             "childPromptTemplate": (
-                "[봇개발 하위 워커 동작 규칙]\n"
-                "1. 반드시 고유 `git worktree`를 생성하여 격리된 환경에서 코드를 수정하라 (`main` 직접 수정 절대 금지).\n"
-                "2. 작업 전후 단위 테스트(`PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests`)를 실행해 전수 통과를 확인하라.\n"
-                "3. 구현 완료 후 `/simplify` 정리, `main` 병합, 워크트리 제거, 필요한 서비스 재시작 및 `git push origin main` 후 변경 파일·테스트 결과·핵심 요약은 가능하면 A2UI 카드(```a2ui: `callout`/`kv`/`steps`)로 보고하라."
+                "[봇개발 하위 워커 규칙]\n"
+                "1. 고유 `git worktree`에서 격리 수정(`main` 직접 수정 금지).\n"
+                "2. 전후 단위 테스트(`PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests`) 통과 확인.\n"
+                "3. `/simplify`, `main` merge, 워크트리 제거, 필요한 서비스 재시작, `git push origin main` 후 참고·부가 설명·중복 카드 없이 핵심 변경·테스트·배포 결과만 컴팩트 A2UI 카드(```a2ui)로 보고."
             ),
             "injectChildTemplate": True,
             "delegationMode": "pure_orchestrator",

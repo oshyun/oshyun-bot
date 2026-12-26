@@ -46,7 +46,7 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, dict[str, str]] = {
         "category": "channel",
         "emoji": "",
         "color": "#64748b",
-        "description": "일반 웹 대화방 및 에이전트 하위 워커 세션 실행 시 적용되는 마크다운 서식, obsid.net 위키링크 및 간결한 결론 중심 보고 원칙",
+        "description": "일반 웹 대화방 및 에이전트 하위 워커 세션의 참고문서 기본 숨김, 극단적 컴팩트 출력, A2UI 우선 보고 원칙",
         "injectScope": "일반 대화방 및 하위 워커 세션 기본 실행 시(--add-dir web) 주입",
     },
 }
