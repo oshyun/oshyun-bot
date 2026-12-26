@@ -257,6 +257,13 @@ def _parse_stream(
     token_usage: dict = {}
     agy_text_deltas: list[str] = []
     agy_turn_has_error: bool = False
+    turn_is_error: bool = False
+    _RUNTIME_ABORT_ERROR_MARKERS = (
+        "작업이 취소되었습니다",
+        "사용자에 의해 취소되었습니다",
+        "데몬 재시작",
+        "서버 재시작으로 작업 중단",
+    )
 
     for ev in events:
         # assistant 블록 호환 포맷
@@ -315,10 +322,19 @@ def _parse_stream(
                     has_valid_turn_response = bool(
                         result_text or "".join(agy_text_deltas).strip()
                     )
-                    explicit_turn_error = bool(res_obj.get("turn_error")) or agy_turn_has_error
+                    err_str = str(res_obj.get("error") or "")
+                    is_runtime_abort_error = any(
+                        marker in err_str for marker in _RUNTIME_ABORT_ERROR_MARKERS
+                    )
+                    explicit_turn_error = (
+                        bool(res_obj.get("turn_error"))
+                        or agy_turn_has_error
+                        or is_runtime_abort_error
+                    )
                     if explicit_turn_error or not has_valid_turn_response:
                         err = res_obj.get("error")
                         result_text = f"⚠️ {err or result_text or '실행 오류'}"
+                        turn_is_error = True
                 usage = res_obj.get("usage") or {}
                 token_usage = usage
                 if actual_model is None:
@@ -344,6 +360,7 @@ def _parse_stream(
         result_text = result_event.get("result") or _NO_RESULT_TEXT
     if result_event.get("is_error"):
         result_text = f"⚠️ {result_text}"
+        turn_is_error = True
 
     # 원본 스트림을 그대로 로그에 기록. 세션 구분선 + 원본 JSONL 라인.
     _append_session_log(out)
@@ -354,4 +371,5 @@ def _parse_stream(
         "cost": cost,
         "model": actual_model,
         "usage": token_usage,
+        "is_error": turn_is_error,
     }

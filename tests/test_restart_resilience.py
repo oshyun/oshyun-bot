@@ -266,8 +266,60 @@ class TestWebJobReattachment(unittest.IsolatedAsyncioTestCase):
 
             # 2. 마스터 보고 실패 전달 확인
             mock_notify.assert_awaited_once_with(
-                "room-fail", task_id, "서버 재시작으로 작업 중단됨", is_success=False
+                "room-fail", task_id, "서버 재시작으로 작업 중단됨", is_success=False, silent_notification=True
             )
+
+    async def test_recover_single_web_job_daemon_restart_error_marked_failed(self):
+        """ACP 데몬 재시작 에러 응답은 interrupted=False 여도 done/cancelled 가 아닌 failed 로 기록된다."""
+        task = master_tasks.create_task(
+            room_id="room-daemon-err",
+            instruction="재시작 중 실행되던 작업",
+        )
+        task_id = task["id"]
+
+        dummy_out = os.path.join(self.tmp_dir, "daemon-err.jsonl")
+        with open(dummy_out, "w", encoding="utf-8") as f:
+            f.write("")
+
+        real_msg_id = chat_db.add_message(
+            room_id="room-daemon-err",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+
+        rec = {
+            "job_id": "job-daemon-err-1",
+            "room_id": "room-daemon-err",
+            "msg_id": real_msg_id,
+            "pid": None,
+            "out_file": dummy_out,
+            "err_file": None,
+            "started_at": time.time() - 20,
+            "session_id": "sess-daemon-err",
+            "task_id": task_id,
+            "user_text": "재시작 중 실행되던 작업",
+        }
+
+        mock_notify = AsyncMock()
+        fake_output = {
+            "result": "⚠️ ACP 데몬 재시작으로 작업이 중단되었습니다.",
+            "session_id": "sess-daemon-err",
+            "interrupted": False,
+            "is_error": True,
+        }
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=False), \
+             patch.object(web_execution, "watch_agent", new_callable=AsyncMock, return_value=fake_output), \
+             patch.object(web_execution, "_notify_master_agent", mock_notify):
+            await web_execution._recover_single_web_job("job-daemon-err-1", rec)
+
+        t_after = master_tasks.get_task(task_id)
+        self.assertEqual(t_after["status"], "failed")
+        self.assertFalse(t_after.get("user_cancelled"))
+        mock_notify.assert_awaited_once_with(
+            "room-daemon-err", task_id, "서버 재시작으로 작업 중단됨", is_success=False, silent_notification=True
+        )
 
     async def test_recover_single_web_job_registers_active_watch_task_and_busy(self):
         """재부착 시 _active_watch_tasks 에 태스크가 등록되고 is_room_busy 가 True 를 반환한다."""

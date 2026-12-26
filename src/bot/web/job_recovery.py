@@ -345,9 +345,14 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
         except Exception as db_err:
             logger.warning("[web_jobs] 복구 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
 
+    is_error_reply = bool(
+        agent_output.get("is_error")
+        or (reply_text and reply_text.startswith("⚠️ "))
+    )
     is_success = bool(
         reply_text
         and not agent_output.get("interrupted")
+        and not is_error_reply
         and reply_text not in ("⚠️ 서버 재시작으로 답변이 중단되었습니다.", "⚠️ 작업이 중단되었습니다.")
     )
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
@@ -356,8 +361,18 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
             current_chat_db.update_room_status(room_id, final_rec_st, active_job_id=None, run_updated_at=time.time())
         except Exception:
             pass
+    is_restart_interrupted = bool(
+        reply_text and ("데몬 재시작" in reply_text or "서버 재시작" in reply_text)
+    )
     is_user_cancelled_reply = bool(
-        reply_text and ("🛑" in reply_text or "사용자에 의해 실행이 중단되었습니다" in reply_text or "작업이 취소되었습니다" in reply_text)
+        not is_restart_interrupted
+        and reply_text
+        and (
+            "🛑" in reply_text
+            or "사용자에 의해 실행이 중단되었습니다" in reply_text
+            or "사용자에 의해 취소되었습니다" in reply_text
+            or "작업이 취소되었습니다" in reply_text
+        )
     )
     if task_id:
         if is_user_cancelled_reply or (task_rec and _is_task_rec_aborted(task_rec)):

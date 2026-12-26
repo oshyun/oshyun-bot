@@ -413,9 +413,22 @@ class ACPDaemonServer:
                     status="OK",
                 )
         except asyncio.CancelledError:
-            rec.status = "cancelled"
-            rec.returncode = -15
-            writer.emit_result(text=writer.accumulated_text, status="ERROR", error="작업이 취소되었습니다.")
+            if self._shutting_down:
+                rec.status = "interrupted"
+                rec.returncode = -15
+                writer.emit_result(
+                    text=writer.accumulated_text,
+                    status="ERROR",
+                    error="ACP 데몬 재시작으로 작업이 중단되었습니다.",
+                )
+            else:
+                rec.status = "cancelled"
+                rec.returncode = -15
+                writer.emit_result(
+                    text=writer.accumulated_text,
+                    status="ERROR",
+                    error="작업이 취소되었습니다.",
+                )
             raise
         except Exception as exc:
             logger.error("[acp_daemon] job(%s) 실행 오류: %s", rec.handle_id, exc)
