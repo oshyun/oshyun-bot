@@ -95,9 +95,9 @@ class TestUnreadClearOptimistic(unittest.TestCase):
         self.assertIn("t.reviewed = true", b)
         self.assertIn("fetch('/api/orchestrator/task/update'", b)
 
-        # 2. 현재 선택된 방(isCur)은 읽음 점이 뜨지 않도록 억제하는 로직 확인
-        self.assertIn("const isCur = (r.id === currentRoomId);", b)
-        self.assertIn("const isUnread = !isCur && Boolean(r.unread || hasPendingTask);", b)
+        # 2. 현재 선택된 방(currentRoomId)은 읽음 점이 뜨지 않도록 억제하는 로직 확인
+        self.assertIn("if (!r || r.id === currentRoomId) return false;", b)
+        self.assertIn("const isUnread = isRoomUnread(r);", b)
 
         # 3. ws.js 응답 도착 시 현재 보고 있는 방이면 unread=false 유지 및 백그라운드 태스크 reviewed 동기화 확인
         self.assertIn("targetRoom.unread = false;", b)
@@ -113,9 +113,9 @@ class TestUnreadDotInstantClear(unittest.TestCase):
         self.assertIn("t.reviewed = true;", b)
         self.assertIn("/api/orchestrator/task/update", b)
         
-        # 2. 현재 열려 있는 대화방(isCur)에서는 unread 및 pendingTask 파란 점이 생기지 않음
-        self.assertIn("const isCur = (r.id === currentRoomId);", b)
-        self.assertIn("const isUnread = !isCur && Boolean(r.unread || hasPendingTask);", b)
+        # 2. 현재 열려 있는 대화방에서는 unread 및 pendingTask 파란 점이 생기지 않음
+        self.assertIn("if (!r || r.id === currentRoomId) return false;", b)
+        self.assertIn("const isUnread = isRoomUnread(r);", b)
         
         # 3. ws.js result 수신 시 현재 보고 있는 방은 unread = false 유지, 다른 방은 unread = true
         self.assertIn("if (targetRoom.id === currentRoomId) {", b)

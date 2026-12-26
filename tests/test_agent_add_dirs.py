@@ -39,8 +39,8 @@ class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(vault)
         self.assertIn("addDirs", vault)
-        # 세컨브레인은 볼트 경로가 포함되어야 함
-        self.assertIn(agent_configs.WORKDIR, vault["addDirs"])
+        # 세컨브레인은 기본 workdir 로 볼트 경로를 직접 사용하며 addDirs 중복 마운트를 피함
+        self.assertEqual(vault["workdir"], agent_configs.WORKDIR)
 
         self.assertIsNotNone(coding)
         self.assertIn("addDirs", coding)

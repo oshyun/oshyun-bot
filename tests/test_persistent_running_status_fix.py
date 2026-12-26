@@ -246,7 +246,7 @@ class TestPersistentRunningStatusFrontend(unittest.TestCase):
         js_dir = repo_root / "src" / "bot" / "web" / "static" / "js"
         for fname in (
             "core-icons.js", "core.js", "core-preferences.js",
-            "rooms-sync.js", "ws.js", "composer.js",
+            "rooms-sync.js", "ws-live-state.js", "ws.js", "composer.js",
             "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js",
             "voice.js", "settings-notifications.js", "settings-google.js", "settings.js",
         ):
@@ -387,7 +387,7 @@ class TestPersistentRunningStatusFrontend(unittest.TestCase):
         vm.createContext(ctx);
 
         for (const f of [
-          'core-icons.js', 'core.js', 'rooms-sync.js', 'ws.js',
+          'core-icons.js', 'core.js', 'rooms-sync.js', 'ws-live-state.js', 'ws.js',
           'messages-subagents.js', 'messages-actions.js', 'messages.js', 'messages-flat-timeline.js', 'messages-turns.js',
         ]) {
           vm.runInContext(fs.readFileSync('src/bot/web/static/js/' + f, 'utf8'), ctx);

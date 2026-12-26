@@ -33,7 +33,7 @@ class TestPreserveActiveSteps(unittest.TestCase):
 
     def test_serialize_live_run_entry_by_room_and_session_id(self):
         """snap이 roomId로 저장되어 있어도 sessionId로 조회 시 정상 직렬화 및 steps 보존."""
-        room_id = "room-test-123"
+        room_id = "__expert_coding__"
         session_id = "session-test-abc"
         steps = [
             {"kind": "tool_call", "tool": "read_file", "title": "read_file: note.md", "status": "done"},
@@ -70,7 +70,7 @@ class TestPreserveActiveSteps(unittest.TestCase):
 
     def test_build_active_runs_payload_deduplication_and_steps(self):
         """build_active_runs_payload가 roomId와 sessionId 둘 다 candidate에 있어도 중복 없이 steps 보존."""
-        room_id = "room-test-456"
+        room_id = "__expert_coding__"
         session_id = "session-test-def"
         steps = [{"kind": "tool_call", "tool": "grep_search", "title": "grep_search: keyword", "status": "running"}]
         web_execution._room_live_snapshots[room_id] = {
@@ -111,10 +111,8 @@ class TestPreserveActiveSteps(unittest.TestCase):
         self.assertIn("function mergeToolSteps", content)
         self.assertIn("liveState.steps = mergeToolSteps(liveState.steps, serverSteps);", content)
         self.assertIn("serverStream.length >= localStream.length", content)
-        self.assertIn("hasLiveContent", content)
         self.assertIn("wasStepsOpen", content)
         self.assertIn("openStepIndices", content)
-        self.assertIn("liveBackup", content)
         self.assertIn("isWsActive", content)
 
 

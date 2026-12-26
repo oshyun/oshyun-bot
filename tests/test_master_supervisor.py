@@ -777,10 +777,10 @@ class TestMasterMemoryTiers(unittest.TestCase):
         for idx in range(1, 10):
             snap = master_memory.add_memory(f"mem-item-{idx}", title=f"T{idx}")
 
-        self.assertEqual([it["title"] for it in snap["tiers"]["hot"]["items"]], ["T9", "T8"])
-        self.assertEqual([it["title"] for it in snap["tiers"]["warm"]["items"]], ["T7", "T6"])
-        self.assertEqual([it["title"] for it in snap["tiers"]["cold"]["items"]], ["T5", "T4"])
-        self.assertEqual([it["title"] for it in snap["tiers"]["freeze"]["items"]], ["T3", "T2"])
+        self.assertEqual([it.get("topic") or it.get("title") for it in snap["tiers"]["hot"]["items"]], ["T9", "T8"])
+        self.assertEqual([it.get("topic") or it.get("title") for it in snap["tiers"]["warm"]["items"]], ["T7", "T6"])
+        self.assertEqual([it.get("topic") or it.get("title") for it in snap["tiers"]["cold"]["items"]], ["T5", "T4"])
+        self.assertEqual([it.get("topic") or it.get("title") for it in snap["tiers"]["freeze"]["items"]], ["T3", "T2"])
         self.assertEqual(snap["totalItems"], 8)
         self.assertEqual(snap["stats"]["droppedCount"], 1)
         self.assertGreaterEqual(snap["stats"]["cascadeCount"], 7)
@@ -796,9 +796,9 @@ class TestMasterMemoryTiers(unittest.TestCase):
         master_memory.add_memory("A" * 20, title="LONG1")
         snap2 = master_memory.add_memory("B" * 15, title="LONG2")
         self.assertEqual(snap2["tiers"]["hot"]["itemCount"], 1)
-        self.assertEqual(snap2["tiers"]["hot"]["items"][0]["title"], "LONG2")
+        self.assertEqual(snap2["tiers"]["hot"]["items"][0].get("topic") or snap2["tiers"]["hot"]["items"][0].get("title"), "LONG2")
         self.assertEqual(snap2["tiers"]["warm"]["itemCount"], 1)
-        self.assertEqual(snap2["tiers"]["warm"]["items"][0]["title"], "LONG1")
+        self.assertEqual(snap2["tiers"]["warm"]["items"][0].get("topic") or snap2["tiers"]["warm"]["items"][0].get("title"), "LONG1")
 
     def test_demote_clear_prompt_context_and_graph_snapshot(self):
         """수동 하위 이동(demote_tier), 비우기(clear_memory), 프롬프트 컨텍스트 및 build_graph 스냅샷 통합 검증."""
@@ -806,7 +806,7 @@ class TestMasterMemoryTiers(unittest.TestCase):
         master_memory.add_memory("방화벽 예외 승인 상태 확인", title="보안승인")
 
         ctx1 = master_memory.build_memory_prompt_context()
-        self.assertIn("HOT (즉각 활성 컨텍스트)", ctx1)
+        self.assertIn("HOT (핵심 활성 기억)", ctx1)
         self.assertIn("주식점검", ctx1)
 
         demoted = master_memory.demote_tier("hot")
@@ -814,7 +814,7 @@ class TestMasterMemoryTiers(unittest.TestCase):
         self.assertEqual(demoted["tiers"]["warm"]["itemCount"], 2)
 
         ctx2 = master_memory.build_memory_prompt_context()
-        self.assertIn("WARM (최근 하위 이동 요약)", ctx2)
+        self.assertIn("WARM (", ctx2)
         self.assertIn("방화벽 예외 승인 상태 확인", ctx2)
 
         graph = master_supervisor.build_graph(

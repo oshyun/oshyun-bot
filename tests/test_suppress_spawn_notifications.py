@@ -218,6 +218,7 @@ class TestSuppressSpawnNotifications(unittest.IsolatedAsyncioTestCase):
                 task_id="task-123",
                 result_text="버그 분석 완료: 정적 규칙 복사 로직을 수정했습니다.",
                 is_success=True,
+                silent_notification=True,
             )
 
             broadcast_calls = [call.args[0] for call in broadcast_mock.call_args_list if call.args]

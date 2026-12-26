@@ -179,7 +179,16 @@ class TestTurnExecutionNpayHook(unittest.TestCase):
             mock.patch.object(npay_command, "WORKDIR", vault_dir), \
             mock.patch.object(turn_execution, "chat_db", fake_db), \
             mock.patch.object(turn_execution, "broadcast_ws_json", fake_broadcast), \
-            mock.patch.object(turn_execution, "spawn_agent") as mock_spawn:
+            mock.patch.object(turn_execution, "spawn_agent") as mock_spawn, \
+            mock.patch.object(
+                turn_execution,
+                "_get_mod_attr",
+                side_effect=lambda name, fallback=None: {
+                    "chat_db": fake_db,
+                    "broadcast_ws_json": fake_broadcast,
+                    "spawn_agent": mock_spawn,
+                }.get(name, fallback),
+            ):
             res = asyncio.run(
                 turn_execution.execute_chat_turn(
                     f"/npay\n{SAMPLE_TEXT}",

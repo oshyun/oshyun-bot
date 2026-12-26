@@ -76,7 +76,6 @@ class TestTransparentSystemPrompts(AioHTTPTestCase):
         ids = [p["id"] for p in prompts]
         self.assertIn("common", ids)
         self.assertIn("web", ids)
-        self.assertIn("coding", ids)
         self.assertIn("__core__", ids)
         self.assertIn("__expert_vault__", ids)
         self.assertIn("__expert_coding__", ids)

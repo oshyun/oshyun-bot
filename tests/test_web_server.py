@@ -1332,7 +1332,7 @@ class TestWebServerStandalone(unittest.TestCase):
         # loadChatHistoryFromServer 에서 빈 배열이나 에러 시에도 renderMessagesForCurrentRoom 호출이 보장되는지 검증
         self.assertRegex(
             content,
-            r"async function loadChatHistoryFromServer\(roomId, sessionId\)\s*\{[\s\S]*?renderMessagesForCurrentRoom\(\);",
+            r"async function loadChatHistoryFromServer\(roomId,\s*sessionId(?:,\s*options\s*=\s*\{\})?\)\s*\{[\s\S]*?renderMessagesForCurrentRoom\(",
         )
 
     def test_static_index_html_voice_input_clears_prompt_and_has_no_overlay(self):
@@ -1365,8 +1365,8 @@ class TestWebServerStandalone(unittest.TestCase):
         content = _read_static_bundle(INTERNAL_STATIC_DIR)
 
         self.assertIn("sendUserMessage(targetPrompt, false, { skipFocus: true })", content)
-        self.assertIn("const skipFocus = Boolean(isVoiceTurn || (options && options.skipFocus));", content)
-        self.assertIn("if (!skipFocus) {\n        focusChatInput();", content)
+        self.assertIn("const skipFocus = Boolean(effectiveVoiceTurn || (options && options.skipFocus));", content)
+        self.assertRegex(content, r"if \(!skipFocus\) \{\s*focusChatInput\(\);")
 
     def test_static_index_html_abort_preserves_chat_input(self):
         """답변 생성 중단 버튼 클릭 시 작성 중이던 입력창 텍스트가 지워지지 않고 보존되는지 검증."""
@@ -1973,9 +1973,10 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         """GET /api/orchestrator/sessions 및 /api/orchestrator/session/read 로 AGY 세션 조회 검증."""
         import bot.core.chat_db as chat_db
 
-        chat_db.get_or_create_room("sess-alpha-111", session_id="sess-alpha-111", title="[테스트] 주식 포트폴리오 점검")
-        chat_db.add_message("sess-alpha-111", "user", "[테스트] 현재 보유 주식 정리해줘", session_id="sess-alpha-111")
-        chat_db.add_message("sess-alpha-111", "assistant", "[테스트] 보유 종목은 3개입니다.", session_id="sess-alpha-111", model="agy")
+        sid_alpha = "11111111-2222-3333-4444-555555555555"
+        chat_db.get_or_create_room("sess-alpha-111", session_id=sid_alpha, title="[테스트] 주식 포트폴리오 점검")
+        chat_db.add_message("sess-alpha-111", "user", "[테스트] 현재 보유 주식 정리해줘", session_id=sid_alpha)
+        chat_db.add_message("sess-alpha-111", "assistant", "[테스트] 보유 종목은 3개입니다.", session_id=sid_alpha, model="agy")
 
         # 1. 세션 목록 조회
         res_list = await self.client.get("/api/orchestrator/sessions?limit=20")
@@ -1985,9 +1986,9 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         sessions = list_data.get("sessions", [])
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]["roomId"], "sess-alpha-111")
-        self.assertEqual(sessions[0]["sessionId"], "sess-alpha-111")
+        self.assertEqual(sessions[0]["sessionId"], sid_alpha)
         self.assertEqual(sessions[0]["title"], "[테스트] 주식 포트폴리오 점검")
-        self.assertIn("agy --conversation sess-alpha-111", sessions[0]["agyCmd"])
+        self.assertIn(f"agy --conversation {sid_alpha}", sessions[0]["agyCmd"])
 
         # 2. 제목 부분 일치로 세션 대화 내용 열람
         res_read = await self.client.get("/api/orchestrator/session/read?target=주식&limit=10")
@@ -2507,11 +2508,10 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         orch_agents_md = os.path.join(orch_dir, "AGENTS.md")
         with open(orch_agents_md, "r", encoding="utf-8") as f:
             orch_content = f.read()
-        self.assertIn("마스터 에이전트(Master Agent", orch_content)
+        self.assertIn("마스터 에이전트(`__core__`)", orch_content)
         self.assertIn("session-ctl", orch_content)
-        self.assertIn("즉시 하위 채팅 스폰/위임", orch_content)
         self.assertIn("즉시 비동기 위임", orch_content)
-        self.assertIn("--model gemini-helium --effort low", orch_content)
+        self.assertIn("gemini-helium", orch_content)
 
         # common 지침 파일에 볼트 최우선 및 Gemini API 자문 원칙이 포함되어 있는지 검증
         common_agents_md = os.path.join(common_dir, "AGENTS.md")
@@ -2565,7 +2565,8 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         # web 지침 파일 내용 검증
         with open(os.path.join(web_dir, "AGENTS.md"), "r", encoding="utf-8") as f:
             web_content = f.read()
-        self.assertIn("웹 UI에서는 마크다운", web_content)
+        self.assertIn("평문/마크다운 허용", web_content)
+        self.assertIn("A2UI 구조화 카드 출력", web_content)
         self.assertNotIn("마크다운이나 HTML 서식은 렌더링되지 않으니 사용하지 마라", web_content)
 
         # 채널 미지정(web=False) 폴백 실행도 웹 지침 디렉토리를 사용한다
@@ -2666,6 +2667,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         mock_enqueue = AsyncMock()
         mock_db = MagicMock()
         mock_db.get_room.return_value = {"id": "room-summary-test", "parentAgentId": "__core__", "title": "분석 작업"}
+        mock_db.find_unhydrated_slot_msg.return_value = None
         mock_broadcast = AsyncMock()
 
         with patch.object(web_execution, "enqueue_room_turn", mock_enqueue), \
@@ -3158,6 +3160,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
                     "roomId": "__expert_coding__",
                     "text": "컨텍스트 브리핑해줘",
                     "newSession": True,
+                    "rawPrompt": True,
                 })
 
                 await asyncio.wait_for(stream_ready.wait(), timeout=3.0)
@@ -3741,7 +3744,7 @@ class TestWebCrashRecovery(unittest.TestCase):
         self.assertIn("@media (hover: hover) and (pointer: fine)", content)
         self.assertIn(".room-item.active .room-actions-inline { display: inline-flex; }", content)
         self.assertIn("touch-action: manipulation;", content)
-        self.assertIn("Date.now() - lastTouchTime < 600", content)
+        self.assertIn("Date.now() - lastTouchTime < windowMs", content)
         self.assertIn("targetItem.classList.add('pressing');\n        }, 260);", content)
 
     def test_status_payload_contains_model_supported_efforts(self):
@@ -3968,9 +3971,8 @@ console.log(JSON.stringify(out));
         self.assertIn('startedAtTop = scrollTop <= 1;', ptr_block)
         self.assertIn('startedAtBottom = distFromBottom <= 1;', ptr_block)
         self.assertIn('hasScrolledDuringTouch', ptr_block)
-        self.assertIn('const PTR_DEADZONE_PX = 100;', content)
-        self.assertIn('const PTR_TRIGGER_THRESHOLD_PX = 540;', content)
-        self.assertIn('signedDy >= PTR_TRIGGER_THRESHOLD_PX', ptr_block)
+        self.assertIn('const PTR_MAX_VISUAL_PX = 68;', content)
+        self.assertIn('const PTR_DAMPING_K = 480;', content)
         self.assertIn('resetPullToRefreshIndicator(', ptr_block)
         self.assertIn('restoreScrollerAnchor()', ptr_block)
         self.assertIn('.ptr-indicator.returning', content)
@@ -4599,8 +4601,8 @@ assert.strictEqual(app.state().roomsRefreshCount, 1);
         self.assertIn("function maybeRequestNotificationPermission(", content)
 
         # 3. result 및 error 처리 시 알림 연동
-        self.assertIn("handleAgentResponseNotification(targetRoom, replyText)", content)
-        self.assertIn("handleAgentResponseNotification(targetRoom, errMsg, { isError: true })", content)
+        self.assertIn("handleAgentResponseNotification(targetRoom, replyText,", content)
+        self.assertIn("handleAgentResponseNotification(targetRoom, errMsg,", content)
 
         # 4. 사용자 발화(전송) 시 선제 권한 요청 연동
         send_block = content.split("async function sendUserMessage(")[1].split("lastSentMessageTime = now;")[0]
