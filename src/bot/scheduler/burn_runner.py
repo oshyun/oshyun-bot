@@ -703,3 +703,177 @@ async def recover_stuck_burn_tasks(
             vault_log("🔄 버닝 복구/재트리거", f"{title} (세션: {session_id})")
 
     return recovered_count
+
+
+# ─── 드레인 모드: 주간 잔여 쿼터가 floor 이하가 될 때까지 개선 작업을 연속 실행 ───
+
+DRAIN_MODEL_DEFAULT = "gemini-4-neon"
+DRAIN_FLOOR_PCT = 2
+DRAIN_MAX_ITERATIONS = 200
+DRAIN_MAX_FAILURES = 3
+DRAIN_5H_MIN_PCT = 5
+DRAIN_WAIT_SEC = 600
+DRAIN_MAX_WAITS = 60
+
+_drain_task: asyncio.Task | None = None
+
+
+def _extract_bucket_pct(usage_data: dict[str, Any] | None, *, weekly: bool) -> int | None:
+    """AGY 쿼터 데이터에서 주간(weekly=True) 또는 5시간 버킷의 잔여율(%)을 추출한다."""
+    if not usage_data:
+        return None
+    for g in usage_data.get("command", {}).get("data", {}).get("groups", []):
+        for b in g.get("buckets", []):
+            w = str(b.get("window", "")).lower()
+            name = str(b.get("name", "")).lower()
+            is_weekly = "weekly" in w or "weekly" in name
+            is_5h = "5h" in w or "five hour" in name
+            if (weekly and is_weekly) or (not weekly and is_5h and not b.get("disabled")):
+                frac = b.get("remaining_fraction")
+                if frac is not None:
+                    return int(round(frac * 100))
+    return None
+
+
+def _mark_drain(**fields: Any) -> None:
+    state = _get_burn_state()
+    drain = dict(state.get("drain") or {})
+    drain.update(fields)
+    state["drain"] = drain
+    _save_burn_state(state)
+
+
+def is_drain_running() -> bool:
+    return _drain_task is not None and not _drain_task.done()
+
+
+async def run_burn_drain(
+    *,
+    bot,
+    chat_id: int,
+    send_to_chat,
+    model: str | None = None,
+    floor_pct: int = DRAIN_FLOOR_PCT,
+    vault_log=None,
+    max_iterations: int = DRAIN_MAX_ITERATIONS,
+    task_id: str | None = None,
+) -> str:
+    """주간 잔여 쿼터가 floor_pct 이하가 되거나 중단 사유가 생길 때까지 버닝 작업을 연속 실행한다.
+
+    반환값: 종료 사유 문자열.
+    """
+    eff_model = model or DRAIN_MODEL_DEFAULT
+    floor = max(0, min(50, int(floor_pct)))
+    now_iso = lambda: datetime.datetime.now().astimezone().isoformat(timespec="seconds")  # noqa: E731
+    _mark_drain(
+        active=True, started_at=now_iso(), finished_at=None, floor_pct=floor, model=eff_model,
+        task_id=task_id, iterations=0, stopped_reason=None,
+    )
+    iterations = failures = waits = 0
+    reason = "max_iterations"
+    while iterations < max_iterations:
+        usage, _ = await get_agy_usage_data()
+        pct = _extract_bucket_pct(usage, weekly=True)
+        if pct is None:
+            reason = "usage_unavailable"
+            break
+        _mark_drain(last_pct=pct, iterations=iterations)
+        if pct <= floor:
+            reason = f"weekly_floor({pct}% <= {floor}%)"
+            break
+
+        five_pct = _extract_bucket_pct(usage, weekly=False)
+        busy = any(t.get("status") == "running" for t in burn_todo.list_all())
+        if busy or (five_pct is not None and five_pct < DRAIN_5H_MIN_PCT):
+            waits += 1
+            if waits > DRAIN_MAX_WAITS:
+                reason = "wait_timeout"
+                break
+            await asyncio.sleep(DRAIN_WAIT_SEC if not busy else 60)
+            continue
+
+        task = burn_todo.get_task(task_id) if task_id else burn_todo.get_next_pending()
+        if not task:
+            reason = "no_task"
+            break
+        iterations += 1
+        ok = False
+        try:
+            await execute_burn_task(
+                task, bot=bot, chat_id=chat_id, send_to_chat=send_to_chat, model=eff_model, vault_log=vault_log,
+            )
+            after = burn_todo.get_task(task["id"])
+            ok = bool(after and after.get("status") == "completed")
+        except Exception:
+            logger.exception("[burn_drain] 작업 실행 예외: %s", task.get("id"))
+        failures = 0 if ok else failures + 1
+        if failures >= DRAIN_MAX_FAILURES:
+            reason = "consecutive_failures"
+            break
+
+    _mark_drain(active=False, finished_at=now_iso(), iterations=iterations, stopped_reason=reason)
+    try:
+        await send_to_chat(
+            bot, chat_id,
+            f"🏁 **[토큰 버닝 드레인 종료]** 사유: `{reason}` · 실행 {iterations}회 · 모델 `{eff_model}`",
+        )
+    except Exception:
+        logger.warning("[burn_drain] 종료 알림 전송 실패", exc_info=True)
+    return reason
+
+
+def start_burn_drain(**kwargs: Any) -> bool:
+    """드레인 루프를 백그라운드로 기동한다. 이미 실행 중이면 False."""
+    global _drain_task
+    if is_drain_running():
+        return False
+    _drain_task = asyncio.create_task(run_burn_drain(**kwargs))
+    return True
+
+
+def schedule_burn_drain(
+    start_at: str, *, model: str | None = None, floor_pct: int = DRAIN_FLOOR_PCT, task_id: str | None = None,
+) -> dict[str, Any]:
+    """start_at(ISO8601) 시각 이후 스케줄러 루프가 드레인을 자동 기동하도록 예약한다."""
+    datetime.datetime.fromisoformat(start_at)  # 형식 검증(ValueError 전파)
+    state = _get_burn_state()
+    entry = {
+        "start_at": start_at, "model": model or DRAIN_MODEL_DEFAULT,
+        "floor_pct": int(floor_pct), "task_id": task_id, "fired": False,
+    }
+    state["drain_schedule"] = entry
+    _save_burn_state(state)
+    return entry
+
+
+async def maybe_start_scheduled_drain(*, bot, chat_id: int, send_to_chat, vault_log=None) -> bool:
+    """예약 시각 도래 또는 재시작으로 끊긴 활성 드레인을 감지해 기동한다(매분 호출용)."""
+    if is_drain_running():
+        return False
+    state = _get_burn_state()
+    sched = state.get("drain_schedule") or {}
+    drain = state.get("drain") or {}
+    params: dict[str, Any] | None = None
+
+    if sched and not sched.get("fired"):
+        try:
+            due = datetime.datetime.fromisoformat(str(sched["start_at"]))
+            if due.tzinfo is None:
+                due = due.astimezone()
+        except (KeyError, ValueError):
+            return False
+        if datetime.datetime.now().astimezone() >= due:
+            sched["fired"] = True
+            state["drain_schedule"] = sched
+            _save_burn_state(state)
+            params = sched
+    elif drain.get("active"):  # 서버 재시작으로 루프만 끊긴 경우 이어서 재개
+        params = drain
+
+    if not params:
+        return False
+    return start_burn_drain(
+        bot=bot, chat_id=chat_id, send_to_chat=send_to_chat, vault_log=vault_log,
+        model=params.get("model"), floor_pct=params.get("floor_pct", DRAIN_FLOOR_PCT),
+        task_id=params.get("task_id"),
+    )

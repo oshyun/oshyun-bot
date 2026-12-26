@@ -383,6 +383,28 @@ async def handle_burn_run(request: web.Request) -> web.Response:
 
     from bot.web.server import _notify_web_chat
 
+    if body.get("drain"):
+        model = str(body.get("model") or "").strip() or None
+        try:
+            floor_pct = int(body.get("floorPct", burn_runner.DRAIN_FLOOR_PCT))
+        except (TypeError, ValueError):
+            floor_pct = burn_runner.DRAIN_FLOOR_PCT
+        start_at = str(body.get("startAt") or "").strip()
+        if start_at:
+            try:
+                entry = burn_runner.schedule_burn_drain(start_at, model=model, floor_pct=floor_pct, task_id=task_id)
+            except ValueError:
+                return web.json_response({"status": "error", "error": "startAt 은 ISO8601 형식이어야 합니다."}, status=400)
+            await _broadcast_automation_update("burn")
+            return web.json_response({"status": "ok", "scheduled": entry})
+        started = burn_runner.start_burn_drain(
+            bot=None, chat_id=0, send_to_chat=_notify_web_chat, vault_log=vault_log,
+            model=model, floor_pct=floor_pct, task_id=task_id,
+        )
+        if not started:
+            return web.json_response({"status": "error", "error": "이미 드레인이 실행 중입니다."}, status=409)
+        return web.json_response({"status": "ok", "message": "토큰 버닝 드레인을 시작했습니다."})
+
     async def _run_and_notify() -> None:
         try:
             await burn_runner.run_auto_burn_pipeline(
