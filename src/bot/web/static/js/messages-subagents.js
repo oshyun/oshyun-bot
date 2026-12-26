@@ -223,7 +223,7 @@ function isValidChildRoomId(id) {
   if (!clean) return false;
   const orchIds = (typeof ORCHESTRATOR_ROOM_IDS !== 'undefined' && Array.isArray(ORCHESTRATOR_ROOM_IDS))
     ? ORCHESTRATOR_ROOM_IDS
-    : [CORE_ROOM_ID, '__expert_vault__', '__expert_coding__', '__expert_general__'];
+    : [CORE_ROOM_ID, '__expert_vault__', '__expert_coding__'];
   if (orchIds.includes(clean)) return false;
   if (clean === CORE_ROOM_ID || clean === EXPERT_VAULT_ROOM_ID || clean === EXPERT_CODING_ROOM_ID || clean === EXPERT_GENERAL_ROOM_ID) return false;
   if (typeof currentRoomId !== 'undefined' && clean === currentRoomId) return false;

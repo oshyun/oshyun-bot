@@ -116,7 +116,6 @@
   function getAvailableAgents() {
     const fallback = [
       { id: '__core__', name: BUILTIN_AGENT_NAMES['__core__'] },
-      { id: '__expert_general__', name: BUILTIN_AGENT_NAMES['__expert_general__'] },
       { id: '__expert_vault__', name: BUILTIN_AGENT_NAMES['__expert_vault__'] },
       { id: '__expert_coding__', name: BUILTIN_AGENT_NAMES['__expert_coding__'] },
     ];

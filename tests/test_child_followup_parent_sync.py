@@ -331,7 +331,7 @@ class TestChildFollowupParentSync(unittest.IsolatedAsyncioTestCase):
         chat_db.get_or_create_room(
             "room-sub-recover",
             title="복구 대상 하위방",
-            parent_agent_id="__expert_general__",
+            parent_agent_id="__expert_vault__",
             db_path=self.db_path,
         )
         msg_id = chat_db.add_message("room-sub-recover", "assistant", "", db_path=self.db_path)
@@ -361,7 +361,7 @@ class TestChildFollowupParentSync(unittest.IsolatedAsyncioTestCase):
         ):
             await job_recovery._recover_single_web_job("web-rec-1", rec)
 
-        gen_snap = master_memory.get_memory_snapshot(agent_id="general")
+        gen_snap = master_memory.get_memory_snapshot(agent_id="second_brain")
         self.assertEqual(len([i for i in gen_snap["tiers"]["hot"]["items"] if i.get("roomId") == "room-sub-recover"]), 1)
         rs = master_tasks.get_room_summary("room-sub-recover")
         self.assertEqual(rs["lastSyncedMsgId"], msg_id)

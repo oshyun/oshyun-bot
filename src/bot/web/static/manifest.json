@@ -95,26 +95,6 @@
       ]
     },
     {
-      "name": "일반 대화 비서",
-      "short_name": "일반 대화",
-      "description": "자유로운 일상 질의응답 및 범용 비서",
-      "url": "/?room=__expert_general__",
-      "icons": [
-        {
-          "src": "/icons/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png",
-          "purpose": "any maskable"
-        },
-        {
-          "src": "/icons/icon-512.png",
-          "sizes": "512x512",
-          "type": "image/png",
-          "purpose": "any maskable"
-        }
-      ]
-    },
-    {
       "name": "마스터 오케스트레이터",
       "short_name": "마스터",
       "description": "모든 하위 에이전트 총괄 조율 및 현황",
