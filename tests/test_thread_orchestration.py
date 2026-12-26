@@ -261,7 +261,7 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("thread-user-input", rooms_ui_content)
 
         messages_content = ""
-        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js"):
+        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js"):
             with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
                 messages_content += f.read() + "\n"
 
@@ -322,7 +322,7 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("openThreadPanel(null, roomId", rooms_ui_content)
 
         messages_content = ""
-        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js"):
+        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js"):
             with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
                 messages_content += f.read() + "\n"
 

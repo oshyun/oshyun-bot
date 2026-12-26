@@ -23,7 +23,7 @@ class TestChildAgentBubbleNavigation(unittest.TestCase):
         self.repo_root = Path(__file__).resolve().parent.parent
         self.messages_js_files = [
             self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         ]
         self.chat_css_files = [
             self.repo_root / "src" / "bot" / "web" / "static" / "css" / fname

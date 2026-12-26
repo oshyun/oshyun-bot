@@ -237,7 +237,7 @@ class TestFrontendBypassSummaryContract(unittest.TestCase):
         static_dir = Path(__file__).resolve().parents[1] / "src" / "bot" / "web" / "static"
         messages_js = "\n".join(
             (static_dir / "js" / fname).read_text(encoding="utf-8")
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         )
         ws_js = (static_dir / "js" / "ws.js").read_text(encoding="utf-8")
         chat_css = "\n".join(

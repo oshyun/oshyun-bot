@@ -89,7 +89,7 @@ class TestMasterSingleHubFrontendVm(unittest.TestCase):
             "js/master-memory.js",
             "js/messages.js",
             "js/messages-subagents.js",
-            "js/messages-turns.js",
+            "js/messages-flat-timeline.js", "js/messages-turns.js",
             "js/messages-actions.js",
             "js/composer.js",
         )
@@ -375,7 +375,7 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-for (const rel of ['js/messages-subagents.js', 'js/messages-actions.js', 'js/messages.js', 'js/messages-turns.js', 'js/composer.js']) {
+for (const rel of ['js/messages-subagents.js', 'js/messages-actions.js', 'js/messages.js', 'js/messages-flat-timeline.js', 'js/messages-turns.js', 'js/composer.js']) {
   vm.runInContext(fs.readFileSync(path.join(staticDir, rel), 'utf8'), sandbox);
 }
 

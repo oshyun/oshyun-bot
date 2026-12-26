@@ -11,7 +11,7 @@ class TestTurnAccordionContainer(unittest.TestCase):
     def _read_messages_js(self):
         return "\n".join(
             (self.static_dir / "js" / fname).read_text(encoding="utf-8")
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         )
 
     def _read_chat_css(self):
@@ -314,7 +314,7 @@ class TestTurnAccordionContainer(unittest.TestCase):
         core_js = str(self.static_dir / "js" / "core.js")
         msg_files = [
             str(self.static_dir / "js" / fname)
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         ]
         js_files = json.dumps([core_icons_js, core_js, *msg_files])
         script = f"""

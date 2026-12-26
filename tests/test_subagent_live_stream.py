@@ -115,6 +115,7 @@ const ctx = vm.createContext({{
 
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "a2ui.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "markdown.js"))}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-flat-timeline.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-turns.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-subagents.js"))}, 'utf8'), ctx);
 

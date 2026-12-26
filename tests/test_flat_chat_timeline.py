@@ -79,8 +79,10 @@ class TestFlatTimelineFrontendContract(unittest.TestCase):
             os.path.dirname(os.path.dirname(__file__)),
             "src", "bot", "web", "static",
         )
-        with open(os.path.join(static_dir, "js", "messages-turns.js"), "r", encoding="utf-8") as fh:
-            turns_js = fh.read()
+        turns_js = ""
+        for fname in ("messages-flat-timeline.js", "messages-turns.js"):
+            with open(os.path.join(static_dir, "js", fname), "r", encoding="utf-8") as fh:
+                turns_js += fh.read() + "\n"
         self.assertIn("const FLAT_CHAT_TIMELINE_MODE = true;", turns_js)
         self.assertIn("function resolveReplyTargetForFlatEntry(", turns_js)
         self.assertIn("function shouldShowReplyQuote(", turns_js)
@@ -118,7 +120,7 @@ class TestFlatTimelineFrontendContract(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         js_files = [
             root / "src" / "bot" / "web" / "static" / "js" / fname
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         ]
         script = r"""
 const fs = require('fs');

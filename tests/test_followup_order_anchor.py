@@ -142,7 +142,7 @@ class TestFollowupOrderingFrontend(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         js_files = [
             root / "src" / "bot" / "web" / "static" / "js" / fname
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js", "ws-live-state.js", "ws.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js", "ws-live-state.js", "ws.js")
         ]
 
         script = r"""

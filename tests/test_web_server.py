@@ -1464,7 +1464,7 @@ class TestVoiceRouteServing(AioHTTPTestCase):
         for js_rel in (
             "js/core-icons.js", "js/core.js", "js/core-preferences.js",
             "js/ws.js", "js/composer.js",
-            "js/messages-subagents.js", "js/messages-actions.js", "js/messages.js", "js/messages-turns.js",
+            "js/messages-subagents.js", "js/messages-actions.js", "js/messages.js", "js/messages-flat-timeline.js", "js/messages-turns.js",
             "js/settings-notifications.js", "js/settings-google.js", "js/settings.js",
         ):
             res = await self.client.request("GET", f"/{js_rel}?v=1")

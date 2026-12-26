@@ -130,7 +130,7 @@ class TestEarlySubagentDoneFix(unittest.TestCase):
           'src/bot/web/static/js/messages-subagents.js',
           'src/bot/web/static/js/messages-actions.js',
           'src/bot/web/static/js/messages.js',
-          'src/bot/web/static/js/messages-turns.js',
+          'src/bot/web/static/js/messages-flat-timeline.js', 'src/bot/web/static/js/messages-turns.js',
           'src/bot/web/static/js/ws.js',
         ]) {
           vm.runInContext(fs.readFileSync(mf, 'utf8'), ctx);

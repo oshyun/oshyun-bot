@@ -501,7 +501,7 @@ class TestFrontendContainerRendering(unittest.TestCase):
         rooms_sync_js = (static_dir / "js" / "rooms-sync.js").read_text(encoding="utf-8")
         messages_js = "\n".join(
             (static_dir / "js" / fname).read_text(encoding="utf-8")
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-turns.js")
+            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
         )
         layout_css = "\n".join(
             (static_dir / "css" / fname).read_text(encoding="utf-8")

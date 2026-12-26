@@ -276,6 +276,7 @@ console.log(JSON.stringify({{ count: room.messages.length, ids: room.messages.ma
         ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
         self.assertNotIn("matchPendingLive", ws_src)
 
+        flat_path = str(JS_DIR / "messages-flat-timeline.js")
         turns_path = str(JS_DIR / "messages-turns.js")
         result = _run_node(
             f"""
@@ -294,6 +295,7 @@ const sandbox = {{
   extractSlotMetadata: () => null,
 }};
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync({json.dumps(flat_path)}, 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync({json.dumps(turns_path)}, 'utf8'), sandbox);
 
 const entries = [
