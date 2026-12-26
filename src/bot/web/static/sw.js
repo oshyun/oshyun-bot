@@ -1,5 +1,5 @@
 // oshyun-bot PWA Service Worker
-const CACHE_NAME = 'oshyun-hub-v25';
+const CACHE_NAME = 'oshyun-hub-v26';
 const CORE_ASSETS = [
   '/manifest.json',
   '/favicon.svg',
