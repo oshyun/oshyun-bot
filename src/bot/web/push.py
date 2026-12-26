@@ -199,6 +199,17 @@ _ERR_HEADER_RE = re.compile(
     r"^⚠️\s*(?:\*\*)?\[[^\]]+\](?:\*\*)?\s*하위 작업이 중단되었거나 오류가 발생했습니다\.?$"
 )
 _ERR_FOOTER_RE = re.compile(r"^👉\s*상단 칩을 클릭하여.*$")
+_INTERIM_LINE_RE = re.compile(
+    r"(?:"
+    r"백그라운드에서\s*실행\s*중"
+    r"|실행\s*중입니다\..*(?:완료되면|끝나면|이어서)"
+    r"|(?:완료되면|끝나면).*이어서\s*진행하겠습니다"
+    r"|^(?:전체|단위)?\s*테스트.*실행\s*중입니다\.?$"
+    r"|^잠시만\s*기다려"
+    r"|^확인\s*중입니다\.?$"
+    r"|^작업.*진행\s*중입니다\.?$"
+    r")"
+)
 
 
 def _format_a2ui_item(block: dict[str, Any]) -> list[str]:
@@ -240,18 +251,38 @@ def _format_a2ui_item(block: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _extract_a2ui_text(raw_json: str) -> str:
-    """a2ui JSON 블록에서 사람이 읽을 수 있는 요약 텍스트를 추출한다."""
-    try:
-        parsed = json.loads(raw_json.strip())
-    except Exception:
-        return ""
-    blocks = parsed if isinstance(parsed, list) else [parsed]
-    lines: list[str] = []
-    for block in blocks:
-        if isinstance(block, dict):
-            lines.extend(_format_a2ui_item(block))
-    return "\n".join(lines)
+def _extract_final_a2ui_lines(text: str) -> list[str]:
+    """응답 내 a2ui 블록에서 최종 핵심 요약(callout 우선) 줄 목록을 추출한다."""
+    all_blocks: list[dict[str, Any]] = []
+    for match in _A2UI_BLOCK_RE.finditer(text):
+        raw_json = match.group(1).strip()
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            continue
+        items = parsed if isinstance(parsed, list) else [parsed]
+        for item in items:
+            if isinstance(item, dict):
+                all_blocks.append(item)
+
+    if not all_blocks:
+        return []
+
+    last_callout: list[str] = []
+    last_detail: list[str] = []
+    for block in all_blocks:
+        comp = str(block.get("c") or "").strip().lower()
+        lines = _format_a2ui_item(block)
+        if not lines:
+            continue
+        if comp == "callout":
+            last_callout = lines
+        else:
+            last_detail = lines
+
+    if last_callout:
+        return last_callout + last_detail
+    return last_detail
 
 
 def _clean_markdown_table_line(line: str) -> str | None:
@@ -270,12 +301,27 @@ def _clean_markdown_table_line(line: str) -> str | None:
     return line
 
 
+def _finalize_push_lines(lines: list[str], max_len: int) -> str:
+    result = "\n".join(lines[:5]).strip()
+    if not result:
+        return "답변이 완료되었습니다."
+    if len(result) > max_len:
+        return result[: max_len - 1].rstrip() + "…"
+    return result
+
+
 def clean_push_body(raw: str | None, max_len: int = 180) -> str:
-    """마크다운·a2ui·HTML 태그를 정제하고 줄 구조를 유지한 알림 본문을 생성한다."""
+    """중간 진행 문구를 제외하고 최종 응답 핵심(a2ui 우선)만 알림 본문으로 정제한다."""
     if not raw:
         return "답변이 완료되었습니다."
     text = str(raw).replace("\r\n", "\n").replace("\r", "\n")
-    text = _A2UI_BLOCK_RE.sub(lambda m: "\n" + _extract_a2ui_text(m.group(1)) + "\n", text)
+
+    # 최종 응답에 a2ui 블록이 있으면 앞선 중간 안내/착수 문구를 배제하고 핵심 요약만 사용
+    final_a2ui_lines = _extract_final_a2ui_lines(text)
+    if final_a2ui_lines:
+        return _finalize_push_lines(final_a2ui_lines, max_len)
+
+    text = _A2UI_BLOCK_RE.sub("", text)
     text = _CODE_BLOCK_RE.sub(" [코드] ", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
     text = re.sub(r"\[(?:link:)?([^\]]+)\]\([^)]+\)", r"\1", text)
@@ -298,12 +344,11 @@ def clean_push_body(raw: str | None, max_len: int = 180) -> str:
         if line:
             cleaned_lines.append(line)
 
-    result = "\n".join(cleaned_lines[:5])
-    if not result:
-        return "답변이 완료되었습니다."
-    if len(result) > max_len:
-        return result[: max_len - 1].rstrip() + "…"
-    return result
+    non_interim_lines = [line for line in cleaned_lines if not _INTERIM_LINE_RE.search(line)]
+    if non_interim_lines:
+        cleaned_lines = non_interim_lines
+
+    return _finalize_push_lines(cleaned_lines, max_len)
 
 
 def _resolve_room_info(room_id: str) -> tuple[str, bool]:

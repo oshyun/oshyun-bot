@@ -337,24 +337,50 @@ function _formatA2uiBlockForNotification(block) {
   return lines;
 }
 
-function _extractA2uiTextForNotification(rawJson) {
-  try {
-    const parsed = JSON.parse(String(rawJson || '').trim());
-    const blocks = Array.isArray(parsed) ? parsed : [parsed];
-    const lines = [];
-    for (const block of blocks) {
-      lines.push(..._formatA2uiBlockForNotification(block));
-    }
-    return lines.join('\n');
-  } catch (_) {
-    return '';
+function _extractFinalA2uiLinesForNotification(text) {
+  const re = /```a2ui\s*([\s\S]*?)```/gi;
+  const allBlocks = [];
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    try {
+      const parsed = JSON.parse(String(match[1] || '').trim());
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        if (item && typeof item === 'object') allBlocks.push(item);
+      }
+    } catch (_) {}
   }
+  if (allBlocks.length === 0) return [];
+
+  let lastCallout = [];
+  let lastDetail = [];
+  for (const block of allBlocks) {
+    const comp = String(block.c || '').trim().toLowerCase();
+    const lines = _formatA2uiBlockForNotification(block);
+    if (lines.length === 0) continue;
+    if (comp === 'callout') lastCallout = lines;
+    else lastDetail = lines;
+  }
+  return lastCallout.length > 0 ? lastCallout.concat(lastDetail) : lastDetail;
+}
+
+function _finalizeNotificationLines(lines, maxLen) {
+  const result = lines.slice(0, 5).join('\n').trim();
+  if (!result) return '답변이 완료되었습니다.';
+  return result.length > maxLen ? result.slice(0, maxLen - 1).trimEnd() + '…' : result;
 }
 
 function cleanNotificationText(raw, maxLen = 180) {
   if (!raw) return '답변이 완료되었습니다.';
   let text = String(raw).replace(/\r\n?/g, '\n');
-  text = text.replace(/```a2ui\s*([\s\S]*?)```/gi, (_, jsonBody) => `\n${_extractA2uiTextForNotification(jsonBody)}\n`);
+
+  // 최종 응답에 a2ui 블록이 있으면 앞선 중간 안내/착수 문구를 배제하고 핵심 요약만 사용
+  const finalA2uiLines = _extractFinalA2uiLinesForNotification(text);
+  if (finalA2uiLines.length > 0) {
+    return _finalizeNotificationLines(finalA2uiLines, maxLen);
+  }
+
+  text = text.replace(/```a2ui\s*([\s\S]*?)```/gi, '');
   text = text.replace(/```[\s\S]*?```/g, ' [코드] ');
   text = text.replace(/`([^`]+)`/g, '$1');
   // 마크다운 링크 [label](url) 제거 (괄호 균형 지원)
@@ -413,8 +439,9 @@ function cleanNotificationText(raw, maxLen = 180) {
   const hrRe = /^\s*[-*_]{3,}\s*$/;
   const errHeaderRe = /^⚠️\s*(?:\*\*)?\[[^\]]+\](?:\*\*)?\s*하위 작업이 중단되었거나 오류가 발생했습니다\.?$/;
   const errFooterRe = /^👉\s*상단 칩을 클릭하여.*$/;
+  const interimLineRe = /(?:백그라운드에서\s*실행\s*중|실행\s*중입니다\..*(?:완료되면|끝나면|이어서)|(?:완료되면|끝나면).*이어서\s*진행하겠습니다|^(?:전체|단위)?\s*테스트.*실행\s*중입니다\.?$|^잠시만\s*기다려|^확인\s*중입니다\.?$|^작업.*진행\s*중입니다\.?$)/;
 
-  const cleanedLines = [];
+  let cleanedLines = [];
   for (const rawLine of text.split('\n')) {
     let line = rawLine.trim();
     if (!line || hrRe.test(line) || tableSepRe.test(line) || errHeaderRe.test(line) || errFooterRe.test(line)) {
@@ -432,9 +459,10 @@ function cleanNotificationText(raw, maxLen = 180) {
     if (line) cleanedLines.push(line);
   }
 
-  const result = cleanedLines.slice(0, 5).join('\n');
-  if (!result) return '답변이 완료되었습니다.';
-  return result.length > maxLen ? result.slice(0, maxLen - 1).trimEnd() + '…' : result;
+  const nonInterimLines = cleanedLines.filter((line) => !interimLineRe.test(line));
+  if (nonInterimLines.length > 0) cleanedLines = nonInterimLines;
+
+  return _finalizeNotificationLines(cleanedLines, maxLen);
 }
 
 function playNotificationChime() {

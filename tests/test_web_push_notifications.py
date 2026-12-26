@@ -286,6 +286,28 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(push._is_duplicate_push(notif))
         self.assertFalse(push._is_duplicate_push({"roomId": "__core__", "title": "마스터", "body": "다른 메시지"}))
 
+    def test_clean_push_body_skips_interim_narration_for_final_response(self) -> None:
+        # 1. 중간 진행 문구 + 최종 A2UI 블록 (첨부 스크린샷 재현 케이스)
+        mixed_a2ui = (
+            "단위 테스트와 schedules.json 유효성 검증을 백그라운드에서 실행 중입니다. "
+            "완료되면 결과를 확인해 /simplify 점검, 병합, 재시작 및 푸시를 이어서 진행하겠습니다.\n"
+            "```a2ui\n"
+            '[{"c":"callout","d":{"t":"tip","title":"A2UI 체크박스 선택 제출 기능 반영 완료",'
+            '"m":"격리 워크트리 구현 → 단위 테스트 → 정리(/simplify) → main 병합(c80ef4e) 완료"}}]\n'
+            "```"
+        )
+        cleaned = push.clean_push_body(mixed_a2ui)
+        self.assertNotIn("백그라운드에서 실행 중", cleaned)
+        self.assertNotIn("이어서 진행하겠습니다", cleaned)
+        self.assertTrue(cleaned.startswith("A2UI 체크박스 선택 제출 기능 반영 완료"))
+
+        # 2. A2UI가 없는 일반 응답에서도 중간 안내 문구는 제외하고 최종 문장만 유지
+        plain_mixed = (
+            "전체 단위 테스트를 실행 중입니다. 완료되면 결과를 확인해 이어서 진행하겠습니다.\n\n"
+            "모든 테스트 통과 및 병합을 완료했습니다."
+        )
+        self.assertEqual(push.clean_push_body(plain_mixed), "모든 테스트 통과 및 병합을 완료했습니다.")
+
     async def test_send_push_notification_and_prune_gone_subscription(self) -> None:
         push.upsert_subscription({
             "endpoint": "https://push.example/valid",
