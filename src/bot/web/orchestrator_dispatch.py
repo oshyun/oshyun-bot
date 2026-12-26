@@ -769,9 +769,22 @@ async def _finalize_dispatch_response(
             pass
 
     dispatch_event = ctx["dispatch_event"]
-    dispatch_event["queued"] = bool(is_already_running and actual_mode == "queue")
+    final_queued = bool(is_already_running and actual_mode == "queue")
+    final_slot_status = "queued" if final_queued else "running"
+    final_slot_reason = (
+        "대기열 대기 중…"
+        if final_queued
+        else ("방향 전환(steer) 실행 중…" if actual_steer else "백그라운드 실행 중…")
+    )
+    dispatch_event["queued"] = final_queued
     dispatch_event["steered"] = actual_steer
     dispatch_event["deliveryMode"] = actual_mode
+    dispatch_event["slotStatus"] = final_slot_status
+    if isinstance(dispatch_event.get("slotSteps"), list) and dispatch_event["slotSteps"]:
+        first_step = dispatch_event["slotSteps"][0]
+        if isinstance(first_step, dict):
+            first_step["status"] = final_slot_status
+            first_step["reason"] = final_slot_reason
     if superseded_task_id:
         from bot.web.room_queue import build_superseded_slot_fields
         dispatch_event["supersededTaskId"] = superseded_task_id
