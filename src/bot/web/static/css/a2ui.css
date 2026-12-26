@@ -498,6 +498,15 @@
   animation: a2uiPulse 1.1s ease-in-out infinite;
 }
 
+.a2ui-skeleton.is-streaming-tail {
+  padding: 8px 12px;
+  margin: 6px 0 2px;
+  font-size: 0.82em;
+  background: var(--bg-subtle);
+  border-color: var(--border-strong, var(--border));
+  color: var(--text-2);
+}
+
 @keyframes a2uiPulse {
   0%, 100% { opacity: 0.35; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.15); }

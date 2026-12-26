@@ -34,6 +34,8 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
     r.add_get("/api/tts", h.handle_tts)
     r.add_post("/api/tts", h.handle_tts)
     r.add_get("/ws", h.handle_websocket)
+    r.add_get("/api/stream/events", h.handle_stream_sse)
+    r.add_get("/api/chat/rooms/{room_id}/stream", h.handle_stream_sse)
 
     # 세션/대화방/메시지 수명주기 및 조회
     r.add_post("/api/session/delete", h.handle_api_delete_session)

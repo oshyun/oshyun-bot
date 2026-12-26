@@ -1380,18 +1380,6 @@ function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj =
   const parts = [];
 
   const steps = childLive && Array.isArray(childLive.steps) ? childLive.steps : [];
-  if (steps.length > 0) {
-    const recentSteps = steps.slice(-3).map(st => {
-      const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
-      const status = st && st.status ? String(st.status) : 'running';
-      const isDone = status === 'done' || status === 'completed';
-      const isErr = status === 'error' || status === 'failed';
-      const iconCls = isErr ? 'is-error' : (isDone ? 'is-done' : 'is-running');
-      return `<div class="slot-live-step-item"><span class="flat-delegation-dot ${iconCls}" aria-hidden="true"></span><span class="slot-live-step-text">${escapeHtml(title)}</span></div>`;
-    }).join('');
-    parts.push(`<div class="slot-live-steps-list">${recentSteps}</div>`);
-  }
-
   let streamPreview = childLive && typeof childLive.streamText === 'string' ? childLive.streamText.trim() : '';
   if (!streamPreview && subRoom && Array.isArray(subRoom.messages) && subRoom.messages.length > 0) {
     for (let i = subRoom.messages.length - 1; i >= 0; i--) {
@@ -1402,9 +1390,25 @@ function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj =
       }
     }
   }
+
+  if (steps.length > 0) {
+    const stepLimit = streamPreview ? 2 : 3;
+    const recentSteps = steps.slice(-stepLimit).map(st => {
+      const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
+      const status = st && st.status ? String(st.status) : 'running';
+      const isDone = status === 'done' || status === 'completed';
+      const isErr = status === 'error' || status === 'failed';
+      const iconCls = isErr ? 'is-error' : (isDone ? 'is-done' : 'is-running');
+      return `<div class="slot-live-step-item"><span class="flat-delegation-dot ${iconCls}" aria-hidden="true"></span><span class="slot-live-step-text">${escapeHtml(title)}</span></div>`;
+    }).join('');
+    parts.push(`<div class="slot-live-steps-list">${recentSteps}</div>`);
+  }
+
   if (streamPreview) {
-    const clipped = streamPreview.length > 220 ? `…${streamPreview.slice(-220)}` : streamPreview;
-    parts.push(`<div class="slot-live-stream-preview">${escapeHtml(clipped)}</div>`);
+    const renderedHtml = typeof formatMarkdown === 'function'
+      ? formatMarkdown(streamPreview)
+      : escapeHtml(streamPreview);
+    parts.push(`<div class="slot-live-stream-rendered is-streaming">${renderedHtml}</div>`);
   }
   return parts.join('');
 }
@@ -1467,23 +1471,29 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
     ? childLive.feed
     : ((bypassStepObj && bypassStepObj.reason) || (isQueuedSlot ? '대기열 대기 중…' : '하위 에이전트가 작업을 실행하고 있습니다…'));
   const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
+  const hasLiveStream = Boolean(isLiveOwned && childLive && typeof childLive.streamText === 'string' && childLive.streamText.trim());
   const livePreviewHtml = isLiveOwned ? _buildSlotLivePreviewHtml(childRoomId, taskId, bypassStepObj) : '';
 
   const section = _createConsolidatedSectionEl(info, 'is-pending-section');
   const headEl = document.createElement('div');
   headEl.className = 'consolidated-section-head';
-  const stateLabelText = isQueuedSlot ? '대기 중' : '작업 중';
+  const stateLabelText = isQueuedSlot ? '대기 중' : (hasLiveStream ? '실시간 응답 중' : '작업 중');
   headEl.innerHTML = `<span class="consolidated-section-identity"><span class="consolidated-agent-pill is-pending"><span class="flat-delegation-dot is-running" aria-hidden="true"></span><span class="consolidated-pending-label">${escapeHtml(label)} · ${stateLabelText}</span></span>${subTitleHtml}</span>${threadLinkHtml}`;
   section.appendChild(headEl);
 
   const slotCard = document.createElement('div');
-  slotCard.className = 'msg-slot-placeholder is-consolidated-slot' + (childRoomId ? ' is-child-clickable' : '');
+  slotCard.className = 'msg-slot-placeholder is-consolidated-slot'
+    + (childRoomId ? ' is-child-clickable' : '')
+    + (hasLiveStream ? ' is-streaming-live' : '');
   slotCard.setAttribute('data-slot-status', isQueuedSlot ? 'queued' : 'running');
   if (childRoomId) {
     slotCard.setAttribute('data-child-room-id', childRoomId);
     if (taskId) slotCard.setAttribute('data-task-id', taskId);
     slotCard.title = '클릭 시 하위 스레드 패널 열기';
     slotCard.addEventListener('click', (ev) => {
+      if (typeof _isSlotInteractiveClickTarget === 'function' && _isSlotInteractiveClickTarget(ev.target)) {
+        return;
+      }
       ev.stopPropagation();
       if (typeof handleSafeChildRoomNavigation === 'function') {
         handleSafeChildRoomNavigation(ev, childRoomId);

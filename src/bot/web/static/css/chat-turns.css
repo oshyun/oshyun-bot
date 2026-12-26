@@ -1133,6 +1133,67 @@
   word-break: break-word;
 }
 
+/* 마스터 응답창 내 하위 에이전트 실시간 풀 마크다운 + A2UI 스트리밍 렌더링 */
+.msg-slot-placeholder.is-streaming-live {
+  background: var(--bg);
+  border-color: rgba(16, 185, 129, 0.28);
+  padding: 10px 12px;
+  cursor: default;
+}
+
+.msg-slot-placeholder.is-streaming-live .slot-placeholder-top {
+  gap: 6px;
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  color: var(--accent-text, var(--accent));
+}
+
+.msg-slot-placeholder.is-streaming-live .slot-instruction-preview {
+  display: none;
+}
+
+.msg-slot-placeholder.is-streaming-live .slot-live-preview-body {
+  border-top-style: solid;
+  border-top-color: var(--border);
+  padding-top: 8px;
+  margin-top: 2px;
+  gap: 8px;
+}
+
+.slot-live-stream-rendered {
+  font-size: calc(14px * var(--ui-scale, 1));
+  line-height: 1.62;
+  color: var(--text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.slot-live-stream-rendered > :first-child {
+  margin-top: 0;
+}
+
+.slot-live-stream-rendered > :last-child {
+  margin-bottom: 0;
+}
+
+.slot-live-stream-rendered.is-streaming::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: slotLiveCursorBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes slotLiveCursorBlink {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.15; }
+}
+
 .all-responses-modal-body {
   display: flex;
   flex-direction: column;

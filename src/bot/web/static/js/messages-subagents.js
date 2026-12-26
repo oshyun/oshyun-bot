@@ -606,6 +606,97 @@ function isLiveStateOwnedBySlot(childLive, slotTaskId = '', bypassStepObj = null
   return true;
 }
 
+const _subagentSlotLiveRafPending = new Map();
+
+function _isSlotInteractiveClickTarget(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  try {
+    if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+      const sel = window.getSelection();
+      if (sel && String(sel.toString() || '').trim().length > 0) return true;
+    }
+  } catch (_) {}
+  return Boolean(target.closest('button, a, summary, details, input, textarea, select, .a2ui-card, .a2ui-step-item, .a2ui-action-btn, .slot-live-stream-rendered'));
+}
+
+function _slotMatchesTaskAttr(el, cleanTaskId = '') {
+  if (!el || typeof el.getAttribute !== 'function') return true;
+  const elTask = String(el.getAttribute('data-task-id') || '').trim();
+  const elSlotStatus = String(el.getAttribute('data-slot-status') || '').trim();
+  if (cleanTaskId && elTask && elTask !== cleanTaskId) return false;
+  // 대기열(queued) 상태 슬롯은 자기 자신의 taskId가 명시적으로 일치할 때만 실시간 갱신한다.
+  if (elSlotStatus === 'queued') {
+    return Boolean(cleanTaskId && elTask && elTask === cleanTaskId);
+  }
+  return true;
+}
+
+function _applySubAgentSlotLivePreviewDom(roomId, taskId = '') {
+  if (!roomId || typeof document === 'undefined') return;
+  const cleanTaskId = String(taskId || '').trim();
+  const childLive = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[roomId] : null;
+  const hasStream = Boolean(childLive && typeof childLive.streamText === 'string' && childLive.streamText.trim());
+  const previewHtml = typeof _buildSlotLivePreviewHtml === 'function' ? _buildSlotLivePreviewHtml(roomId, cleanTaskId) : '';
+  let updatedAny = false;
+
+  document.querySelectorAll(`.slot-live-preview-body[data-child-room-id="${roomId}"]`).forEach(previewEl => {
+    const slotCard = typeof previewEl.closest === 'function' ? previewEl.closest('.msg-slot-placeholder') : null;
+    if (slotCard && slotCard.classList && slotCard.classList.contains('is-completed')) return;
+    if (slotCard && !_slotMatchesTaskAttr(slotCard, cleanTaskId)) return;
+    if (slotCard) {
+      if (slotCard.getAttribute('data-slot-status') === 'queued') slotCard.setAttribute('data-slot-status', 'running');
+      if (slotCard.classList) slotCard.classList.toggle('is-streaming-live', hasStream);
+      const skel = slotCard.querySelector('.slot-skeleton-bars');
+      if (skel && skel.style && (previewHtml || hasStream)) skel.style.display = 'none';
+      const feedEl = slotCard.querySelector('.slot-live-feed-text');
+      if (hasStream && feedEl && feedEl.textContent !== '실시간 응답 수신 중…') {
+        feedEl.textContent = '실시간 응답 수신 중…';
+      }
+    }
+    if (previewHtml && previewEl.innerHTML !== previewHtml) {
+      previewEl.innerHTML = previewHtml;
+      updatedAny = true;
+    }
+  });
+
+  if (hasStream) {
+    document.querySelectorAll(`.consolidated-section.is-pending-section[data-child-room-id="${roomId}"]`).forEach(sec => {
+      const slotCard = sec.querySelector('.msg-slot-placeholder');
+      if (!_slotMatchesTaskAttr(slotCard || sec, cleanTaskId)) return;
+      const lblEl = sec.querySelector('.consolidated-pending-label');
+      if (lblEl) {
+        const baseName = lblEl.textContent.split(' · ')[0] || '하위 작업';
+        const nextLabel = `${baseName} · 실시간 응답 중`;
+        if (lblEl.textContent !== nextLabel) lblEl.textContent = nextLabel;
+      }
+    });
+  }
+
+  if (updatedAny && typeof scrollToBottomIfNear === 'function') {
+    scrollToBottomIfNear();
+  }
+}
+
+function scheduleSubAgentSlotLiveUpdate(roomId, taskId = '') {
+  if (!roomId) return;
+  const cleanTaskId = String(taskId || '').trim();
+  if (typeof requestAnimationFrame !== 'function') {
+    _applySubAgentSlotLivePreviewDom(roomId, cleanTaskId);
+    return;
+  }
+  const existing = _subagentSlotLiveRafPending.get(roomId);
+  if (existing) {
+    existing.taskId = cleanTaskId || existing.taskId;
+    return;
+  }
+  const state = { taskId: cleanTaskId };
+  _subagentSlotLiveRafPending.set(roomId, state);
+  requestAnimationFrame(() => {
+    _subagentSlotLiveRafPending.delete(roomId);
+    _applySubAgentSlotLivePreviewDom(roomId, state.taskId);
+  });
+}
+
 function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle = '', taskId = '') {
   if (!roomId && !roomTitle && !taskId) return;
   const normStatus = (newStatus === 'running' || newStatus === 'error' || newStatus === 'cancelled')
@@ -657,22 +748,17 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
   // 1-B. DOM Fast-Path: 패턴 E 사전 예약 슬롯 카드(.msg-slot-placeholder)의 실시간 피드 및 상태 태그 갱신
   if (roomId) {
     const cleanTaskId = String(taskId || '').trim();
-    const matchesTaskAttr = (el) => {
-      if (!el || typeof el.getAttribute !== 'function') return true;
-      const elTask = String(el.getAttribute('data-task-id') || '').trim();
-      const elSlotStatus = String(el.getAttribute('data-slot-status') || '').trim();
-      if (cleanTaskId && elTask && elTask !== cleanTaskId) return false;
-      // 대기열(queued) 상태 슬롯은 자기 자신의 taskId가 명시적으로 일치할 때만 실시간 갱신한다.
-      if (elSlotStatus === 'queued') {
-        return Boolean(cleanTaskId && elTask && elTask === cleanTaskId);
-      }
-      return true;
-    };
+    const matchesTaskAttr = (el) => _slotMatchesTaskAttr(el, cleanTaskId);
+    const childLiveForSlot = (typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[roomId] : null;
+    const hasLiveStream = Boolean(childLiveForSlot && typeof childLiveForSlot.streamText === 'string' && childLiveForSlot.streamText.trim());
     const previewHtml = typeof _buildSlotLivePreviewHtml === 'function' ? _buildSlotLivePreviewHtml(roomId, cleanTaskId) : '';
     document.querySelectorAll(`.slot-live-preview-body[data-child-room-id="${roomId}"]`).forEach(previewEl => {
       const slotCard = typeof previewEl.closest === 'function' ? previewEl.closest('.msg-slot-placeholder') : null;
       if (slotCard && slotCard.classList && slotCard.classList.contains('is-completed')) return;
       if (slotCard && !matchesTaskAttr(slotCard)) return;
+      if (slotCard && slotCard.classList) {
+        slotCard.classList.toggle('is-streaming-live', hasLiveStream);
+      }
       if (previewHtml) {
         if (previewEl.innerHTML !== previewHtml) {
           previewEl.innerHTML = previewHtml;
@@ -694,7 +780,9 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
       const lblEl = sec.querySelector('.consolidated-pending-label');
       if (lblEl) {
         const baseName = lblEl.textContent.split(' · ')[0] || '하위 작업';
-        const nextLabel = normStatus === 'running' ? `${baseName} · 작업 중` : `${baseName} · ${statusLabel}`;
+        const nextLabel = normStatus === 'running'
+          ? `${baseName} · ${hasLiveStream ? '실시간 응답 중' : '작업 중'}`
+          : `${baseName} · ${statusLabel}`;
         if (lblEl.textContent !== nextLabel) lblEl.textContent = nextLabel;
       }
     });
@@ -1218,8 +1306,11 @@ function buildSlotBodyDom(m, meta, isNested = false) {
       : ((bypassStepObj && bypassStepObj.reason) || (isQueuedSlot ? '대기열 대기 중…' : '하위 에이전트가 작업을 실행하고 있습니다…'));
     const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
     const isReusedSlot = Boolean(bypassStepObj && bypassStepObj.reused);
+    const hasLiveStream = Boolean(isLiveOwned && childLive && typeof childLive.streamText === 'string' && childLive.streamText.trim());
     const slotCard = document.createElement('div');
-    slotCard.className = 'msg-slot-placeholder' + (childRoomId ? ' is-child-clickable' : '');
+    slotCard.className = 'msg-slot-placeholder'
+      + (childRoomId ? ' is-child-clickable' : '')
+      + (hasLiveStream ? ' is-streaming-live' : '');
     slotCard.setAttribute('data-slot-status', isQueuedSlot ? 'queued' : 'running');
     if (childRoomId) {
       slotCard.setAttribute('data-child-room-id', childRoomId);
@@ -1227,6 +1318,7 @@ function buildSlotBodyDom(m, meta, isNested = false) {
         slotCard.setAttribute('data-task-id', String(slotTaskId));
       }
       slotCard.addEventListener('click', (ev) => {
+        if (_isSlotInteractiveClickTarget(ev.target)) return;
         ev.stopPropagation();
         handleSafeChildRoomNavigation(ev, childRoomId);
       });

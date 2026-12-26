@@ -506,3 +506,79 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
             logger.info("[ws_disconnect] 소켓 연결 해제: code=%s (지속: %.1fs, IP: %s)", close_code, duration, client_ip)
 
     return websocket
+
+
+async def handle_stream_sse(request: web.Request) -> web.StreamResponse:
+    """GET /api/stream/events · GET /api/chat/rooms/{room_id}/stream — 표준 SSE 실시간 스트림.
+
+    - 쿼리 `room_id` 또는 경로 `{room_id}`로 특정 방(쉼표 구분 다중 지정 가능)만 필터링하거나,
+      미지정 시 마스터/하위 에이전트 전체 실시간 스트림(`stream_delta`, `stream_chunk`, `agent_step`, `result`)을 수신한다.
+    - 연결 즉시 현재 실행 중인 `activeRuns` 스냅샷(`event: snapshot`)을 전송해 중간 진입 시에도 누적 텍스트/A2UI를 즉시 복원한다.
+    """
+    from bot.web.runtime_state import (
+        build_active_runs_payload,
+        register_sse_subscriber,
+        unregister_sse_subscriber,
+    )
+
+    raw_rooms: list[str] = []
+    path_room = (request.match_info.get("room_id") or "").strip()
+    if path_room:
+        raw_rooms.append(path_room)
+    query_rooms = (request.query.get("room_id") or request.query.get("rooms") or "").strip()
+    if query_rooms:
+        raw_rooms.extend(part.strip() for part in query_rooms.split(",") if part.strip())
+    room_filter = set(raw_rooms) if raw_rooms else None
+
+    resp = web.StreamResponse(
+        status=200,
+        headers={
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+    await resp.prepare(request)
+
+    sub_entry = register_sse_subscriber(room_filter)
+    queue, _ = sub_entry
+
+    async def _write_sse(event_name: str, data_obj: dict, *, event_id: int | None = None) -> None:
+        lines: list[str] = []
+        if event_id is not None:
+            lines.append(f"id: {event_id}")
+        lines.append(f"event: {event_name}")
+        lines.append(f"data: {json.dumps(data_obj, ensure_ascii=False)}")
+        lines.append("")
+        await resp.write(("\n".join(lines) + "\n").encode("utf-8"))
+
+    try:
+        active_runs = build_active_runs_payload()
+        if room_filter is not None:
+            active_runs = [
+                r for r in active_runs
+                if str(r.get("roomId") or "") in room_filter
+            ]
+        await _write_sse("snapshot", {"type": "snapshot", "activeRuns": active_runs})
+
+        while True:
+            try:
+                payload = await asyncio.wait_for(queue.get(), timeout=15.0)
+            except asyncio.TimeoutError:
+                await resp.write(b": ping\n\n")
+                continue
+            ev_type = str(payload.get("type") or "message")
+            seq = payload.get("seq")
+            await _write_sse(ev_type, payload, event_id=int(seq) if isinstance(seq, int) else None)
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+        pass
+    except Exception as exc:
+        logger.debug("[sse] 스트림 종료: %s", exc)
+    finally:
+        unregister_sse_subscriber(sub_entry)
+        try:
+            await resp.write_eof()
+        except Exception:
+            pass
+    return resp

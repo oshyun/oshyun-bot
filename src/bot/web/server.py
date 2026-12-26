@@ -77,7 +77,7 @@ from bot.web.rooms import CORE_ORCHESTRATOR_TITLE, HIDDEN_ROOMS_FILE, _append_ro
 import bot.core.agent_configs as agent_configs
 from bot.web.orchestrator import _WebServerSupervisorHost, _resolve_orchestrator_target_room, handle_orchestrator_agent_delete, handle_orchestrator_agent_preview, handle_orchestrator_agent_upsert, handle_orchestrator_agents_get, handle_orchestrator_archive_session, handle_orchestrator_dispatch, handle_orchestrator_fanout, handle_orchestrator_graph, handle_orchestrator_memory_get, handle_orchestrator_memory_post, handle_orchestrator_skill_post, handle_orchestrator_notify, handle_orchestrator_patrol_trigger, handle_orchestrator_read, handle_orchestrator_reset, handle_orchestrator_sessions, handle_orchestrator_summaries, handle_orchestrator_summary_update, handle_orchestrator_room_mark_read, handle_orchestrator_task_update, handle_orchestrator_tasks, handle_prompt_detail, handle_prompt_reset, handle_prompt_save, handle_prompts_list, handle_task_events_callback, reset_core_orchestrator_state
 
-from bot.web.ws import handle_websocket
+from bot.web.ws import handle_stream_sse, handle_websocket
 from bot.web.pwa_ssr import register_static_and_pwa_routes
 from bot.web.routes import register_api_routes
 from bot.web.system_handlers import (

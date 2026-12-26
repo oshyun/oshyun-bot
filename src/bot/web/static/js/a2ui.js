@@ -216,8 +216,91 @@ function renderA2uiComponent(node) {
   }
 }
 
+function _extractCompleteTopLevelJsonObjects(str, startPos = 0) {
+  const objects = [];
+  const len = str.length;
+  let i = startPos;
+  while (i < len) {
+    // 다음 '{' 탐색 (문자열 바깥)
+    while (i < len && str[i] !== '{') i++;
+    if (i >= len) break;
+    const objStart = i;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let closedAt = -1;
+    for (; i < len; i++) {
+      const ch = str[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          closedAt = i;
+          i++;
+          break;
+        }
+      }
+    }
+    if (closedAt !== -1) {
+      const slice = str.slice(objStart, closedAt + 1);
+      try {
+        const parsed = JSON.parse(slice);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          objects.push(parsed);
+        }
+      } catch (_) {}
+    } else {
+      break;
+    }
+  }
+  return objects;
+}
+
+function _extractProgressiveA2uiNodes(rawJson) {
+  const trimmed = String(rawJson || '').trim();
+  if (!trimmed) return [];
+  // 이미 완전한 JSON 이면 그대로 파싱
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && Array.isArray(parsed.components)) return parsed.components;
+    if (parsed && typeof parsed === 'object') return [parsed];
+  } catch (_) {}
+
+  // 스트리밍 중인 미완성 JSON 배열 `[ {...}, {...}, {미완성...` 또는 `{"components": [ {...}, ...`
+  if (trimmed.startsWith('[')) {
+    return _extractCompleteTopLevelJsonObjects(trimmed, 1);
+  }
+  if (trimmed.startsWith('{')) {
+    const compMatch = trimmed.match(/"components"\s*:\s*\[/);
+    if (compMatch && compMatch.index !== undefined) {
+      return _extractCompleteTopLevelJsonObjects(trimmed, compMatch.index + compMatch[0].length);
+    }
+    return _extractCompleteTopLevelJsonObjects(trimmed, 0);
+  }
+  return [];
+}
+
 function renderA2uiBlock(rawJson, isClosed = true) {
   if (!isClosed) {
+    const partialNodes = _extractProgressiveA2uiNodes(rawJson);
+    const partialRendered = partialNodes.map(renderA2uiComponent).filter(Boolean);
+    if (partialRendered.length > 0) {
+      return `<div class="a2ui-stack is-streaming-a2ui">${partialRendered.join('')}<div class="a2ui-skeleton is-streaming-tail" aria-busy="true"><div class="a2ui-skeleton-dot"></div><span>다음 UI 카드 구성 중…</span></div></div>`;
+    }
     return '<div class="a2ui-skeleton" aria-busy="true"><div class="a2ui-skeleton-dot"></div><span>UI 카드 구성 중...</span></div>';
   }
   const trimmed = String(rawJson || '').trim();
