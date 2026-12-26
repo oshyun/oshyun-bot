@@ -32,8 +32,8 @@ class TestSidepanelMarkdownUnification(unittest.TestCase):
         self.assertIn(".msb-mem-card-text.md", css)
 
     def test_rooms_ui_thread_uses_unified_markdown(self):
-        """rooms-ui.js 스레드 패널에서 md md-compact 클래스를 적용하는지 검증."""
-        path = os.path.join(self.static_dir, "js", "rooms-ui.js")
+        """thread-panel.js 스레드 패널에서 md md-compact 클래스를 적용하는지 검증."""
+        path = os.path.join(self.static_dir, "js", "thread-panel.js")
         with open(path, "r", encoding="utf-8") as f:
             js = f.read()
         self.assertIn('class="thread-prompt-body md md-compact"', js)

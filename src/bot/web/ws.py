@@ -19,10 +19,6 @@ from bot.web.speech import (
 
 from bot.web.runtime_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
-    EXPERT_CODING_ROOM_ID,
-    EXPERT_GENERAL_ROOM_ID,
-    EXPERT_VAULT_ROOM_ID,
-    ORCHESTRATOR_ROOM_IDS,
     _is_orchestrator_room_id,
 )
 

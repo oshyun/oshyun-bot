@@ -14,13 +14,18 @@ class TestOverlayHistoryStaticWiring(unittest.TestCase):
     def test_all_overlays_wired_to_manager(self):
         expected_registrations = {
             "rooms-ui.js": [
-                "OverlayHistoryManager.open('thread-panel'",
-                "OverlayHistoryManager.close('thread-panel'",
-                "OverlayHistoryManager.open('modal-room-shortcut'",
-                "OverlayHistoryManager.close('modal-room-shortcut'",
                 "OverlayHistoryManager.open('popover-room-config'",
+                "OverlayHistoryManager.open('popover-topbar-overflow'",
                 "OverlayHistoryManager.open('popover-topbar-customizer'",
                 "OverlayHistoryManager.dismissAllForNavigation()",
+            ],
+            "thread-panel.js": [
+                "OverlayHistoryManager.open('thread-panel'",
+                "OverlayHistoryManager.close('thread-panel'",
+            ],
+            "pwa-shortcut-modal.js": [
+                "OverlayHistoryManager.open('modal-room-shortcut'",
+                "OverlayHistoryManager.close('modal-room-shortcut'",
             ],
             "rooms-sync.js": [
                 "OverlayHistoryManager.open('modal-confirm'",

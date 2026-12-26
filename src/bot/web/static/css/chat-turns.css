@@ -2,23 +2,6 @@
    패턴 E: 다중 비동기 작업 사전 예약 슬롯 & 인플레이스 하이드레이션 카드
    (모던 클린 라이트 테마 토큰 SSOT 준수)
    ═══════════════════════════════════════════════════════════════ */
-.slot-order-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 19px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-family: var(--mono);
-  font-size: calc(11px * var(--ui-scale, 1));
-  font-weight: 700;
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border: 1px solid rgba(16, 185, 129, 0.32);
-  flex-shrink: 0;
-}
-
 .model-tag.slot-status-pill {
   display: inline-flex;
   align-items: center;
@@ -104,14 +87,6 @@
   padding: 1px 7px;
   border-radius: 999px;
   flex-shrink: 0;
-}
-
-.slot-instruction-preview {
-  font-size: calc(12px * var(--ui-scale, 1));
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .slot-skeleton-bars {
@@ -1057,20 +1032,6 @@
   color: var(--text);
 }
 
-.flat-inline-pending {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-3);
-  font-size: calc(12px * var(--ui-scale, 1));
-  align-self: flex-start;
-}
-
 .consolidated-agent-pill.is-pending {
   gap: 6px;
 }
@@ -1114,20 +1075,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.slot-live-stream-preview {
-  font-size: calc(12px * var(--ui-scale, 1));
-  line-height: 1.45;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 9px;
-  max-height: 84px;
-  overflow: hidden;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 /* 마스터 응답창 내 하위 에이전트 실시간 풀 마크다운 + A2UI 스트리밍 렌더링 (단일 통합 네이티브 캔버스) */

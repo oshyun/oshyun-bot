@@ -189,7 +189,7 @@ class TestDevOnlyThinkingFrontend(unittest.TestCase):
         self.assertIn("row.setAttribute('data-task-mode', isDevMsg ? 'dev' : 'non-dev')", messages_js)
         self.assertIn("non-dev-dots", messages_js)
 
-        rooms_ui_js = self._read("js", "rooms-ui.js")
+        rooms_ui_js = self._read("js", "rooms-ui.js") + "\n" + self._read("js", "thread-panel.js")
         self.assertIn("const isDevThread = typeof isDevTaskRoom === 'function' ? isDevTaskRoom(room || currentThreadRoomId) : false;", rooms_ui_js)
         self.assertIn("thread-non-dev-loading", rooms_ui_js)
 

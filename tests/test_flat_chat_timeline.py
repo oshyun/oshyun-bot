@@ -532,10 +532,10 @@ console.log(JSON.stringify({
         # 7. 대기 중 liveRow 중복 제거
         self.assertEqual(data["liveRowCount"], 0)
         self.assertEqual(data["pendingSlotCount"], 1)
-        # 8. 통합 말풍선 내 대기 슬롯 스레드/원본방 버튼 및 실시간 진행 내용 표시
+        # 8. 통합 말풍선 내 대기 슬롯 스레드 버튼 및 실시간 진행 내용 표시 (원본 방 열기는 상세 모달로 통합)
         self.assertTrue(data["hasPendingSec703"])
         self.assertTrue(data["pendingSec703HasThreadBtn"])
-        self.assertTrue(data["pendingSec703HasOpenRoomBtn"])
+        self.assertFalse(data["pendingSec703HasOpenRoomBtn"])
         self.assertTrue(data["pendingSec703HasFeed"])
         self.assertTrue(data["pendingSec703HasStep"])
         self.assertTrue(data["pendingSec703HasStream"])

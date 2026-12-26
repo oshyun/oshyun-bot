@@ -177,17 +177,19 @@ console.log(JSON.stringify({{
         ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
         self.assertIn("const matched = cleanTaskId ? (t.id === cleanTaskId) : (t.roomId === subRoomId);", ws_src)
         # [6] resolveChatRoomStatus must not mutate checkLive.isRunning or call _clearLiveStateSafe
-        rc_start = ws_src.index("function resolveChatRoomStatus(")
-        rc_end = ws_src.index("\nfunction ", rc_start + 1)
-        rc_body = ws_src[rc_start:rc_end]
+        chips_src = (JS_DIR / "ws-chips.js").read_text(encoding="utf-8")
+        rc_start = chips_src.index("function resolveChatRoomStatus(")
+        rc_end = chips_src.index("\nfunction ", rc_start + 1)
+        rc_body = chips_src[rc_start:rc_end]
         self.assertNotIn("checkLive.isRunning = false", rc_body)
         self.assertNotIn("_clearLiveStateSafe(", rc_body)
 
     def test_04_and_11_async_race_guards_in_rooms_ui(self) -> None:
         """[4,11] selectRoom 및 openThreadPanel의 await 직후 stale 가드 확인."""
         ui_src = (JS_DIR / "rooms-ui.js").read_text(encoding="utf-8")
+        thread_src = (JS_DIR / "thread-panel.js").read_text(encoding="utf-8")
         self.assertIn("await loadChatHistoryFromServer(roomId, room ? room.sessionId : null);\n  }\n  if (currentRoomId !== roomId) return;", ui_src)
-        self.assertIn("await syncRoomsWithServer();\n        if (_threadReqCounter !== reqSeq) return;", ui_src)
+        self.assertIn("await syncRoomsWithServer();\n        if (_threadReqCounter !== reqSeq) return;", thread_src)
 
     def test_05_visibilitychange_no_rollback_and_single_debounced_sync(self) -> None:
         """[5] visibilitychange 강제 롤백 제거 및 단일 디바운스 동기화 통합."""

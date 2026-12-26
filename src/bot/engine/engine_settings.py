@@ -13,7 +13,7 @@ import shutil
 import time
 from typing import Any
 
-from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, ENGINE_REGISTRY, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, normalize_agy_model_alias, strip_agy_effort_suffix
+from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, ENGINE_REGISTRY, get_agy_models, get_engine_instance, normalize_agy_model_alias, strip_agy_effort_suffix
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import AGY_BRAIN_DIR, BOT_SETTINGS_FILE as _SETTINGS_FILE, normalize_workdir_path
 

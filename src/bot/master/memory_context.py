@@ -15,13 +15,11 @@ from bot.master.memory_store import (
     _save_unlocked,
     _snapshot_unlocked,
     add_memory,
-    upsert_extracted_memory,
 )
 from bot.master.memory_text import (
     AGENT_DOMAIN_TAGS,
     AGENT_LABELS,
     AUTO_SUMMARY_MAX_CHARS,
-    AUTO_SUMMARY_TITLE_CHARS,
     TIERS,
     _condense_segments,
     _extract_delegation_info,

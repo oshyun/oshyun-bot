@@ -216,6 +216,7 @@ sandbox.window = Object.assign(sandbox, sandbox.window);
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(staticDir, 'js/rooms-sync.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(staticDir, 'js/rooms-ui.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(staticDir, 'js/thread-panel.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(staticDir, 'js/settings.js'), 'utf8'), sandbox);
 // selectRoom / openThreadPanel / closeThreadPanel are defined in rooms-ui.js; wrap them after loading to record calls
 sandbox.selectRoom = (rid) => calls.selectRoom.push(rid);

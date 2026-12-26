@@ -3,21 +3,6 @@
 .msg { display: flex; flex-direction: column; min-width: 0; animation: msgFadeIn .18s ease-out; }
 @keyframes msgFadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-/* 말풍선 롱프레스 텍스트 복사 시각 피드백 */
-.msg.copied-flash {
-  animation: msgCopiedFlash .38s cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes msgCopiedFlash {
-  0% { transform: scale(1); }
-  30% { transform: scale(0.985); }
-  60% { transform: scale(1.008); }
-  100% { transform: scale(1); }
-}
-.msg.copied-flash .bubble,
-.msg.copied-flash .bot-content {
-  box-shadow: 0 0 0 2px var(--accent, #10b981), 0 4px 14px rgba(16, 185, 129, 0.18) !important;
-  transition: box-shadow .2s ease-out;
-}
 .msg.user { align-items: flex-end; }
 .msg.user .bubble {
   max-width: 82%;
@@ -402,20 +387,6 @@
   border-color: var(--accent);
 }
 /* 마스터 에이전트 하위 에이전트 위임 칩 UI */
-.sub-agent-chips-wrap {
-  margin-top: 10px;
-  margin-bottom: 4px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.sub-agent-chips-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
 .sub-agent-chip {
   display: inline-flex;
   align-items: center;
@@ -1429,8 +1400,6 @@
   border-top: 1px dashed var(--accent-glow);
   margin: 14px 0 8px;
 }
-.queue-divider-line { display: none; }
-.queue-divider-pill { display: none; }
 .queue-pulse-dot {
   width: 7px; height: 7px; border-radius: 50%;
   background: var(--accent);
@@ -1476,14 +1445,6 @@
 }
 .live-queue-badge {
   display: none !important;
-}
-.room-queue-badge {
-  font-size: calc(10px * var(--ui-scale, 1)); font-weight: 600;
-  padding: 0 5px; border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  border: 1px dashed var(--accent);
-  flex-shrink: 0;
 }
 .composer-status.queued-mode {
   background: var(--accent-soft);
