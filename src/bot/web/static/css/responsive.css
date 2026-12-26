@@ -38,7 +38,6 @@
   }
   #btn-topbar-memory-pill #topbar-memory-pill-text { display: none; }
   #btn-topbar-memory-pill { padding: 0 8px; min-width: 32px; justify-content: center; }
-  .mobile-only { display: inline-flex !important; }
   .desktop-only { display: none !important; }
   .thread { padding: 14px 12px 22px; gap: 18px; }
   
@@ -91,7 +90,6 @@
   .msg.user .bubble { max-width: 88%; }
   .msg.assistant > .md,
   .msg.assistant > .sub-agent-md,
-  .msg.assistant > .sub-agent-slot-body,
   .msg.assistant > .live-bubble-shell,
   .msg.assistant > .msg-error-card,
   .msg.assistant > .msg-empty-card,
@@ -376,7 +374,7 @@ body.is-pinching-font {
 }
 
 @media (max-width: 640px) {
-  .assistant-head .model-tag:not(.slot-status-pill):not(.sub-agent-badge) {
+  .assistant-head .model-tag:not(.slot-status-pill) {
     display: none;
   }
   .assistant-head .assistant-name {

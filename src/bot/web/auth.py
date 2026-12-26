@@ -179,19 +179,19 @@ def render_login_page(error_message: str | None = None) -> str:
       width: 56px;
       height: 56px;
       margin: 0 auto 16px;
-      background: #161B26;
-      border: 1px solid rgba(122, 162, 247, 0.28);
+      background: #ECFDF5;
+      border: 1px solid rgba(16, 185, 129, 0.28);
       border-radius: 16px;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 8px 20px rgba(15, 19, 29, 0.24);
+      box-shadow: 0 8px 20px rgba(16, 185, 129, 0.14);
     }}
     .shield-icon svg {{
       width: 30px;
       height: 30px;
       fill: none;
-      stroke: #7AA2F7;
+      stroke: #059669;
       stroke-width: 1.5;
       stroke-linecap: round;
       stroke-linejoin: round;

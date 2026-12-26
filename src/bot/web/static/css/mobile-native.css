@@ -76,7 +76,6 @@ body.android-native .nav-item {
 
 /* 본문·코드·입력창은 텍스트 선택 정상 보존 */
 body.android-native .msg .bubble,
-body.android-native .md-body,
 body.android-native pre,
 body.android-native code,
 body.android-native textarea,
@@ -160,7 +159,6 @@ body.android-native .composer:focus-within {
   }
 
   /* 모바일에서는 데스크톱 단축키 뱃지 숨김 */
-  .new-chat-btn kbd,
   kbd {
     display: none;
   }
