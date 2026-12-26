@@ -389,7 +389,7 @@ msgContainer.id = 'messages-container';
 
 const masterRoom = {
   id: '__core__',
-  title: '마스터 오케스트레이터',
+  title: '마스터',
   historyLoaded: true,
   activeGroupId: 'grp-1',
   messages: [
@@ -415,7 +415,7 @@ const ctx = {
   ICONS: { spark: '<svg/>', tool: '<svg/>', brain: '<svg/>', terminal: '<svg/>', chevRight: '>', chevDown: 'v', chevUp: '^', copy: '', volume: '', refresh: '', close: '', edit: '', trash: '', stop: '', share: '' },
   ORCHESTRATOR_ROOM_IDS: ['__core__', '__expert_coding__', '__expert_vault__', '__expert_general__'],
   CORE_ROOM_ID: '__core__',
-  CORE_ROOM_TITLE: '마스터 오케스트레이터',
+  CORE_ROOM_TITLE: '마스터',
   EXPERT_VAULT_ROOM_ID: '__expert_vault__',
   EXPERT_CODING_ROOM_ID: '__expert_coding__',
   EXPERT_GENERAL_ROOM_ID: '__expert_general__',

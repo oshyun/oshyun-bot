@@ -107,7 +107,7 @@ const sandbox = {
   },
   ICONS: { trash: '<svg></svg>' },
   CORE_ROOM_ID: '__core__',
-  CORE_ROOM_TITLE: '마스터 오케스트레이터',
+  CORE_ROOM_TITLE: '마스터',
   EXPERT_GENERAL_ROOM_ID: '__expert_general__',
   EXPERT_GENERAL_TITLE: '일반 대화',
   EXPERT_VAULT_ROOM_ID: '__expert_vault__',
@@ -122,7 +122,7 @@ const sandbox = {
   serverStatus: null,
   agentConfigs: [],
   chatRooms: [
-    { id: '__core__', title: '마스터 오케스트레이터', messages: [], updatedAt: 100 },
+    { id: '__core__', title: '마스터', messages: [], updatedAt: 100 },
     { id: '__expert_general__', title: '일반 대화', messages: [], updatedAt: 100 },
     { id: '__expert_vault__', title: '세컨브레인', messages: [], updatedAt: 100 },
     { id: '__expert_coding__', title: '봇개발', messages: [], updatedAt: 100 },

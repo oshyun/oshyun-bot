@@ -457,7 +457,7 @@ function updatePwaManifestForRoom(roomId) {
       const r = getRoomById(roomId);
       if (r && r.title) title = r.title;
     }
-    if (roomId === CORE_ROOM_ID) title = '마스터 오케스트레이터';
+    if (roomId === CORE_ROOM_ID) title = '마스터';
     else if (roomId === EXPERT_GENERAL_ROOM_ID) title = '일반 대화';
     else if (roomId === EXPERT_VAULT_ROOM_ID) title = '세컨브레인 볼트';
     else if (roomId === EXPERT_CODING_ROOM_ID) title = '봇 개발';

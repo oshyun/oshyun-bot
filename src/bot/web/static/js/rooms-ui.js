@@ -2186,7 +2186,7 @@ function openRoomShortcutModal(roomId) {
   let badgeLabel = '대화';
 
   if (targetId === CORE_ROOM_ID) {
-    title = '마스터 오케스트레이터';
+    title = '마스터';
     badgeLabel = '마스터';
   } else if (targetId === EXPERT_GENERAL_ROOM_ID) {
     title = '일반 대화';

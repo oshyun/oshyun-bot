@@ -107,7 +107,7 @@
   }
 
   const BUILTIN_AGENT_NAMES = {
-    '__core__': '마스터 오케스트레이터',
+    '__core__': '마스터',
     '__expert_general__': '일반 대화',
     '__expert_vault__': '세컨브레인',
     '__expert_coding__': '봇개발',

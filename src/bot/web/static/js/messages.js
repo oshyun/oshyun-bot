@@ -49,7 +49,7 @@ function getAssistantDisplayInfo(targetRoom = null, m = null) {
     };
   }
 
-  // 2. 마스터 오케스트레이터 에이전트 (__core__)
+  // 2. 마스터 에이전트 (__core__)
   if (rId === CORE_ROOM_ID) {
     return {
       name: '마스터',

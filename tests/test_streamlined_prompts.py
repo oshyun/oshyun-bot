@@ -32,7 +32,7 @@ class TestStreamlinedInstructions(unittest.TestCase):
         self.assertIn("AGENTS.md 및 rules/를 자동 로드", _FALLBACK_EXPERT_VAULT_PROMPT)
 
     def test_fallback_orchestrator_prompt_streamlined(self) -> None:
-        """마스터 오케스트레이터 Fallback 프롬프트에서 긴 지침 복사 패턴이 제거되었는지 확인."""
+        """마스터 Fallback 프롬프트에서 긴 지침 복사 패턴이 제거되었는지 확인."""
         self.assertNotIn("워크트리·테스트·/simplify·main merge·restart·push 필수", _FALLBACK_ORCHESTRATOR_PROMPT)
         self.assertIn("핵심 요구사항", _FALLBACK_ORCHESTRATOR_PROMPT)
         self.assertIn("AGENTS.md 및 rules/를 자동 로드", _FALLBACK_ORCHESTRATOR_PROMPT)

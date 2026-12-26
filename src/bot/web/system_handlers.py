@@ -339,7 +339,7 @@ async def _trigger_schedule_in_master(schedule_entry: dict, master_prompt: str) 
 
     target_room_id = CORE_ROOM_ID
     agent_cfg = cur_agent_configs.get_agent_config(CORE_ROOM_ID)
-    room_title = (agent_cfg.get("name") if agent_cfg else None) or "마스터 오케스트레이터"
+    room_title = (agent_cfg.get("name") if agent_cfg else None) or "마스터"
     ns = (agent_cfg.get("sessionNamespace") if agent_cfg else None) or "core_"
 
     cur_chat_db.get_or_create_room(

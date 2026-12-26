@@ -24,7 +24,7 @@ def _resolve_room_meta_for_pwa(room_id: str) -> dict[str, str]:
         return {"id": "", "title": "second-bot", "short_title": "second-bot"}
 
     special_titles = {
-        CORE_ROOM_ID: "마스터 오케스트레이터",
+        CORE_ROOM_ID: "마스터",
         "__expert_general__": "일반 대화",
         "__expert_vault__": "세컨브레인 볼트",
         "__expert_coding__": "봇 개발",
@@ -73,7 +73,7 @@ def _default_pwa_shortcuts() -> list[dict[str, Any]]:
             "icons": icons,
         },
         {
-            "name": "마스터 오케스트레이터",
+            "name": "마스터",
             "short_name": "마스터",
             "description": "모든 하위 에이전트 총괄 조율 및 현황",
             "url": "/?room=__core__",

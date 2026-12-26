@@ -611,7 +611,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             "agents": {
                 "__core__": {
                     "id": "__core__",
-                    "name": "마스터 오케스트레이터",
+                    "name": "마스터",
                     "workdir": str(self.vault_dir),
                     "model": "gemini-3.8-flash",
                     "childModel": "gemini-4-argon",
@@ -803,7 +803,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
             #    마스터 세션의 workdir 불일치 감지 + execute_chat_turn 의 하위 에이전트 stale session_workdir 정리를 검증
             engine_settings.set_session("stale-sid-core", ns="core_")
             engine_settings.set_session_workdir(old_dir, ns="core_")
-            chat_db.get_or_create_room("__core__", title="마스터 오케스트레이터", channel="orchestrator")
+            chat_db.get_or_create_room("__core__", title="마스터", channel="orchestrator")
             chat_db.update_room("__core__", session_id="stale-sid-core")
             web_server._room_session_ids["__core__"] = "stale-sid-core"
 

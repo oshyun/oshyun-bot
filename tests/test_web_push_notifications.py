@@ -162,7 +162,7 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("**", notif["body"])
 
     def test_build_push_notification_strips_legacy_parenthetical_chat_name(self) -> None:
-        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 오케스트레이터"}):
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}):
             notif = push.build_push_notification({
                 "type": "result",
                 "roomId": "__core__",
@@ -177,7 +177,7 @@ class TestWebPushModule(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(notif["body"], "완료되었습니다.")
 
         # 마스터 직접 응답, 제네릭 하위 에이전트 보고 및 오류 표기 확인
-        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터 오케스트레이터"}):
+        with mock.patch("bot.core.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}):
             direct = push.build_push_notification({
                 "type": "result",
                 "roomId": "__core__",

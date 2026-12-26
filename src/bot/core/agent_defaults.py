@@ -76,7 +76,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
     return {
         CORE_ORCHESTRATOR_ROOM_ID: {
             "id": CORE_ORCHESTRATOR_ROOM_ID,
-            "name": "마스터 오케스트레이터",
+            "name": "마스터",
             "title": "마스터 에이전트",
             "emoji": "",
             "color": "#3b82f6",

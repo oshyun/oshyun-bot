@@ -120,7 +120,7 @@ function renderAgentConfigSelectorBar(activeId) {
   const list = Array.isArray(agentConfigs) && agentConfigs.length > 0
     ? agentConfigs
     : [
-        { id: CORE_ROOM_ID, name: '마스터 오케스트레이터', builtin: true },
+        { id: CORE_ROOM_ID, name: '마스터', builtin: true },
         { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', builtin: true },
         { id: EXPERT_CODING_ROOM_ID, name: '봇개발', builtin: true },
       ];
@@ -222,7 +222,7 @@ function populateAgentConfigForm(targetAgentId = null) {
     if (editingAgentId) {
       let typeBadge;
       if (editingAgentId === CORE_ROOM_ID) {
-        typeBadge = `<span class="agent-cfg-type-pill master">마스터 오케스트레이터</span>`;
+        typeBadge = `<span class="agent-cfg-type-pill master">마스터</span>`;
       } else {
         const parentCfg = getAgentConfigById(formVals.parentAgentId);
         const parentName = parentCfg ? (parentCfg.name || formVals.parentAgentId) : '마스터';
