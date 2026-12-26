@@ -103,6 +103,9 @@ class AndroidJsBridge(
         if (!isRunning) {
             AppState.runningRooms.remove(roomKey)
             NotificationHelper.cancelProgressNotification(context, cleanRoom)
+            if (cleanRoom.isEmpty() || cleanRoom == WidgetIntents.MASTER_ROOM_ID) {
+                MasterResponseWidgetProvider.refreshAllAsync(context)
+            }
             return
         }
         val prev = AppState.runningRooms[roomKey]

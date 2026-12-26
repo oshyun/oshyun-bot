@@ -73,6 +73,25 @@ object ServerApiClient {
             postJson(serverUrl, "/api/chat/room/cancel", payload)
         }
 
+    suspend fun fetchMasterLatest(serverUrl: String): JSONObject? =
+        withContext(Dispatchers.IO) {
+            val cleanBase = serverUrl.trimEnd('/')
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("$cleanBase/api/widget/master-latest").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    applyCommonHeaders(this, cleanBase)
+                }
+                if (conn.responseCode !in 200..299) return@withContext null
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                JSONObject(raw)
+            } catch (_: Exception) {
+                null
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
     suspend fun fetchLatestVersion(serverUrl: String): JSONObject? =
         withContext(Dispatchers.IO) {
             val cleanBase = serverUrl.trimEnd('/')

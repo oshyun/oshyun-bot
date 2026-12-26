@@ -9,6 +9,7 @@ from aiohttp import web
 from bot.web.app_update import register_app_update_routes
 from bot.web.fcm import register_fcm_routes
 from bot.web.push import register_push_routes
+from bot.web.widget import register_widget_routes
 
 
 def register_api_routes(web_app: web.Application, handlers: Any) -> None:
@@ -131,3 +132,5 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
     register_fcm_routes(web_app)
     # Android OTA 자동 업데이트 메타데이터·다운로드·알림 API
     register_app_update_routes(web_app)
+    # Android 홈 화면 위젯 API
+    register_widget_routes(web_app)

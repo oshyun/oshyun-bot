@@ -20,4 +20,10 @@
     <string name="widget_btn_vault">세컨브레인</string>
     <string name="widget_btn_coding">봇개발</string>
     <string name="widget_btn_open">앱 열기</string>
+    <string name="widget_master_name">second-bot 최근 마스터 응답</string>
+    <string name="widget_master_description">최근 마스터 응답을 자유 크기로 확인하고 스크롤할 수 있습니다.</string>
+    <string name="widget_master_title">마스터 응답</string>
+    <string name="widget_master_refresh">새로고침</string>
+    <string name="widget_master_open">마스터 방 열기</string>
+    <string name="widget_master_empty">표시할 응답이 없습니다.\n새로고침(↻)을 누르거나 앱에서 로그인해 주세요.</string>
 </resources>
