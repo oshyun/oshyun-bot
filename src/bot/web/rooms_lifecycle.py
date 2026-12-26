@@ -671,7 +671,12 @@ async def delete_room_messages_and_context(
         await broadcast_fn(event_payload)
         if supervisor is not None and (mem_res.get("removedCount") or tasks_res.get("removedTasksCount")):
             try:
-                await broadcast_fn({"type": "master_graph", "graph": supervisor.current_graph()})
+                from bot.master.master_supervisor import compact_graph_for_ws
+                ws_graph = compact_graph_for_ws(
+                    supervisor.current_graph(),
+                    include_memory=bool(mem_res.get("removedCount")),
+                )
+                await broadcast_fn({"type": "master_graph", "graph": ws_graph})
             except Exception:
                 pass
         if session_reset:

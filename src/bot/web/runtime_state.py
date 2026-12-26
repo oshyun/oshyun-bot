@@ -194,6 +194,20 @@ _ws_writer_tasks: dict[Any, asyncio.Task[Any]] = {}
 _WS_SEND_QUEUE_MAXSIZE = 256
 # SSE 실시간 스트림 구독자 목록: (asyncio.Queue[dict], 허용 room_id 집합 또는 None=전체)
 _sse_subscribers: set[tuple[asyncio.Queue[dict[str, Any]], frozenset[str] | None]] = set()
+_SSE_STREAM_EVENT_TYPES: frozenset[str] = frozenset({
+    "stream_delta",
+    "stream_chunk",
+    "agent_step",
+    "agent_step_update",
+    "progress",
+    "result",
+    "cancelled",
+    "started",
+    "queued",
+    "steered",
+    "error",
+    "subagent_bypass_summary",
+})
 
 
 def register_sse_subscriber(
@@ -674,8 +688,8 @@ async def broadcast_ws_json(message_dict: dict) -> None:
     except Exception:
         pass
 
-    # SSE 구독자에게 non-blocking fan-out
-    if _sse_subscribers:
+    # SSE 구독자에게 실시간 스트림 이벤트만 non-blocking fan-out (master_graph 등 대용량 메타 제외)
+    if _sse_subscribers and str(payload.get("type") or "") in _SSE_STREAM_EVENT_TYPES:
         ev_room = str(payload.get("roomId") or "").strip()
         for q, room_filter in list(_sse_subscribers):
             if room_filter is not None and ev_room and ev_room not in room_filter:

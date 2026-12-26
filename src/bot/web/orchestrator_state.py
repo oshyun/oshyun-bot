@@ -18,7 +18,11 @@ from bot.core.bot_logger import logger, vault_log
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import AGY_BRAIN_DIR, MASTER_STATE_FILE  # noqa: F401
 from bot.engine.agent_engine import clear_session, get_session
-from bot.master.master_supervisor import MASTER_PATROL_CHANNEL, build_graph as build_master_graph
+from bot.master.master_supervisor import (
+    MASTER_PATROL_CHANNEL,
+    build_graph as build_master_graph,
+    compact_graph_for_ws,
+)
 from bot.web.runtime_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
     CORE_ORCHESTRATOR_TITLE,
@@ -422,9 +426,14 @@ async def reset_core_orchestrator_state(
             "room": room_row,
         })
         if target_rid == CORE_ORCHESTRATOR_ROOM_ID:
+            ws_graph = (
+                compact_graph_for_ws(graph, include_memory=True)
+                if isinstance(graph, dict)
+                else {"memory": memory_snap}
+            )
             await broadcast_fn({
                 "type": "master_graph",
-                "graph": graph if isinstance(graph, dict) else {"memory": memory_snap},
+                "graph": ws_graph,
             })
             build_status_fn = _get_mod_attr("build_status_payload", None)
             if build_status_fn:
