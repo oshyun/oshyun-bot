@@ -557,9 +557,22 @@ function resolveChatRoomStatus(room, roomIdOrDisplay = '') {
       if (isBypassMatch(curRoom.messages[i])) { bypassMsg = curRoom.messages[i]; break; }
     }
     if (bypassMsg && !bypassMsg.isSlotPlaceholder && String(bypassMsg.text || '').trim()) {
-      if (checkTargetId && typeof roomLiveStates !== 'undefined' && roomLiveStates && roomLiveStates[checkTargetId]) {
-        roomLiveStates[checkTargetId].isRunning = false;
-        roomLiveStates[checkTargetId].feed = '';
+      const checkLive = (checkTargetId && typeof roomLiveStates !== 'undefined' && roomLiveStates) ? roomLiveStates[checkTargetId] : null;
+      const bypassTid = (typeof bypassMsg.slotTaskId === 'string' && bypassMsg.slotTaskId.trim())
+        ? bypassMsg.slotTaskId.trim()
+        : ((Array.isArray(bypassMsg.steps) && bypassMsg.steps.find(s => s && (s.kind === 'subagent_bypass' || s.tool === 'bypass') && s.taskId) || {}).taskId || '');
+      const isLiveForNewerTask = Boolean(
+        checkLive && checkLive.isRunning && (
+          (typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(checkLive)) ||
+          (checkLive.taskId && bypassTid && String(checkLive.taskId) !== String(bypassTid))
+        )
+      );
+      if (isLiveForNewerTask) {
+        return 'running';
+      }
+      if (checkLive) {
+        checkLive.isRunning = false;
+        checkLive.feed = '';
       }
       const isErr = Boolean(bypassMsg.isError || (typeof bypassMsg.text === 'string' && (bypassMsg.text.startsWith('⚠️') || bypassMsg.text.startsWith('🛑'))));
       return isErr ? 'failed' : 'done';
@@ -585,9 +598,16 @@ function resolveChatRoomStatus(room, roomIdOrDisplay = '') {
     if (isActiveInServer) return 'running';
   }
 
-  // 2. masterTasks 확인 (하위 작업인 경우)
+  // 2. masterTasks 확인 (재사용 하위 방은 가장 최근 작업 상태를 기준으로 판정)
   if (typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks)) {
-    const task = latestMasterTasks.find(t => t && (t.roomId === roomId || (roomId && t.id === roomId)));
+    let task = null;
+    for (let ti = latestMasterTasks.length - 1; ti >= 0; ti--) {
+      const candidate = latestMasterTasks[ti];
+      if (candidate && (candidate.roomId === roomId || (roomId && candidate.id === roomId))) {
+        task = candidate;
+        break;
+      }
+    }
     if (task) {
       const tStatus = String(task.status || '').toLowerCase();
       if (tStatus === 'running' || tStatus === 'in_progress' || tStatus === 'processing') return 'running';
@@ -1678,6 +1698,7 @@ function handleWsEvent(data) {
   function _handleWsTurnQueued(data, targetRoom, liveState, isCurrentRoom) {
     const qPos = data.position || data.queueSize || 1;
     liveState.isRunning = true;
+    targetRoom.status = 'running';
     if (!liveState.startedAt) liveState.startedAt = Date.now();
     syncLiveElapsedTimer();
     if (typeof updateSubAgentChipsStatus === 'function') {
@@ -1723,11 +1744,13 @@ function handleWsEvent(data) {
   function _handleWsTurnSteered(data, targetRoom, liveState, isCurrentRoom, isThreadRoom) {
     if (typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer();
     liveState.isRunning = true;
+    liveState.optimisticPendingAt = Date.now();
     liveState.isAdvancingQueue = false;
     liveState.taskId = data.taskId || '';
     liveState.feed = '방향 전환(steer) 실행 중…';
     liveState.steps = [];
     liveState.streamText = '';
+    targetRoom.status = 'running';
     if (!liveState.startedAt) liveState.startedAt = Date.now();
     syncLiveElapsedTimer();
     if (Array.isArray(targetRoom.messages) && (data.text || data.clientMsgId || data.userMsgId)) {
@@ -2094,7 +2117,7 @@ function handleWsEvent(data) {
       data.jobId !== liveState.jobId
     );
     if (!isDelegationResult && !isStaleJobResult) {
-      targetRoom.status = data.interrupted ? 'failed' : 'completed';
+      targetRoom.status = remainingQueued > 0 ? 'running' : (data.interrupted ? 'failed' : 'completed');
       _finishLiveInEvent(targetRoom.id, remainingQueued);
     }
 
@@ -2288,7 +2311,7 @@ function handleWsEvent(data) {
     const errMsg = '⚠️ ' + (data.message || data.error || '실행 중 오류가 발생했습니다.');
     const remainingQueued = getQueuedMessagesCount(targetRoom);
     if (data.jobId && typeof markJobTerminal === 'function') markJobTerminal(data.jobId);
-    targetRoom.status = 'failed';
+    targetRoom.status = remainingQueued > 0 ? 'running' : 'failed';
     if (typeof updateInlineChatChipsStatus === 'function') {
       updateInlineChatChipsStatus(targetRoom.id, remainingQueued > 0 ? 'running' : 'failed');
     }
