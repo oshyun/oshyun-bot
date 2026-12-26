@@ -34,6 +34,7 @@
 - **💻 봇 저장소 (Coding Spoke)**: `AGENT_CODEDIR` (oshyun-bot 리포지토리)
   - `src/bot/`: 백엔드/웹서버/에이전트 엔진, `src/bot/web/static/`: 웹앱 프론트엔드.
   - 코드 작업 시 격리 워크트리(`git worktree`), 단위 테스트, `/simplify`, merge, restart 필수.
+  - **재시작 시 자가 종료(Self-Kill) 방지**: ACP 데몬 코드(`acp_daemon.py`/`agy_acp.py`)를 수정하지 않았다면 `./scripts/restart.sh` 대신 **`./scripts/restart.sh web`**(필요 시 `cal`)을 실행해 실행 중인 코딩 워커가 턴 도중 종료되지 않게 한다.
 - **프롬프트 위임 원칙 (정적 규칙 복사 금지)**:
   - 각 작업공간의 `AGENTS.md` 및 `rules/`에 해당 작업공간의 정적 규칙이 명시되어 있어 에이전트가 자동 로드한다.
   - 상위 세션이 하위 세션을 스폰할 때 정적 규칙을 프롬프트 본문에 중복 복사하지 말고, **과업 목표, 핵심 요구사항, 첨부 파일/파라미터** 등 필수 동적 컨텍스트만 간결하게 전달한다.

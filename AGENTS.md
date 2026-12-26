@@ -27,7 +27,7 @@
    git worktree remove "$WT"   # 정리 — 내가 만든 그 경로만 지정해서 제거
    ```
    정리는 **내가 만든 워크트리 경로만** `remove` 한다. `worktree list` 의 다른 경로는 다른 세션 소유이므로 건드리지 않는다.
-4. merge 후 `main` 체크아웃에서 `./scripts/restart.sh` 로 재시작해 반영한다.
+4. merge 후 `main` 체크아웃에서 웹 서버·프론트엔드 변경 시에는 `./scripts/restart.sh web`(진행 중 ACP 워커 유지), `acp_daemon.py`/`agy_acp.py` 변경 시에만 마지막 단계에서 `./scripts/restart.sh` 로 재시작해 반영한다. (에이전트가 작업 중 인자 없는 `./scripts/restart.sh`를 실행하면 `acp-daemon`이 재시작되며 자기 자신의 턴이 조기 종료될 수 있음)
 5. 반영 및 동작 확인 후 작업 내용을 **GitHub 원격 저장소에 푸시(`git push origin main`)**하여 동기화한다.
 
 **어떤 핑계로도 예외를 두지 않는다** — "간단한 한 줄 수정", "이미 하던 작업 마무리", "방금 만든 변경만 커밋", "문서/설정 파일이라서", "급해서" 전부 안 된다. `main` 에서 편집 도구를 쓰는 순간 규칙 위반이다.
