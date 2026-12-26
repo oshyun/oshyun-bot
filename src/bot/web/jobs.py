@@ -24,12 +24,15 @@ def _is_task_rec_aborted(rec: Any) -> bool:
 
 
 def is_user_cancelled_reply_text(text: str | None) -> bool:
-    """응답 본문이 사용자 취소/중단 안내 문구인지 판별한다."""
+    """응답 본문이 사용자 취소/중단 안내 문구인지 판별한다(서버·데몬 재시작 중단은 제외)."""
     if not text:
+        return False
+    if "데몬 재시작" in text or "서버 재시작" in text:
         return False
     return (
         "🛑" in text
         or "사용자에 의해 실행이 중단되었습니다" in text
+        or "사용자에 의해 취소되었습니다" in text
         or "작업이 취소되었습니다" in text
     )
 

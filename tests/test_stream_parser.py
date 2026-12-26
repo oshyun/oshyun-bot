@@ -131,6 +131,7 @@ class TestStreamParser(unittest.TestCase):
         ]
         parsed = stream_parser._parse_stream("\n".join(lines))
         self.assertEqual(parsed["result"], f"⚠️ {err_msg}")
+        self.assertTrue(parsed["is_error"])
         self.assertEqual(parsed["session_id"], conv_id)
 
     def test_agy_empty_response_with_error_status_reported_as_error(self):
@@ -150,6 +151,42 @@ class TestStreamParser(unittest.TestCase):
         ]
         parsed = stream_parser._parse_stream("\n".join(lines))
         self.assertEqual(parsed["result"], f"⚠️ {err_msg}")
+        self.assertTrue(parsed["is_error"])
+
+    def test_agy_legacy_cancel_error_with_partial_text_not_swallowed(self):
+        """turn_error 필드가 없는 구버전 ACP 스트림이라도 작업 취소/데몬 재시작 에러는 완료로 오판하지 않는다."""
+        lines = [
+            json.dumps({"event": "init", "conversation_id": "conv-mt-7d7cdf79"}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": "회귀 실패 테스트들의 상세 트레이스백을 수집 중입니다."}}),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "conversation_id": "conv-mt-7d7cdf79",
+                    "status": "ERROR",
+                    "response": "회귀 실패 테스트들의 상세 트레이스백을 수집 중입니다.",
+                    "error": "작업이 취소되었습니다.",
+                },
+            }),
+        ]
+        parsed = stream_parser._parse_stream("\n".join(lines))
+        self.assertEqual(parsed["result"], "⚠️ 작업이 취소되었습니다.")
+        self.assertTrue(parsed["is_error"])
+
+        lines_daemon = [
+            json.dumps({"event": "init", "conversation_id": "conv-daemon-restart"}),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "conversation_id": "conv-daemon-restart",
+                    "status": "ERROR",
+                    "response": "진행 중 중간 텍스트",
+                    "error": "ACP 데몬 재시작으로 작업이 중단되었습니다.",
+                },
+            }),
+        ]
+        parsed_daemon = stream_parser._parse_stream("\n".join(lines_daemon))
+        self.assertEqual(parsed_daemon["result"], "⚠️ ACP 데몬 재시작으로 작업이 중단되었습니다.")
+        self.assertTrue(parsed_daemon["is_error"])
 
     def test_extract_agy_transcript_multi_turn_isolation(self):
         """다중 턴 세션에서 이전 턴 답변이 새 턴으로 누출되지 않고 마지막 USER_INPUT 이후의 답변만 격리 추출되는지 검증."""

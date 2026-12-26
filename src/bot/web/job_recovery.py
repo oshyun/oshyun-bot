@@ -340,9 +340,14 @@ async def _recover_single_web_job(job_id: str, rec: dict) -> None:
         except Exception as db_err:
             logger.warning("[web_jobs] 복구 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
 
+    is_error_reply = bool(
+        agent_output.get("is_error")
+        or (reply_text and reply_text.startswith("⚠️ "))
+    )
     is_success = bool(
         reply_text
         and not agent_output.get("interrupted")
+        and not is_error_reply
         and reply_text not in ("⚠️ 서버 재시작으로 답변이 중단되었습니다.", "⚠️ 작업이 중단되었습니다.")
     )
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):

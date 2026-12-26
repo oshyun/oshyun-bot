@@ -42,6 +42,9 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
         if _needs_stale_prompt_refresh(str(raw_core.get("systemPrompt") or "")):
             raw_core["systemPrompt"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["systemPrompt"]
             migrated = True
+        if _needs_stale_prompt_refresh(str(raw_core.get("childPromptTemplate") or "")):
+            raw_core["childPromptTemplate"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["childPromptTemplate"]
+            migrated = True
         if str(raw_core.get("workdir") or "").strip() == WORKDIR and os.path.isdir(defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]):
             raw_core["workdir"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]
             migrated = True
@@ -55,6 +58,9 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
         raw_rec = copy.deepcopy(raw_agents[b_id])
         if _needs_stale_prompt_refresh(str(raw_rec.get("systemPrompt") or "")):
             raw_rec["systemPrompt"] = defaults_map[b_id]["systemPrompt"]
+            migrated = True
+        if _needs_stale_prompt_refresh(str(raw_rec.get("childPromptTemplate") or "")):
+            raw_rec["childPromptTemplate"] = defaults_map[b_id]["childPromptTemplate"]
             migrated = True
         agents[b_id] = _normalize_agent_record(b_id, raw_rec, defaults_map, all_agents_raw=raw_agents)
 
