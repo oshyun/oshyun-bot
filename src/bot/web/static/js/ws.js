@@ -1490,18 +1490,46 @@ function handleWsEvent(data) {
       );
     }
 
+    const slotStatus = data.queued ? 'queued' : (data.slotStatus || 'running');
+    const localMountedAt = Date.now();
+    // 재사용 하위 방의 이전 완료(status='completed') 상태 때문에 새 슬롯이 조기 완료로 오판되는 현상 방지
+    if (targetRoom && !data.queued && slotStatus === 'running') {
+      const dispLive = ensureRoomLiveState(targetRoom.id);
+      targetRoom.status = 'running';
+      dispLive.isRunning = true;
+      dispLive.optimisticPendingAt = localMountedAt;
+      if (data.taskId) dispLive.taskId = String(data.taskId);
+      if (!dispLive.startedAt) dispLive.startedAt = localMountedAt;
+      if (!dispLive.feed || data.steered) {
+        dispLive.feed = data.steered ? '방향 전환(steer) 실행 중…' : '생각하는 중…';
+      }
+    }
+    if (data.taskId && typeof latestMasterTasks !== 'undefined' && Array.isArray(latestMasterTasks)) {
+      const cleanTid = String(data.taskId);
+      const existingTask = latestMasterTasks.find(t => t && t.id === cleanTid);
+      if (!existingTask) {
+        latestMasterTasks.push({
+          id: cleanTid,
+          roomId: targetId,
+          title: data.title || targetId,
+          status: slotStatus,
+          createdAt: data.slotCreatedAt || data.createdAt || localMountedAt / 1000
+        });
+      }
+    }
     // 발주처(마스터/전문가) 방 타임라인 하단에 사전 예약 슬롯(slotMsgId)을 즉시 마운트 (패턴 E: 발주 순서 고정 및 기존 방 재사용 시 묻힘 방지)
     const uiRoomId = String(data.targetUiRoomId || data.originRoomId || dispatchParent || '').trim();
     const slotMsgId = (typeof data.slotMsgId === 'number' && data.slotMsgId > 0) ? data.slotMsgId : null;
     if (!data.wait && uiRoomId && slotMsgId) {
       const uiRoom = getRoomById(uiRoomId);
       if (uiRoom) {
-        const slotStatus = data.slotStatus || (data.queued ? 'queued' : 'running');
         const resolvedAgentName = data.agentName || (Array.isArray(data.slotSteps) && data.slotSteps[0] && data.slotSteps[0].agentName) || undefined;
         const resolvedGroupId = data.groupId || uiRoom.activeGroupId || undefined;
-        const slotCreatedAt = data.slotCreatedAt || data.createdAt || Date.now();
+        const slotCreatedAt = data.slotCreatedAt || data.createdAt || localMountedAt;
         const slotSteps = Array.isArray(data.slotSteps) && data.slotSteps.length > 0
-          ? data.slotSteps
+          ? data.slotSteps.map((s, idx) => (idx === 0 && s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'))
+            ? { ...s, status: slotStatus, isSlotPlaceholder: true }
+            : s)
           : [{
               kind: 'subagent_bypass',
               tool: 'bypass',
@@ -1532,7 +1560,8 @@ function handleWsEvent(data) {
           groupId: resolvedGroupId,
           model: data.model || null,
           effort: data.effort || null,
-          createdAt: slotCreatedAt
+          createdAt: slotCreatedAt,
+          _localMountedAt: localMountedAt
         }, { beforeQueued: true });
         uiRoom.messageCount = uiRoom.messages.length;
         uiRoom.updatedAt = Date.now();

@@ -1030,16 +1030,23 @@ function extractSlotMetadata(m) {
     const isRoomTerminal = ['completed', 'failed', 'error', 'cancelled'].includes(subRoomSt);
     const rawCreated = Number(m.createdAt || 0);
     const createdMs = rawCreated > 0 ? (rawCreated < 1e12 ? rawCreated * 1000 : rawCreated) : 0;
-    const isSlotAgedOut = hasServerActive && Boolean(childRoomId) && (!bypassStepObj || bypassStepObj.status !== 'queued') && createdMs > 0 && (Date.now() - createdMs > 10000);
-    if (childLive && childLive.isRunning && !isChildServerRunning && !isTaskTerminal && isRoomTerminal) {
-      const keepOpt = typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(childLive);
-      if (!keepOpt) {
+    const effectiveCreatedMs = Number(m._localMountedAt || createdMs || 0);
+    const slotAgeMs = effectiveCreatedMs > 0 ? (Date.now() - effectiveCreatedMs) : 0;
+    const isExplicitlyActiveSlot = Boolean(
+      m.isSlotPlaceholder === true && (stepSt === 'running' || stepSt === 'queued' || !stepSt)
+    );
+    const isFreshSlot = effectiveCreatedMs > 0 && slotAgeMs >= 0 && slotAgeMs <= 15000;
+    const isSlotAgedOut = hasServerActive && Boolean(childRoomId) && stepSt !== 'queued' && effectiveCreatedMs > 0 && slotAgeMs > 15000;
+    const isChildOptPending = Boolean(childLive && typeof isOptimisticRunPending === 'function' && isOptimisticRunPending(childLive));
+    if (childLive && childLive.isRunning && !isChildServerRunning && !isTaskTerminal && isRoomTerminal && !(isExplicitlyActiveSlot && isFreshSlot)) {
+      if (!isChildOptPending) {
         if (typeof clearRoomLiveState === 'function') clearRoomLiveState(childRoomId, { markTerminal: true });
         else childLive.isRunning = false;
       }
     }
     const isChildLiveRunning = isLiveStateOwnedBySlot(childLive, targetThreadTaskId, bypassStepObj);
-    const isAuthoritativelyFinished = isTaskTerminal || (!isChildLiveRunning && !isChildServerRunning && (isRoomTerminal || isSlotAgedOut));
+    const isRoomTerminalStale = isRoomTerminal && isExplicitlyActiveSlot && !isTaskTerminal && (isFreshSlot || isChildOptPending);
+    const isAuthoritativelyFinished = isTaskTerminal || (!isChildLiveRunning && !isChildServerRunning && ((isRoomTerminal && !isRoomTerminalStale) || isSlotAgedOut));
 
     isSlotPending = !String(m.text || '').trim() && !isAuthoritativelyFinished && (
       Boolean(m.isSlotPlaceholder) ||
