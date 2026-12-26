@@ -290,6 +290,7 @@ class TestEarlySubagentDoneFix(unittest.TestCase):
         };
         vm.createContext(ctx);
         vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws-chips.js', 'utf8'), ctx);
+        vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws-live-state.js', 'utf8'), ctx);
         vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws.js', 'utf8'), ctx);
 
         // 1. 이전 bypassMsg(mt-old done)가 있어도 새 task(mt-new)가 실행 중이면 running 반환 & liveState 유지

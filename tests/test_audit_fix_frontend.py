@@ -197,12 +197,11 @@ console.log(JSON.stringify({{
         self.assertNotIn("currentRoomId = preservedRoomId;", init_src)
         self.assertIn("triggerAppLifecycleRoomSync", init_src)
 
-        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8")
+        sync_src = (JS_DIR / "usage-quota.js").read_text(encoding="utf-8")
         self.assertIn("function triggerAppLifecycleRoomSync(", sync_src)
         # initUsagePolling에서 중복 visibilitychange/pageshow 리스너 제거 확인
         poll_start = sync_src.index("function initUsagePolling()")
-        poll_end = sync_src.index("\nif (typeof window.openRoom", poll_start)
-        poll_body = sync_src[poll_start:poll_end]
+        poll_body = sync_src[poll_start:]
         self.assertNotIn("addEventListener('visibilitychange'", poll_body)
         self.assertNotIn("addEventListener('pageshow'", poll_body)
 
@@ -248,7 +247,7 @@ console.log(JSON.stringify({{ count: room.messages.length, ids: room.messages.ma
         self.assertEqual(result["count"], 2)
         self.assertEqual(set(result["ids"]), {"c-old", "c-new"})
 
-        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8")
+        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "rooms-selection.js").read_text(encoding="utf-8")
         self.assertIn("unread: Boolean(sRoom.unread !== undefined ? sRoom.unread : (prevMeta && prevMeta.unread))", sync_src)
         self.assertIn("PINNED_ROOMS_STORAGE_KEY", sync_src)
         self.assertIn("persistedPinnedIds.has(canonId)", sync_src)
@@ -257,7 +256,7 @@ console.log(JSON.stringify({{ count: room.messages.length, ids: room.messages.ma
         """[9] roomLiveStates 키 이전 시 oldRoomId 삭제, showToast parentAgentId 사용."""
         ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
         self.assertRegex(ws_src, r"roomLiveStates\[data\.sessionId\] = roomLiveStates\[oldRoomId\];\s+delete roomLiveStates\[oldRoomId\];")
-        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8")
+        sync_src = (JS_DIR / "toast-clipboard.js").read_text(encoding="utf-8")
         self.assertNotIn("targetRoom.parentId", sync_src)
         self.assertIn("targetRoom && targetRoom.parentAgentId && typeof openThreadPanel === 'function'", sync_src)
 

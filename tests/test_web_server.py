@@ -48,44 +48,9 @@ def _read_static_bundle(static_dir: str | None = None) -> str:
     with open(index_file, "r", encoding="utf-8") as f:
         html = f.read()
 
-    css_files = [
-        "css/base.css",
-        "css/layout.css",
-        "css/layout-master-tree.css",
-        "css/layout-topbar.css",
-        "css/chat.css",
-        "css/chat-composer.css",
-        "css/chat-turns.css",
-        "css/views-modals.css",
-        "css/responsive.css",
-        "css/master-inspector.css",
-    ]
-    js_files = [
-        "js/core-icons.js",
-        "js/core.js",
-        "js/core-preferences.js",
-        "js/rooms-sync.js",
-        "js/agent-config-modal.js",
-        "js/master-memory.js",
-        "js/ws-chips.js",
-        "js/ws.js",
-        "js/markdown.js",
-        "js/composer.js",
-        "js/rooms-ui.js",
-        "js/thread-panel.js",
-        "js/pwa-shortcut-modal.js",
-        "js/messages-subagents.js",
-        "js/messages-actions.js",
-        "js/messages.js",
-        "js/messages-turns.js",
-        "js/gestures.js",
-        "js/voice.js",
-        "js/vault.js",
-        "js/settings-notifications.js",
-        "js/settings-google.js",
-        "js/settings.js",
-        "js/init.js",
-    ]
+    from tests._static_bundle import list_static_assets_from_index
+
+    css_files, js_files = list_static_assets_from_index(s_dir)
 
     css_parts = []
     for rel in css_files:
