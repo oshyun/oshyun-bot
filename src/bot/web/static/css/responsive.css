@@ -18,14 +18,29 @@
   .drawer-backdrop { display: block; position: fixed; inset: 0; background: var(--drawer-scrim); backdrop-filter: none !important; -webkit-backdrop-filter: none !important; z-index: 40; opacity: 0; pointer-events: none; transition: opacity .2s; }
   .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
   .menu-btn { display: inline-flex; }
-  .topbar { padding: calc(6px + env(safe-area-inset-top)) 8px 6px; height: auto; min-height: calc(74px + env(safe-area-inset-top)); gap: 4px; }
-  .topbar.bordered { min-height: calc(52px + env(safe-area-inset-top)); }
+  .topbar {
+    padding: env(safe-area-inset-top) 8px 0 8px;
+    height: calc(50px + env(safe-area-inset-top));
+    min-height: calc(50px + env(safe-area-inset-top));
+    gap: 6px;
+  }
+  .topbar.bordered { min-height: calc(50px + env(safe-area-inset-top)); }
   .topbar-title { justify-content: flex-start; font-size: calc(14.5px * var(--ui-scale, 1)); min-width: 0; flex: 1 1 auto; }
-  .topbar-title-btn { margin-left: 0; max-width: 100%; min-width: 0; padding: 4px 6px; }
+  .topbar-title-btn { margin-left: 0; max-width: 100%; min-width: 0; padding: 4px 4px; }
   .topbar-title-btn span.t { max-width: 100%; }
+  .topbar-model-pill .pill-spark { display: none; }
+  .topbar-model-pill { max-width: 132px; }
+  .topbar-model-pill .pill-model-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 78px;
+  }
+  #btn-topbar-memory-pill #topbar-memory-pill-text { display: none; }
+  #btn-topbar-memory-pill { padding: 0 8px; min-width: 32px; justify-content: center; }
   .mobile-only { display: inline-flex !important; }
   .desktop-only { display: none !important; }
-  .thread { padding: 16px 12px 24px; gap: 18px; }
+  .thread { padding: 14px 12px 22px; gap: 18px; }
   
   /* 입력창 모바일 최적화: 글자 잘림 방지, 터치 영역 및 Safe-Area 하단 여백 확보 */
   .composer-wrap {
@@ -83,7 +98,7 @@
   .msg.assistant > .msg-slot-placeholder,
   .msg.assistant > .steps,
   .skeleton-bubble.skeleton-bot {
-    max-width: 86%;
+    max-width: 100%;
   }
   .room-item { min-height: 42px; padding: 7px 10px; }
   .sb-tree-item, .sb-topic-header { min-height: 44px; padding: 8px 10px; }

@@ -81,6 +81,7 @@ window.addEventListener('keydown', (e) => {
     if (document.querySelector('.auto-modal-backdrop')) return;
     const panelLayers = [
       ['room-config-popover', () => typeof closeRoomConfigPopover === 'function' && closeRoomConfigPopover()],
+      ['topbar-overflow-popover', () => typeof closeTopbarOverflowMenu === 'function' && closeTopbarOverflowMenu()],
       ['topbar-customizer-popover', () => typeof closeTopbarCustomizer === 'function' && closeTopbarCustomizer()],
       ['note-viewer-panel', () => typeof closeNoteViewer === 'function' && closeNoteViewer()],
       ['thread-slide-panel', () => typeof closeThreadPanel === 'function' && closeThreadPanel()],
@@ -457,6 +458,13 @@ window.addEventListener('DOMContentLoaded', () => {
         const cfgWrap = document.getElementById('topbar-config-wrap');
         if (cfgWrap && !cfgWrap.contains(e.target) && !cfgMenu.contains(e.target)) {
           closeRoomConfigPopover();
+        }
+      }
+      const overflowMenu = document.getElementById('topbar-overflow-popover');
+      if (overflowMenu && overflowMenu.classList.contains('open')) {
+        const overflowWrap = document.getElementById('topbar-overflow-wrap');
+        if (overflowWrap && !overflowWrap.contains(e.target) && !overflowMenu.contains(e.target)) {
+          closeTopbarOverflowMenu();
         }
       }
       const customizerMenu = document.getElementById('topbar-customizer-popover');

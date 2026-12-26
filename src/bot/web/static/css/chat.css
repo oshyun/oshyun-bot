@@ -1,5 +1,5 @@
 .messages-scroll { flex: 1; overflow-y: auto; overscroll-behavior-y: none; scroll-behavior: auto; -webkit-overflow-scrolling: touch; overflow-anchor: none; }
-.thread { max-width: var(--thread-w); margin: 0 auto; padding: 28px 24px 52px; display: flex; flex-direction: column; gap: 28px; }
+.thread { max-width: var(--thread-w); margin: 0 auto; padding: 22px 24px 48px; display: flex; flex-direction: column; gap: 22px; }
 .msg { display: flex; flex-direction: column; min-width: 0; animation: msgFadeIn .18s ease-out; }
 @keyframes msgFadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
@@ -170,13 +170,13 @@
 .msg.assistant > .msg-error-card,
 .msg.assistant > .msg-empty-card,
 .msg.assistant > .steps {
-  width: fit-content;
-  max-width: 80%;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
 }
 .msg.assistant > .msg-slot-placeholder {
-  width: min(100%, 460px);
-  max-width: 80%;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
 }
 .msg.assistant > .assistant-head {
@@ -184,15 +184,15 @@
 }
 .assistant-head {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
-  margin-bottom: 6px; font-size: calc(12.5px * var(--ui-scale, 1)); font-weight: 600; color: var(--text-2);
+  margin-bottom: 4px; font-size: calc(12.5px * var(--ui-scale, 1)); font-weight: 600; color: var(--text-2);
 }
 .assistant-avatar {
-  width: 24px; height: 24px; border-radius: 8px;
+  width: 20px; height: 20px; border-radius: 6px;
   background: var(--accent-soft); border: 1px solid var(--selection-border);
   color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center;
   flex-shrink: 0;
 }
-.assistant-avatar svg.i { width: 13px; height: 13px; stroke-width: 1.65; }
+.assistant-avatar svg.i { width: 11.5px; height: 11.5px; stroke-width: 1.75; }
 .assistant-avatar.is-master {
   background: var(--accent-soft);
   border-color: var(--selection-border);
@@ -237,6 +237,37 @@
 .btn-open-thread-inline {
   display: none;
 }
+/* 마스터 단일 응답 헤더용 초경량 1줄 출처/스레드 링크 */
+.subagent-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: min(260px, 55vw);
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+.subagent-source-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.subagent-source-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.subagent-source-arrow {
+  font-size: 10.5px;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
 .assistant-head .model-tag.sub-agent-badge {
   font-size: calc(10.5px * var(--ui-scale, 1));
   color: var(--accent-text);
@@ -274,16 +305,16 @@
   border-color: rgba(229, 72, 77, .28);
 }
 .msg.assistant.sub-agent .sub-agent-md {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 4px 12px 12px 12px;
-  padding: 10px 14px;
-  font-size: calc(var(--chat-font-size, 15px) * 0.93);
-  line-height: 1.55;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+  font-size: var(--chat-font-size, 15px);
+  line-height: 1.62;
 }
 .msg.assistant.sub-agent.is-error .sub-agent-md {
-  border-left-color: var(--danger);
+  border-left: 2px solid var(--danger);
+  padding-left: 10px;
 }
 .msg.assistant.sub-agent.queued .sub-agent-md {
   border: 1.5px dashed var(--accent);
@@ -715,11 +746,33 @@
 .msg.assistant.sub-agent .queue-status-tag {
   align-self: flex-start;
 }
-/* 기본 상태에서 말풍선 하단/주변 액션 버튼 숨김 (롱프레스/우클릭 컨텍스트 메뉴로 노출) */
-.msg-actions { display: none; align-items: center; gap: 2px; margin-top: 6px; margin-left: -6px; }
-.msg-actions .icon-btn { width: 30px; height: 30px; }
+/* 모바일/터치 기본 숨김(롱프레스 메뉴), 데스크톱은 호버/포커스 시에만 은은하게 표시 */
+.msg-actions { display: none; align-items: center; gap: 2px; margin-top: 4px; margin-left: -4px; }
+.msg-actions .icon-btn { width: 26px; height: 26px; border-radius: 6px; color: var(--text-3); }
+.msg-actions .icon-btn:hover { color: var(--text); background: var(--bg-hover); }
 .msg-actions .icon-btn.danger:hover { color: var(--danger); background: var(--danger-soft); }
-.msg-actions svg.i { width: 15px; height: 15px; }
+.msg-actions svg.i { width: 13.5px; height: 13.5px; }
+.msg-actions .msg-meta {
+  font-size: calc(11px * var(--ui-scale, 1));
+  color: var(--text-3);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .msg-actions {
+    display: flex;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.14s ease;
+  }
+  .msg:hover > .msg-actions,
+  .msg:focus-within > .msg-actions,
+  .msg:hover .msg-user-footer .msg-actions,
+  .msg:focus-within .msg-user-footer .msg-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 
 /* 롱프레스/우클릭 활성 피드백 및 플로팅 컨텍스트 메뉴 */
 .msg {

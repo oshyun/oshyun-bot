@@ -62,30 +62,29 @@
 }
 
 .msg-slot-placeholder {
-  background: var(--bg-subtle);
-  border: 1px dashed var(--accent);
-  border-left: 3px solid var(--accent);
-  border-radius: 4px 12px 12px 12px;
-  padding: 10px 14px;
-  min-height: 74px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  gap: 6px;
+  transition: opacity 0.16s ease;
 }
 
 .msg-slot-placeholder:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent-strong);
+  background: transparent;
+  border-color: transparent;
 }
 
 .slot-placeholder-top {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: calc(13px * var(--ui-scale, 1));
+  gap: 7px;
+  font-size: calc(12.5px * var(--ui-scale, 1));
   font-weight: 500;
-  color: var(--text-2);
+  color: var(--text-3);
 }
 
 .slot-live-feed-text {
@@ -123,13 +122,12 @@
 }
 
 .msg.sub-agent-slot-row .sub-agent-md {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 4px 12px 12px 12px;
-  padding: 10px 14px;
-  font-size: calc(var(--chat-font-size, 15px) * 0.94);
-  line-height: 1.55;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+  font-size: var(--chat-font-size, 15px);
+  line-height: 1.62;
 }
 
 /* ─── 상위봇 말풍선 내부 중첩 하위봇 진행 상태 도크 (Nested Sub-agent Dock) ─── */
@@ -944,24 +942,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 7px;
   margin-left: 4px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-2);
-  font-size: calc(11.5px * var(--ui-scale, 1));
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: calc(11px * var(--ui-scale, 1));
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .btn-view-all-responses:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .flat-bucket-footer {
@@ -975,15 +972,16 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 4px 16px 16px 16px;
-  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+  width: 100%;
 }
 
 .msg.assistant.is-consolidated-bubble.is-running-chat > .md.consolidated-md,
 .msg.assistant.is-consolidated-bubble > .md.consolidated-md:has(.is-pending-section) {
-  width: min(100%, 480px);
+  width: 100%;
 }
 
 .consolidated-section {
@@ -995,9 +993,9 @@
 }
 
 .consolidated-section + .consolidated-section {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle, var(--border));
 }
 
 .consolidated-section-head {
@@ -1005,7 +1003,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -1020,7 +1018,7 @@
 .consolidated-section-title {
   font-size: calc(11.5px * var(--ui-scale, 1));
   font-weight: 500;
-  color: var(--text-2);
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1031,10 +1029,10 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  padding: 1px 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
   font-size: calc(11.5px * var(--ui-scale, 1));
   font-weight: 600;
 }
@@ -1042,21 +1040,20 @@
 .consolidated-thread-link {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 6px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-2);
+  border: none;
+  background: transparent;
+  color: var(--text-3);
   font-size: calc(11px * var(--ui-scale, 1));
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .consolidated-thread-link:hover {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
   color: var(--text);
 }
 
@@ -1082,7 +1079,7 @@
   width: 100%;
   max-width: 100%;
   min-height: 0;
-  padding: 9px 12px;
+  padding: 2px 0;
   cursor: pointer;
 }
 
@@ -1093,9 +1090,9 @@
 .slot-live-preview-body {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding-top: 4px;
-  border-top: 1px dashed var(--border);
+  gap: 6px;
+  padding-top: 2px;
+  border-top: none;
 }
 
 .slot-live-steps-list {
@@ -1133,18 +1130,18 @@
   word-break: break-word;
 }
 
-/* 마스터 응답창 내 하위 에이전트 실시간 풀 마크다운 + A2UI 스트리밍 렌더링 */
+/* 마스터 응답창 내 하위 에이전트 실시간 풀 마크다운 + A2UI 스트리밍 렌더링 (단일 통합 네이티브 캔버스) */
 .msg-slot-placeholder.is-streaming-live {
-  background: var(--bg);
-  border-color: rgba(16, 185, 129, 0.28);
-  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  padding: 2px 0;
   cursor: default;
 }
 
 .msg-slot-placeholder.is-streaming-live .slot-placeholder-top {
   gap: 6px;
   font-size: calc(11.5px * var(--ui-scale, 1));
-  color: var(--accent-text, var(--accent));
+  color: var(--text-3);
 }
 
 .msg-slot-placeholder.is-streaming-live .slot-instruction-preview {
@@ -1152,15 +1149,14 @@
 }
 
 .msg-slot-placeholder.is-streaming-live .slot-live-preview-body {
-  border-top-style: solid;
-  border-top-color: var(--border);
-  padding-top: 8px;
-  margin-top: 2px;
+  border-top: none;
+  padding-top: 2px;
+  margin-top: 0;
   gap: 8px;
 }
 
 .slot-live-stream-rendered {
-  font-size: calc(14px * var(--ui-scale, 1));
+  font-size: var(--chat-font-size, 15px);
   line-height: 1.62;
   color: var(--text);
   word-break: break-word;
