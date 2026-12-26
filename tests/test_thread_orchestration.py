@@ -125,8 +125,8 @@ class TestThreadOrchestration(unittest.TestCase):
         self.assertIn("isOrchestratorChild", settings_code)
 
     def test_thread_js_functions_defined(self):
-        """rooms-ui.js 에 스레드 패널 제어 함수들이 올바르게 정의되어 있는지 검증."""
-        js_path = os.path.join(self.static_dir, "js", "rooms-ui.js")
+        """thread-panel.js 에 스레드 패널 제어 함수들이 올바르게 정의되어 있는지 검증."""
+        js_path = os.path.join(self.static_dir, "js", "thread-panel.js")
         with open(js_path, "r", encoding="utf-8") as f:
             js = f.read()
 
@@ -279,11 +279,12 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         # index.html 에 🧵 이모지 제거 확인
         self.assertNotIn("🧵", index_html)
 
-        rooms_ui_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "rooms-ui.js")
-        with open(rooms_ui_js, "r", encoding="utf-8") as f:
-            rooms_ui_content = f.read()
+        rooms_ui_content = ""
+        for fname in ("rooms-ui.js", "thread-panel.js"):
+            with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
+                rooms_ui_content += f.read() + "\n"
 
-        # rooms-ui.js 에 🧵 이모지 제거 확인
+        # rooms-ui.js / thread-panel.js 에 🧵 이모지 제거 확인
         self.assertNotIn("🧵", rooms_ui_content)
 
         # 지시 프롬프트가 steps 및 나머지 메시지보다 먼저 push 되는지 순서 검증
@@ -300,9 +301,10 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
     def test_thread_panel_open_resilience_and_inline_button(self):
         """완료된 하위 작업에서도 패널이 즉시 열리고, steps 복원 및 인라인 스레드 버튼이 존재하는지 검증."""
         base_dir = os.path.dirname(os.path.dirname(__file__))
-        rooms_ui_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "rooms-ui.js")
-        with open(rooms_ui_js, "r", encoding="utf-8") as f:
-            rooms_ui_content = f.read()
+        rooms_ui_content = ""
+        for fname in ("rooms-ui.js", "thread-panel.js"):
+            with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
+                rooms_ui_content += f.read() + "\n"
 
         # openThreadPanel 내부에서 패널이 비동기 fetch 전에 즉시 열리는지 확인
         open_fn_pos = rooms_ui_content.find("function openThreadPanel")
@@ -324,14 +326,14 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
             with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
                 messages_content += f.read() + "\n"
 
-        # 바이패스 메시지 헤더 인라인 스레드 열기 버튼 확인
-        self.assertIn("btn-open-thread-inline", messages_content)
-        self.assertIn("<span>스레드</span>", messages_content)
+        # 바이패스 메시지 헤더 인라인 스레드 출처 링크 확인
+        self.assertIn("subagent-source-pill", messages_content)
+        self.assertIn("openThreadPanel(", messages_content)
 
     def test_thread_panel_loading_freeze_prevention_and_safe_format(self):
-        """rooms-ui.js 및 rooms-sync.js에서 로딩 고착 방지, safe formatTime, 마크다운 렌더링 및 예외 방어가 완전한지 검증."""
+        """thread-panel.js 및 rooms-sync.js에서 로딩 고착 방지, safe formatTime, 마크다운 렌더링 및 예외 방어가 완전한지 검증."""
         base_dir = os.path.dirname(os.path.dirname(__file__))
-        rooms_ui_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "rooms-ui.js")
+        rooms_ui_js = os.path.join(base_dir, "src", "bot", "web", "static", "js", "thread-panel.js")
         with open(rooms_ui_js, "r", encoding="utf-8") as f:
             rooms_ui_content = f.read()
 

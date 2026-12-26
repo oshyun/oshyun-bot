@@ -7,16 +7,16 @@
 .a2ui-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 8px 0 12px;
+  gap: 8px;
+  margin: 6px 0 10px;
 }
 
 .a2ui-card {
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 11px;
   overflow: hidden;
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   max-width: 100%;
 }
 
@@ -25,7 +25,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 11px 14px 8px;
+  padding: 9px 13px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
 }
@@ -114,8 +114,8 @@
 .a2ui-step-item {
   display: flex;
   align-items: flex-start;
-  gap: 11px;
-  padding: 11px 14px;
+  gap: 10px;
+  padding: 9px 13px;
   border-bottom: 1px solid var(--border-subtle);
   transition: background-color 0.14s ease, opacity 0.14s ease;
 }

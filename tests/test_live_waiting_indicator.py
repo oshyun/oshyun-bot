@@ -43,7 +43,7 @@ class TestLiveWaitingIndicatorTransition(unittest.TestCase):
         self.assertIn("thinkingEl.style.display = hasStream ? 'none' : '';", js)
 
     def test_rooms_ui_thread_panel_mutually_exclusive_waiting_and_streaming(self):
-        js = self._read("js", "rooms-ui.js")
+        js = self._read("js", "thread-panel.js")
         self.assertIn("const hasLiveStream = Boolean(live && live.streamText);", js)
         self.assertIn("하위 전문가 (작성 중…)", js)
         self.assertIn("하위 전문가 (작업 수행 중…)", js)

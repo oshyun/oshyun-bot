@@ -81,16 +81,16 @@
   </script>
   <link rel="stylesheet" href="/css/automation.css?v=26">
   <link rel="stylesheet" href="/css/base.css?v=26">
-  <link rel="stylesheet" href="/css/layout.css?v=32">
-  <link rel="stylesheet" href="/css/layout-master-tree.css?v=3">
+  <link rel="stylesheet" href="/css/layout.css?v=33">
+  <link rel="stylesheet" href="/css/layout-master-tree.css?v=4">
   <link rel="stylesheet" href="/css/layout-topbar.css?v=3">
-  <link rel="stylesheet" href="/css/chat.css?v=50">
-  <link rel="stylesheet" href="/css/a2ui.css?v=4">
-  <link rel="stylesheet" href="/css/chat-composer.css?v=3">
-  <link rel="stylesheet" href="/css/chat-turns.css?v=9">
+  <link rel="stylesheet" href="/css/chat.css?v=51">
+  <link rel="stylesheet" href="/css/a2ui.css?v=5">
+  <link rel="stylesheet" href="/css/chat-composer.css?v=4">
+  <link rel="stylesheet" href="/css/chat-turns.css?v=10">
   <link rel="stylesheet" href="/css/views-modals.css?v=29">
   <link rel="stylesheet" href="/css/responsive.css?v=27">
-  <link rel="stylesheet" href="/css/master-inspector.css?v=26">
+  <link rel="stylesheet" href="/css/master-inspector.css?v=27">
   <link rel="stylesheet" href="/css/prompts-center.css?v=24">
   <link rel="stylesheet" href="/css/mobile-native.css?v=5">
 </head>
@@ -1329,56 +1329,7 @@
     <button type="button" id="image-lightbox-next" class="image-lightbox-nav next" onclick="event.stopPropagation(); navigateImageLightbox(1)" aria-label="다음 이미지" style="display:none;">›</button>
   </div>
 
-  <!-- ═══ 새 세션 스폰 모달 ═══ -->
-  <div id="modal-spawn-session" class="modal-overlay" onclick="onModalBackdropClick(event, 'modal-spawn-session')">
-    <div class="modal-card">
-      <div class="modal-header">
-        <div class="modal-title">새 에이전트 세션 스폰 (작업 위임)</div>
-        <button type="button" class="icon-btn" onclick="closeModal('modal-spawn-session')"><svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      </div>
-      <div class="modal-body">
-        <div class="field">
-          <label for="input-spawn-session-title">새 세션 방 제목</label>
-          <input type="text" id="input-spawn-session-title" class="input" placeholder="예: [프로젝트] 결제 모듈 리팩토링">
-        </div>
-        <div class="field" style="margin-bottom:0">
-          <label for="input-spawn-session-prompt">초기 지시 메시지 (프롬프트)</label>
-          <textarea id="input-spawn-session-prompt" class="input" rows="4" placeholder="하위 에이전트에게 위임할 작업을 구체적으로 지시하세요."></textarea>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn ghost" onclick="closeModal('modal-spawn-session')">취소</button>
-        <button type="button" class="btn primary" onclick="submitSpawnSession()">스폰 및 작업 시작</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ═══ 작업 검토 및 종결 메모 모달 ═══ -->
-  <div id="modal-task-note" class="modal-overlay" onclick="onModalBackdropClick(event, 'modal-task-note')">
-    <div class="modal-card sm">
-      <div class="modal-header">
-        <div class="modal-title">위임 작업 판정 및 검토</div>
-        <button type="button" class="icon-btn" onclick="closeModal('modal-task-note')"><svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" id="input-task-note-task-id">
-        <div class="field">
-          <label for="input-task-note-text">검토 판정 메모</label>
-          <textarea id="input-task-note-text" class="input" rows="3" placeholder="예: 요구사항대로 코드 수정 완료 확인됨."></textarea>
-        </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-          <input type="checkbox" id="input-task-note-close" checked>
-          <span>작업을 완전히 종결(Closed) 처리</span>
-        </label>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn ghost" onclick="closeModal('modal-task-note')">취소</button>
-        <button type="button" class="btn primary" onclick="submitTaskNote()">저장</button>
-      </div>
-    </div>
-  </div>
-
-      <!-- ═══ 전체 모델 사용량 모달 ═══ -->
+  <!-- ═══ 전체 모델 사용량 모달 ═══ -->
   <div id="modal-all-usage" class="modal-overlay" onclick="onModalBackdropClick(event, 'modal-all-usage')">
     <div class="modal-card">
       <div class="modal-header">
@@ -1809,12 +1760,15 @@
   <script src="/js/core-preferences.js?v=1"></script>
   <script src="/js/rooms-sync.js?v=45"></script>
   <script src="/js/agent-config-modal.js?v=3"></script>
-  <script src="/js/master-memory.js?v=38"></script>
-  <script src="/js/ws.js?v=41"></script>
+  <script src="/js/master-memory.js?v=39"></script>
+  <script src="/js/ws-chips.js?v=1"></script>
+  <script src="/js/ws.js?v=42"></script>
   <script src="/js/a2ui.js?v=2"></script>
   <script src="/js/markdown.js?v=28"></script>
   <script src="/js/composer.js?v=40"></script>
-  <script src="/js/rooms-ui.js?v=40"></script>
+  <script src="/js/rooms-ui.js?v=41"></script>
+  <script src="/js/thread-panel.js?v=1"></script>
+  <script src="/js/pwa-shortcut-modal.js?v=1"></script>
   <script src="/js/messages-subagents.js?v=3"></script>
   <script src="/js/messages-actions.js?v=11"></script>
   <script src="/js/messages.js?v=50"></script>

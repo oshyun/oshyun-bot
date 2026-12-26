@@ -14,6 +14,7 @@ class TestThreadModelEffortUI(unittest.TestCase):
         self.index_html = os.path.join(self.repo_root, "src", "bot", "web", "static", "index.html")
         self.css_path = os.path.join(self.repo_root, "src", "bot", "web", "static", "css", "master-inspector.css")
         self.rooms_ui_js = os.path.join(self.repo_root, "src", "bot", "web", "static", "js", "rooms-ui.js")
+        self.thread_panel_js = os.path.join(self.repo_root, "src", "bot", "web", "static", "js", "thread-panel.js")
         self.ws_js = os.path.join(self.repo_root, "src", "bot", "web", "static", "js", "ws.js")
         self.node_bin = shutil.which("node")
 
@@ -51,7 +52,7 @@ class TestThreadModelEffortUI(unittest.TestCase):
         script = (
             "const fs = require('fs');\n"
             "const vm = require('vm');\n"
-            "const code = fs.readFileSync(process.argv[1], 'utf8');\n"
+            "const code = fs.readFileSync(process.argv[1], 'utf8') + '\\n' + fs.readFileSync(process.argv[2], 'utf8');\n"
             "const sandbox = {\n"
             "  console,\n"
             "  document: { getElementById: () => null, addEventListener: () => {}, querySelectorAll: () => [] },\n"
@@ -96,7 +97,7 @@ class TestThreadModelEffortUI(unittest.TestCase):
             "process.stdout.write(JSON.stringify(cases));\n"
         )
         res = subprocess.run(
-            [self.node_bin, "-e", script, self.rooms_ui_js],
+            [self.node_bin, "-e", script, self.rooms_ui_js, self.thread_panel_js],
             capture_output=True,
             text=True,
             check=True,

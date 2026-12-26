@@ -69,8 +69,6 @@ window.addEventListener('keydown', (e) => {
       ['modal-confirm', () => closeConfirmModal(false)],
       ['modal-rename-room', () => closeRenameRoomModal()],
       ['modal-room-shortcut', () => typeof closeRoomShortcutModal === 'function' && closeRoomShortcutModal()],
-      ['modal-spawn-session', () => closeModal('modal-spawn-session')],
-      ['modal-task-note', () => closeModal('modal-task-note')],
       ['modal-all-usage', () => closeModal('modal-all-usage')],
       ['modal-agent-config', () => (typeof closeAgentConfigModal === 'function' ? closeAgentConfigModal() : closeModal('modal-agent-config'))],
       ['modal-prompts-center', () => typeof closePromptsCenterModal === 'function' && closePromptsCenterModal()],
