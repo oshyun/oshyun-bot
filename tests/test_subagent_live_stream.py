@@ -116,7 +116,10 @@ const ctx = vm.createContext({{
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "a2ui.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "markdown.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-flat-timeline.js"))}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-flat-render.js"))}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-turn-groups.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-turns.js"))}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-subagent-parse.js"))}, 'utf8'), ctx);
 vm.runInContext(fs.readFileSync({json.dumps(os.path.join(STATIC_JS_DIR, "messages-subagents.js"))}, 'utf8'), ctx);
 
 // 1. 스트리밍 중 미완결 A2UI 배열: 앞 2개 카드는 즉시 렌더링, 3번째 미완결 카드는 tail 스켈레톤

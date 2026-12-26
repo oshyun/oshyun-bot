@@ -6,7 +6,7 @@ import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MASTER_MEMORY_JS = REPO_ROOT / "src" / "bot" / "web" / "static" / "js" / "master-memory.js"
+MASTER_MEMORY_DND_JS = REPO_ROOT / "src" / "bot" / "web" / "static" / "js" / "master-memory-dnd.js"
 
 
 class TestMemoryDragCleanup(unittest.TestCase):
@@ -18,10 +18,7 @@ const fs = require('fs');
 const src = fs.readFileSync(process.argv[1], 'utf8');
 const startIdx = src.indexOf('let msbMemoryDndInitialized = false;');
 assert(startIdx !== -1, 'msbMemoryDndInitialized block missing');
-const endMarker = '\n// 마스터 우측 인스펙터 내용 렌더링';
-const endIdx = src.indexOf(endMarker, startIdx);
-assert(endIdx !== -1, 'end marker missing');
-const dndCode = src.slice(startIdx, endIdx);
+const dndCode = src.slice(startIdx);
 
 // 최소 DOM/이벤트 하네스
 function createClassList(initial = []) {
@@ -292,7 +289,7 @@ assert.strictEqual(observers.every(o => o.disconnected), true, 'observers should
 console.log('OK');
 """
         proc = subprocess.run(
-            ["node", "-e", node_script, str(MASTER_MEMORY_JS)],
+            ["node", "-e", node_script, str(MASTER_MEMORY_DND_JS)],
             capture_output=True,
             text=True,
             check=False,

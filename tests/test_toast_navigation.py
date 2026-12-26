@@ -18,6 +18,7 @@ class TestToastRoomClickNavigation(unittest.TestCase):
         self.responsive_css_path = os.path.join(_STATIC_DIR, "css", "responsive.css")
         self.sync_path = os.path.join(_STATIC_DIR, "js", "toast-clipboard.js")
         self.ws_path = os.path.join(_STATIC_DIR, "js", "ws.js")
+        self.ws_turn_events_path = os.path.join(_STATIC_DIR, "js", "ws-turn-events.js")
         self.memory_path = os.path.join(_STATIC_DIR, "js", "master-memory.js")
         self.html_path = os.path.join(_STATIC_DIR, "index.html")
 
@@ -31,6 +32,8 @@ class TestToastRoomClickNavigation(unittest.TestCase):
             self.sync_js = f.read()
         with open(self.ws_path, "r", encoding="utf-8") as f:
             self.ws_js = f.read()
+        with open(self.ws_turn_events_path, "r", encoding="utf-8") as f:
+            self.ws_js += "\n" + f.read()
         with open(self.memory_path, "r", encoding="utf-8") as f:
             self.memory_js = f.read()
         with open(self.html_path, "r", encoding="utf-8") as f:
@@ -107,13 +110,15 @@ class TestToastRoomClickNavigation(unittest.TestCase):
 const fs = require("fs");
 const assert = require("assert");
 const wsJs = fs.readFileSync(process.argv[1], "utf8");
+const wsTurnJs = fs.readFileSync(process.argv[2], "utf8");
 
-const startIdx = wsJs.indexOf("function _clearLiveInEvent(");
-const endIdx = wsJs.indexOf("\nfunction handleRoomTopicContainerAssigned(");
-if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) {
-  throw new Error("Missing handleWsEvent block in ws.js");
+const routerStart = wsJs.indexOf("function handleWsEvent(");
+const turnStart = wsTurnJs.indexOf("function _clearLiveInEvent(");
+const turnEnd = wsTurnJs.indexOf("\nfunction handleRoomTopicContainerAssigned(");
+if (routerStart < 0 || turnStart < 0 || turnEnd < 0 || turnEnd <= turnStart) {
+  throw new Error("Missing handleWsEvent block in ws.js / ws-turn-events.js");
 }
-const wsEventBlock = wsJs.slice(startIdx, endIdx);
+const wsEventBlock = wsJs.slice(routerStart) + "\n" + wsTurnJs.slice(turnStart, turnEnd);
 
 const code = `
 const CORE_ROOM_ID = '__core__';
@@ -204,7 +209,7 @@ assert.strictEqual(toasts[0].opts.roomId, "__core__");
 """
 
         proc = subprocess.run(
-            [node_bin, "-e", js_script, self.ws_path],
+            [node_bin, "-e", js_script, self.ws_path, self.ws_turn_events_path],
             capture_output=True,
             text=True,
             timeout=15,

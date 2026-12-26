@@ -89,7 +89,7 @@ class TestRawPromptView(unittest.TestCase):
 
         # 3. messages*.js에 buildRawPromptDetailsDom 및 복사 기능 확인
         messages_content = ""
-        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js"):
+        for fname in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js"):
             with open(os.path.join(static_dir, "js", fname), "r", encoding="utf-8") as f:
                 messages_content += f.read() + "\n"
         self.assertIn("buildRawPromptDetailsDom", messages_content)

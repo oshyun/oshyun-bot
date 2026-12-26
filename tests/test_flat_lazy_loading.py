@@ -160,7 +160,7 @@ class TestFlatPagedHistoryApi(AioHTTPTestCase):
 
 class TestFlatLazyFrontendContract(unittest.TestCase):
     def test_frontend_lazy_loading_and_scroll_preservation(self) -> None:
-        with open(os.path.join(_JS_DIR, "rooms-sync.js"), "r", encoding="utf-8") as fh:
+        with open(os.path.join(_JS_DIR, "rooms-history.js"), "r", encoding="utf-8") as fh:
             sync_js = fh.read()
         self.assertIn("const FLAT_HISTORY_PAGE_SIZE = 50;", sync_js)
         self.assertIn("async function loadOlderFlatMessagesFromServer(", sync_js)
@@ -168,7 +168,7 @@ class TestFlatLazyFrontendContract(unittest.TestCase):
         self.assertIn("preserveScrollForPrepend: true", sync_js)
 
         turns_js = ""
-        for fname in ("messages-flat-timeline.js", "messages-turns.js"):
+        for fname in ("messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js"):
             with open(os.path.join(_JS_DIR, fname), "r", encoding="utf-8") as fh:
                 turns_js += fh.read() + "\n"
         self.assertIn("options && options.preserveScrollForPrepend", turns_js)

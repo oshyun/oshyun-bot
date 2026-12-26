@@ -27,7 +27,7 @@ from bot.web.runtime_state import (
 from bot.web.ws import _normalize_ws_str
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_ROOMS_SYNC_JS = _REPO_ROOT / "src" / "bot" / "web" / "static" / "js" / "rooms-sync.js"
+_ROOMS_SYNC_JS = _REPO_ROOT / "src" / "bot" / "web" / "static" / "js" / "rooms-history.js"
 _AUTOMATION_JS = _REPO_ROOT / "src" / "bot" / "web" / "static" / "js" / "automation.js"
 
 

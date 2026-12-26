@@ -10,6 +10,7 @@ import re
 import sys
 from typing import Any
 
+from bot.master.memory_batch import upsert_extracted_memory
 from bot.master.memory_store import (
     _cascade_overflow_unlocked,
     _compact_and_dedup_unlocked,
@@ -19,7 +20,6 @@ from bot.master.memory_store import (
     _save_unlocked,
     _snapshot_unlocked,
     update_memory_item_text,
-    upsert_extracted_memory,
 )
 from bot.master.memory_text import (
     AUTO_SUMMARY_KINDS,

@@ -142,7 +142,7 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
             return f.read()
 
     def test_rooms_sync_enables_lazy_for_all_rooms_and_uses_swr_usage(self):
-        src = self._read_js("rooms-sync.js") + "\n" + self._read_js("usage-quota.js")
+        src = self._read_js("rooms-sync.js") + "\n" + self._read_js("rooms-history.js") + "\n" + self._read_js("usage-quota.js")
         self.assertIn("const useLazyHistory = !(options && options.forceFull);", src)
         self.assertNotIn("const isMasterLazy = (roomId === CORE_ROOM_ID || sessionId === CORE_ROOM_ID)", src)
         init_start = src.index("function initUsagePolling()")
@@ -166,7 +166,7 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
         self.assertNotIn("selectRoom(initialRoom, { historyMode: 'replace' })", init_src)
 
     def test_toggle_turn_accordion_defines_body_and_triggers_lazy_load(self):
-        msg_src = self._read_js("messages-turns.js")
+        msg_src = self._read_js("messages-turn-groups.js")
         fn_start = msg_src.index("function toggleTurnAccordion(")
         fn_end = msg_src.index("function toggleAllTurnsInCurrentRoom(")
         fn_body = msg_src[fn_start:fn_end]
@@ -186,7 +186,7 @@ class TestFrontendLazyInitialLoading(unittest.TestCase):
         self.assertIn("loadContainerMessagesFromServer(room.id, cid);", build_body)
         self.assertIn("failedMap[fetchKey]", build_body)
 
-        sync_src = self._read_js("rooms-sync.js")
+        sync_src = self._read_js("rooms-history.js")
         load_start = sync_src.index("async function loadContainerMessagesFromServer(")
         load_end = sync_src.index("function openConfirmModal(")
         load_body = sync_src[load_start:load_end]

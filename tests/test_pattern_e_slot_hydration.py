@@ -201,11 +201,11 @@ class TestPatternESlotHydrationFrontend(unittest.TestCase):
         self.repo_root = Path(__file__).resolve().parent.parent
         self.messages_js_files = [
             self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
+            for fname in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js")
         ]
         self.ws_js_files = [
             self.repo_root / "src" / "bot" / "web" / "static" / "js" / fname
-            for fname in ("ws-chips.js", "ws-live-state.js", "ws.js")
+            for fname in ("ws-chips.js", "ws-live-state.js", "ws.js", "ws-turn-events.js")
         ]
 
     def test_frontend_pattern_e_slot_lifecycle_and_accordion(self):

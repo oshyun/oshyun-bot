@@ -136,7 +136,6 @@ from bot.master.memory_store import (  # noqa: F401
     _try_merge_dispatch_unlocked,
     _try_merge_report_unlocked,
     add_memory,
-    apply_memory_batch,
     clear_memory,
     compact_memory,
     delete_memory_item,
@@ -145,9 +144,12 @@ from bot.master.memory_store import (  # noqa: F401
     move_memory_item,
     promote_tier,
     rebalance_memory,
-    remove_memories_for_deleted_messages,
     update_memory_item_text,
     update_tier_limits,
+)
+from bot.master.memory_batch import (  # noqa: F401
+    apply_memory_batch,
+    remove_memories_for_deleted_messages,
     upsert_extracted_memory,
 )
 from bot.master.memory_rebalance import (  # noqa: F401
@@ -177,6 +179,7 @@ from bot.master.memory_context import (  # noqa: F401
 _MEMORY_SUBMODULES = (
     "bot.master.memory_text",
     "bot.master.memory_store",
+    "bot.master.memory_batch",
     "bot.master.memory_rebalance",
     "bot.master.memory_context",
 )

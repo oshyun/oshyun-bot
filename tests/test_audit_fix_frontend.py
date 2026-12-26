@@ -84,13 +84,13 @@ console.log(JSON.stringify({{
 
         rooms_ui_src = (JS_DIR / "rooms-ui.js").read_text(encoding="utf-8")
         self.assertIn("resetLiveStreamBuffer()", rooms_ui_src)
-        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
+        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "ws-turn-events.js").read_text(encoding="utf-8")
         self.assertNotIn("if (typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer();", ws_src)
         self.assertIn("if (isCurrentRoom && typeof flushLiveStreamBuffer === 'function') flushLiveStreamBuffer(targetRoom.id);", ws_src)
 
     def test_02_stale_job_guards_and_steer_job_reset(self) -> None:
         """[2] steer 시 oldJobId terminal+초기화, error/cancelled/result stale job 일괄 차단."""
-        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
+        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "ws-turn-events.js").read_text(encoding="utf-8")
         # _handleWsTurnSteered: oldJobId terminal + jobId = ''
         self.assertIn("const oldJobId = liveState.jobId ? String(liveState.jobId) : '';", ws_src)
         self.assertIn("markJobTerminal(oldJobId);", ws_src)
@@ -163,7 +163,7 @@ console.log(JSON.stringify({{
         self.assertTrue(result["stillRunning"])
 
         # [3] rooms-sync keepOptimistic uses optimisticPendingAt
-        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8")
+        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "rooms-history.js").read_text(encoding="utf-8")
         self.assertNotIn("live.startedAt > reqStartedAt", sync_src)
         self.assertNotIn("staleLive.startedAt > reqStartedAt", sync_src)
         self.assertIn("Number(live.optimisticPendingAt || 0) > reqStartedAt", sync_src)
@@ -174,7 +174,7 @@ console.log(JSON.stringify({{
         self.assertIn("getRoomTimestamp(r)", ui_src)
 
         # [6] _finalizeSubagentLiveState uses taskId ? t.id === taskId : t.roomId === subRoomId
-        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
+        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "ws-turn-events.js").read_text(encoding="utf-8")
         self.assertIn("const matched = cleanTaskId ? (t.id === cleanTaskId) : (t.roomId === subRoomId);", ws_src)
         # [6] resolveChatRoomStatus must not mutate checkLive.isRunning or call _clearLiveStateSafe
         chips_src = (JS_DIR / "ws-chips.js").read_text(encoding="utf-8")
@@ -207,7 +207,7 @@ console.log(JSON.stringify({{
 
     def test_07_sse_snapshot_unified_and_pending_queue_context_preserved(self) -> None:
         """[7] SSE snapshot -> applyActiveRunsSnapshot 일원화, pendingChatQueue 컨텍스트 보존."""
-        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
+        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "ws-turn-events.js").read_text(encoding="utf-8")
         sse_start = ws_src.index("function _connectSseFallback()")
         sse_end = ws_src.index("function _clearWsTimers()", sse_start)
         sse_body = ws_src[sse_start:sse_end]
@@ -247,14 +247,14 @@ console.log(JSON.stringify({{ count: room.messages.length, ids: room.messages.ma
         self.assertEqual(result["count"], 2)
         self.assertEqual(set(result["ids"]), {"c-old", "c-new"})
 
-        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "rooms-selection.js").read_text(encoding="utf-8")
+        sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "rooms-history.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "rooms-selection.js").read_text(encoding="utf-8")
         self.assertIn("unread: Boolean(sRoom.unread !== undefined ? sRoom.unread : (prevMeta && prevMeta.unread))", sync_src)
         self.assertIn("PINNED_ROOMS_STORAGE_KEY", sync_src)
         self.assertIn("persistedPinnedIds.has(canonId)", sync_src)
 
     def test_09_live_state_key_migration_and_toast_parent_agent_id(self) -> None:
         """[9] roomLiveStates 키 이전 시 oldRoomId 삭제, showToast parentAgentId 사용."""
-        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
+        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "ws-turn-events.js").read_text(encoding="utf-8")
         self.assertRegex(ws_src, r"roomLiveStates\[data\.sessionId\] = roomLiveStates\[oldRoomId\];\s+delete roomLiveStates\[oldRoomId\];")
         sync_src = (JS_DIR / "toast-clipboard.js").read_text(encoding="utf-8")
         self.assertNotIn("targetRoom.parentId", sync_src)
@@ -273,10 +273,12 @@ console.log(JSON.stringify({{ count: room.messages.length, ids: room.messages.ma
 
     def test_12_container_assigned_flat_bucket_key_and_turn_sort(self) -> None:
         """[12] matchPendingLive 제거, bucketKey에 roomId 포함, groupEntriesIntoTurns 타이브레이커."""
-        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
+        ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8") + "\n" + (JS_DIR / "ws-turn-events.js").read_text(encoding="utf-8")
         self.assertNotIn("matchPendingLive", ws_src)
 
         flat_path = str(JS_DIR / "messages-flat-timeline.js")
+        flat_render_path = str(JS_DIR / "messages-flat-render.js")
+        turn_groups_path = str(JS_DIR / "messages-turn-groups.js")
         turns_path = str(JS_DIR / "messages-turns.js")
         result = _run_node(
             f"""
@@ -296,6 +298,8 @@ const sandbox = {{
 }};
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync({json.dumps(flat_path)}, 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync({json.dumps(flat_render_path)}, 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync({json.dumps(turn_groups_path)}, 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync({json.dumps(turns_path)}, 'utf8'), sandbox);
 
 const entries = [

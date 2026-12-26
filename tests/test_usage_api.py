@@ -295,7 +295,7 @@ class TestUsageHtmlUi(unittest.TestCase):
             responsive_css = f.read()
         with open(os.path.join(static_dir, "js", "usage-quota.js"), encoding="utf-8") as f:
             rooms_sync_js = f.read()
-        with open(os.path.join(static_dir, "js", "rooms-ui.js"), encoding="utf-8") as f:
+        with open(os.path.join(static_dir, "js", "topbar-customizer.js"), encoding="utf-8") as f:
             rooms_ui_js = f.read()
 
         # layout.css에 data-topbar-hidden 숨김 처리

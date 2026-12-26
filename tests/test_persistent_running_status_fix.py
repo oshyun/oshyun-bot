@@ -246,8 +246,8 @@ class TestPersistentRunningStatusFrontend(unittest.TestCase):
         js_dir = repo_root / "src" / "bot" / "web" / "static" / "js"
         for fname in (
             "core-icons.js", "core.js", "core-preferences.js",
-            "rooms-sync.js", "ws-live-state.js", "ws.js", "composer.js",
-            "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js",
+            "rooms-sync.js", "rooms-history.js", "ws-live-state.js", "ws.js", "ws-turn-events.js", "image-lightbox.js", "composer.js",
+            "messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js",
             "voice.js", "settings-notifications.js", "settings-google.js", "settings.js",
         ):
             res = subprocess.run([node_bin, "-c", str(js_dir / fname)], capture_output=True, text=True)
@@ -387,8 +387,8 @@ class TestPersistentRunningStatusFrontend(unittest.TestCase):
         vm.createContext(ctx);
 
         for (const f of [
-          'core-icons.js', 'core.js', 'rooms-sync.js', 'ws-live-state.js', 'ws.js',
-          'messages-subagents.js', 'messages-actions.js', 'messages.js', 'messages-flat-timeline.js', 'messages-turns.js',
+          'core-icons.js', 'core.js', 'rooms-sync.js', 'rooms-history.js', 'ws-live-state.js', 'ws.js', 'ws-turn-events.js',
+          'messages-subagent-parse.js', 'messages-subagents.js', 'messages-actions.js', 'messages.js', 'messages-flat-timeline.js', 'messages-flat-render.js', 'messages-turn-groups.js', 'messages-turns.js',
         ]) {
           vm.runInContext(fs.readFileSync('src/bot/web/static/js/' + f, 'utf8'), ctx);
         }

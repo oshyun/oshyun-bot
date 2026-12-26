@@ -127,11 +127,12 @@ class TestEarlySubagentDoneFix(unittest.TestCase):
         };
         vm.createContext(ctx);
         for (const mf of [
-          'src/bot/web/static/js/messages-subagents.js',
+          'src/bot/web/static/js/messages-subagent-parse.js', 'src/bot/web/static/js/messages-subagents.js',
           'src/bot/web/static/js/messages-actions.js',
           'src/bot/web/static/js/messages.js',
-          'src/bot/web/static/js/messages-flat-timeline.js', 'src/bot/web/static/js/messages-turns.js',
+          'src/bot/web/static/js/messages-flat-timeline.js', 'src/bot/web/static/js/messages-flat-render.js', 'src/bot/web/static/js/messages-turn-groups.js', 'src/bot/web/static/js/messages-turns.js',
           'src/bot/web/static/js/ws.js',
+          'src/bot/web/static/js/ws-turn-events.js',
         ]) {
           vm.runInContext(fs.readFileSync(mf, 'utf8'), ctx);
         }
@@ -292,6 +293,7 @@ class TestEarlySubagentDoneFix(unittest.TestCase):
         vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws-chips.js', 'utf8'), ctx);
         vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws-live-state.js', 'utf8'), ctx);
         vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws.js', 'utf8'), ctx);
+        vm.runInContext(fs.readFileSync('src/bot/web/static/js/ws-turn-events.js', 'utf8'), ctx);
 
         // 1. 이전 bypassMsg(mt-old done)가 있어도 새 task(mt-new)가 실행 중이면 running 반환 & liveState 유지
         const st1 = ctx.resolveChatRoomStatus(subRoom, 'room-sub-1');

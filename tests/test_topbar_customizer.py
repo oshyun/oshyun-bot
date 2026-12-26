@@ -23,6 +23,8 @@ class TestTopbarCustomizer(unittest.TestCase):
                 self.css += f.read() + "\n"
         with open(self.rooms_ui_js_path, "r", encoding="utf-8") as f:
             self.rooms_js = f.read()
+        with open(os.path.join(self.base_dir, "js", "topbar-customizer.js"), "r", encoding="utf-8") as f:
+            self.rooms_js += "\n" + f.read()
         with open(self.master_memory_js_path, "r", encoding="utf-8") as f:
             self.memory_js = f.read()
         with open(self.gestures_js_path, "r", encoding="utf-8") as f:

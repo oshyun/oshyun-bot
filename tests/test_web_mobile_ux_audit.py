@@ -64,7 +64,7 @@ class TestFrontendLogicBehavior(unittest.TestCase):
     def test_switch_view_settings_initializes_all_controls_and_topbar_descs_match(self):
         master_js = (STATIC_DIR / "js" / "master-memory.js").read_text(encoding="utf-8")
         settings_js = (STATIC_DIR / "js" / "settings.js").read_text(encoding="utf-8")
-        rooms_ui_js = (STATIC_DIR / "js" / "rooms-ui.js").read_text(encoding="utf-8")
+        rooms_ui_js = (STATIC_DIR / "js" / "topbar-customizer.js").read_text(encoding="utf-8")
 
         self.assertNotIn("closeTopbarCustomizerPopover", master_js)
         self.assertEqual(master_js.count("else if (viewName === 'settings')"), 1)
@@ -125,7 +125,7 @@ for (const id of res.items) {
 console.log('OK');
 """
         proc = subprocess.run(
-            ["node", "-e", node_script, str(STATIC_DIR / "js" / "master-memory.js"), str(STATIC_DIR / "js" / "settings.js"), str(STATIC_DIR / "js" / "rooms-ui.js")],
+            ["node", "-e", node_script, str(STATIC_DIR / "js" / "master-memory.js"), str(STATIC_DIR / "js" / "settings.js"), str(STATIC_DIR / "js" / "topbar-customizer.js")],
             capture_output=True,
             text=True,
             check=False,

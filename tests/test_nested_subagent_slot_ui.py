@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MESSAGES_JS_FILES = [
     ROOT / "src" / "bot" / "web" / "static" / "js" / fname
-    for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js")
+    for fname in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js")
 ]
 CHAT_CSS_FILES = [
     ROOT / "src" / "bot" / "web" / "static" / "css" / fname

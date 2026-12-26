@@ -114,9 +114,10 @@ class TestThreadOrchestration(unittest.TestCase):
         self.assertIn('"silentNotification": bool(silent_notification)', exec_code)
         self.assertIn('"silentNotification": True', exec_code)
 
-        ws_js_path = os.path.join(self.static_dir, "js", "ws.js")
-        with open(ws_js_path, "r", encoding="utf-8") as f:
-            ws_code = f.read()
+        ws_code = ""
+        for ws_fname in ("ws.js", "ws-turn-events.js"):
+            with open(os.path.join(self.static_dir, "js", ws_fname), "r", encoding="utf-8") as f:
+                ws_code += f.read() + "\n"
         self.assertIn("silentNotification", ws_code)
         self.assertIn("isOrchestratorChild", ws_code)
 
@@ -149,9 +150,10 @@ class TestThreadOrchestration(unittest.TestCase):
 
     def test_thread_ws_realtime_events_integration(self):
         """ws.js 에서 하위 작업 실시간 이벤트(agent_step, stream_delta, result 등) 수신 시 스레드 패널 갱신이 호출되는지 검증."""
-        ws_js_path = os.path.join(self.static_dir, "js", "ws.js")
-        with open(ws_js_path, "r", encoding="utf-8") as f:
-            js = f.read()
+        js = ""
+        for ws_fname in ("ws.js", "ws-turn-events.js"):
+            with open(os.path.join(self.static_dir, "js", ws_fname), "r", encoding="utf-8") as f:
+                js += f.read() + "\n"
 
         self.assertIn("isThreadRoom", js)
         self.assertIn("renderThreadPanelBody()", js)
@@ -264,7 +266,7 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("thread-user-input", rooms_ui_content)
 
         messages_content = ""
-        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js"):
+        for fname in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js"):
             with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
                 messages_content += f.read() + "\n"
 
@@ -325,7 +327,7 @@ class TestThreadBackendExecution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("openThreadPanel(null, roomId", rooms_ui_content)
 
         messages_content = ""
-        for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js"):
+        for fname in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js"):
             with open(os.path.join(base_dir, "src", "bot", "web", "static", "js", fname), "r", encoding="utf-8") as f:
                 messages_content += f.read() + "\n"
 

@@ -53,14 +53,9 @@ class TestImageLightboxStatic(unittest.TestCase):
 
 class TestImageLightboxBehavior(unittest.TestCase):
     def test_history_and_carousel_behavior_via_node(self):
-        composer_js = (STATIC_DIR / "js" / "composer.js").read_text(encoding="utf-8")
-        # Lightbox 블록만 추출하여 Node VM에서 모의 DOM으로 동작 검증
-        start_marker = "const _lightboxState = {"
-        end_marker = "async function uploadPendingAttachments()"
-        self.assertIn(start_marker, composer_js)
-        self.assertIn(end_marker, composer_js)
-        lightbox_code = composer_js.split(start_marker, 1)[1].split(end_marker, 1)[0]
-        lightbox_code = start_marker + lightbox_code
+        lightbox_code = (STATIC_DIR / "js" / "image-lightbox.js").read_text(encoding="utf-8")
+        self.assertIn("const _lightboxState = {", lightbox_code)
+        self.assertIn("function handleImageLightboxPopState(", lightbox_code)
 
         harness = r"""
 const assert = require('assert');

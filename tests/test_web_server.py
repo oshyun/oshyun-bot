@@ -1464,7 +1464,7 @@ class TestVoiceRouteServing(AioHTTPTestCase):
         for js_rel in (
             "js/core-icons.js", "js/core.js", "js/core-preferences.js",
             "js/ws.js", "js/composer.js",
-            "js/messages-subagents.js", "js/messages-actions.js", "js/messages.js", "js/messages-flat-timeline.js", "js/messages-turns.js",
+            "js/messages-subagent-parse.js", "js/messages-subagents.js", "js/messages-actions.js", "js/messages.js", "js/messages-flat-timeline.js", "js/messages-flat-render.js", "js/messages-turn-groups.js", "js/messages-turns.js",
             "js/settings-notifications.js", "js/settings-google.js", "js/settings.js",
         ):
             res = await self.client.request("GET", f"/{js_rel}?v=1")
@@ -3845,7 +3845,7 @@ class TestWebCrashRecovery(unittest.TestCase):
         import shutil
         import subprocess
 
-        rooms_ui_path = os.path.join(web_server.INTERNAL_STATIC_DIR, "js", "rooms-ui.js")
+        rooms_ui_path = os.path.join(web_server.INTERNAL_STATIC_DIR, "js", "room-config-bar.js")
         with open(rooms_ui_path, "r", encoding="utf-8") as f:
             js_src = f.read()
 

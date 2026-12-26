@@ -256,7 +256,7 @@ class TestMultiSubagentFrontendUniformityAndOrder(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         js_files = [
             root / "src" / "bot" / "web" / "static" / "js" / fname
-            for fname in ("messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-turns.js", "ws-live-state.js", "ws.js")
+            for fname in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js", "ws-live-state.js", "ws.js", "ws-turn-events.js")
         ]
 
         # CSS 라이트 테마 검증

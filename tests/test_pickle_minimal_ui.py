@@ -22,7 +22,7 @@ class TestPickleMinimalWhiteUI(unittest.TestCase):
                 with open(os.path.join(_STATIC_DIR, "css", extra), "r", encoding="utf-8") as ef:
                     content += "\n" + ef.read()
         elif parts == ("js", "messages.js"):
-            for extra in ("messages-subagents.js", "messages-actions.js", "messages-flat-timeline.js", "messages-turns.js"):
+            for extra in ("messages-subagent-parse.js", "messages-subagents.js", "messages-actions.js", "messages-flat-timeline.js", "messages-flat-render.js", "messages-turn-groups.js", "messages-turns.js"):
                 with open(os.path.join(_STATIC_DIR, "js", extra), "r", encoding="utf-8") as ef:
                     content += "\n" + ef.read()
         return content
@@ -56,7 +56,7 @@ class TestPickleMinimalWhiteUI(unittest.TestCase):
         markdown_js = self._read("js", "markdown.js")
         self.assertIn("!isDevTaskRoom(curRoom)", markdown_js)
 
-        ws_js = self._read("js", "ws.js")
+        ws_js = self._read("js", "ws.js") + "\n" + self._read("js", "ws-turn-events.js")
         self.assertIn("isDevTaskRoom(targetRoom)", ws_js)
         self.assertIn("getSimpleLoadingFeed", ws_js)
 

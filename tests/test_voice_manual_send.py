@@ -57,7 +57,7 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
     def test_stt_allowed_during_generation_with_tts_echo_guard(self):
         root = Path(__file__).resolve().parent.parent
         voice_js = (root / "src/bot/web/static/js/voice.js").read_text(encoding="utf-8")
-        ws_js = (root / "src/bot/web/static/js/ws.js").read_text(encoding="utf-8")
+        ws_js = (root / "src/bot/web/static/js/ws.js").read_text(encoding="utf-8") + "\n" + (root / "src/bot/web/static/js/ws-turn-events.js").read_text(encoding="utf-8")
 
         self.assertNotIn("답변 생성 중입니다. 잠시 후 말씀해 주세요.", voice_js)
         self.assertIn("if (!isRestart && currentAudio)", voice_js)

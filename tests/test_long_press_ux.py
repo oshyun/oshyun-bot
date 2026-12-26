@@ -14,16 +14,16 @@ class TestLongPressUx(unittest.TestCase):
     def test_index_loads_long_press_before_consumers(self):
         html = INDEX_HTML.read_text(encoding="utf-8")
         lp_idx = html.index('/js/long-press.js')
-        for consumer in ('/js/master-memory.js', '/js/rooms-ui.js', '/js/messages-actions.js'):
+        for consumer in ('/js/master-memory-dnd.js', '/js/rooms-ui.js', '/js/messages-context-menu.js'):
             self.assertLess(lp_idx, html.index(consumer), f"long-press.js must load before {consumer}")
 
     def test_consumers_use_unified_long_press_controller(self):
-        for fname in ('messages-actions.js', 'rooms-ui.js', 'master-memory.js'):
+        for fname in ('messages-context-menu.js', 'rooms-ui.js', 'master-memory-dnd.js'):
             src = (JS_DIR / fname).read_text(encoding="utf-8")
             self.assertIn("OshyunLongPress", src, f"{fname} should use OshyunLongPress")
 
     def test_js_syntax_valid(self):
-        for fname in ('long-press.js', 'messages-actions.js', 'rooms-ui.js', 'master-memory.js'):
+        for fname in ('long-press.js', 'messages-actions.js', 'messages-context-menu.js', 'rooms-ui.js', 'master-memory.js', 'master-memory-dnd.js'):
             proc = subprocess.run(
                 ["node", "--check", str(JS_DIR / fname)],
                 capture_output=True,
