@@ -71,7 +71,7 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
                     "질문", "sess-prev", workdir=tmpdir, model="gemini-4-hydrogen",
                     effort="low", extra_args=None, slash_commands=False, sandbox=False,
                 )
-                self.assertEqual(inv["cmd"][1:5], ["acp", "--stdio", "--process-per-session", "--dangerously-skip-permissions"])
+                self.assertEqual(inv["cmd"][1:4], ["acp", "--stdio", "--dangerously-skip-permissions"])
                 self.assertEqual(inv["acp_params"]["session_id"], "sess-prev")
                 self.assertEqual(inv["acp_params"]["model"], "gemini-helium")
                 self.assertEqual(inv["acp_params"]["effort"], "low")
@@ -97,7 +97,7 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
             sent_methods.append(method)
             if method == "initialize":
                 reader.push_json({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1}})
-            elif method == "session/load":
+            elif method in ("session/resume", "session/load"):
                 reader.push_json({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "not found"}})
             elif method == "session/new":
                 reader.push_json({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "acp-sess-1"}})
@@ -154,14 +154,17 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
         with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=fake_proc)):
             res = await run_acp_turn(inv, timeout=10, on_progress=_on_prog)
 
-        self.assertEqual(sent_methods, ["initialize", "session/load", "session/new", "session/set_config_option", "session/set_config_option", "session/prompt"])
+        self.assertEqual(
+            sent_methods,
+            ["initialize", "session/resume", "session/load", "session/new", "session/set_config_option", "session/set_config_option", "session/prompt"],
+        )
         self.assertEqual(res["session_id"], "acp-sess-1")
         self.assertEqual(res["result"], "최종 응답입니다.")
         self.assertEqual(res["cost"], 0.0012)
         self.assertTrue(any("read_file" in p for p in progress_updates))
 
     async def test_run_agent_falls_back_from_acp_error_to_cli(self):
-        with patch.dict(os.environ, {"AGY_ENGINE_MODE": "acp"}):
+        with patch.dict(os.environ, {"AGY_ENGINE_MODE": "acp", "AGY_ACP_DAEMON_ENABLED": "0"}):
             with patch("bot.engine.agy_acp.run_acp_turn", AsyncMock(side_effect=ACPTransportError("acp down"))):
                 call_cmds: list[list[str]] = []
 

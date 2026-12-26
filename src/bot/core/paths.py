@@ -79,6 +79,21 @@ ATTACHED_FILES_DIR = os.path.join(DATA_DIR, "attached_files")
 SESSION_LOG_FILE = os.path.join(LOGS_DIR, "session_log.jsonl")
 # 웹 서버 런타임 로그. web_server.py 의 capped 핸들러가 직접 기록(최근 100줄).
 WEB_LOG_FILE = os.path.join(LOGS_DIR, "web-server.log")
+# 상주 ACP 사이드카 데몬 로그 및 Unix Domain Socket 경로.
+ACP_DAEMON_LOG_FILE = os.path.join(LOGS_DIR, "acp-daemon.log")
+ACP_DAEMON_SOCKET = os.path.join(STATE_DIR, "acp_daemon.sock")
+
+
+def get_acp_socket_path() -> str:
+    """macOS/POSIX UDS 104바이트 경로 제한을 준수하는 ACP 데몬 소켓 경로를 반환한다."""
+    override = (os.getenv("AGENT__ACP_SOCKET") or os.getenv("AGY_ACP_SOCKET") or "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    if len(ACP_DAEMON_SOCKET.encode("utf-8")) <= 95:
+        return ACP_DAEMON_SOCKET
+    import hashlib
+    digest = hashlib.sha256(STATE_DIR.encode("utf-8")).hexdigest()[:12]
+    return f"/tmp/oshyun-acp-{digest}.sock"
 # 봇 런타임 설정 영속화 (session_id, thinking, effort 등).
 BOT_SETTINGS_FILE = os.path.join(STATE_DIR, "bot_settings.json")
 # 에이전트 시스템 지침 디렉토리 (common 및 모드별 AGENTS.md).
