@@ -233,6 +233,7 @@ async def get_agy_usage_data(timeout: int = 30) -> tuple[dict | None, str]:
     except asyncio.TimeoutError:
         try:
             proc.kill()
+            await proc.wait()
         except OSError:
             pass
         return None, f"⏱ AGY 사용량 조회 시간 초과 ({timeout}s)"
@@ -312,17 +313,14 @@ def _save_cached_quota(
     now_ts = time.time()
     cached_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
-        os.makedirs(os.path.dirname(target_file), exist_ok=True)
+        from bot.core.json_store import write_json_atomic
         payload = {
             "timestamp": now_ts,
             "cached_at": cached_at,
             "ttl": AGY_QUOTA_CACHE_TTL_SECONDS,
             "data": data,
         }
-        tmp_file = f"{target_file}.tmp.{os.getpid()}"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_file, target_file)
+        write_json_atomic(target_file, payload)
     except Exception:
         pass
     return now_ts, cached_at
@@ -540,7 +538,7 @@ async def refresh_agy_quota_cache(
 def trigger_agy_quota_refresh_background(cache_file: str | None = None) -> None:
     """이벤트 루프가 활성화되어 있으면 백그라운드로 쿼터 갱신을 트리거한다."""
     global _quota_refresh_task
-    if "unittest" in sys.modules and os.getenv("ALLOW_AGY_TEST_REFRESH") != "1":
+    if ("unittest" in sys.modules or "pytest" in sys.modules) and os.getenv("ALLOW_AGY_TEST_REFRESH") != "1":
         return
 
     try:
@@ -569,7 +567,7 @@ def schedule_agy_quota_refresh_debounced(
 ) -> None:
     """에이전트 턴 완료 후 디바운스(기본 4초)를 거쳐 백그라운드로 쿼터를 갱신한다."""
     global _quota_debounce_task
-    if "unittest" in sys.modules and os.getenv("ALLOW_AGY_TEST_REFRESH") != "1":
+    if ("unittest" in sys.modules or "pytest" in sys.modules) and os.getenv("ALLOW_AGY_TEST_REFRESH") != "1":
         return
 
     try:

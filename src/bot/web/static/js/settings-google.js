@@ -23,7 +23,7 @@ async function loadGoogleAuthStatus() {
     if (acct.isAuthenticated) {
       const email = acct.email ? ` (${acct.email})` : '';
       if (acct.needsReauth) {
-        descEl.innerHTML = `<span style="color:#f59e0b; font-weight:600;">🟠 권한 갱신 필요</span>${escapeHtml(email)} <span style="font-size:12px;color:var(--text-2);">(메일 관리/삭제 권한 필요)</span>`;
+        descEl.innerHTML = `<span style="color:var(--warning); font-weight:600;">🟠 권한 갱신 필요</span>${escapeHtml(email)} <span style="font-size:12px;color:var(--text-2);">(메일 관리/삭제 권한 필요)</span>`;
         if (btnConnect) btnConnect.style.display = 'none';
         if (btnReauth) btnReauth.style.display = 'inline-block';
         if (btnDisconnect) btnDisconnect.style.display = 'inline-block';
@@ -46,7 +46,7 @@ async function loadGoogleAuthStatus() {
       if (acct.hasCredentials) {
         descEl.innerHTML = `<span style="color:var(--text-3);">⚪ 미연동 (구글 계정 연동 버튼을 눌러 로그인하세요)</span>`;
       } else {
-        descEl.innerHTML = `<span style="color:#f59e0b; font-weight:500;">🟡 클라이언트 설정 필요 (credentials.json 미등록)</span>`;
+        descEl.innerHTML = `<span style="color:var(--warning); font-weight:500;">🟡 클라이언트 설정 필요 (credentials.json 미등록)</span>`;
       }
       if (btnConnect) btnConnect.style.display = 'inline-block';
       if (btnReauth) btnReauth.style.display = 'none';

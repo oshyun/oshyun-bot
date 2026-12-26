@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import threading
 import time
@@ -17,25 +16,25 @@ import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
 from bot.core.bot_logger import logger, vault_log
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import AGY_BRAIN_DIR, MASTER_STATE_FILE
+from bot.core.paths import AGY_BRAIN_DIR, MASTER_STATE_FILE  # noqa: F401
 from bot.engine.agent_engine import clear_session, get_session
 from bot.master.master_supervisor import MASTER_PATROL_CHANNEL, build_graph as build_master_graph
-from bot.web.runtime_state import _get_mod_attr, get_master_supervisor
-
-CORE_ORCHESTRATOR_ROOM_ID = "__core__"
-CORE_ORCHESTRATOR_TITLE = "마스터 에이전트"
-EXPERT_GENERAL_ROOM_ID = "__expert_general__"
-EXPERT_GENERAL_TITLE = "일반 대화"
-EXPERT_VAULT_ROOM_ID = "__expert_vault__"
-EXPERT_VAULT_TITLE = "세컨브레인 에이전트"
-EXPERT_CODING_ROOM_ID = "__expert_coding__"
-EXPERT_CODING_TITLE = "봇개발 에이전트"
-ORCHESTRATOR_ROOM_IDS = (
+from bot.web.runtime_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
-    EXPERT_GENERAL_ROOM_ID,
-    EXPERT_VAULT_ROOM_ID,
+    CORE_ORCHESTRATOR_TITLE,
     EXPERT_CODING_ROOM_ID,
+    EXPERT_CODING_TITLE,
+    EXPERT_GENERAL_ROOM_ID,
+    EXPERT_GENERAL_TITLE,
+    EXPERT_VAULT_ROOM_ID,
+    EXPERT_VAULT_TITLE,
+    ORCHESTRATOR_ROOM_IDS,
+    _all_orchestrator_room_ids,
+    _get_mod_attr,
+    _is_orchestrator_room_id,
+    get_master_supervisor,
 )
+
 _master_state_lock = threading.Lock()
 _bg_skill_tasks: set[asyncio.Task[Any]] = set()
 
@@ -53,22 +52,6 @@ async def parse_json_dict(request: web.Request, *, allow_empty: bool = False) ->
             return {}, None
         return None, web.json_response({"ok": False, "error": "JSON 객체가 필요합니다."}, status=400)
     return payload, None
-
-
-def _all_orchestrator_room_ids() -> tuple[str, ...]:
-    """등록된 전체 오케스트레이터(마스터·전문가·커스텀) 방 ID 튜플을 반환한다."""
-    try:
-        return agent_configs.get_orchestrator_room_ids()
-    except Exception:
-        return ORCHESTRATOR_ROOM_IDS
-
-
-def _is_orchestrator_room_id(room_id: str | None) -> bool:
-    """주어진 room_id가 오케스트레이터 또는 전문가 에이전트 방인지 판별한다."""
-    if not room_id:
-        return False
-    clean = str(room_id).strip()
-    return clean in ORCHESTRATOR_ROOM_IDS or clean in _all_orchestrator_room_ids()
 
 
 class _WebServerSupervisorHost:

@@ -383,13 +383,38 @@ async def finalize_cancelled_watch_turn(
             remove_job_fn(job_id)
         except Exception:
             pass
-    for temp_path in temp_paths:
-        if temp_path:
-            try:
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
-            except OSError:
-                pass
+    from bot.web.jobs import remove_job_files
+    remove_job_files(*temp_paths)
+
+
+def record_orchestrator_memory_if_needed(
+    *,
+    room_id: str,
+    user_text: str,
+    reply_text: str | None,
+    channel: str,
+    task_id: str | None,
+    resolved_session_id: str | None,
+    delegated_rooms: list[Any] | None = None,
+) -> None:
+    """오케스트레이터 턴 완료 시 마스터 4계층 메모리 기록 및 세션 체크포인트를 안전하게 수행한다."""
+    if not reply_text or reply_text.startswith("⚠️"):
+        return
+    try:
+        orch_agent = master_memory.normalize_agent_id(room_id)
+        master_memory.record_orchestrator_turn_memory(
+            user_text=user_text,
+            reply_text=reply_text,
+            channel=channel,
+            task_id=task_id or "",
+            room_id=room_id,
+            agent_id=orch_agent,
+            delegated_rooms=delegated_rooms,
+        )
+        if resolved_session_id:
+            master_memory.commit_memory_prompt_checkpoint(resolved_session_id, agent_id=orch_agent)
+    except Exception:
+        pass
 
 
 async def _finalize_orchestrator_completion(

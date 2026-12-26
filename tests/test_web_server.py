@@ -4387,7 +4387,27 @@ ${extractFn("getCurrentRoom")}
 ${extractFn("ensureRoomLiveState")}
 ${extractFn("applyActiveRunsSnapshot")}
 ${extractFn("resolveEventRoom")}
+${extractFn("_clearLiveStateSafe")}
+${extractFn("_clearLiveInEvent")}
+${extractFn("_finishLiveInEvent")}
+${extractFn("_markSupersededSlotInRooms")}
 ${extractFn("handleWsEvent")}
+${extractFn("_handleWsGlobalEvent")}
+${extractFn("_handleWsRoomMetaEvent")}
+${extractFn("_handleWsOrchestratorDispatch")}
+${extractFn("_handleWsMissingTargetRoom")}
+${extractFn("_handleWsTurnStarted")}
+${extractFn("_handleWsTurnQueued")}
+${extractFn("_handleWsTurnSteered")}
+${extractFn("_handleWsStreamTextUpdate")}
+${extractFn("_handleWsTurnStreamProgress")}
+${extractFn("_handleWsTurnCancelled")}
+${extractFn("_getSlotMessageTaskId")}
+${extractFn("_reconcileParentSlotsForChild")}
+${extractFn("_finalizeSubagentLiveState")}
+${extractFn("_handleWsTurnResult")}
+${extractFn("_handleWsTurnError")}
+${extractFn("_handleWsTurnContainerOrTitle")}
 
 module.exports = {
   state: () => ({ chatRooms, currentRoomId, roomLiveStates, roomsRefreshCount }),

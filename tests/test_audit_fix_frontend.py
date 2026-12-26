@@ -254,7 +254,7 @@ console.log(JSON.stringify({{ count: room.messages.length, ids: room.messages.ma
     def test_09_live_state_key_migration_and_toast_parent_agent_id(self) -> None:
         """[9] roomLiveStates 키 이전 시 oldRoomId 삭제, showToast parentAgentId 사용."""
         ws_src = (JS_DIR / "ws.js").read_text(encoding="utf-8")
-        self.assertIn("roomLiveStates[data.sessionId] = roomLiveStates[oldRoomId];\n          delete roomLiveStates[oldRoomId];", ws_src)
+        self.assertRegex(ws_src, r"roomLiveStates\[data\.sessionId\] = roomLiveStates\[oldRoomId\];\s+delete roomLiveStates\[oldRoomId\];")
         sync_src = (JS_DIR / "rooms-sync.js").read_text(encoding="utf-8")
         self.assertNotIn("targetRoom.parentId", sync_src)
         self.assertIn("targetRoom && targetRoom.parentAgentId && typeof openThreadPanel === 'function'", sync_src)

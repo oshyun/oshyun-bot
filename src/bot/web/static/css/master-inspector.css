@@ -753,8 +753,8 @@
   color: var(--accent);
 }
 .thread-status-badge.done {
-  background: var(--success-soft, rgba(16, 185, 129, 0.15));
-  color: var(--success, #10b981);
+  background: var(--accent-subtle);
+  color: var(--accent);
 }
 .thread-status-badge.error {
   background: var(--danger-soft, rgba(239, 68, 68, 0.15));

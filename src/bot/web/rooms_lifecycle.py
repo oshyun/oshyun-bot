@@ -15,8 +15,6 @@ from bot.core.bot_logger import logger, vault_log
 from bot.engine.agent_engine import clear_session, delete_session_files, kill_job
 from bot.web.rooms_storage import (
     CORE_ORCHESTRATOR_ROOM_ID,
-    EXPERT_CODING_ROOM_ID,
-    EXPERT_VAULT_ROOM_ID,
     ORCHESTRATOR_ROOM_IDS,
     _get_room_chat_file,
     _is_orchestrator_room_id,

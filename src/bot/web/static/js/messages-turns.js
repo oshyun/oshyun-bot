@@ -232,6 +232,37 @@ function isAiReanchoredMessage(m) {
 function groupEntriesIntoTurns(activeEntries) {
   const turns = [];
   const turnByKey = new Map();
+  const _appendEntryToTurn = (turn, entry, { isUser, gid, overwriteTitle }) => {
+    const { m } = entry;
+    turn.entries.push(entry);
+    if (isUser) {
+      turn.userEntries.push(entry);
+      if (!turn.userEntry) turn.userEntry = entry;
+    }
+    if (isSubAgentSlotMessage(m)) turn.subAgentSlots.push(entry);
+    if (m.isError) turn.hasError = true;
+    if ((overwriteTitle || !turn.turnTitle) && (m.containerTitle || m.turnTitle)) {
+      turn.turnTitle = m.containerTitle || m.turnTitle;
+      turn.containerTitle = turn.turnTitle;
+    }
+    if (isAiReanchoredMessage(m)) turn.isAiReanchored = true;
+    if (m.sessionId || m.session_id) turn.sessionId = m.sessionId || m.session_id;
+    if (gid && !turn.groupId && (overwriteTitle || !turn.containerId)) {
+      turn.groupId = gid;
+      turn.containerId = gid;
+      turn.isPendingContainer = false;
+      turnByKey.set(gid, turn);
+    }
+    const prevMs = typeof parseTimestampMs === 'function'
+      ? parseTimestampMs(turn.lastCreatedAt || turn.createdAt)
+      : (Number(turn.lastCreatedAt || turn.createdAt) || 0);
+    const entryMs = typeof parseTimestampMs === 'function'
+      ? parseTimestampMs(m.createdAt)
+      : (Number(m.createdAt) || Date.now());
+    turn.lastCreatedAt = Math.max(prevMs, entryMs);
+    turn.lastActivityAt = turn.lastCreatedAt;
+  };
+
   let currentTurn = null;
 
   activeEntries.forEach((entry, idx) => {
@@ -244,35 +275,7 @@ function groupEntriesIntoTurns(activeEntries) {
 
     if (existingByGid) {
       currentTurn = existingByGid;
-      currentTurn.entries.push(entry);
-      if (isUser) {
-        currentTurn.userEntries.push(entry);
-        if (!currentTurn.userEntry) currentTurn.userEntry = entry;
-      }
-      if (isSubAgentSlotMessage(m)) currentTurn.subAgentSlots.push(entry);
-      if (m.isError) currentTurn.hasError = true;
-      if (m.containerTitle || m.turnTitle) {
-        currentTurn.turnTitle = m.containerTitle || m.turnTitle;
-        currentTurn.containerTitle = currentTurn.turnTitle;
-      }
-      if (isAiReanchoredMessage(m)) {
-        currentTurn.isAiReanchored = true;
-      }
-      if (m.sessionId || m.session_id) currentTurn.sessionId = m.sessionId || m.session_id;
-      if (!currentTurn.groupId && gid) {
-        currentTurn.groupId = gid;
-        currentTurn.containerId = gid;
-        currentTurn.isPendingContainer = false;
-        turnByKey.set(gid, currentTurn);
-      }
-      const prevMs = typeof parseTimestampMs === 'function'
-        ? parseTimestampMs(currentTurn.lastCreatedAt || currentTurn.createdAt)
-        : (Number(currentTurn.lastCreatedAt || currentTurn.createdAt) || 0);
-      const entryMs = typeof parseTimestampMs === 'function'
-        ? parseTimestampMs(m.createdAt)
-        : (Number(m.createdAt) || Date.now());
-      currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);
-      currentTurn.lastActivityAt = currentTurn.lastCreatedAt;
+      _appendEntryToTurn(currentTurn, entry, { isUser, gid, overwriteTitle: true });
       return;
     }
 
@@ -307,43 +310,7 @@ function groupEntriesIntoTurns(activeEntries) {
       turnByKey.set(turnId, currentTurn);
       if (gid) turnByKey.set(gid, currentTurn);
     } else {
-      currentTurn.entries.push(entry);
-      if (isUser) {
-        currentTurn.userEntries.push(entry);
-        if (!currentTurn.userEntry) {
-          currentTurn.userEntry = entry;
-        }
-      }
-      if (isSubAgentSlotMessage(m)) {
-        currentTurn.subAgentSlots.push(entry);
-      }
-      if (m.isError) {
-        currentTurn.hasError = true;
-      }
-      if (!currentTurn.turnTitle && (m.containerTitle || m.turnTitle)) {
-        currentTurn.turnTitle = m.containerTitle || m.turnTitle;
-        currentTurn.containerTitle = currentTurn.turnTitle;
-      }
-      if (isAiReanchoredMessage(m)) {
-        currentTurn.isAiReanchored = true;
-      }
-      if (m.sessionId || m.session_id) {
-        currentTurn.sessionId = m.sessionId || m.session_id;
-      }
-      if (gid && !currentTurn.groupId && !currentTurn.containerId) {
-        currentTurn.groupId = gid;
-        currentTurn.containerId = gid;
-        currentTurn.isPendingContainer = false;
-        turnByKey.set(gid, currentTurn);
-      }
-      const prevMs = typeof parseTimestampMs === 'function'
-        ? parseTimestampMs(currentTurn.lastCreatedAt || currentTurn.createdAt)
-        : (Number(currentTurn.lastCreatedAt || currentTurn.createdAt) || 0);
-      const entryMs = typeof parseTimestampMs === 'function'
-        ? parseTimestampMs(m.createdAt)
-        : (Number(m.createdAt) || Date.now());
-      currentTurn.lastCreatedAt = Math.max(prevMs, entryMs);
-      currentTurn.lastActivityAt = currentTurn.lastCreatedAt;
+      _appendEntryToTurn(currentTurn, entry, { isUser, gid, overwriteTitle: false });
     }
   });
 

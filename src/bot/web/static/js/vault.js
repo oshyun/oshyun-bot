@@ -126,11 +126,14 @@ async function openVaultFile(filePath) {
   if (titleEl) titleEl.innerHTML = `${escapeHtml(dir)}<b>${escapeHtml(name)}</b>`;
 
   document.getElementById('vault-layout')?.classList.add('has-file');
-  document.getElementById('editor-empty').style.display = 'none';
+  const emptyEl = document.getElementById('editor-empty');
+  if (emptyEl) emptyEl.style.display = 'none';
   const modeSwitch = document.getElementById('vault-mode-switch');
   if (modeSwitch) modeSwitch.style.display = 'inline-flex';
-  document.getElementById('btn-ask-file').disabled = false;
-  document.getElementById('btn-save-file').disabled = false;
+  const btnAsk = document.getElementById('btn-ask-file');
+  if (btnAsk) btnAsk.disabled = false;
+  const btnSave = document.getElementById('btn-save-file');
+  if (btnSave) btnSave.disabled = false;
   onVaultSearch();
 
   try {
@@ -163,7 +166,9 @@ function closeMobileFile() {
 
 async function saveCurrentVaultFile() {
   if (!currentEditingPath) return;
-  const content = document.getElementById('vault-editor').value;
+  const editorEl = document.getElementById('vault-editor');
+  if (!editorEl) return;
+  const content = editorEl.value;
   try {
     const res = await fetch('/api/vault/file', {
       method: 'POST',

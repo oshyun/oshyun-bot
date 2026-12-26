@@ -11,10 +11,11 @@ import os
 import re
 import shutil
 import time
+from typing import Any
 
-from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, ENGINE_REGISTRY, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, strip_agy_effort_suffix
+from bot.engine.engine_drivers import AGY_DEFAULT_MODEL, DEFAULT_ENGINE, ENGINE_REGISTRY, _LEGACY_AGY_MODEL_ALIASES, get_agy_models, get_engine_instance, normalize_agy_model_alias, strip_agy_effort_suffix
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import BOT_SETTINGS_FILE as _SETTINGS_FILE, normalize_workdir_path
+from bot.core.paths import AGY_BRAIN_DIR, BOT_SETTINGS_FILE as _SETTINGS_FILE, normalize_workdir_path
 
 logger = logging.getLogger("oshyun-bot.engine_settings")
 
@@ -49,13 +50,8 @@ def _normalize_settings(stored: dict | None) -> dict:
     settings["engine"] = DEFAULT_ENGINE
     agy_m = str(settings.get("agy_model") or "").strip()
     agy_models = get_agy_models()
-    stripped = strip_agy_effort_suffix(agy_m)
-    if agy_m in _LEGACY_AGY_MODEL_ALIASES:
-        agy_m = _LEGACY_AGY_MODEL_ALIASES[agy_m]
-    elif stripped in _LEGACY_AGY_MODEL_ALIASES or "hydrogen" in stripped.lower():
-        agy_m = _LEGACY_AGY_MODEL_ALIASES.get(stripped.lower(), "gemini-helium")
-    elif stripped != agy_m and stripped in agy_models:
-        agy_m = stripped
+    if agy_m:
+        agy_m = normalize_agy_model_alias(agy_m, default=AGY_DEFAULT_MODEL)
     settings["agy_model"] = agy_m
     if agy_models and settings.get("agy_model") not in agy_models:
         settings["agy_model"] = AGY_DEFAULT_MODEL
@@ -183,7 +179,7 @@ def clear_session(ns: str = "") -> None:
         _save_settings(_settings)
 
 
-def delete_session_files(session_id: str | None) -> dict[str, any]:
+def delete_session_files(session_id: str | None) -> dict[str, Any]:
     """특정 세션 ID에 해당하는 AGY 디스크 저장소 파일 및 인메모리 세션을 영구 삭제한다."""
     if not session_id or not isinstance(session_id, str):
         return {"deleted": False, "reason": "empty_session_id"}
@@ -193,12 +189,13 @@ def delete_session_files(session_id: str | None) -> dict[str, any]:
 
     deleted_paths: list[str] = []
 
-    agy_targets = [
+    agy_targets = list(dict.fromkeys([
+        os.path.join(AGY_BRAIN_DIR, cleaned_id),
         os.path.expanduser(f"~/.gemini/antigravity/brain/{cleaned_id}"),
         os.path.expanduser(f"~/.gemini/antigravity/conversations/{cleaned_id}.db"),
         os.path.expanduser(f"~/.gemini/antigravity/annotations/{cleaned_id}.pbtxt"),
         os.path.expanduser(f"~/.gemini/antigravity/presence/{cleaned_id}"),
-    ]
+    ]))
     for target in agy_targets:
         if os.path.isdir(target):
             try:
@@ -255,9 +252,7 @@ def check_and_reset_if_idle(ns: str = "", idle_seconds: float = 6 * 3600) -> boo
 def set_model(model: str) -> None:
     _sync_from_disk()
     eng = DEFAULT_ENGINE
-    clean_model = model.strip()
-    if clean_model in _LEGACY_AGY_MODEL_ALIASES:
-        clean_model = _LEGACY_AGY_MODEL_ALIASES[clean_model]
+    clean_model = normalize_agy_model_alias(model, default=AGY_DEFAULT_MODEL)
 
     inst = get_engine_instance(eng)
     avail_models = inst.get_models()

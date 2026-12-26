@@ -14,24 +14,22 @@ from bot.core.bot_logger import logger
 from bot.core.paths import CHATS_DIR, STATE_DIR, child_default_workdir
 import bot.core.paths as paths
 from bot.engine.engine_settings import get_effort, get_model
-from bot.web.runtime_state import _get_mod_attr
-
-HIDDEN_ROOMS_FILE = os.path.join(STATE_DIR, "hidden_chat_rooms.json")
-CORE_ORCHESTRATOR_ROOM_ID = "__core__"
-CORE_ORCHESTRATOR_TITLE = "마스터 에이전트"
-EXPERT_GENERAL_ROOM_ID = "__expert_general__"
-EXPERT_GENERAL_TITLE = "일반 대화"
-EXPERT_VAULT_ROOM_ID = "__expert_vault__"
-EXPERT_VAULT_TITLE = "세컨브레인 에이전트"
-EXPERT_CODING_ROOM_ID = "__expert_coding__"
-EXPERT_CODING_TITLE = "봇개발 에이전트"
-ORCHESTRATOR_ROOM_IDS = (
+from bot.web.runtime_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
-    EXPERT_GENERAL_ROOM_ID,
-    EXPERT_VAULT_ROOM_ID,
+    CORE_ORCHESTRATOR_TITLE,
     EXPERT_CODING_ROOM_ID,
+    EXPERT_CODING_TITLE,
+    EXPERT_GENERAL_ROOM_ID,
+    EXPERT_GENERAL_TITLE,
+    EXPERT_VAULT_ROOM_ID,
+    EXPERT_VAULT_TITLE,
+    ORCHESTRATOR_ROOM_IDS,
+    _all_orchestrator_room_ids,
+    _get_mod_attr,
+    _is_orchestrator_room_id,
 )
 
+HIDDEN_ROOMS_FILE = os.path.join(STATE_DIR, "hidden_chat_rooms.json")
 SLOW_API_THRESHOLD_SECONDS = 0.8
 
 _BUILTIN_TITLES: dict[str, str] = {
@@ -40,20 +38,6 @@ _BUILTIN_TITLES: dict[str, str] = {
     EXPERT_VAULT_ROOM_ID: EXPERT_VAULT_TITLE,
     EXPERT_CODING_ROOM_ID: EXPERT_CODING_TITLE,
 }
-
-
-def _all_orchestrator_room_ids() -> tuple[str, ...]:
-    try:
-        return agent_configs.get_orchestrator_room_ids()
-    except Exception:
-        return ORCHESTRATOR_ROOM_IDS
-
-
-def _is_orchestrator_room_id(room_id: str | None) -> bool:
-    if not room_id:
-        return False
-    clean = str(room_id).strip()
-    return clean in ORCHESTRATOR_ROOM_IDS or clean in _all_orchestrator_room_ids()
 
 
 def _get_hidden_file() -> str:

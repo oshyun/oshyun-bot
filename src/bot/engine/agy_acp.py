@@ -13,8 +13,8 @@ import time
 from typing import Any, Awaitable, Callable
 
 from bot.core.bot_logger import logger
-from bot.core.paths import LOGS_DIR as _LOGS_DIR, ROOT_DIR as _ROOT_DIR
-from bot.engine.engine_drivers import AGYEngine, get_instruction_dir
+from bot.core.paths import LOGS_DIR as _LOGS_DIR
+from bot.engine.engine_drivers import AGYEngine, build_clean_agy_env, collect_agy_mount_dirs, get_instruction_dir
 from bot.engine.engine_sandbox import SANDBOX_ENABLED
 from bot.engine.usage_pricing import _calc_cost, _resolve_agy_bin
 
@@ -74,57 +74,15 @@ def _collect_acp_dirs_and_prompt(
     add_dirs: list[str] | None = None,
 ) -> tuple[list[str], str]:
     """ACP 세션에 마운트할 추가 디렉토리 목록과 모드 지침 경로를 수집한다."""
-    common_dir = get_instruction_dir("common")
-    mode_name = (
-        "orchestrator"
-        if orchestrator
-        else (
-            "expert_vault"
-            if expert_vault
-            else ("expert_coding" if expert_coding else "web")
-        )
+    return collect_agy_mount_dirs(
+        workdir=workdir,
+        orchestrator=orchestrator,
+        expert_vault=expert_vault,
+        expert_coding=expert_coding,
+        agent_id=agent_id,
+        add_dirs=add_dirs,
+        exclude_workdir_on_common=True,
     )
-    mode_dir = get_instruction_dir(mode_name)
-    target_agent_id = agent_id or (
-        "__core__"
-        if orchestrator
-        else ("__expert_vault__" if expert_vault else ("__expert_coding__" if expert_coding else None))
-    )
-    if target_agent_id:
-        try:
-            import bot.core.agent_configs as agent_configs
-            rt_dir = agent_configs.get_runtime_instruction_dir(target_agent_id)
-            if rt_dir and os.path.isdir(rt_dir):
-                mode_dir = rt_dir
-        except Exception:
-            pass
-
-    mounted: list[str] = []
-    seen: set[str] = set()
-    real_workdir = os.path.realpath(workdir) if workdir else ""
-    is_agent_mode = bool(orchestrator or expert_vault or expert_coding or agent_id)
-
-    def _add(path_val: str | None) -> None:
-        if not path_val:
-            return
-        rp = os.path.realpath(os.path.expanduser(path_val))
-        if os.path.isdir(rp) and rp != real_workdir and rp not in seen:
-            seen.add(rp)
-            mounted.append(rp)
-
-    _add(common_dir)
-    _add(mode_dir)
-    if add_dirs is not None:
-        for d in add_dirs:
-            if isinstance(d, str) and d.strip():
-                _add(d.strip())
-    else:
-        if workdir and not orchestrator:
-            _add(workdir)
-        if is_agent_mode:
-            _add(os.path.join(_ROOT_DIR, "scripts"))
-
-    return mounted, mode_dir
 
 
 def build_clean_acp_env(
@@ -133,23 +91,7 @@ def build_clean_acp_env(
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """AGY ACP 프로세스에 전달할 오염 없는 환경변수 사전을 구성한다."""
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
-    for k in (
-        "ANTIGRAVITY_AGENT",
-        "ANTIGRAVITY_LS_ADDRESS",
-        "ANTIGRAVITY_CSRF_TOKEN",
-        "ANTIGRAVITY_PROJECT_ID",
-        "ANTIGRAVITY_CONVERSATION_ID",
-        "ANTIGRAVITY_TRAJECTORY_ID",
-    ):
-        env.pop(k, None)
-    if is_agent_mode:
-        scripts_dir = os.path.join(_ROOT_DIR, "scripts")
-        env["PATH"] = f"{scripts_dir}:{env.get('PATH', '')}"
-    if extra_env:
-        env.update(extra_env)
-    return env
+    return build_clean_agy_env(is_agent_mode=is_agent_mode, extra_env=extra_env)
 
 
 class AGYACPEngine(AGYEngine):

@@ -568,17 +568,6 @@ function extractDelegatedRoomsFromSteps(steps) {
   }));
 }
 
-function extractDelegatedRoomsFromMessage(m) {
-  if (!m || typeof m !== 'object') return [];
-  if (Array.isArray(m.delegatedRooms) && m.delegatedRooms.length > 0) {
-    return m.delegatedRooms.map(item => resolveDelegatedRoomInfo(item)).filter(Boolean);
-  }
-  if (Array.isArray(m.delegated_rooms) && m.delegated_rooms.length > 0) {
-    return m.delegated_rooms.map(item => resolveDelegatedRoomInfo(item)).filter(Boolean);
-  }
-  return extractDelegatedRoomsFromSteps(m.steps);
-}
-
 function renderSubAgentChipBadgeHtml(status, reasonText = '') {
   if (status === 'running') {
     return `<span class="chip-badge status-running" title="${escapeHtml(reasonText || '백그라운드 실행 중...')}"><span class="chip-dot"></span>실행 중</span>`;
@@ -849,82 +838,6 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
   if (stateUpdated && typeof saveChatRoomsToStorage === 'function') {
     saveChatRoomsToStorage();
   }
-}
-
-function buildDelegatedSubAgentChipsDom(delegatedRooms, parentRoomId = null) {
-  if (!Array.isArray(delegatedRooms) || delegatedRooms.length === 0) return null;
-
-  const pId = String(parentRoomId || currentRoomId || '').trim();
-  let chipIcon = ICONS.spark;
-  if (pId === EXPERT_VAULT_ROOM_ID) {
-    chipIcon = ICONS.brain;
-  } else if (pId === EXPERT_CODING_ROOM_ID) {
-    chipIcon = ICONS.terminal;
-  }
-
-  const wrap = document.createElement('div');
-  wrap.className = 'sub-agent-chips-wrap';
-
-  const listEl = document.createElement('div');
-  listEl.className = 'sub-agent-chips-list';
-
-  // 렌더링 전 중복 검사 (동일 roomId 또는 동일 title 2중 방지)
-  const seenKeys = new Set();
-  const uniqueRooms = [];
-  delegatedRooms.forEach(item => {
-    if (!item) return;
-    const key = item.roomId ? `id:${item.roomId}` : `title:${(item.title || '').trim().toLowerCase()}`;
-    if (seenKeys.has(key)) return;
-    seenKeys.add(key);
-    uniqueRooms.push(item);
-  });
-
-  uniqueRooms.forEach(item => {
-    if (!item || (!item.roomId && !item.title)) return;
-    const chipBtn = document.createElement('button');
-    chipBtn.type = 'button';
-    chipBtn.className = `sub-agent-chip is-${item.status || 'done'}`;
-    const statusLabel = item.status === 'running' ? '실행 중' : (item.status === 'error' ? '오류' : '완료');
-    const reasonText = item.reason || statusLabel;
-    const displayTitle = item.title || item.roomId;
-    chipBtn.title = `[${displayTitle}] · 상태: ${statusLabel} (${reasonText})\n클릭 시 해당 채팅방으로 이동`;
-    chipBtn.setAttribute('data-status', item.status || 'done');
-    if (item.roomId) {
-      chipBtn.setAttribute('data-room-id', item.roomId);
-    }
-    if (item.title) {
-      chipBtn.setAttribute('data-title', item.title);
-    }
-    if (item.taskId) {
-      chipBtn.setAttribute('data-task-id', item.taskId);
-    }
-
-    const badgeHtml = renderSubAgentChipBadgeHtml(item.status || 'done', reasonText);
-
-    chipBtn.innerHTML = `
-      <span class="chip-icon">${chipIcon}</span>
-      <span class="chip-title">${escapeHtml(displayTitle)}</span>
-      ${badgeHtml}
-      <span class="chip-arrow">${ICONS.chevRight}</span>
-    `;
-
-    chipBtn.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (typeof openThreadPanel === 'function') {
-        openThreadPanel(item.taskId || null, item.roomId || null, displayTitle);
-      } else if (item.roomId && /^room-[a-zA-Z0-9_\-]+$/.test(item.roomId)) {
-        selectRoom(item.roomId);
-      } else if (item.title) {
-        navigateToChatRoom(item.title);
-      }
-    });
-
-    listEl.appendChild(chipBtn);
-  });
-
-  wrap.appendChild(listEl);
-  return wrap;
 }
 
 function openSubSessionChip(targetIdOrTitle, displayTitle = '') {

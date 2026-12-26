@@ -456,10 +456,6 @@ function closeTopbarCustomizer(options = {}) {
   }
 }
 
-function resetTopbarVisibilityPreferences() {
-  resetTopbarPreferences();
-}
-
 function resetTopbarPreferences() {
   const defaultItems = TOPBAR_ACTION_ITEMS.map(item => ({ id: item.id, visible: true }));
   saveTopbarVisibilityPreferences(defaultItems);
@@ -967,36 +963,11 @@ async function selectRoom(roomId, options = {}) {
   currentRoomId = roomId;
 
   // [낙관적 UI] 열람한 대화방의 읽음(unread) 및 연결된 태스크 검토(reviewed) 즉시 해제
-  const targetRoom = getRoomById(roomId);
-  if (targetRoom) {
-    targetRoom.unread = false;
-  }
-  if (Array.isArray(latestMasterTasks)) {
-    const tasksToReview = latestMasterTasks.filter(t => t && t.roomId === roomId && !t.reviewed);
-    tasksToReview.forEach(t => {
-      t.reviewed = true;
-      t.reviewedAt = Date.now() / 1000;
-      // 서버 동기화는 백그라운드로 안전하게 수행
-      if (t.id) {
-        fetch('/api/orchestrator/task/update', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ taskId: t.id, reviewed: true })
-        }).catch(err => console.warn('태스크 검토 서버 동기화 실패:', err));
-      }
-    });
-    if (tasksToReview.length > 0 && typeof updateMasterTopbarBadge === 'function') {
-      updateMasterTopbarBadge();
-    }
-  }
-
-  // 대화방 단위 원장 읽음 처리 API 비동기 호출 (서버 영속 원장 동기화 보장)
-  if (roomId) {
-    fetch('/api/orchestrator/room/mark-read', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId: roomId })
-    }).catch(err => console.warn('대화방 읽음 처리 서버 동기화 실패:', err));
+  if (typeof markRoomAndTasksReadOptimistic === 'function') {
+    markRoomAndTasksReadOptimistic(roomId);
+  } else {
+    const targetRoom = getRoomById(roomId);
+    if (targetRoom) targetRoom.unread = false;
   }
   if (typeof syncRoomHistory === 'function') {
     const hasStaleOverlayHistory = Boolean(closedLightboxDuringNav) || dismissedOverlayCount > 0 || Boolean(window.history && window.history.state && (window.history.state.imageLightbox || window.history.state.overlayId));
@@ -1040,18 +1011,6 @@ async function selectRoom(roomId, options = {}) {
     closeRoomDrawer();
   }
   focusChatInput();
-}
-
-function getDateGroupLabel(ts) {
-  const ms = getRoomTimestamp({ updatedAt: ts });
-  if (!ms) return '이전';
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const diffDays = Math.floor((startOfToday - ms) / 86400000);
-  if (ms >= startOfToday) return '오늘';
-  if (diffDays === 0) return '어제';
-  if (diffDays < 7) return '최근 7일';
-  return '이전';
 }
 
 let openSwipedRoomItem = null;
@@ -1471,9 +1430,9 @@ function renderRoomList() {
 function bindRoomLongPressEvents() {
   const sidebarEl = document.getElementById('room-sidebar') || document.getElementById('room-list-pc');
   if (!sidebarEl || sidebarEl._gesturesBound) return;
-  sidebarEl._gesturesBound = true;
-
   const lpApi = window.OshyunLongPress;
+  if (!lpApi) return;
+  sidebarEl._gesturesBound = true;
   let startX = 0;
   let startY = 0;
   let targetItem = null;

@@ -17,9 +17,6 @@ web_execution 재-익스포트를 사용하는 곳이 0건이 되었을 때 삭�
 
 from __future__ import annotations
 
-import sys
-import types
-
 # ── 테스트 patch 대상 심볼(관통 patch 를 위해 이 모듈에 존재해야 함) ──
 import bot.core.chat_db as chat_db  # noqa: F401
 import bot.master.master_memory as master_memory  # noqa: F401
@@ -50,6 +47,7 @@ from bot.web.runtime_state import WEB_JOBS_FILE, CORE_ORCHESTRATOR_ROOM_ID, CORE
 
 
 # ── 전달 프록시 facade ──────────────────────────────────────────────────────
+from bot.core.module_facade import install_facade
 
 _NEW_STATE_MODULES = (
     "bot.web.runtime_state",
@@ -61,62 +59,4 @@ _NEW_STATE_MODULES = (
     "bot.web.automation",
 )
 
-# 재-익스포트 심볼별 정의처(owner) 모듈 정적 매핑. import 시점에 facade 속성의
-# __module__(모듈 객체면 모듈 자체 이름)을 기준으로 한 번만 계산한다.
-# setattr 시점에 "설정 중인 값"의 __module__ 을 보지 않는 이유: mock.patch 적용 시
-# 원본의 owner 가 잡히지만 복원 시 vars(facade) 에 이미 mock 이 있어 owner 가
-# 'unittest.mock' 으로 바뀌어 복원이 정의처에 도달하지 못하는 비대칭(set/restore
-# 갈라짐 — agent_engine.watch_agent 에 AsyncMock 이 새는 hang 유발)이 생긴다.
-_OWNER_BY_SYMBOL: dict[str, str] = {}
-for _name, _value in tuple(vars(sys.modules[__name__]).items()):
-    if _name.startswith("__"):
-        continue
-    if isinstance(_value, types.ModuleType):
-        # 모듈 객체는 owner 매핑이 no-op(vars(mod)에 자기 이름이 없어 setattr
-        # 전달이 항상 스킵됨)이므로 등록하지 않는다. facade 속성(import) 자체는
-        # 테스트 patch.object 계약이라 유지.
-        continue
-    _owner = getattr(_value, "__module__", None)
-    if _owner and _owner in sys.modules and _owner != __name__:
-        _OWNER_BY_SYMBOL[_name] = _owner
-del _name, _value, _owner
-
-
-class _FacadeModule(types.ModuleType):
-    """setattr/getattr 을 상태 소유 모듈(web_runtime_state 등)로 전달하는 모듈 프록시.
-
-    setattr 은 같은 이름을 가진 모든 상태 소유 모듈에 값을 전달한다.
-    getattr 은 facade 자체 속성(from-import 재-익스포트 포함)에 없을 때만
-    소유 모듈의 현재 값으로 폴백한다 — import 시점 값 사본(stale 스칼라)을
-    읽는 대신 항상 최신 값을 돌려준다.
-    """
-
-    def __setattr__(self, name: str, value: object) -> None:
-        # 전달 대상: 상태 소유 모듈들 + (재-익스포트 심볼이면) 그 정의처(소유 모듈)
-        # + 조립 모듈(bot.web.server)의 from-import 사본. 이로써 facade 단일 patch 가
-        # _get_mod_attr 의 소유 모듈 우선 조회와 server 사본 조회까지 모두 관통한다.
-        targets = list(_NEW_STATE_MODULES)
-        owner_mod_name = _OWNER_BY_SYMBOL.get(name)
-        if owner_mod_name and owner_mod_name not in targets:
-            targets.append(owner_mod_name)
-        targets.append("bot.web.server")
-        for mod_name in targets:
-            mod = sys.modules.get(mod_name)
-            if mod is not None and name in vars(mod):
-                setattr(mod, name, value)
-        super().__setattr__(name, value)
-
-    def __getattr__(self, name: str) -> object:
-        # __getattr__ 은 일반 조회 실패 시에만 호출되므로 기존 재-익스포트는 그대로 동작한다.
-        if name.startswith("__"):
-            raise AttributeError(name)
-        for mod_name in _NEW_STATE_MODULES:
-            mod = sys.modules.get(mod_name)
-            if mod is not None and name in vars(mod):
-                return vars(mod)[name]
-        raise AttributeError(
-            f"module {__name__!r} has no attribute {name!r}"
-        )
-
-
-sys.modules[__name__].__class__ = _FacadeModule
+install_facade(__name__, _NEW_STATE_MODULES, extra_targets=("bot.web.server",))

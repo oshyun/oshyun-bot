@@ -108,8 +108,12 @@ const fs = require("fs");
 const assert = require("assert");
 const wsJs = fs.readFileSync(process.argv[1], "utf8");
 
-const match = wsJs.match(/function handleWsEvent\([^\)]*\) \{[\s\S]*?\n\}/);
-if (!match) throw new Error("Missing handleWsEvent in ws.js");
+const startIdx = wsJs.indexOf("function _clearLiveInEvent(");
+const endIdx = wsJs.indexOf("\nfunction handleRoomTopicContainerAssigned(");
+if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) {
+  throw new Error("Missing handleWsEvent block in ws.js");
+}
+const wsEventBlock = wsJs.slice(startIdx, endIdx);
 
 const code = `
 const CORE_ROOM_ID = '__core__';
@@ -150,7 +154,7 @@ function updateSubAgentChipsStatus() {}
 function handleAgentResponseNotification() {}
 function showToast(msg, opts) { toasts.push({ msg, opts: opts || {} }); }
 
-${match[0]}
+${wsEventBlock}
 
 module.exports = { handleWsEvent, chatRooms, toasts };
 `;
