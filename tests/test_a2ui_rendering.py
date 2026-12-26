@@ -115,6 +115,138 @@ class TestA2uiRendering(unittest.TestCase):
         for forbidden in ("#18181b", "#09090b", "#121215", "#161B26"):
             self.assertNotIn(forbidden.lower(), css_src.lower())
 
+    def test_selectable_steps_with_nested_actions_markup(self):
+        payload = {
+            "c": "steps",
+            "d": {
+                "id": "mail-list",
+                "title": "미열람 메일",
+                "selectable": True,
+                "items": [
+                    {"k": "카드 명세서", "id": "msg-101", "badge": "신한카드", "v": "12월 청구서"},
+                    {"k": "배송 완료", "id": "msg-102", "badge": "쿠팡", "v": "세럼 도착"},
+                ],
+                "actions": [
+                    {"lbl": "선택 메일 읽음 처리", "payload": "아래 메일을 읽음 처리해줘:\n{{selected}}", "style": "accent"},
+                    {"lbl": "선택 메일 삭제", "payload": "아래 메일을 삭제해줘:\n{{selected}}", "style": "danger"},
+                ],
+            },
+        }
+        md = f"```a2ui\n{json.dumps(payload, ensure_ascii=False)}\n```"
+        html = self._render_markdown(md)
+        self.assertIn('data-a2ui-group="mail-list"', html)
+        self.assertIn('data-a2ui-selectable="1"', html)
+        self.assertIn('data-a2ui-value="msg-101"', html)
+        self.assertIn('data-a2ui-with-selected="1"', html)
+        self.assertIn('data-a2ui-require-selected="1"', html)
+        self.assertIn("a2ui-action-btn is-danger", html)
+        self.assertIn("전체 선택", html)
+        self.assertIn("0개 선택됨", html)
+
+    def test_selection_submit_behavior_and_empty_guard(self):
+        if not self.node_bin:
+            self.skipTest("node binary not found")
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const a2uiCode = fs.readFileSync(process.argv[1], 'utf8');
+const sent = [];
+const toasts = [];
+const sandbox = {
+  escapeHtml: s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'),
+  sendUserMessage: msg => sent.push(msg),
+  showToast: (msg, level) => toasts.push({ msg, level }),
+};
+vm.createContext(sandbox);
+vm.runInContext(a2uiCode, sandbox);
+
+function makeItem(label, value, selected = false) {
+  const classes = new Set(['a2ui-step-item', 'is-checkable']);
+  if (selected) classes.add('is-selected');
+  return {
+    attrs: { 'data-a2ui-label': label, 'data-a2ui-value': value },
+    classList: {
+      toggle(cls, force) {
+        const next = force === undefined ? !classes.has(cls) : Boolean(force);
+        if (next) classes.add(cls); else classes.delete(cls);
+        return next;
+      },
+      contains: cls => classes.has(cls),
+    },
+    getAttribute(k) { return this.attrs[k] || ''; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    querySelector: () => null,
+    closest: sel => sel === '.a2ui-steps' ? card : null,
+  };
+}
+
+const hintEl = { textContent: '', hidden: true };
+const countEl = { textContent: '0개 선택됨' };
+const toggleBtn = { textContent: '전체 선택' };
+const items = [makeItem('할일 A', 'todo-1'), makeItem('할일 B', 'todo-2')];
+const card = {
+  getAttribute: k => k === 'data-a2ui-selectable' ? '1' : (k === 'data-a2ui-group' ? 'todo-list' : ''),
+  querySelectorAll(sel) {
+    if (sel === '.a2ui-step-item.is-checkable') return items;
+    if (sel === '.a2ui-step-item.is-selected, .a2ui-step-item.is-done') {
+      return items.filter(it => it.classList.contains('is-selected') || it.classList.contains('is-done'));
+    }
+    return [];
+  },
+  querySelector(sel) {
+    if (sel === '.a2ui-selection-hint') return hintEl;
+    if (sel === '.a2ui-selection-count') return countEl;
+    if (sel === '.a2ui-select-all-btn') return toggleBtn;
+    return null;
+  },
+};
+
+const actionBtn = {
+  attrs: {
+    'data-a2ui-payload': '선택 할일 삭제 ({{count}}건):\n{{selected}}',
+    'data-a2ui-with-selected': '1',
+    'data-a2ui-require-selected': '1',
+  },
+  getAttribute(k) { return this.attrs[k] || ''; },
+  closest: sel => sel === '.a2ui-steps' ? card : null,
+};
+
+// 1) 체크 0건일 때 제출 차단 및 피드백
+sandbox.handleA2uiAction(actionBtn);
+if (sent.length !== 0) throw new Error('Expected 0 sent messages when empty');
+if (hintEl.hidden !== false || !toasts.length) throw new Error('Expected empty guard feedback');
+
+// 2) 항목 1개 체크 후 제출
+sandbox.toggleA2uiStep(items[0]);
+if (countEl.textContent !== '1개 선택됨') throw new Error('Expected 1개 선택됨, got ' + countEl.textContent);
+sandbox.handleA2uiAction(actionBtn);
+if (sent.length !== 1) throw new Error('Expected 1 sent message');
+if (!sent[0].includes('1건') || !sent[0].includes('- 할일 A (todo-1)')) {
+  throw new Error('Unexpected payload: ' + sent[0]);
+}
+
+// 3) 전체 선택 / 전체 해제 토글
+const selectAllBtn = { closest: sel => sel === '.a2ui-steps' ? card : null };
+sandbox.toggleA2uiSelectAll(selectAllBtn);
+if (countEl.textContent !== '2개 선택됨' || toggleBtn.textContent !== '전체 해제') {
+  throw new Error('Expected all selected');
+}
+sandbox.toggleA2uiSelectAll(selectAllBtn);
+if (countEl.textContent !== '0개 선택됨' || toggleBtn.textContent !== '전체 선택') {
+  throw new Error('Expected all deselected');
+}
+
+// 4) 기존 단순 액션 버튼 하위 호환
+const simpleBtn = {
+  attrs: { 'data-a2ui-payload': '오늘 루틴 완료' },
+  getAttribute(k) { return this.attrs[k] || ''; },
+  closest: () => null,
+};
+sandbox.handleA2uiAction(simpleBtn);
+if (sent[1] !== '오늘 루틴 완료') throw new Error('Simple action broken: ' + sent[1]);
+"""
+        subprocess.run([self.node_bin, "-e", script, self.a2ui_js], capture_output=True, text=True, check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

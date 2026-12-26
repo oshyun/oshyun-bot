@@ -21,10 +21,12 @@
    - **지원 컴포넌트** (`c`: 타입, `d`: 데이터 — `table` 등 미지원 타입 임의 생성 금지):
      - `callout`: `{"c":"callout","d":{"t":"tip|info|warn|danger","title":"제목(선택)","m":"요약 본문","tags":["태그1"]}}`
      - `steps`: `{"c":"steps","d":{"title":"제목","checkable":true,"items":[{"k":"항목","badge":"핵심값","sub":"보조","v":"1줄 설명"}]}}`
+       - **선택 제출형 `steps` (할 일 삭제·메일 읽음/삭제 등)**: `selectable:true`와 `actions` 배열을 함께 넣거나 `items[].id`/`value`에 항목 식별자(예: 메일 ID)를 넣으면, 체크한 항목이 버튼 `payload`에 자동 첨부되어 제출됨 (체크 0건 시 차단·안내, `{{selected}}`/`{{count}}` 치환 지원, 전체 선택/해제 자동 제공, 버튼 `style`: `"accent"|"danger"`).
+       - 예시: `{"c":"steps","d":{"id":"mail-list","title":"미열람 메일","selectable":true,"items":[{"k":"제목","id":"msg_id","badge":"발신자","v":"요약"}],"actions":[{"lbl":"선택 메일 읽음 처리","payload":"아래 메일을 읽음 처리해줘:\n{{selected}}","style":"accent"},{"lbl":"선택 메일 삭제","payload":"아래 메일을 삭제(휴지통)해줘:\n{{selected}}","style":"danger"}]}}`
      - `metrics`: `{"c":"metrics","d":{"title":"제목","items":[{"k":"지표명","v":"96%","p":96,"sub":"보조 설명"}]}}`
      - `kv`: `{"c":"kv","d":{"title":"제목","items":[{"k":"항목","v":"값","badge":"태그(선택)"}]}}`
      - `accordion`: `{"c":"accordion","d":{"title":"상세 근거","content":"본문"}}`
-     - `actions`: `{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent"}]}}`
+     - `actions`: `{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent|danger"}]}}` (외부 버튼에서 특정 `steps` 선택 항목을 보낼 때는 `target:"<steps.id>"` 또는 `withSelected:true` 지정)
 
 ---
 

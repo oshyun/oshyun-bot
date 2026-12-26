@@ -14,7 +14,8 @@
 - **지원 컴포넌트만 사용** (`c`: 타입, `d`: 데이터 — 미지원 타입 예: `table` 임의 생성 금지):
 - **`callout`**: 핵심 요약/전략 (`{"c":"callout","d":{"t":"tip|info|warn|danger","title":"제목(선택)","m":"요약 본문","tags":["태그1"]}}`)
 - **`steps`**: 순서형 루틴/체크리스트 (`{"c":"steps","d":{"title":"제목","checkable":true,"items":[{"k":"항목/제품명","badge":"용량/핵심값","sub":"성분/보조","v":"1줄 역할"}]}}`)
+  - **할 일·메일 선택 제출형**: 삭제·읽음 처리 등 복수 선택 후 일괄 제출이 필요한 목록은 반드시 `selectable:true` + `actions` 내장형 `steps`로 출력한다 (`items[].id`에 메일 ID 등 식별자 포함, `payload`에 `{{selected}}` 사용, 버튼 `style: "accent"|"danger"`).
 - **`metrics`**: 수치/쿼터/진행률 그리드 (`{"c":"metrics","d":{"title":"제목","items":[{"k":"지표명","v":"96%","p":96,"sub":"보조 설명"}]}}`)
 - **`kv`**: 키-값 요약 (`{"c":"kv","d":{"title":"제목","items":[{"k":"항목","v":"값","badge":"태그(선택)"}]}}`)
 - **`accordion`**: 접이식 상세 (`{"c":"accordion","d":{"title":"상세 근거","content":"본문"}}`)
-- **`actions`**: 후속 단축 버튼 (`{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent"}]}}`)
+- **`actions`**: 후속 단축 버튼 (`{"c":"actions","d":{"btns":[{"lbl":"버튼명","payload":"전송할 프롬프트","style":"accent|danger"}]}}`, 외부 연결 시 `target:"<steps.id>"` / `withSelected:true`)
