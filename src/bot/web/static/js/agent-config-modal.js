@@ -6,7 +6,7 @@ function syncAgentConfigsState(agentsList, orchestratorIds = null) {
   if (Array.isArray(agentsList)) {
     agentConfigs = agentsList.filter(a => a && typeof a === 'object' && a.id);
   }
-  const nextOrchIds = new Set([CORE_ROOM_ID, EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID]);
+  const nextOrchIds = new Set([CORE_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID]);
   if (Array.isArray(orchestratorIds)) {
     orchestratorIds.forEach(id => {
       if (id) nextOrchIds.add(String(id).trim());
@@ -121,7 +121,6 @@ function renderAgentConfigSelectorBar(activeId) {
     ? agentConfigs
     : [
         { id: CORE_ROOM_ID, name: '마스터 오케스트레이터', builtin: true },
-        { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화', builtin: true },
         { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', builtin: true },
         { id: EXPERT_CODING_ROOM_ID, name: '봇개발', builtin: true },
       ];
@@ -152,7 +151,7 @@ function renderAgentConfigSelectorBar(activeId) {
 function populateAgentConfigForm(targetAgentId = null) {
   editingAgentId = targetAgentId ? String(targetAgentId).trim() : null;
   const cfg = editingAgentId ? getAgentConfigById(editingAgentId) : null;
-  const isBuiltin = Boolean(cfg && cfg.builtin) || [CORE_ROOM_ID, EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID].includes(editingAgentId);
+  const isBuiltin = Boolean(cfg && cfg.builtin) || [CORE_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID].includes(editingAgentId);
 
   renderAgentConfigSelectorBar(editingAgentId);
 

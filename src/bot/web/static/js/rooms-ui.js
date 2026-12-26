@@ -915,8 +915,8 @@ function createNewChat(force = false, options = {}) {
   const now = Date.now();
   const newId = 'room-' + now;
 
-  // 현재 머물고 있는 에이전트가 있으면 그 에이전트 하위로, 없으면 기본 '일반 대화' 에이전트 하위로 생성
-  let targetParent = EXPERT_GENERAL_ROOM_ID;
+  // 현재 머물고 있는 에이전트가 있으면 그 에이전트 하위로, 없으면 기본 마스터(__core__) 하위로 생성
+  let targetParent = CORE_ROOM_ID;
   if (cur && cur.id && isOrchestratorAgentRoomId(cur.id) && cur.id !== CORE_ROOM_ID) {
     targetParent = cur.id;
   } else if (cur && cur.parentAgentId && cur.parentAgentId !== CORE_ROOM_ID) {
@@ -1157,7 +1157,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
   const resolveOwnerId = (r) => (
     typeof resolveRoomOwnerAgentId === 'function'
       ? resolveRoomOwnerAgentId(r, agentMap)
-      : EXPERT_GENERAL_ROOM_ID
+      : CORE_ROOM_ID
   );
 
   const filteredRooms = (activeFilter === '__all__')

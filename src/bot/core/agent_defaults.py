@@ -18,7 +18,6 @@ EXPERT_VAULT_ROOM_ID = "__expert_vault__"
 EXPERT_CODING_ROOM_ID = "__expert_coding__"
 BUILTIN_AGENT_IDS: tuple[str, ...] = (
     CORE_ORCHESTRATOR_ROOM_ID,
-    EXPERT_GENERAL_ROOM_ID,
     EXPERT_VAULT_ROOM_ID,
     EXPERT_CODING_ROOM_ID,
 )
@@ -49,7 +48,6 @@ _STALE_PROMPT_MARKERS: tuple[str, ...] = (
 
 _BUILTIN_REPO_MODE_MAP: dict[str, str] = {
     CORE_ORCHESTRATOR_ROOM_ID: "orchestrator",
-    EXPERT_GENERAL_ROOM_ID: "general",
     EXPERT_VAULT_ROOM_ID: "expert_vault",
     EXPERT_CODING_ROOM_ID: "expert_coding",
 }
@@ -70,7 +68,7 @@ def _read_repo_instruction(mode: str) -> str:
 
 
 def _builtin_defaults() -> dict[str, dict[str, Any]]:
-    """기본 내장 에이전트(__core__, __expert_general__, __expert_vault__, __expert_coding__)의 초기 기본 설정을 반환한다."""
+    """기본 내장 에이전트(__core__, __expert_vault__, __expert_coding__)의 초기 기본 설정을 반환한다."""
     vault_dir = WORKDIR
     code_dir = CODEDIR or WORKDIR
     scripts_dir = os.path.join(ROOT_DIR, "scripts")
@@ -105,30 +103,6 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "isBuiltin": True,
             "order": 0,
         },
-        EXPERT_GENERAL_ROOM_ID: {
-            "id": EXPERT_GENERAL_ROOM_ID,
-            "name": "일반 대화",
-            "title": "일반 대화",
-            "emoji": "",
-            "color": "#64748b",
-            "parentAgentId": CORE_ORCHESTRATOR_ROOM_ID,
-            "memoryScope": "general",
-            "sessionNamespace": "general_",
-            "roleDescription": "특정 도메인 제약 없이 빠르고 자유롭게 대화하는 순수 범용 비서",
-            "workdir": vault_dir,
-            "addDirs": [],
-            "model": None,
-            "effort": "medium",
-            "childModel": None,
-            "childEffort": "low",
-            "systemPrompt": "",
-            "childPromptTemplate": "",
-            "injectChildTemplate": False,
-            "delegationMode": "direct",
-            "canSpawnChildren": False,
-            "isBuiltin": True,
-            "order": 1,
-        },
         EXPERT_VAULT_ROOM_ID: {
             "id": EXPERT_VAULT_ROOM_ID,
             "name": "세컨브레인",
@@ -153,10 +127,10 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
                 "3. 볼트 `.md` 파일 표 위키링크 별칭은 `\\|` 이스케이프 준수. 채팅 보고 시 참고문서·위키링크·`obsid.net` 링크·출처 목록은 기본 숨김(명시 요청 시에만 표시)하고, 결론·핵심 수치만 컴팩트하게 A2UI 카드(```a2ui) 우선 출력."
             ),
             "injectChildTemplate": True,
-            "delegationMode": "pure_orchestrator",
+            "delegationMode": "hybrid",
             "canSpawnChildren": True,
             "isBuiltin": True,
-            "order": 2,
+            "order": 1,
         },
         EXPERT_CODING_ROOM_ID: {
             "id": EXPERT_CODING_ROOM_ID,
@@ -185,7 +159,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "delegationMode": "pure_orchestrator",
             "canSpawnChildren": True,
             "isBuiltin": True,
-            "order": 3,
+            "order": 2,
         },
     }
 

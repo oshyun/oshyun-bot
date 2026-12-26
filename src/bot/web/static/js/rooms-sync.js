@@ -49,7 +49,6 @@ function ensureCoreRoom() {
   const defaultCodeDir = (serverStatus && (serverStatus.codeDir || serverStatus.codedir || serverStatus.vaultDir)) || '';
 
   const coreCfg = getAgentConfigById(CORE_ROOM_ID);
-  const generalCfg = getAgentConfigById(EXPERT_GENERAL_ROOM_ID);
   const vaultCfg = getAgentConfigById(EXPERT_VAULT_ROOM_ID);
   const codingCfg = getAgentConfigById(EXPERT_CODING_ROOM_ID);
 
@@ -59,13 +58,6 @@ function ensureCoreRoom() {
     (coreCfg && coreCfg.roleDescription) || '전체 AGY 세션 열람 · 지시 · 스폰',
     (coreCfg && coreCfg.workdir) || defaultVaultDir,
     coreCfg || {}
-  );
-  ensureAgent(
-    EXPERT_GENERAL_ROOM_ID,
-    (generalCfg && generalCfg.name) || EXPERT_GENERAL_TITLE,
-    (generalCfg && generalCfg.roleDescription) || '사전 제약 없이 자유롭게 대화하는 순수 범용 비서',
-    (generalCfg && generalCfg.workdir) || defaultVaultDir,
-    generalCfg || {}
   );
   ensureAgent(
     EXPERT_VAULT_ROOM_ID,
@@ -88,7 +80,7 @@ function ensureCoreRoom() {
       if (!ORCHESTRATOR_ROOM_IDS.includes(cfg.id)) {
         ORCHESTRATOR_ROOM_IDS.push(cfg.id);
       }
-      if ([CORE_ROOM_ID, EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID].includes(cfg.id)) continue;
+      if ([CORE_ROOM_ID, EXPERT_VAULT_ROOM_ID, EXPERT_CODING_ROOM_ID].includes(cfg.id)) continue;
       ensureAgent(
         cfg.id,
         cfg.name || cfg.id,
@@ -226,7 +218,6 @@ function setSidebarAgentFilter(agentId) {
 function getAllSidebarAgents() {
   const defaults = [
     { id: CORE_ROOM_ID, name: '마스터 오케스트레이터', shortName: '마스터', roleDescription: '모든 하위 에이전트 및 채팅방을 총괄 조율하는 마스터 에이전트', color: '#10b981', builtin: true },
-    { id: EXPERT_GENERAL_ROOM_ID, name: '일반 대화', shortName: '일반 대화', roleDescription: '사전 제약 없이 자유롭게 대화하는 순수 범용 비서', color: '#64748b', parentAgentId: CORE_ROOM_ID, builtin: true },
     { id: EXPERT_VAULT_ROOM_ID, name: '세컨브레인', shortName: '세컨브레인', roleDescription: 'Obsidian 볼트 지식·5대 도메인 동기화 전문 에이전트', color: '#d97706', parentAgentId: CORE_ROOM_ID, builtin: true },
     { id: EXPERT_CODING_ROOM_ID, name: '봇개발', shortName: '봇개발', roleDescription: 'oshyun-bot 소스코드 개발·테스트·토큰버닝 전문 에이전트', color: '#3b82f6', parentAgentId: CORE_ROOM_ID, builtin: true },
   ];
@@ -241,11 +232,10 @@ function getAllSidebarAgents() {
 }
 
 function resolveRoomOwnerAgentId(r, agentIdSet) {
-  if (!r) return EXPERT_GENERAL_ROOM_ID;
+  if (!r) return CORE_ROOM_ID;
   const p = String(r.parentAgentId || '').trim();
   if (p && agentIdSet && agentIdSet.has(p)) return p;
-  if (r.isOrchestratorChild) return CORE_ROOM_ID;
-  return EXPERT_GENERAL_ROOM_ID;
+  return CORE_ROOM_ID;
 }
 
 function getAgentSlotIconHtml(agentId) {

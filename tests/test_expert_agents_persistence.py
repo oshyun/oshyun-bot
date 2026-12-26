@@ -298,10 +298,10 @@ class TestExpertAgentsRestApi(AioHTTPTestCase):
 
     @unittest_run_loop
     async def test_handle_orchestrator_reset_general_room(self):
-        """POST /api/orchestrator/reset 으로 일반 대화(__expert_general__) 룸 초기화 시 에러 없이 리셋되는지 검증."""
+        """은퇴한 일반 대화(__expert_general__) 룸 리셋 요청 시 에러 없이 __core__로 안전 폴백되는지 검증."""
         rid = chat_db.EXPERT_GENERAL_ROOM_ID
-        chat_db.add_message(rid, "user", "안녕 일반 대화", db_path=self.db_path)
-        chat_db.add_message(rid, "assistant", "반갑습니다", db_path=self.db_path)
+        core_rid = chat_db.CORE_ORCHESTRATOR_ROOM_ID
+        chat_db.add_message(core_rid, "user", "마스터 테스트", db_path=self.db_path)
 
         import sys
         ws_mod = sys.modules.get("bot.web.server")
@@ -327,17 +327,12 @@ class TestExpertAgentsRestApi(AioHTTPTestCase):
             self.assertEqual(resp.status, 200)
             data = await resp.json()
             self.assertTrue(data.get("ok"))
-            self.assertEqual(data.get("roomId"), rid)
+            self.assertEqual(data.get("roomId"), core_rid)
 
-            mock_clear.assert_called_with(ns="general_")
+            mock_clear.assert_called_with(ns="core_")
 
-            # 메시지는 비워졌는지 확인
-            msgs = chat_db.get_messages(rid, db_path=self.db_path)
+            msgs = chat_db.get_messages(core_rid, db_path=self.db_path)
             self.assertEqual(len(msgs), 0)
-
-            # 방은 여전히 존재하는지 확인
-            room = chat_db.get_room(rid, db_path=self.db_path)
-            self.assertIsNotNone(room)
         finally:
             for p in reversed(patches):
                 p.stop()
