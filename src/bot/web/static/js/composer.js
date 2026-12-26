@@ -549,6 +549,61 @@ function setChatInputText(text) {
   }
 }
 
+function isSubRoomRoutedToMaster(roomId) {
+  const rid = String(roomId || '').trim();
+  const coreId = (typeof CORE_ROOM_ID !== 'undefined' && CORE_ROOM_ID) ? CORE_ROOM_ID : '__core__';
+  return Boolean(rid && rid !== coreId);
+}
+
+function updateMasterRouteBanner(roomId) {
+  const banner = document.getElementById('master-route-banner');
+  const txt = document.getElementById('master-route-text');
+  const targetId = String(roomId !== undefined ? roomId : currentRoomId || '').trim();
+  const routed = isSubRoomRoutedToMaster(targetId);
+  if (!routed) {
+    if (banner) {
+      banner.style.display = 'none';
+      banner.classList.remove('is-active');
+    }
+    if (typeof setChatInputPlaceholder === 'function') {
+      setChatInputPlaceholder('무엇이든 물어보세요');
+    }
+    return;
+  }
+  const room = (typeof getRoomById === 'function') ? getRoomById(targetId) : null;
+  const rawTitle = (room && room.title && room.title !== '새 대화') ? String(room.title).trim() : '';
+  const shortTitle = rawTitle.length > 22 ? `${rawTitle.slice(0, 22)}…` : rawTitle;
+  if (txt) {
+    txt.textContent = shortTitle
+      ? `이 대화(${shortTitle})에 대해 마스터 에이전트에게 작업을 요청합니다.`
+      : '이 대화에 대해 마스터 에이전트에게 작업을 요청합니다.';
+  }
+  if (banner) {
+    banner.style.display = 'flex';
+  }
+  if (typeof setChatInputPlaceholder === 'function') {
+    setChatInputPlaceholder('이 대화에 대해 마스터에게 작업 요청하기…');
+  }
+}
+
+function onChatInputFocusChange(isFocused) {
+  const banner = document.getElementById('master-route-banner');
+  if (!banner) return;
+  if (isFocused && isSubRoomRoutedToMaster(currentRoomId)) {
+    banner.classList.add('is-active');
+    updateMasterRouteBanner(currentRoomId);
+  } else {
+    banner.classList.remove('is-active');
+  }
+}
+
+function openMasterFromSubRoom() {
+  const coreId = (typeof CORE_ROOM_ID !== 'undefined' && CORE_ROOM_ID) ? CORE_ROOM_ID : '__core__';
+  if (typeof selectRoom === 'function') {
+    selectRoom(coreId);
+  }
+}
+
 function setChatInputPlaceholder(text) {
   const input = document.getElementById('chat-input');
   if (!input) return;
@@ -820,25 +875,43 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   clearComposerAttachments();
 
   const clientMsgId = 'c-' + now + '-' + Math.random().toString(36).slice(2, 7);
+  const opts = (_nextSendOptions && typeof _nextSendOptions === 'object') ? _nextSendOptions : {};
+  _nextSendOptions = null;
   const targetRoomOverride = (options && options.targetRoomId) ? String(options.targetRoomId).trim() : '';
-  const room = targetRoomOverride ? getRoomById(targetRoomOverride) : getCurrentRoom();
-  const targetRoomId = room ? room.id : (targetRoomOverride || CORE_ROOM_ID);
+  const sourceRoom = targetRoomOverride ? getRoomById(targetRoomOverride) : getCurrentRoom();
+  const sourceRoomId = sourceRoom ? sourceRoom.id : (targetRoomOverride || CORE_ROOM_ID);
+  const sourceRoomTitle = (sourceRoom && sourceRoom.title && sourceRoom.title !== '새 대화') ? String(sourceRoom.title).trim() : '';
+
+  // 마스터 단일 창구 라우팅: 하위 채팅방에서 보낸 사용자 요청은 해당 방 맥락을 첨부해 마스터(__core__)로 전달
+  const shouldRouteToMaster = Boolean(
+    !opts.rawPrompt &&
+    !(options && options.directSubRoom) &&
+    isSubRoomRoutedToMaster(sourceRoomId)
+  );
+  const room = shouldRouteToMaster ? (getRoomById(CORE_ROOM_ID) || sourceRoom) : sourceRoom;
+  const targetRoomId = shouldRouteToMaster ? CORE_ROOM_ID : sourceRoomId;
   const targetSessionId = room ? (room.sessionId || null) : null;
   const hasPriorMessages = Boolean(
     room && ((Array.isArray(room.messages) && room.messages.length > 0) || Number(room.messageCount || 0) > 0)
   );
-  const isNew = Boolean(!room || (!hasPriorMessages && (room.isNewSession === true || !targetSessionId)));
+  const isNew = shouldRouteToMaster
+    ? false
+    : Boolean(!room || (!hasPriorMessages && (room.isNewSession === true || !targetSessionId)));
   const replyCtx = (typeof window !== 'undefined' && window._replyContext) ? window._replyContext : null;
   const isExplicitReply = Boolean(
     !isNew &&
     replyCtx &&
-    (!replyCtx.roomId || replyCtx.roomId === targetRoomId) &&
+    (!replyCtx.roomId || replyCtx.roomId === sourceRoomId || replyCtx.roomId === targetRoomId) &&
     (replyCtx.containerId || replyCtx.groupId || replyCtx.childRoomId)
   );
   // 지연 병합(Lazy Grouping): 명시적 답장(스와이프/후속 지시) 외에는 최초 인입 시 containerId/groupId 를 null 로 즉시 실행
-  const targetGroupId = isExplicitReply ? (replyCtx.containerId || replyCtx.groupId || '') : null;
-  const replyChildRoomId = isExplicitReply ? String(replyCtx.childRoomId || '').trim() : '';
-  const replyThreadTitle = isExplicitReply ? String(replyCtx.threadTitle || '').trim() : '';
+  const targetGroupId = (!shouldRouteToMaster && isExplicitReply) ? (replyCtx.containerId || replyCtx.groupId || '') : null;
+  const replyChildRoomId = (isExplicitReply && replyCtx.childRoomId)
+    ? String(replyCtx.childRoomId).trim()
+    : (shouldRouteToMaster ? sourceRoomId : '');
+  const replyThreadTitle = (isExplicitReply && replyCtx.threadTitle)
+    ? String(replyCtx.threadTitle).trim()
+    : (shouldRouteToMaster ? sourceRoomTitle : '');
   if (targetGroupId && room && typeof setTurnCollapsed === 'function') {
     setTurnCollapsed(room.id, (replyCtx && replyCtx.turnId) || `turn_g_${targetGroupId}`, false);
   }
@@ -898,6 +971,26 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
     sortChatRooms();
   }
 
+  if (shouldRouteToMaster) {
+    currentRoomId = CORE_ROOM_ID;
+    if (typeof syncRoomHistory === 'function') {
+      syncRoomHistory(CORE_ROOM_ID, 'push');
+    }
+    if (typeof closeRoomDrawer === 'function') {
+      closeRoomDrawer();
+    }
+    if (typeof updateSessionBar === 'function') {
+      updateSessionBar();
+    } else {
+      updateMasterRouteBanner(CORE_ROOM_ID);
+    }
+    showToast(
+      sourceRoomTitle
+        ? `"${sourceRoomTitle}" 대화를 바탕으로 마스터 에이전트에게 요청했습니다.`
+        : '이 대화를 바탕으로 마스터 에이전트에게 작업을 요청했습니다.'
+    );
+  }
+
   saveChatRoomsToStorage();
   try {
     renderRoomList();
@@ -912,8 +1005,6 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   const isVoice = Boolean(isVoiceTurn);
   lastRequestedRoomId = targetRoomId;
 
-  const opts = (_nextSendOptions && typeof _nextSendOptions === 'object') ? _nextSendOptions : {};
-  _nextSendOptions = null;
   const attachedPaths = uploadedFiles.map(f => f.path).filter(Boolean);
   try {
     socket.send(JSON.stringify({
@@ -928,12 +1019,14 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       replyToGroupId: (isExplicitReply && targetGroupId) ? targetGroupId : undefined,
       replyToChildRoomId: replyChildRoomId || undefined,
       replyToThreadTitle: replyThreadTitle || undefined,
+      routedFromRoomId: shouldRouteToMaster ? sourceRoomId : undefined,
+      routedFromTitle: shouldRouteToMaster ? (sourceRoomTitle || undefined) : undefined,
       newSession: isNew,
       attachments: uploadedFiles,
       attachedFiles: attachedPaths,
       ttsVoice: (document.getElementById('select-tts-voice') ? document.getElementById('select-tts-voice').value : '') || 'ko-KR-SunHiNeural',
-      model: opts.model || ((room && room.model) ? room.model : undefined),
-      effort: opts.effort || ((room && room.effort) ? room.effort : undefined),
+      model: opts.model || ((!shouldRouteToMaster && room && room.model) ? room.model : undefined),
+      effort: opts.effort || ((!shouldRouteToMaster && room && room.effort) ? room.effort : undefined),
       rawPrompt: Boolean(opts.rawPrompt),
       slashCommands: Boolean(opts.slashCommands),
       orchestrator: (opts.orchestrator !== undefined) ? Boolean(opts.orchestrator) : undefined

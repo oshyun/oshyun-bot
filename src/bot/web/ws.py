@@ -383,6 +383,27 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                     else:
                         room_id = None
 
+                    routed_from_room_id: str | None = None
+                    routed_from_title: str | None = None
+                    if not incoming.get("rawPrompt") and room_id and room_id != CORE_ORCHESTRATOR_ROOM_ID:
+                        routed_from_room_id = room_id
+                        routed_from_title = str(
+                            incoming.get("routedFromTitle")
+                            or incoming.get("replyToThreadTitle")
+                            or ""
+                        ).strip() or None
+                        if not routed_from_title:
+                            try:
+                                from bot.core import chat_db as _chat_db
+                                rec = _chat_db.get_room(routed_from_room_id)
+                                if isinstance(rec, dict) and rec.get("title"):
+                                    routed_from_title = str(rec.get("title")).strip() or None
+                            except Exception:
+                                pass
+                        room_id = CORE_ORCHESTRATOR_ROOM_ID
+                        client_session_id = None
+                        is_new_session = False
+
                     room_key = room_id or "__default__"
                     now_ts = time.time()
                     last_req = _last_chat_requests.get(room_key)
@@ -429,14 +450,27 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                         extra_turn_kwargs["slash_commands"] = True
                     if "orchestrator" in incoming and incoming.get("orchestrator") is not None:
                         extra_turn_kwargs["orchestrator"] = bool(incoming.get("orchestrator"))
-                    if incoming.get("groupId"):
+                    if incoming.get("groupId") and not routed_from_room_id:
                         extra_turn_kwargs["group_id"] = str(incoming["groupId"]).strip() or None
-                    if incoming.get("replyToGroupId"):
+                    if incoming.get("replyToGroupId") and not routed_from_room_id:
                         extra_turn_kwargs["reply_to_group_id"] = str(incoming["replyToGroupId"]).strip() or None
                     if incoming.get("replyToChildRoomId"):
                         extra_turn_kwargs["reply_to_child_room_id"] = str(incoming["replyToChildRoomId"]).strip() or None
+                    elif routed_from_room_id:
+                        extra_turn_kwargs["reply_to_child_room_id"] = routed_from_room_id
                     if incoming.get("replyToThreadTitle"):
                         extra_turn_kwargs["reply_to_thread_title"] = str(incoming["replyToThreadTitle"]).strip() or None
+                    elif routed_from_title:
+                        extra_turn_kwargs["reply_to_thread_title"] = routed_from_title
+
+                    if routed_from_room_id:
+                        await send_json_safe({
+                            "type": "chat_routed",
+                            "fromRoomId": routed_from_room_id,
+                            "fromTitle": routed_from_title or routed_from_room_id,
+                            "toRoomId": CORE_ORCHESTRATOR_ROOM_ID,
+                            "clientMsgId": client_msg_id,
+                        })
                     try:
                         await enqueue_turn_fn(
                             room_id=room_id,

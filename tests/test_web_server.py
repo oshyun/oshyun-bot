@@ -561,17 +561,17 @@ class TestVoiceWebServerEndpoints(AioHTTPTestCase):
                         "type": "chat",
                         "text": "[테스트] 오늘 일정 알려줘",
                         "voiceMode": True,
-                        "roomId": "room-101",
+                        "roomId": "__core__",
                     }
                 )
                 started_msg = await ws_conn.receive_json()
                 self.assertEqual(started_msg["type"], "started")
-                self.assertEqual(started_msg["roomId"], "room-101")
+                self.assertEqual(started_msg["roomId"], "__core__")
                 self.assertTrue(started_msg["voiceMode"])
 
                 result_msg = await ws_conn.receive_json()
                 self.assertEqual(result_msg["type"], "result")
-                self.assertEqual(result_msg["roomId"], "room-101")
+                self.assertEqual(result_msg["roomId"], "__core__")
                 self.assertEqual(
                     result_msg["text"], "[테스트] 오늘 오후 3시에 치과 예약이 있습니다."
                 )
@@ -605,7 +605,7 @@ class TestVoiceWebServerEndpoints(AioHTTPTestCase):
                         "type": "chat",
                         "text": "[테스트] 오늘 날씨 어때",
                         "voiceMode": True,
-                        "roomId": "room-debounce-test",
+                        "roomId": "__core__",
                     }
                 )
                 started_msg = await ws_conn.receive_json()
@@ -617,7 +617,7 @@ class TestVoiceWebServerEndpoints(AioHTTPTestCase):
                         "type": "chat",
                         "text": "[테스트] 오늘 날씨 어때",
                         "voiceMode": True,
-                        "roomId": "room-debounce-test",
+                        "roomId": "__core__",
                     }
                 )
 
@@ -656,11 +656,15 @@ class TestVoiceWebServerEndpoints(AioHTTPTestCase):
                         "newSession": False,
                     }
                 )
+                routed_msg = await ws_conn.receive_json()  # chat_routed
+                self.assertEqual(routed_msg["type"], "chat_routed")
+                self.assertEqual(routed_msg["fromRoomId"], "room-202")
+                self.assertEqual(routed_msg["toRoomId"], "__core__")
                 await ws_conn.receive_json()  # started
                 result_msg = await ws_conn.receive_json()  # result
-                self.assertEqual(result_msg["roomId"], "room-202")
-                # roomId가 지정되고 sessionId가 None이면 old-global-session을 물려받지 않고 None으로 시작해야 함
-                self.assertIsNone(mock_spawn.call_args[0][1])
+                self.assertEqual(result_msg["roomId"], "__core__")
+                # 하위 방에서 마스터(__core__)로 라우팅되면 마스터의 현재 세션(get_session)을 사용한다.
+                self.assertEqual(mock_spawn.call_args[0][1], "old-global-session")
 
     async def test_websocket_new_session_on_web_room_preserves_global_session(self):
         """웹 대화방에서 new_session을 요청해도 전역(코어) 세션(ns='')은 초기화되지 않는다."""
@@ -1634,7 +1638,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 질문 1",
-                "roomId": "test-room-q",
+                "roomId": "__core__",
                 "newSession": True,
             })
 
@@ -1647,14 +1651,14 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 질문 2",
-                "roomId": "test-room-q",
+                "roomId": "__core__",
                 "newSession": False,
             })
 
             # 4. 턴 2가 큐에 등록되어 queued 이벤트가 즉시 회신되는지 검증
             queued_msg = await ws.receive_json(timeout=3.0)
             self.assertEqual(queued_msg.get("type"), "queued")
-            self.assertEqual(queued_msg.get("roomId"), "test-room-q")
+            self.assertEqual(queued_msg.get("roomId"), "__core__")
             self.assertEqual(queued_msg.get("text"), "[테스트] 질문 2")
             self.assertEqual(queued_msg.get("queueSize"), 1)
 
@@ -1703,7 +1707,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 질문 1",
-                "roomId": "room-cancel-test",
+                "roomId": "__core__",
             })
             await ws.receive_json(timeout=3.0)  # started
 
@@ -1711,7 +1715,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 질문 2",
-                "roomId": "room-cancel-test",
+                "roomId": "__core__",
             })
             queued = await ws.receive_json(timeout=3.0)  # queued
             self.assertEqual(queued.get("type"), "queued")
@@ -1719,13 +1723,13 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             # cancel 발송
             await ws.send_json({
                 "type": "cancel",
-                "roomId": "room-cancel-test",
+                "roomId": "__core__",
             })
 
             # cancelled 이벤트 수신
             cancelled_msg = await ws.receive_json(timeout=3.0)
             self.assertEqual(cancelled_msg.get("type"), "cancelled")
-            self.assertEqual(cancelled_msg.get("roomId"), "room-cancel-test")
+            self.assertEqual(cancelled_msg.get("roomId"), "__core__")
 
             # kill_job 호출되었는지 확인
             mock_kill.assert_called_with(2001)
@@ -1751,7 +1755,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 첫 번째 질문",
-                "roomId": "room-cancel-q-item",
+                "roomId": "__core__",
             })
             started_1 = await ws.receive_json(timeout=3.0)
             self.assertEqual(started_1.get("type"), "started")
@@ -1760,7 +1764,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 두 번째 대기 질문",
-                "roomId": "room-cancel-q-item",
+                "roomId": "__core__",
             })
             q1 = await ws.receive_json(timeout=3.0)
             self.assertEqual(q1.get("type"), "queued")
@@ -1769,7 +1773,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             await ws.send_json({
                 "type": "chat",
                 "text": "[테스트] 세 번째 대기 질문",
-                "roomId": "room-cancel-q-item",
+                "roomId": "__core__",
             })
             q2 = await ws.receive_json(timeout=3.0)
             self.assertEqual(q2.get("type"), "queued")
@@ -1778,7 +1782,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             # 3. 두 번째 대기 질문 개별 취소 (cancel_queued)
             await ws.send_json({
                 "type": "cancel_queued",
-                "roomId": "room-cancel-q-item",
+                "roomId": "__core__",
                 "text": "[테스트] 두 번째 대기 질문",
             })
             q_cancel_1 = await ws.receive_json(timeout=3.0)
@@ -1789,7 +1793,7 @@ class TestChatTurnQueueWebSocket(AioHTTPTestCase):
             # 4. 남은 대기열 전체 취소 (clearAll: True)
             await ws.send_json({
                 "type": "cancel_queued",
-                "roomId": "room-cancel-q-item",
+                "roomId": "__core__",
                 "clearAll": True,
             })
             q_cancel_all = await ws.receive_json(timeout=3.0)

@@ -137,7 +137,7 @@ console.log('OK');
         ws_js = (STATIC_DIR / "js" / "ws.js").read_text(encoding="utf-8")
 
         self.assertIn("roomId: currentRoomId", composer_js)
-        self.assertIn("!replyCtx.roomId || replyCtx.roomId === targetRoomId", composer_js)
+        self.assertIn("!replyCtx.roomId || replyCtx.roomId === sourceRoomId || replyCtx.roomId === targetRoomId", composer_js)
         self.assertIn("targetRoomId: queued.roomId", ws_js)
 
     def test_gestures_vertical_scroll_cancels_horizontal_drawer_swipe(self):

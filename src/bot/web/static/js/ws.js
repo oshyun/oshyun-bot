@@ -1149,6 +1149,16 @@ function handleWsEvent(data) {
     _handleWsOrchestratorDispatch(data);
     return;
   }
+  if (data.type === 'chat_routed') {
+    const label = String(data.fromTitle || data.fromRoomId || '선택한 대화').trim();
+    if (typeof showToast === 'function') {
+      showToast(`"${label}" 대화를 바탕으로 마스터 에이전트에게 요청했습니다.`);
+    }
+    if (typeof selectRoom === 'function' && currentRoomId !== CORE_ROOM_ID) {
+      selectRoom(CORE_ROOM_ID);
+    }
+    return;
+  }
 
   const targetRoom = resolveEventRoom(data);
   if (!targetRoom) {

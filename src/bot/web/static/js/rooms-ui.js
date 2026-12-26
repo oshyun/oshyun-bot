@@ -118,6 +118,9 @@ function updateSessionBar(options = {}) {
   if (typeof setChatInputPlaceholder === 'function') {
     setChatInputPlaceholder('무엇이든 물어보세요');
   }
+  if (typeof updateMasterRouteBanner === 'function') {
+    updateMasterRouteBanner(currentRoomId);
+  }
   if (!options.skipMasterUi) {
     syncMasterModeUi(options.masterUiOptions);
   }
