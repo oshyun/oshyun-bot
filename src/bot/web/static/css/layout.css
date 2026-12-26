@@ -601,23 +601,23 @@
 /* ─── 메인 영역 ─── */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bg); }
 .topbar {
-  min-height: 76px; height: auto; flex-shrink: 0;
-  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 4px;
-  padding: 6px 14px 6px 22px;
+  min-height: 52px; height: 52px; flex-shrink: 0;
+  display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 14px 0 18px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   z-index: 20;
   touch-action: pan-x;
 }
 .topbar-row-primary {
-  display: flex; align-items: center; gap: 8px;
-  min-height: 36px; width: 100%; min-width: 0;
+  display: flex; align-items: center; gap: 6px;
+  flex: 1 1 auto; min-width: 0; height: 36px;
 }
 .topbar-row-secondary {
-  display: flex; align-items: center;
-  min-height: 30px; width: 100%; min-width: 0;
+  display: flex; align-items: center; gap: 4px;
+  flex: 0 0 auto; min-width: 0; height: 36px;
 }
 .topbar.bordered { border-bottom-color: var(--border); min-height: 52px; }
 .topbar.bordered .topbar-row-secondary { display: none; }

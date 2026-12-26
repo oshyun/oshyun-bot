@@ -52,13 +52,130 @@
   display: none !important;
 }
 
+/* 최우측 '⋯ 더보기' 오버플로우 메뉴 (보조 액션 수납, 라이트 테마 SSOT) */
+.topbar-overflow-wrap {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+.topbar-overflow-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+  padding: 0;
+}
+.topbar-overflow-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.topbar-overflow-btn.menu-open,
+.topbar-overflow-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  color: var(--accent-text);
+}
+.topbar-overflow-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 216px;
+  max-width: calc(100vw - 20px);
+  background: var(--bg-elevated, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 105;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
+  transition: opacity .15s ease, transform .15s ease, visibility .15s ease;
+  pointer-events: none;
+}
+.topbar-overflow-popover.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.topbar-overflow-item {
+  width: 100%;
+  height: auto !important;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 6px 10px !important;
+  border-radius: 8px !important;
+  border: none !important;
+  background: transparent !important;
+  color: var(--text) !important;
+  font-size: calc(13px * var(--ui-scale, 1));
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.topbar-overflow-item:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text) !important;
+}
+.topbar-overflow-item svg.i {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+.topbar-overflow-item:hover svg.i {
+  color: var(--text);
+}
+.topbar-overflow-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-overflow-item .pill-workdir-name {
+  font-family: var(--mono);
+  font-size: calc(11px * var(--ui-scale, 1));
+  color: var(--text-3);
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-overflow-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+  order: 98;
+}
+.topbar-overflow-popover > #btn-topbar-customizer {
+  order: 99;
+}
+
 /* 최우측 고정 버튼 표시 설정 버튼 및 팝오버 */
 .topbar-customizer {
   position: relative;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  margin-left: 2px;
+  margin-left: 0;
 }
 .topbar-customizer-btn {
   width: 32px;

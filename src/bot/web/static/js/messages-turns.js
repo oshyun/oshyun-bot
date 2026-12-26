@@ -1360,7 +1360,10 @@ function _buildThreadAndOpenRoomActionsHtml(childRoomId, label, closeAllResponse
   const safeId = escapeHtml(childRoomId);
   const safeLabel = escapeHtml(label || '하위 작업');
   const closePrefix = closeAllResponses ? "closeModal('modal-all-responses'); " : '';
-  return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip('${safeId}', '${safeLabel}');">스레드 ↗</button><button type="button" class="consolidated-open-room-link" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom('${safeId}');" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button></span>`;
+  const openRoomBtn = closeAllResponses
+    ? `<button type="button" class="consolidated-open-room-link" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom('${safeId}');" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button>`
+    : '';
+  return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip('${safeId}', '${safeLabel}');">스레드 ↗</button>${openRoomBtn}</span>`;
 }
 
 function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj = null) {
@@ -1464,7 +1467,6 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
   const liveFeed = (isLiveOwned && childLive && childLive.feed)
     ? childLive.feed
     : ((bypassStepObj && bypassStepObj.reason) || (isQueuedSlot ? '대기열 대기 중…' : '하위 에이전트가 작업을 실행하고 있습니다…'));
-  const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
   const hasLiveStream = Boolean(isLiveOwned && childLive && typeof childLive.streamText === 'string' && childLive.streamText.trim());
   const livePreviewHtml = isLiveOwned ? _buildSlotLivePreviewHtml(childRoomId, taskId, bypassStepObj) : '';
 
@@ -1501,7 +1503,6 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
       <span class="spinner sm"></span>
       <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
     </div>
-    ${instPreview ? `<div class="slot-instruction-preview">${escapeHtml(instPreview)}</div>` : ''}
     <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
   `;
   section.appendChild(slotCard);

@@ -161,6 +161,7 @@ function toggleRoomConfigPopover(e) {
 
 function closeFloatingPopoversAndMenus(options = {}) {
   if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover(options);
+  if (typeof closeTopbarOverflowMenu === 'function') closeTopbarOverflowMenu(options);
   if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer(options);
   if (typeof hideSlashCommandMenu === 'function') hideSlashCommandMenu();
 }
@@ -168,6 +169,7 @@ function closeFloatingPopoversAndMenus(options = {}) {
 function openRoomConfigPopover() {
   const popover = document.getElementById('room-config-popover');
   const btn = document.getElementById('btn-topbar-model-config');
+  if (typeof closeTopbarOverflowMenu === 'function') closeTopbarOverflowMenu({ skipHistoryBack: true });
   if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer({ skipHistoryBack: true });
   if (popover && btn) {
     positionRoomConfigPopover();
@@ -408,6 +410,50 @@ function renderTopbarCustomizerList() {
     row.appendChild(actions);
     container.appendChild(row);
   });
+}
+
+function toggleTopbarOverflowMenu(e) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const popover = document.getElementById('topbar-overflow-popover');
+  if (!popover) return;
+  if (popover.classList.contains('open')) {
+    closeTopbarOverflowMenu();
+  } else {
+    openTopbarOverflowMenu();
+  }
+}
+
+function openTopbarOverflowMenu() {
+  const popover = document.getElementById('topbar-overflow-popover');
+  const btn = document.getElementById('btn-topbar-overflow');
+  if (typeof closeRoomConfigPopover === 'function') closeRoomConfigPopover({ skipHistoryBack: true });
+  if (typeof closeTopbarCustomizer === 'function') closeTopbarCustomizer({ skipHistoryBack: true });
+  if (popover) popover.classList.add('open');
+  if (btn) {
+    btn.classList.add('menu-open', 'active');
+    btn.setAttribute('aria-expanded', 'true');
+  }
+  if (typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.open('popover-topbar-overflow', {
+      close: (opts) => closeTopbarOverflowMenu({ ...(opts || {}), fromManager: true }),
+    });
+  }
+}
+
+function closeTopbarOverflowMenu(options = {}) {
+  const popover = document.getElementById('topbar-overflow-popover');
+  const btn = document.getElementById('btn-topbar-overflow');
+  if (popover) popover.classList.remove('open');
+  if (btn) {
+    btn.classList.remove('menu-open', 'active');
+    btn.setAttribute('aria-expanded', 'false');
+  }
+  if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
+    OverlayHistoryManager.close('popover-topbar-overflow', options);
+  }
 }
 
 function toggleTopbarCustomizer(e) {

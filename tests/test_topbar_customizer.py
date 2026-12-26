@@ -88,21 +88,23 @@ class TestTopbarCustomizer(unittest.TestCase):
         self.assertIn("toggleTopbarCustomizer", self.js)
         self.assertIn("initTopbarSwipeAndScroll", self.js)
 
-    def test_topbar_two_row_layout_structure(self):
-        """상단 헤더가 1행(제목/뒤로가기/커스터마이저)과 2행(스크롤 액션 트랙) 2줄 구조인지 확인."""
+    def test_topbar_single_row_and_overflow_menu_structure(self):
+        """상단 헤더가 1단 좌/우 구조(제목 영역 + 핵심 액션 + '⋯ 더보기' 오버플로우 메뉴)인지 확인."""
         row1_idx = self.html.find('class="topbar-row-primary"')
         title_idx = self.html.find('data-action-id="title"', row1_idx)
-        customizer_idx = self.html.find('id="topbar-customizer"', title_idx)
-        row2_idx = self.html.find('class="topbar-row-secondary"', customizer_idx)
+        row2_idx = self.html.find('class="topbar-row-secondary"', title_idx)
         scroll_idx = self.html.find('id="topbar-actions-scroll"', row2_idx)
         actions_idx = self.html.find('id="chat-actions"', scroll_idx)
+        overflow_idx = self.html.find('id="topbar-overflow-wrap"', actions_idx)
+        customizer_idx = self.html.find('id="topbar-customizer"', overflow_idx)
         self.assertNotEqual(row1_idx, -1)
         self.assertNotEqual(title_idx, -1)
-        self.assertNotEqual(customizer_idx, -1)
         self.assertNotEqual(row2_idx, -1)
         self.assertNotEqual(scroll_idx, -1)
         self.assertNotEqual(actions_idx, -1)
-        self.assertTrue(row1_idx < title_idx < customizer_idx < row2_idx < scroll_idx < actions_idx)
+        self.assertNotEqual(overflow_idx, -1)
+        self.assertNotEqual(customizer_idx, -1)
+        self.assertTrue(row1_idx < title_idx < row2_idx < scroll_idx < actions_idx < overflow_idx < customizer_idx)
 
     def test_master_memory_title_truncation_logic(self):
         """방 이름 28자 초과 시 말줄임 로직(formatRoomTitleDisplay) 검증."""

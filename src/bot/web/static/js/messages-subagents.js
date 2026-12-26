@@ -992,8 +992,14 @@ function extractSlotMetadata(m) {
   const effectiveThreadTitle = targetThreadTitle || subRoomTitle || agentInfo.name;
 
   const showHeaderThreadBtn = Boolean(effectiveThreadRoomId && (isBypassOrSlot || agentInfo.role !== 'master'));
+  const hasDistinctSubTitle = Boolean(
+    effectiveThreadTitle &&
+    effectiveThreadTitle !== agentInfo.name &&
+    effectiveThreadTitle !== effectiveThreadRoomId
+  );
+  const sourceChipLabel = hasDistinctSubTitle ? effectiveThreadTitle : '스레드';
   const threadBtnHtml = showHeaderThreadBtn
-    ? `<button type="button" class="btn sm ghost btn-open-thread-inline" onclick="event.stopPropagation();openThreadPanel('${escapeHtml(targetThreadTaskId || '')}', '${escapeHtml(effectiveThreadRoomId)}', '${escapeHtml(effectiveThreadTitle)}')" title="우측 스레드 패널에서 실행 단계 및 로그 보기"><svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>스레드</span></button>`
+    ? `<button type="button" class="subagent-source-pill" onclick="event.stopPropagation();openThreadPanel('${escapeHtml(targetThreadTaskId || '')}', '${escapeHtml(effectiveThreadRoomId)}', '${escapeHtml(effectiveThreadTitle)}')" title="클릭하여 하위 스레드 상세·로그 보기"><span class="subagent-source-title">${escapeHtml(sourceChipLabel)}</span><span class="subagent-source-arrow" aria-hidden="true">↗</span></button>`
     : '';
 
   let slotStatusPillHtml = '';
@@ -1237,7 +1243,6 @@ function buildSlotBodyDom(m, meta, isNested = false) {
     const liveFeed = (isLiveOwned && childLive && childLive.feed)
       ? childLive.feed
       : ((bypassStepObj && bypassStepObj.reason) || (isQueuedSlot ? '대기열 대기 중…' : '하위 에이전트가 작업을 실행하고 있습니다…'));
-    const instPreview = (bypassStepObj && bypassStepObj.instructionPreview) ? String(bypassStepObj.instructionPreview).trim() : '';
     const isReusedSlot = Boolean(bypassStepObj && bypassStepObj.reused);
     const hasLiveStream = Boolean(isLiveOwned && childLive && typeof childLive.streamText === 'string' && childLive.streamText.trim());
     const slotCard = document.createElement('div');
@@ -1263,14 +1268,9 @@ function buildSlotBodyDom(m, meta, isNested = false) {
       <div class="slot-placeholder-top">
         <span class="spinner sm"></span>
         <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
-        ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 맥락 이어하기</span>` : ''}
+        ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">이어하기</span>` : ''}
       </div>
-      ${instPreview ? `<div class="slot-instruction-preview">${escapeHtml(instPreview)}</div>` : ''}
       <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
-      ${livePreviewHtml ? '' : `<div class="slot-skeleton-bars" aria-hidden="true">
-        <div class="skeleton-shimmer skeleton-line" style="width: 88%; height: 12px;"></div>
-        <div class="skeleton-shimmer skeleton-line" style="width: 62%; height: 12px;"></div>
-      </div>`}
     `;
     return slotCard;
   }
