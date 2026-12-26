@@ -25,10 +25,136 @@ from bot.web.push import (
 DEFAULT_MASTER_ROOM_ID = "__core__"
 MAX_WIDGET_BODY_LEN = 4000
 MAX_WIDGET_A2UI_ITEMS = 20
+MAX_WIDGET_BLOCKS = 60
+
+
+def _clamp_percent(raw_p: Any) -> int | None:
+    if raw_p is None or raw_p == "":
+        return None
+    try:
+        val = float(raw_p)
+    except (TypeError, ValueError):
+        return None
+    return max(0, min(100, int(round(val))))
+
+
+def _normalize_callout_tone(raw_tone: Any) -> str:
+    tone = str(raw_tone or "tip").strip().lower()
+    if tone in ("info", "warn", "warning", "danger", "error", "tip"):
+        if tone == "warning":
+            return "warn"
+        if tone == "error":
+            return "danger"
+        return tone
+    return "tip"
+
+
+def _normalize_action_style(raw_style: Any) -> str:
+    style = str(raw_style or "default").strip().lower()
+    return style if style in ("accent", "danger") else "default"
+
+
+def _a2ui_component_to_blocks(block: dict[str, Any], idx_prefix: str) -> list[dict[str, Any]]:
+    """단일 A2UI 컴포넌트를 Android RemoteViews용 flat blocks 목록으로 변환한다."""
+    comp = str(block.get("c") or "").strip().lower()
+    data = block.get("d")
+    if not isinstance(data, dict):
+        return []
+
+    out: list[dict[str, Any]] = []
+    title = str(data.get("title") or "").strip()
+
+    if comp == "callout":
+        body = str(data.get("m") or "").strip()
+        tags_raw = data.get("tags")
+        tags = [str(t).strip() for t in tags_raw if str(t).strip()][:5] if isinstance(tags_raw, list) else []
+        if title or body or tags:
+            out.append({
+                "type": "callout",
+                "tone": _normalize_callout_tone(data.get("t")),
+                "title": title,
+                "body": body,
+                "tags": tags,
+            })
+        return out
+
+    if comp == "accordion":
+        content = str(data.get("content") or "").strip()
+        if title or content:
+            out.append({
+                "type": "accordion",
+                "id": str(data.get("id") or f"{idx_prefix}_acc"),
+                "title": title or "상세 내용",
+                "content": content,
+            })
+        return out
+
+    if comp == "actions":
+        btns_raw = data.get("btns")
+        if not isinstance(btns_raw, list):
+            return []
+        btns: list[dict[str, str]] = []
+        for b in btns_raw[:3]:
+            if not isinstance(b, dict):
+                continue
+            lbl = str(b.get("lbl") or "").strip()
+            payload = str(b.get("payload") or "").strip()
+            if lbl and payload and "{{selected}}" not in payload:
+                btns.append({
+                    "lbl": lbl,
+                    "payload": payload,
+                    "style": _normalize_action_style(b.get("style")),
+                })
+        if btns:
+            out.append({"type": "actions", "btns": btns})
+        return out
+
+    if comp in ("kv", "metrics", "steps"):
+        items = data.get("items")
+        if not isinstance(items, list) or not items:
+            return []
+        if title:
+            out.append({"type": "header", "title": title, "comp": comp})
+
+        checkable = bool(data.get("checkable") or data.get("selectable"))
+        for i, item in enumerate(items[:MAX_WIDGET_A2UI_ITEMS]):
+            if not isinstance(item, dict):
+                continue
+            k = str(item.get("k") or "").strip()
+            v = str(item.get("v") or "").strip()
+            badge = str(item.get("badge") or "").strip()
+            sub = str(item.get("sub") or "").strip()
+            if not (k or v):
+                continue
+
+            if comp == "kv":
+                out.append({"type": "kv", "k": k, "v": v, "badge": badge})
+            elif comp == "metrics":
+                out.append({
+                    "type": "metric",
+                    "k": k,
+                    "v": v,
+                    "p": _clamp_percent(item.get("p")),
+                    "sub": sub,
+                })
+            else:
+                step_id = str(item.get("id") or f"{idx_prefix}_s{i}")
+                out.append({
+                    "type": "step",
+                    "id": step_id,
+                    "k": k,
+                    "v": v,
+                    "badge": badge,
+                    "sub": sub,
+                    "checkable": checkable,
+                })
+        return out
+
+    return []
 
 
 def _format_a2ui_block_for_widget(block: dict[str, Any]) -> list[str]:
-    """단일 A2UI 컴포넌트를 위젯 본문용 가독성 줄 목록으로 변환한다."""
+    """단일 A2UI 컴포넌트를 위젯 평문 폴백용 가독성 줄 목록으로 변환한다."""
     comp = str(block.get("c") or "").strip().lower()
     data = block.get("d")
     if not isinstance(data, dict) or comp == "actions":
@@ -122,6 +248,36 @@ def _clean_markdown_prose_lines(raw_text: str) -> list[str]:
     return non_interim if non_interim else cleaned
 
 
+def extract_widget_blocks(raw: str | None, max_blocks: int = MAX_WIDGET_BLOCKS) -> list[dict[str, Any]]:
+    """응답 원문을 Android RemoteViews 멀티 뷰타입 렌더링용 flat blocks 배열로 파싱한다."""
+    if not raw:
+        return []
+    text = str(raw).replace("\r\n", "\n").replace("\r", "\n")
+
+    blocks: list[dict[str, Any]] = []
+    prose_lines = _clean_markdown_prose_lines(text)
+    for line in prose_lines:
+        blocks.append({"type": "text", "text": line})
+
+    block_seq = 0
+    for match in _A2UI_BLOCK_RE.finditer(text):
+        raw_json = match.group(1).strip()
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            continue
+        items = parsed if isinstance(parsed, list) else [parsed]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            blocks.extend(_a2ui_component_to_blocks(item, f"b{block_seq}"))
+            block_seq += 1
+            if len(blocks) >= max_blocks:
+                return blocks[:max_blocks]
+
+    return blocks[:max_blocks]
+
+
 def clean_widget_body(raw: str | None, max_len: int = MAX_WIDGET_BODY_LEN) -> str:
     """위젯 본문 표시용으로 A2UI 핵심 텍스트와 일반 본문을 줄바꿈 보존 형태로 정제한다."""
     if not raw:
@@ -162,7 +318,9 @@ def get_master_latest_payload(room_id: str = DEFAULT_MASTER_ROOM_ID) -> dict[str
     """지정 방(기본: 마스터 `__core__`)의 최근 assistant 응답 위젯 페이로드를 생성한다."""
     target_room_id = str(room_id or DEFAULT_MASTER_ROOM_ID).strip() or DEFAULT_MASTER_ROOM_ID
     room = chat_db.get_room(target_room_id)
-    room_title = str((room or {}).get("title") or ("마스터" if target_room_id == DEFAULT_MASTER_ROOM_ID else target_room_id)).strip()
+    room_title = str(
+        (room or {}).get("title") or ("마스터" if target_room_id == DEFAULT_MASTER_ROOM_ID else target_room_id)
+    ).strip()
 
     page = chat_db.get_messages_page(target_room_id, limit=40)
     messages = page.get("messages") or []
@@ -188,6 +346,7 @@ def get_master_latest_payload(room_id: str = DEFAULT_MASTER_ROOM_ID) -> dict[str
             "role": "assistant",
             "summary": "아직 마스터 응답이 없습니다.",
             "body": "아직 마스터 응답이 없습니다.",
+            "blocks": [],
             "createdAt": None,
             "createdAtLabel": "",
             "updatedAt": now_ts,
@@ -196,6 +355,7 @@ def get_master_latest_payload(room_id: str = DEFAULT_MASTER_ROOM_ID) -> dict[str
     raw_text = str(latest_msg.get("text") or "")
     body = clean_widget_body(raw_text)
     summary = clean_push_body(raw_text, max_len=180)
+    blocks = extract_widget_blocks(raw_text)
     created_at = latest_msg.get("createdAt")
     return {
         "ok": True,
@@ -206,6 +366,7 @@ def get_master_latest_payload(room_id: str = DEFAULT_MASTER_ROOM_ID) -> dict[str
         "role": "assistant",
         "summary": summary or body[:180],
         "body": body or summary,
+        "blocks": blocks,
         "createdAt": created_at,
         "createdAtLabel": _format_timestamp_label(created_at),
         "updatedAt": now_ts,

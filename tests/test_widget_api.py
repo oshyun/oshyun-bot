@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from bot.web.widget import (
     clean_widget_body,
+    extract_widget_blocks,
     get_master_latest_payload,
     register_widget_routes,
 )
@@ -51,6 +52,54 @@ class TestWidgetApi(unittest.TestCase):
         self.assertIn("• 위젯: 활성", body)
         self.assertNotIn("무시", body)
 
+    def test_extract_widget_blocks_all_supported_components(self):
+        raw = (
+            "변경 파일: widget.py\n"
+            "```a2ui\n"
+            + json.dumps(
+                [
+                    {"c": "callout", "d": {"t": "warning", "title": "주의", "m": "점검 필요", "tags": ["a", "b"]}},
+                    {"c": "kv", "d": {"title": "요약", "items": [{"k": "서버", "v": "정상", "badge": "OK"}]}},
+                    {"c": "metrics", "d": {"title": "지표", "items": [{"k": "성공률", "v": "100%", "p": 150, "sub": "4/4"}]}},
+                    {
+                        "c": "steps",
+                        "d": {
+                            "title": "할 일",
+                            "checkable": True,
+                            "items": [{"id": "t1", "k": "배포", "badge": "우선", "sub": "OTA", "v": "APK 발행"}],
+                        },
+                    },
+                    {"c": "accordion", "d": {"id": "acc1", "title": "상세", "content": "추가 로그"}},
+                    {
+                        "c": "actions",
+                        "d": {
+                            "btns": [
+                                {"lbl": "상태 확인", "payload": "상태 알려줘", "style": "accent"},
+                                {"lbl": "선택 삭제", "payload": "삭제:\n{{selected}}", "style": "danger"},
+                                {"lbl": "초기화", "payload": "리셋", "style": "danger"},
+                            ]
+                        },
+                    },
+                ],
+                ensure_ascii=False,
+            )
+            + "\n```"
+        )
+        blocks = extract_widget_blocks(raw)
+        types = [b["type"] for b in blocks]
+        self.assertEqual(
+            types,
+            ["text", "callout", "header", "kv", "header", "metric", "header", "step", "accordion", "actions"],
+        )
+        self.assertEqual(blocks[1]["tone"], "warn")
+        self.assertEqual(blocks[1]["tags"], ["a", "b"])
+        self.assertEqual(blocks[5]["p"], 100)  # clamped
+        self.assertTrue(blocks[7]["checkable"])
+        self.assertEqual(blocks[7]["id"], "t1")
+        # {{selected}} 템플릿 버튼은 위젯 액션에서 자동 제외
+        self.assertEqual(len(blocks[9]["btns"]), 2)
+        self.assertEqual(blocks[9]["btns"][0]["lbl"], "상태 확인")
+
     def test_get_master_latest_payload_returns_latest_assistant_message(self):
         fake_page = {
             "messages": [
@@ -77,6 +126,8 @@ class TestWidgetApi(unittest.TestCase):
         self.assertEqual(payload["messageId"], 4)
         self.assertIn("완료되었습니다.", payload["body"])
         self.assertIn("완료되었습니다.", payload["summary"])
+        self.assertTrue(payload["blocks"])
+        self.assertEqual(payload["blocks"][0]["type"], "callout")
         self.assertTrue(payload["createdAtLabel"])
 
     def test_get_master_latest_payload_empty_when_no_assistant_messages(self):
