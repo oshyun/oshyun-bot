@@ -428,6 +428,16 @@
 .sb-bulk-btn svg.i { width: 14px; height: 14px; }
 .sb-bulk-btn:hover:not(:disabled) { background: var(--bg-hover); }
 .sb-bulk-btn:disabled { opacity: 0.4; cursor: default; }
+.sb-bulk-btn.is-unpin {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  color: var(--accent-text);
+}
+.sb-bulk-btn.is-unpin:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
 .sb-bulk-btn.danger {
   background: var(--danger);
   color: #fff;
