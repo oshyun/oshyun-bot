@@ -36,10 +36,10 @@
 
 ## 📱 Android/앱 패치 시 OTA 자동 배포 (필수)
 
-Android/앱 관련 패치를 수정·병합할 때는 **항상 OTA 배포까지 자동 수행**한다 (별도 요청 불필요):
-1. `versionCode` / `versionName` 상향
-2. 릴리즈 APK 빌드
-3. 배포 경로 배치 및 `latest.json` 갱신
+Android/앱(`android/`) 관련 패치를 수정·병합할 때는 **항상 OTA 배포까지 자동 수행**한다 (별도 요청·후속 지시 여부 불문):
+1. `./scripts/publish_apk.sh --bump patch --notes "변경 요약"` 실행 (자동으로 `versionCode`/`versionName` 상향 → 고정 디버그 키스토어 서명 APK 빌드 → 운영 `data/releases/` 배치 및 `latest.json` 원자적 갱신 → FCM 알림 발송, 워크트리 실행 시에도 메인 저장소 `data/releases/`로 자동 배포 및 병렬 락 적용)
+2. `./scripts/check_ota_sync.sh` 실행으로 `version.properties` ↔ `latest.json` ↔ APK 파일 정합성 검증
+3. 상향된 `android/version.properties`를 커밋해 `main` 병합 및 `git push origin main` 포함
 
 ## 무엇인가
 

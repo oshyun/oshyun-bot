@@ -153,7 +153,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
                 "[봇개발 하위 워커 규칙]\n"
                 "1. 고유 `git worktree`에서 격리 수정(`main` 직접 수정 금지).\n"
                 "2. 전후 단위 테스트(`PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests`) 통과 확인.\n"
-                "3. `/simplify`, `main` merge, 워크트리 제거, 필요한 서비스 재시작, `git push origin main` 후 참고·부가 설명·중복 카드 없이 핵심 변경·테스트·배포 결과만 컴팩트 A2UI 카드(```a2ui)로 보고."
+                "3. Android/`android/` 변경 시 완료 전 `./scripts/publish_apk.sh --bump patch --notes \"요약\"` 및 `./scripts/check_ota_sync.sh` 실행 필수(후속 지시/steer로 방향 전환 시에도 동일).\n"
+                "4. `/simplify`, `main` merge, 워크트리 제거, 필요한 서비스 재시작, `git push origin main` 후 참고·부가 설명·중복 카드 없이 핵심 변경·테스트·배포 결과만 컴팩트 A2UI 카드(```a2ui)로 보고."
             ),
             "injectChildTemplate": True,
             "delegationMode": "pure_orchestrator",
