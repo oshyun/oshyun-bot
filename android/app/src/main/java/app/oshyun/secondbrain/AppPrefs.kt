@@ -13,6 +13,7 @@ object AppPrefs {
     private const val KEY_MASTER_WIDGET_BLOCKS = "master_widget_blocks_json"
     private const val KEY_MASTER_WIDGET_MSG_ID = "master_widget_message_id"
     private const val KEY_MASTER_WIDGET_TIME = "master_widget_time"
+    private const val KEY_MASTER_WIDGET_CREATED_AT = "master_widget_created_at_sec"
     private const val KEY_MASTER_WIDGET_ITEMS = "master_widget_items_json"
     private const val KEY_MASTER_WIDGET_PAGE_INDEX = "master_widget_page_index"
     private const val KEY_MASTER_WIDGET_STATUS = "master_widget_status"
@@ -67,6 +68,7 @@ object AppPrefs {
         val body: String,
         val blocksJson: String,
         val timeLabel: String,
+        val createdAtSec: Double = 0.0,
         val question: String = "",
     )
 
@@ -76,6 +78,7 @@ object AppPrefs {
         val body: String,
         val blocksJson: String,
         val timeLabel: String,
+        val createdAtSec: Double = 0.0,
         val itemsJson: String,
         val pageIndex: Int,
         val statusText: String,
@@ -98,6 +101,8 @@ object AppPrefs {
                         val body = obj.optString("body", "").trim().ifEmpty { summary }
                         val blocksJson = obj.optJSONArray("blocks")?.toString() ?: ""
                         val timeLabel = obj.optString("createdAtLabel", "").trim()
+                        val rawCreatedAt = obj.optDouble("createdAt", 0.0)
+                        val createdAtSec = if (rawCreatedAt.isFinite() && rawCreatedAt > 0.0) rawCreatedAt else 0.0
                         val question = obj.optString("question", "").trim()
                         if (body.isNotEmpty() || blocksJson.isNotEmpty()) {
                             add(
@@ -107,6 +112,7 @@ object AppPrefs {
                                     body = body,
                                     blocksJson = blocksJson,
                                     timeLabel = timeLabel,
+                                    createdAtSec = createdAtSec,
                                     question = question,
                                 ),
                             )
@@ -125,6 +131,7 @@ object AppPrefs {
                     body = legacyBody,
                     blocksJson = cache.blocksJson,
                     timeLabel = cache.timeLabel,
+                    createdAtSec = cache.createdAtSec,
                 ),
             )
         } else {
@@ -140,6 +147,7 @@ object AppPrefs {
             body = p.getString(KEY_MASTER_WIDGET_BODY, "") ?: "",
             blocksJson = p.getString(KEY_MASTER_WIDGET_BLOCKS, "") ?: "",
             timeLabel = p.getString(KEY_MASTER_WIDGET_TIME, "") ?: "",
+            createdAtSec = p.getLong(KEY_MASTER_WIDGET_CREATED_AT, 0L).let { Double.fromBits(it) }.takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
             itemsJson = p.getString(KEY_MASTER_WIDGET_ITEMS, "") ?: "",
             pageIndex = p.getInt(KEY_MASTER_WIDGET_PAGE_INDEX, 0).coerceAtLeast(0),
             statusText = p.getString(KEY_MASTER_WIDGET_STATUS, "") ?: "",
@@ -153,6 +161,7 @@ object AppPrefs {
         body: String,
         blocksJson: String = "",
         timeLabel: String,
+        createdAtSec: Double = 0.0,
         itemsJson: String = "",
         resetPage: Boolean = true,
         statusText: String = "",
@@ -161,12 +170,14 @@ object AppPrefs {
         val prevMsgId = p.getString(KEY_MASTER_WIDGET_MSG_ID, "") ?: ""
         val prevBody = p.getString(KEY_MASTER_WIDGET_BODY, "") ?: ""
         val prevBlocks = p.getString(KEY_MASTER_WIDGET_BLOCKS, "") ?: ""
+        val validCreatedAt = if (createdAtSec.isFinite() && createdAtSec > 0.0) createdAtSec else 0.0
         val editor = p.edit()
             .putString(KEY_MASTER_WIDGET_MSG_ID, messageId)
             .putString(KEY_MASTER_WIDGET_SUMMARY, summary)
             .putString(KEY_MASTER_WIDGET_BODY, body)
             .putString(KEY_MASTER_WIDGET_BLOCKS, blocksJson)
             .putString(KEY_MASTER_WIDGET_TIME, timeLabel)
+            .putLong(KEY_MASTER_WIDGET_CREATED_AT, validCreatedAt.toRawBits())
             .putString(KEY_MASTER_WIDGET_ITEMS, itemsJson)
             .putString(KEY_MASTER_WIDGET_STATUS, statusText)
         if (resetPage) {
@@ -175,7 +186,7 @@ object AppPrefs {
         // items 목록이 없는 구버전 캐시이거나 목록이 완전히 비워지면 이전 토글 상태를 정리한다.
         // items 목록이 있을 때는 여전히 남아 있는 messageId의 체크/펼침 상태를 보존한다.
         val parsedNewItems = parseMasterWidgetItems(
-            MasterWidgetCache(messageId, summary, body, blocksJson, timeLabel, itemsJson, 0, statusText),
+            MasterWidgetCache(messageId, summary, body, blocksJson, timeLabel, validCreatedAt, itemsJson, 0, statusText),
         )
         if (parsedNewItems.isEmpty()) {
             editor.remove(KEY_MASTER_WIDGET_CHECKED_KEYS)

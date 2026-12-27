@@ -222,6 +222,8 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                     val blocksJson = json.optJSONArray("blocks")?.toString() ?: ""
                     val itemsJson = json.optJSONArray("items")?.toString() ?: ""
                     val timeLabel = json.optString("createdAtLabel", "").trim()
+                    val rawCreatedAt = json.optDouble("createdAt", 0.0)
+                    val createdAtSec = if (rawCreatedAt.isFinite() && rawCreatedAt > 0.0) rawCreatedAt else 0.0
                     val available = json.optBoolean("available", body.isNotEmpty() || summary.isNotEmpty() || itemsJson.isNotEmpty())
                     if (available) {
                         AppPrefs.setMasterWidgetCache(
@@ -231,6 +233,7 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                             body = body.ifEmpty { summary },
                             blocksJson = blocksJson,
                             timeLabel = timeLabel,
+                            createdAtSec = createdAtSec,
                             itemsJson = itemsJson,
                             resetPage = true,
                             statusText = "",
@@ -243,6 +246,7 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                             body = "",
                             blocksJson = "",
                             timeLabel = timeLabel,
+                            createdAtSec = 0.0,
                             itemsJson = "",
                             resetPage = true,
                             statusText = "아직 마스터 응답이 없습니다.",
@@ -321,6 +325,7 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             val pageIndex = if (pageCount > 0) cache.pageIndex.coerceIn(0, pageCount - 1) else 0
             val activeItem = items.getOrNull(pageIndex)
             val activeTimeLabel = activeItem?.timeLabel?.ifBlank { cache.timeLabel } ?: cache.timeLabel
+            val activeCreatedAtSec = activeItem?.createdAtSec?.takeIf { it > 0.0 } ?: cache.createdAtSec
             val activeQuestion = activeItem?.question?.trim().orEmpty()
 
             if (activeQuestion.isNotBlank()) {
@@ -330,8 +335,9 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_master_question, View.GONE)
             }
 
-            if (activeTimeLabel.isNotBlank()) {
-                views.setTextViewText(R.id.widget_master_time, activeTimeLabel)
+            val formattedTimeBadge = formatTimeBadgeText(activeTimeLabel, activeCreatedAtSec)
+            if (formattedTimeBadge.isNotBlank()) {
+                views.setTextViewText(R.id.widget_master_time, formattedTimeBadge)
                 views.setViewVisibility(R.id.widget_master_time, View.VISIBLE)
             } else {
                 views.setViewVisibility(R.id.widget_master_time, View.GONE)
@@ -430,6 +436,29 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             views.setPendingIntentTemplate(R.id.widget_master_list, listTemplatePendingIntent)
 
             return views
+        }
+
+        internal fun formatRelativeTime(createdAtSec: Double, nowMs: Long = System.currentTimeMillis()): String {
+            if (!createdAtSec.isFinite() || createdAtSec <= 0.0) return ""
+            val diffSec = ((nowMs / 1000L) - createdAtSec.toLong()).coerceAtLeast(0L)
+            return when {
+                diffSec < 60L -> "방금 전"
+                diffSec < 3600L -> "${diffSec / 60L}분 전"
+                diffSec < 86400L -> "${diffSec / 3600L}시간 전"
+                diffSec < 86400L * 30L -> "${diffSec / 86400L}일 전"
+                diffSec < 86400L * 365L -> "${diffSec / (86400L * 30L)}개월 전"
+                else -> "${diffSec / (86400L * 365L)}년 전"
+            }
+        }
+
+        internal fun formatTimeBadgeText(timeLabel: String, createdAtSec: Double, nowMs: Long = System.currentTimeMillis()): String {
+            val cleanLabel = timeLabel.trim()
+            val rel = formatRelativeTime(createdAtSec, nowMs)
+            return when {
+                cleanLabel.isNotEmpty() && rel.isNotEmpty() -> "$cleanLabel · $rel"
+                cleanLabel.isNotEmpty() -> cleanLabel
+                else -> rel
+            }
         }
     }
 }
