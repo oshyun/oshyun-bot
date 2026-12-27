@@ -21,7 +21,7 @@ class TestMasterRoutingConfig(unittest.TestCase):
         self.assertIsNone(core["model"])
         self.assertEqual(core["effort"], "low")
         self.assertIsNone(core["childModel"])
-        self.assertEqual(core["childEffort"], "low")
+        self.assertEqual(core["childEffort"], "medium")
         self.assertFalse(core["injectChildTemplate"])
 
     def test_core_runtime_instruction_avoids_self_parent_and_inactive_template(self) -> None:
