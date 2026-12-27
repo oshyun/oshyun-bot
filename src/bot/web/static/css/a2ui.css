@@ -511,3 +511,17 @@
   0%, 100% { opacity: 0.35; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.15); }
 }
+
+.a2ui-fallback-raw {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong, var(--border));
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-size: 0.8em;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}

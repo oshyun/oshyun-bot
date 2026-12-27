@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from datetime import datetime
@@ -11,6 +10,7 @@ from typing import Any
 from aiohttp import web
 
 from bot.core import chat_db
+from bot.core.a2ui_parser import parse_a2ui_components
 from bot.web.push import (
     _A2UI_BLOCK_RE,
     _CODE_BLOCK_RE,
@@ -204,15 +204,7 @@ def _extract_widget_a2ui_lines(text: str) -> list[str]:
     """응답 내 모든 A2UI 블록(actions 제외)에서 본문 텍스트 줄을 순서대로 추출한다."""
     lines: list[str] = []
     for match in _A2UI_BLOCK_RE.finditer(text):
-        raw_json = match.group(1).strip()
-        try:
-            parsed = json.loads(raw_json)
-        except Exception:
-            continue
-        items = parsed if isinstance(parsed, list) else [parsed]
-        for item in items:
-            if not isinstance(item, dict):
-                continue
+        for item in parse_a2ui_components(match.group(1)):
             block_lines = _format_a2ui_block_for_widget(item)
             if block_lines:
                 if lines:
@@ -263,15 +255,7 @@ def extract_widget_blocks(raw: str | None, max_blocks: int = MAX_WIDGET_BLOCKS) 
 
     block_seq = 0
     for match in _A2UI_BLOCK_RE.finditer(text):
-        raw_json = match.group(1).strip()
-        try:
-            parsed = json.loads(raw_json)
-        except Exception:
-            continue
-        items = parsed if isinstance(parsed, list) else [parsed]
-        for item in items:
-            if not isinstance(item, dict):
-                continue
+        for item in parse_a2ui_components(match.group(1)):
             blocks.extend(_a2ui_component_to_blocks(item, f"b{block_seq}"))
             block_seq += 1
             if len(blocks) >= max_blocks:

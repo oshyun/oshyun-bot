@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from typing import Any
+
+from bot.core.a2ui_parser import parse_a2ui_components
 
 CURRENT_VERSION = 6
 AUTO_SUMMARY_MAX_CHARS = 180
@@ -389,16 +390,13 @@ def _extract_a2ui_text(match: re.Match[str]) -> str:
     raw_json = (match.group(1) or "").strip()
     if not raw_json:
         return " "
-    try:
-        parsed = json.loads(raw_json)
-    except Exception:
+    blocks = parse_a2ui_components(raw_json)
+    if not blocks:
         # 잘린/깨진 JSON인 경우 "m": "..." 또는 "title": "..." 값만 건져낸다.
         found: list[str] = []
         for m_val in re.finditer(r'"(?:title|m)"\s*:\s*"([^"]{3,160})"', raw_json):
             found.append(m_val.group(1).strip())
         return (" · ".join(found[:2]) + " ") if found else " "
-
-    blocks = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
     parts: list[str] = []
     for blk in blocks:
         if not isinstance(blk, dict):

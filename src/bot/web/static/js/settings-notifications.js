@@ -342,8 +342,13 @@ function _extractFinalA2uiLinesForNotification(text) {
   const allBlocks = [];
   let match;
   while ((match = re.exec(text)) !== null) {
+    const raw = String(match[1] || '').trim();
+    if (typeof parseA2uiNodesAndFallbacks === 'function') {
+      allBlocks.push(...parseA2uiNodesAndFallbacks(raw).nodes);
+      continue;
+    }
     try {
-      const parsed = JSON.parse(String(match[1] || '').trim());
+      const parsed = JSON.parse(raw);
       const items = Array.isArray(parsed) ? parsed : [parsed];
       for (const item of items) {
         if (item && typeof item === 'object') allBlocks.push(item);

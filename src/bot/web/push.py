@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
+from bot.core.a2ui_parser import parse_a2ui_components
 from bot.core.bot_logger import logger
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import STATE_DIR
@@ -255,15 +256,7 @@ def _extract_final_a2ui_lines(text: str) -> list[str]:
     """응답 내 a2ui 블록에서 최종 핵심 요약(callout 우선) 줄 목록을 추출한다."""
     all_blocks: list[dict[str, Any]] = []
     for match in _A2UI_BLOCK_RE.finditer(text):
-        raw_json = match.group(1).strip()
-        try:
-            parsed = json.loads(raw_json)
-        except Exception:
-            continue
-        items = parsed if isinstance(parsed, list) else [parsed]
-        for item in items:
-            if isinstance(item, dict):
-                all_blocks.append(item)
+        all_blocks.extend(parse_a2ui_components(match.group(1)))
 
     if not all_blocks:
         return []

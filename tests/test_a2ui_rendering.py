@@ -6,7 +6,11 @@ import shutil
 import subprocess
 import unittest
 
+from bot.core.a2ui_parser import parse_a2ui_components, parse_a2ui_nodes
+from bot.master.memory_text import clean_memory_markdown
+from bot.web.push import _extract_final_a2ui_lines
 from bot.web.speech import clean_text_for_speech
+from bot.web.widget import clean_widget_body, extract_widget_blocks
 
 
 class TestA2uiRendering(unittest.TestCase):
@@ -246,6 +250,128 @@ sandbox.handleA2uiAction(simpleBtn);
 if (sent[1] !== '오늘 루틴 완료') throw new Error('Simple action broken: ' + sent[1]);
 """
         subprocess.run([self.node_bin, "-e", script, self.a2ui_js], capture_output=True, text=True, check=True)
+
+    def test_consecutive_jsonl_multiline_objects_render_all_cards(self):
+        raw = (
+            '{"c":"callout","d":{"t":"tip","title":"마스터 응답 위젯 최근 5건 페이지 전환 구현 완료","m":"상단 페이지 전환 바로 최근 5개를 전환합니다.","tags":["위젯","A2UI"]}}\n'
+            '{"c":"kv","d":{"title":"핵심 반영 요약","items":[\n'
+            '  {"k":"RemoteViews 제약","v":"좌우 버튼 방식 채택","badge":"제약"},\n'
+            '  {"k":"백엔드 API","v":"limit=1~10 클램프","badge":"완료"}\n'
+            ']}}\n'
+            '{"c":"steps","d":{"title":"검증 및 배포","items":[\n'
+            '  {"k":"단위 테스트","badge":"940 통과","v":"전수 통과"},\n'
+            '  {"k":"재시작·푸시","badge":"PID 80998","v":"완료"}\n'
+            ']}}'
+        )
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("a2ui-callout is-tip", html)
+        self.assertIn("a2ui-kv", html)
+        self.assertIn("a2ui-steps", html)
+        self.assertIn("핵심 반영 요약", html)
+        self.assertIn("검증 및 배포", html)
+        self.assertNotIn("a2ui-fallback-raw", html)
+        self.assertNotIn("<pre>", html)
+
+    def test_space_separated_consecutive_objects_render(self):
+        raw = (
+            '{"c":"callout","d":{"t":"info","title":"첫번째","m":"내용 A"}} '
+            '{"c":"kv","d":{"items":[{"k":"키","v":"값"}]}}'
+        )
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("a2ui-callout is-info", html)
+        self.assertIn("첫번째", html)
+        self.assertIn("a2ui-kv", html)
+        self.assertIn("키", html)
+
+    def test_partial_broken_object_renders_valid_and_fallback(self):
+        raw = (
+            '{"c":"callout","d":{"t":"tip","title":"정상1","m":"렌더 성공"}}\n'
+            '{"c":"kv","d":{"title":"깨짐" broken <script>alert(1)</script>}}\n'
+            '{"c":"steps","d":{"title":"정상2","items":[{"k":"항목","v":"설명"}]}}'
+        )
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("정상1", html)
+        self.assertIn("정상2", html)
+        self.assertIn("a2ui-fallback-raw", html)
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+
+    def test_unclosed_fragment_followed_by_valid_object_recovers(self):
+        raw = (
+            '{"c":"callout","d":{"t":"warn","title":"미완성"\n'
+            '{"c":"kv","d":{"title":"복구됨","items":[{"k":"상태","v":"OK"}]}}'
+        )
+        nodes, broken = parse_a2ui_nodes(raw)
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["d"]["title"], "복구됨")
+        self.assertEqual(len(broken), 1)
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("복구됨", html)
+        self.assertIn("a2ui-fallback-raw", html)
+
+    def test_backend_parsers_accept_jsonl_and_preserve_compat(self):
+        jsonl = (
+            '{"c":"callout","d":{"t":"tip","title":"완료 보고","m":"모든 작업 완료"}}\n'
+            '{"c":"kv","d":{"title":"요약","items":[\n'
+            '  {"k":"테스트","v":"통과","badge":"OK"}\n'
+            ']}}\n'
+            '{"c":"steps","d":{"title":"단계","items":[\n'
+            '  {"k":"병합","v":"main 반영"}\n'
+            ']}}'
+        )
+        md = f"```a2ui\n{jsonl}\n```"
+        # parser SSOT
+        self.assertEqual(len(parse_a2ui_components(jsonl)), 3)
+        self.assertEqual(len(parse_a2ui_components('{"components":[{"c":"callout","d":{"m":"x"}}]}')), 1)
+        # widget
+        blocks = extract_widget_blocks(md)
+        self.assertEqual([b["type"] for b in blocks], ["callout", "header", "kv", "header", "step"])
+        body = clean_widget_body(md)
+        self.assertIn("완료 보고", body)
+        self.assertIn("테스트 (OK): 통과", body)
+        # push
+        push_lines = _extract_final_a2ui_lines(md)
+        self.assertIn("완료 보고", push_lines)
+        self.assertTrue(any("병합" in line for line in push_lines))
+        # speech
+        spoken = clean_text_for_speech(md)
+        self.assertIn("모든 작업 완료", spoken)
+        self.assertIn("테스트: 통과", spoken)
+        # memory
+        mem = clean_memory_markdown(md)
+        self.assertIn("완료 보고", mem)
+        self.assertIn("모든 작업 완료", mem)
+
+    def test_frontend_notification_extracts_jsonl_a2ui(self):
+        if not self.node_bin:
+            self.skipTest("node binary not found")
+        notif_js = os.path.join(self.repo_root, "src", "bot", "web", "static", "js", "settings-notifications.js")
+        raw = (
+            '```a2ui\n'
+            '{"c":"callout","d":{"t":"tip","title":"알림 제목","m":"알림 본문"}}\n'
+            '{"c":"steps","d":{"title":"배포","items":[{"k":"푸시","v":"완료"}]}}\n'
+            '```'
+        )
+        script = (
+            "const fs = require('fs');\n"
+            "const vm = require('vm');\n"
+            "const sandbox = { escapeHtml: s => String(s), window: { addEventListener: () => {}, matchMedia: () => ({ matches: false }) }, navigator: {}, document: { getElementById: () => null, addEventListener: () => {} }, localStorage: { getItem: () => null, setItem: () => {} } };\n"
+            "vm.createContext(sandbox);\n"
+            "vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);\n"
+            "vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);\n"
+            "const out = sandbox._extractFinalA2uiLinesForNotification(JSON.parse(process.argv[3]));\n"
+            "process.stdout.write(JSON.stringify(out));\n"
+        )
+        res = subprocess.run(
+            [self.node_bin, "-e", script, self.a2ui_js, notif_js, json.dumps(raw)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        lines = json.loads(res.stdout)
+        self.assertIn("알림 제목", lines)
+        self.assertIn("알림 본문", lines)
+        self.assertTrue(any("푸시" in line for line in lines))
 
 
 if __name__ == "__main__":

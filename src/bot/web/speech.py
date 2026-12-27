@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 import os
 import re
 import sys
@@ -11,6 +10,7 @@ from typing import Sequence
 from aiohttp import web
 import edge_tts
 
+from bot.core.a2ui_parser import parse_a2ui_components
 from bot.core.bot_logger import logger
 from bot.web.runtime_state import _is_test_double
 
@@ -62,13 +62,9 @@ def _get_mod_val(attr_name: str, fallback: any) -> any:
 
 def _summarize_a2ui_for_speech(raw_json: str) -> str:
     """A2UI JSON 블록에서 TTS로 읽을 핵심 요약 텍스트를 추출한다."""
-    try:
-        parsed = json.loads(raw_json.strip())
-    except Exception:
+    nodes = parse_a2ui_components(raw_json)
+    if not nodes:
         return " 화면의 요약 카드를 참고해 주세요. "
-    nodes = parsed if isinstance(parsed, list) else (
-        parsed.get("components") if isinstance(parsed, dict) and isinstance(parsed.get("components"), list) else [parsed]
-    )
     parts: list[str] = []
     for node in nodes:
         if not isinstance(node, dict):

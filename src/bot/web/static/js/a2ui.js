@@ -216,80 +216,144 @@ function renderA2uiComponent(node) {
   }
 }
 
-function _extractCompleteTopLevelJsonObjects(str, startPos = 0) {
-  const objects = [];
-  const len = str.length;
-  let i = startPos;
-  while (i < len) {
-    // 다음 '{' 탐색 (문자열 바깥)
-    while (i < len && str[i] !== '{') i++;
-    if (i >= len) break;
-    const objStart = i;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let closedAt = -1;
-    for (; i < len; i++) {
-      const ch = str[i];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (ch === '\\') {
-          escaped = true;
-        } else if (ch === '"') {
-          inString = false;
-        }
-        continue;
-      }
-      if (ch === '"') {
-        inString = true;
-      } else if (ch === '{') {
-        depth++;
-      } else if (ch === '}') {
-        depth--;
-        if (depth === 0) {
-          closedAt = i;
-          i++;
-          break;
-        }
-      }
+function _appendParsedA2uiValue(value, nodes) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) nodes.push(item);
     }
-    if (closedAt !== -1) {
-      const slice = str.slice(objStart, closedAt + 1);
-      try {
-        const parsed = JSON.parse(slice);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          objects.push(parsed);
-        }
-      } catch (_) {}
+  } else if (value && typeof value === 'object') {
+    if (Array.isArray(value.components)) {
+      for (const item of value.components) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) nodes.push(item);
+      }
     } else {
-      break;
+      nodes.push(value);
     }
   }
-  return objects;
+}
+
+function _findBalancedJsonEnd(str, startPos) {
+  const opener = str[startPos];
+  const closer = opener === '{' ? '}' : ']';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = startPos; i < str.length; i++) {
+    const ch = str[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === opener) depth++;
+    else if (ch === closer) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function _nextA2uiLineStart(str, fromIdx) {
+  let pos = fromIdx;
+  const len = str.length;
+  while (pos < len) {
+    const nl = str.indexOf('\n', pos);
+    if (nl === -1) return -1;
+    let j = nl + 1;
+    while (j < len && (str[j] === ' ' || str[j] === '\t' || str[j] === '\r')) j++;
+    if (j < len && (str[j] === '{' || str[j] === '[')) return j;
+    pos = nl + 1;
+  }
+  return -1;
+}
+
+function parseA2uiNodesAndFallbacks(rawJson) {
+  const trimmed = String(rawJson || '').trim();
+  if (!trimmed) return { nodes: [], fallbacks: [] };
+
+  // 1) 표준 단일 JSON / 배열 / {"components": [...]} 빠른 경로
+  try {
+    const parsed = JSON.parse(trimmed);
+    const nodes = [];
+    _appendParsedA2uiValue(parsed, nodes);
+    if (nodes.length > 0 || (parsed && typeof parsed === 'object')) {
+      return { nodes, fallbacks: [] };
+    }
+  } catch (_) {}
+
+  // 2) 관대한 연속 JSON 스캔 (JSONL, 공백 구분 객체, 들여쓴 다중 줄 객체, 부분 손상 허용)
+  const nodes = [];
+  const fallbacks = [];
+  const len = trimmed.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && (trimmed[i] === ' ' || trimmed[i] === '\t' || trimmed[i] === '\r' || trimmed[i] === '\n' || trimmed[i] === ',')) {
+      i++;
+    }
+    if (i >= len) break;
+
+    if (trimmed[i] === '{' || trimmed[i] === '[') {
+      const endIdx = _findBalancedJsonEnd(trimmed, i);
+      if (endIdx !== -1) {
+        const slice = trimmed.slice(i, endIdx + 1);
+        try {
+          const parsedFrag = JSON.parse(slice);
+          const before = nodes.length;
+          _appendParsedA2uiValue(parsedFrag, nodes);
+          if (nodes.length === before && !(parsedFrag && typeof parsedFrag === 'object')) {
+            fallbacks.push(slice);
+          }
+        } catch (_) {
+          fallbacks.push(slice);
+        }
+        i = endIdx + 1;
+        continue;
+      }
+
+      const nextStart = _nextA2uiLineStart(trimmed, i + 1);
+      if (nextStart !== -1) {
+        const chunk = trimmed.slice(i, nextStart).trim();
+        if (chunk) fallbacks.push(chunk);
+        i = nextStart;
+        continue;
+      }
+      const tail = trimmed.slice(i).trim();
+      if (tail) fallbacks.push(tail);
+      break;
+    }
+
+    const nextStart = _nextA2uiLineStart(trimmed, i);
+    if (nextStart !== -1) {
+      const chunk = trimmed.slice(i, nextStart).trim();
+      if (chunk) fallbacks.push(chunk);
+      i = nextStart;
+      continue;
+    }
+    const tail = trimmed.slice(i).trim();
+    if (tail) fallbacks.push(tail);
+    break;
+  }
+  return { nodes, fallbacks };
 }
 
 function _extractProgressiveA2uiNodes(rawJson) {
   const trimmed = String(rawJson || '').trim();
   if (!trimmed) return [];
-  // 이미 완전한 JSON 이면 그대로 파싱
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && Array.isArray(parsed.components)) return parsed.components;
-    if (parsed && typeof parsed === 'object') return [parsed];
-  } catch (_) {}
+  const parsed = parseA2uiNodesAndFallbacks(trimmed);
+  if (parsed.nodes.length > 0) return parsed.nodes;
 
-  // 스트리밍 중인 미완성 JSON 배열 `[ {...}, {...}, {미완성...` 또는 `{"components": [ {...}, ...`
+  // 미완성 JSON 배열 `[ {...}, {...}, {미완성...` 또는 `{"components": [ {...}, ...`
   if (trimmed.startsWith('[')) {
-    return _extractCompleteTopLevelJsonObjects(trimmed, 1);
+    return parseA2uiNodesAndFallbacks(trimmed.slice(1)).nodes;
   }
   if (trimmed.startsWith('{')) {
     const compMatch = trimmed.match(/"components"\s*:\s*\[/);
     if (compMatch && compMatch.index !== undefined) {
-      return _extractCompleteTopLevelJsonObjects(trimmed, compMatch.index + compMatch[0].length);
+      return parseA2uiNodesAndFallbacks(trimmed.slice(compMatch.index + compMatch[0].length)).nodes;
     }
-    return _extractCompleteTopLevelJsonObjects(trimmed, 0);
   }
   return [];
 }
@@ -305,19 +369,13 @@ function renderA2uiBlock(rawJson, isClosed = true) {
   }
   const trimmed = String(rawJson || '').trim();
   if (!trimmed) return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (_) {
-    return null;
-  }
-
-  const list = Array.isArray(parsed)
-    ? parsed
-    : (Array.isArray(parsed.components) ? parsed.components : [parsed]);
-  const rendered = list.map(renderA2uiComponent).filter(Boolean);
+  const { nodes, fallbacks } = parseA2uiNodesAndFallbacks(trimmed);
+  const rendered = nodes.map(renderA2uiComponent).filter(Boolean);
   if (!rendered.length) return null;
-  return `<div class="a2ui-stack">${rendered.join('')}</div>`;
+  const fallbackHtml = fallbacks
+    .map(raw => `<pre class="a2ui-fallback-raw"><code>${_a2uiEsc(raw)}</code></pre>`)
+    .join('');
+  return `<div class="a2ui-stack">${rendered.join('')}${fallbackHtml}</div>`;
 }
 
 function _syncA2uiSelectionMeta(card) {
