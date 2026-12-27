@@ -13,10 +13,30 @@ from bot.engine.engine_drivers import AGYEngine
 
 class TestAgentAddDirsConfig(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self._tmp_cfg_dir = tempfile.TemporaryDirectory()
+        self._cfg_patchers = [
+            patch(
+                "bot.core.agent_store.AGENT_CONFIGS_FILE",
+                os.path.join(self._tmp_cfg_dir.name, "agent_configs.json"),
+            ),
+            patch(
+                "bot.core.agent_store.RUNTIME_INSTRUCTIONS_DIR",
+                os.path.join(self._tmp_cfg_dir.name, "agent_instructions"),
+            ),
+            patch(
+                "bot.core.agent_instructions.RUNTIME_INSTRUCTIONS_DIR",
+                os.path.join(self._tmp_cfg_dir.name, "agent_instructions"),
+            ),
+        ]
+        for p in self._cfg_patchers:
+            p.start()
         self.temp_db_fd, self.temp_db_path = tempfile.mkstemp(suffix=".db")
         chat_db.init_db(self.temp_db_path)
 
     def tearDown(self):
+        for p in reversed(self._cfg_patchers):
+            p.stop()
+        self._tmp_cfg_dir.cleanup()
         try:
             os.close(self.temp_db_fd)
             if os.path.exists(self.temp_db_path):

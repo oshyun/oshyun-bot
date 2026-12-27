@@ -112,13 +112,6 @@
   flex-direction: column;
   gap: 6px;
 }
-.msb-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px;
-}
 .msb-list {
   display: flex;
   flex-direction: column;
