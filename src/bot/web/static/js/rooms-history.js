@@ -304,7 +304,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
         if (room.id === currentRoomId) {
           renderMessagesForCurrentRoom(true);
           updateRoomConfigBar();
-          focusChatInput();
+          focusChatInput({ isInitialLoad: true });
         }
         if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId && (room.id === currentThreadRoomId || room.sessionId === currentThreadRoomId)) {
           if (typeof renderThreadPanelBody === 'function') {

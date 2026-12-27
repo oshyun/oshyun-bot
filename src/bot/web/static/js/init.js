@@ -545,7 +545,7 @@ window.addEventListener('DOMContentLoaded', () => {
         cleanUrl.searchParams.delete('auto');
         window.history.replaceState(window.history.state || {}, '', cleanUrl.toString());
         setTimeout(() => {
-          focusChatInput();
+          if (typeof blurChatInput === 'function') blurChatInput();
           tryStartVoice(false);
         }, 300);
       }
@@ -605,7 +605,7 @@ function triggerVoiceFromUrlIfRequested(urlObj) {
   }
   setTimeout(() => {
     if (typeof isVoiceRecording !== 'undefined' && isVoiceRecording) return;
-    if (typeof focusChatInput === 'function') focusChatInput();
+    if (typeof blurChatInput === 'function') blurChatInput();
     if (typeof tryStartVoice === 'function') tryStartVoice(false);
   }, 150);
   return true;
