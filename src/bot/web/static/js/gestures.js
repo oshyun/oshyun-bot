@@ -359,7 +359,7 @@ function initPullToRefresh() {
     window.syncNativePullToRefresh = () => syncNativePtrState(null);
     pushNativePtrState(true);
     setTimeout(scheduleNativePtrResync, 300);
-    return;
+    // 상단 당김은 네이티브 SwipeRefreshLayout이 담당하고, 하단(위로 당김)은 아래 웹 PTR 로직에서 계속 처리
   }
 
   window.addEventListener('touchstart', (e) => {
@@ -399,7 +399,8 @@ function initPullToRefresh() {
     const distFromBottom = getDistFromBottom(scroller);
 
     // 고해상도 DPR 반올림 오차(1~3px)를 고려해 최상단/최하단 정지 여부를 판정
-    startedAtTop = scrollTop <= PTR_EDGE_TOLERANCE_PX;
+    // 네이티브 SwipeRefreshLayout 활성 시 상단 당김(top)은 네이티브에 위임하고 하단(bottom)만 웹에서 처리
+    startedAtTop = hasNativePtr ? false : (scrollTop <= PTR_EDGE_TOLERANCE_PX);
     startedAtBottom = distFromBottom <= PTR_EDGE_TOLERANCE_PX;
 
     if (!startedAtTop && !startedAtBottom) {

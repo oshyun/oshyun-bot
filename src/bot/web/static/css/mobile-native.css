@@ -49,7 +49,7 @@ body.android-native.native-ptr-enabled {
   overscroll-behavior-y: auto;
 }
 
-body.android-native.native-ptr-enabled .ptr-indicator {
+body.android-native.native-ptr-enabled .ptr-indicator:not(.from-bottom) {
   display: none !important;
 }
 
