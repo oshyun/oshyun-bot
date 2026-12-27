@@ -439,7 +439,16 @@ def _build_standalone_live_item(slot: dict[str, Any], live_snap: dict[str, Any] 
     }
 
 
-def _build_widget_message_item(msg: dict[str, Any]) -> dict[str, Any]:
+def _extract_user_question(raw_text: str | None, max_len: int = 120) -> str:
+    text = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    if not text:
+        return ""
+    if len(text) > max_len:
+        return text[: max_len - 1].rstrip() + "…"
+    return text
+
+
+def _build_widget_message_item(msg: dict[str, Any], question: str = "") -> dict[str, Any]:
     raw_text = str(msg.get("text") or "")
     body = clean_widget_body(raw_text)
     summary = clean_push_body(raw_text, max_len=180)
@@ -448,6 +457,7 @@ def _build_widget_message_item(msg: dict[str, Any]) -> dict[str, Any]:
     return {
         "messageId": msg.get("id"),
         "role": "assistant",
+        "question": question,
         "summary": summary or body[:180],
         "body": body or summary,
         "blocks": blocks,
@@ -491,15 +501,28 @@ def get_master_latest_payload(
         else:
             orphan_live_slots.append((slot, live_snap))
 
+    # 각 메시지에 대응하는 직전 사용자 질문 텍스트를 선행 스캔으로 매핑한다.
+    last_user_question = ""
+    preceding_question_by_idx: dict[int, str] = {}
+    for idx, msg in enumerate(messages):
+        role = str(msg.get("role") or "").strip().lower()
+        if role == "user":
+            q = _extract_user_question(msg.get("text"))
+            if q:
+                last_user_question = q
+        elif role == "assistant":
+            preceding_question_by_idx[idx] = last_user_question
+
     items: list[dict[str, Any]] = []
     consumed_groups: set[str] = set()
-    for msg in reversed(messages):
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
         if str(msg.get("role") or "").strip().lower() != "assistant":
             continue
         raw_text = str(msg.get("text") or "").strip()
         if not raw_text:
             continue
-        item = _build_widget_message_item(msg)
+        item = _build_widget_message_item(msg, question=preceding_question_by_idx.get(idx, ""))
         group_id = str(msg.get("groupId") or msg.get("containerId") or "").strip()
         if group_id and group_id in live_slots_by_group and group_id not in consumed_groups:
             _append_live_child_blocks(item, live_slots_by_group[group_id])
@@ -526,6 +549,7 @@ def get_master_latest_payload(
             "roomTitle": room_title,
             "messageId": None,
             "role": "assistant",
+            "question": "",
             "summary": "아직 마스터 응답이 없습니다.",
             "body": "아직 마스터 응답이 없습니다.",
             "blocks": [],
@@ -546,6 +570,7 @@ def get_master_latest_payload(
         "roomTitle": room_title,
         "messageId": latest["messageId"],
         "role": "assistant",
+        "question": str(latest.get("question") or ""),
         "summary": latest["summary"],
         "body": latest["body"],
         "blocks": latest["blocks"],
