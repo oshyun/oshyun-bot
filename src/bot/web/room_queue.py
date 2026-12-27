@@ -397,6 +397,7 @@ async def run_room_worker(r_key: str) -> None:
                         reply_to_group_id=item.get("reply_to_group_id"),
                         reply_to_child_room_id=item.get("reply_to_child_room_id"),
                         reply_to_thread_title=item.get("reply_to_thread_title"),
+                        reply_to_preview=item.get("reply_to_preview"),
                         on_complete=item.get("on_complete"),
                         user_created_at=item.get("queued_at"),
                     )
@@ -472,6 +473,7 @@ async def enqueue_room_turn(
     reply_to_group_id: str | None = None,
     reply_to_child_room_id: str | None = None,
     reply_to_thread_title: str | None = None,
+    reply_to_preview: str | None = None,
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
     delivery_mode: str = "queue",
 ) -> dict[str, Any]:
@@ -551,6 +553,7 @@ async def enqueue_room_turn(
             "reply_to_group_id": reply_to_group_id,
             "reply_to_child_room_id": reply_to_child_room_id,
             "reply_to_thread_title": reply_to_thread_title,
+            "reply_to_preview": reply_to_preview,
             "on_complete": on_complete,
         }
 

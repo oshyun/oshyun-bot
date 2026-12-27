@@ -257,6 +257,12 @@ function upsertRoomMessage(room, msgObj, options = {}) {
     if (msgObj.subagentTitle) existing.subagentTitle = msgObj.subagentTitle;
     if (msgObj.groupId && !existing.groupId) existing.groupId = msgObj.groupId;
     if (msgObj.containerId && !existing.containerId) existing.containerId = msgObj.containerId;
+    if (msgObj.replyMeta && typeof msgObj.replyMeta === 'object') {
+      existing.replyMeta = { ...(existing.replyMeta || {}), ...msgObj.replyMeta };
+    }
+    if (msgObj.classificationMeta && typeof msgObj.classificationMeta === 'object') {
+      existing.classificationMeta = { ...(existing.classificationMeta || {}), ...msgObj.classificationMeta };
+    }
     if (Array.isArray(msgObj.delegatedRooms) && msgObj.delegatedRooms.length > 0) {
       existing.delegatedRooms = msgObj.delegatedRooms;
     }

@@ -110,6 +110,7 @@ def persist_pending_room_turns() -> int:
                     "reply_to_group_id": item.get("reply_to_group_id"),
                     "reply_to_child_room_id": item.get("reply_to_child_room_id"),
                     "reply_to_thread_title": item.get("reply_to_thread_title"),
+                    "reply_to_preview": item.get("reply_to_preview"),
                 })
             finally:
                 try:
@@ -165,6 +166,7 @@ async def _restore_pending_room_turns() -> None:
                 reply_to_group_id=item.get("reply_to_group_id"),
                 reply_to_child_room_id=item.get("reply_to_child_room_id"),
                 reply_to_thread_title=item.get("reply_to_thread_title"),
+                reply_to_preview=item.get("reply_to_preview"),
             )
         except Exception as exc:
             logger.warning("[web_jobs] 대기열 턴 복원 실패: %s", exc)

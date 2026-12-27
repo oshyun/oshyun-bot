@@ -620,6 +620,56 @@ def assemble_effective_prompt(
     }
 
 
+def build_reply_meta(
+    *,
+    room_key: str,
+    explicit_reply_gid: str | None = None,
+    reply_to_child_room_id: str | None = None,
+    reply_to_thread_title: str | None = None,
+    reply_to_preview: str | None = None,
+    current_chat_db: Any = None,
+) -> dict[str, str] | None:
+    """이어서 답장/후속 질문 대상 메타데이터를 정규화해 DB·WS 보존용 dict로 반환한다."""
+    gid = str(explicit_reply_gid or "").strip()
+    child_rid = str(reply_to_child_room_id or "").strip()
+    thread_title = str(reply_to_thread_title or "").strip()
+    preview = " ".join(str(reply_to_preview or "").split()).strip()
+    if not (gid or child_rid or thread_title or preview):
+        return None
+    if not preview and thread_title:
+        preview = " ".join(thread_title.split()).strip()
+    if not preview and gid and current_chat_db and room_key and room_key != "__default__":
+        try:
+            msgs = current_chat_db.get_messages(room_key) or []
+            for m in reversed(msgs):
+                mg = str(m.get("groupId") or m.get("containerId") or m.get("group_id") or "").strip()
+                if mg != gid:
+                    continue
+                t_title = str(m.get("turnTitle") or m.get("containerTitle") or "").strip()
+                if t_title:
+                    preview = " ".join(t_title.split()).strip()
+                    break
+                if (m.get("role") or m.get("sender")) == "user":
+                    raw = " ".join(str(m.get("text") or "").split()).strip()
+                    if raw:
+                        preview = raw
+                        break
+        except Exception:
+            pass
+    if len(preview) > 40:
+        preview = preview[:39].rstrip() + "…"
+    meta: dict[str, str] = {}
+    if gid:
+        meta["groupId"] = gid
+    if child_rid:
+        meta["childRoomId"] = child_rid
+    if thread_title:
+        meta["threadTitle"] = thread_title[:40]
+    if preview:
+        meta["preview"] = preview
+    return meta or None
+
+
 def persist_initial_turn_messages(
     *,
     room_key: str,
@@ -636,6 +686,7 @@ def persist_initial_turn_messages(
     active_model: str,
     active_effort: str,
     current_chat_db: Any,
+    reply_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """유저/서브에이전트 메시지 저장, 방 제목 갱신 및 어시스턴트 플레이스홀더 메시지를 생성한다."""
     from bot.web.rooms import _append_room_message, _update_room_metadata
@@ -668,7 +719,7 @@ def persist_initial_turn_messages(
         user_ts = resolved_user_created_at if resolved_user_created_at is not None else time.time()
         resolved_user_created_at = user_ts
         incoming_role = "sub-agent" if channel == "task_report" else "user"
-        actual_user_msg_id = _append_room_message(room_key, {
+        user_msg_payload: dict[str, Any] = {
             "type": incoming_role,
             "role": incoming_role,
             "text": user_text,
@@ -681,17 +732,30 @@ def persist_initial_turn_messages(
             "containerId": active_group_id,
             "groupLocked": is_locked_group,
             "rawPrompt": full_raw_prompt,
-        })
+        }
+        if reply_meta:
+            user_msg_payload["classificationMeta"] = {"replyMeta": reply_meta}
+        actual_user_msg_id = _append_room_message(room_key, user_msg_payload)
     elif actual_user_msg_id is not None:
         if resolved_user_created_at is None:
             resolved_user_created_at = time.time()
         try:
-            current_chat_db.update_message(
-                actual_user_msg_id,
-                group_id=active_group_id,
-                group_locked=is_locked_group,
-                raw_prompt=full_raw_prompt,
-            )
+            update_kwargs: dict[str, Any] = {
+                "group_id": active_group_id,
+                "group_locked": is_locked_group,
+                "raw_prompt": full_raw_prompt,
+            }
+            if reply_meta:
+                existing_meta: dict[str, Any] = {}
+                try:
+                    existing_rec = current_chat_db.get_message(actual_user_msg_id)
+                    if isinstance(existing_rec, dict) and isinstance(existing_rec.get("classificationMeta"), dict):
+                        existing_meta = dict(existing_rec["classificationMeta"])
+                except Exception:
+                    pass
+                existing_meta["replyMeta"] = reply_meta
+                update_kwargs["classification_meta"] = existing_meta
+            current_chat_db.update_message(actual_user_msg_id, **update_kwargs)
         except Exception:
             pass
 

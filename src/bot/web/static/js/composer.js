@@ -579,6 +579,17 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
   const replyThreadTitle = (isExplicitReply && replyCtx.threadTitle)
     ? String(replyCtx.threadTitle).trim()
     : (shouldRouteToMaster ? sourceRoomTitle : '');
+  const replyPreview = (isExplicitReply && replyCtx.previewText)
+    ? String(replyCtx.previewText).trim()
+    : (replyThreadTitle || '');
+  const replyMeta = (isExplicitReply && (targetGroupId || replyChildRoomId || replyThreadTitle || replyPreview))
+    ? {
+      ...(targetGroupId ? { groupId: targetGroupId } : {}),
+      ...(replyChildRoomId ? { childRoomId: replyChildRoomId } : {}),
+      ...(replyThreadTitle ? { threadTitle: replyThreadTitle } : {}),
+      ...(replyPreview ? { preview: replyPreview } : {}),
+    }
+    : undefined;
   if (targetGroupId && room && typeof setTurnCollapsed === 'function') {
     setTurnCollapsed(room.id, (replyCtx && replyCtx.turnId) || `turn_g_${targetGroupId}`, false);
   }
@@ -605,6 +616,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       groupId: optimisticGroupId,
       containerId: optimisticGroupId,
       replyToGroupId: (isExplicitReply && targetGroupId) ? targetGroupId : undefined,
+      replyMeta: replyMeta,
       createdAt: sendNow
     };
     if (isQueuedSend) {
@@ -695,6 +707,7 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
       replyToGroupId: (isExplicitReply && targetGroupId) ? targetGroupId : undefined,
       replyToChildRoomId: replyChildRoomId || undefined,
       replyToThreadTitle: replyThreadTitle || undefined,
+      replyToPreview: replyPreview || undefined,
       routedFromRoomId: shouldRouteToMaster ? sourceRoomId : undefined,
       routedFromTitle: shouldRouteToMaster ? (sourceRoomTitle || undefined) : undefined,
       newSession: isNew,

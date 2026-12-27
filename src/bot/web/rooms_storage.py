@@ -134,6 +134,8 @@ def _append_room_message(room_id: str, msg_record: dict) -> int | None:
         cost = msg_record.get("cost")
         gid = str(msg_record.get("groupId") or msg_record.get("group_id") or "").strip() or None
         raw_prompt = msg_record.get("rawPrompt") or msg_record.get("raw_prompt")
+        group_locked = msg_record.get("groupLocked")
+        cls_meta = msg_record.get("classificationMeta")
         msg_id = current_chat_db.add_message(
             room_id=clean_rid,
             role=role,
@@ -146,6 +148,8 @@ def _append_room_message(room_id: str, msg_record: dict) -> int | None:
             cost=cost,
             session_id=sid,
             group_id=gid,
+            group_locked=group_locked,
+            classification_meta=cls_meta,
             raw_prompt=raw_prompt,
             created_at=msg_record.get("createdAt"),
         )

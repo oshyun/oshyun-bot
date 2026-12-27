@@ -67,6 +67,8 @@ function _handleWsTurnStarted(data, targetRoom, liveState, isCurrentRoom, isThre
         text: data.userText,
         channel: data.channel || 'web',
         groupId: data.groupId || targetRoom.activeGroupId || undefined,
+        replyMeta: data.replyMeta || undefined,
+        classificationMeta: data.classificationMeta || undefined,
         sessionId: data.sessionId || undefined,
         rawPrompt: data.rawPrompt || undefined,
         createdAt: data.userCreatedAt || Date.now()
@@ -79,6 +81,8 @@ function _handleWsTurnStarted(data, targetRoom, liveState, isCurrentRoom, isThre
       if (qIdx !== -1) {
         if (data.userMsgId) targetRoom.messages[qIdx].id = data.userMsgId;
         if (data.rawPrompt) targetRoom.messages[qIdx].rawPrompt = data.rawPrompt;
+        if (data.replyMeta && typeof data.replyMeta === 'object') targetRoom.messages[qIdx].replyMeta = data.replyMeta;
+        if (data.classificationMeta && typeof data.classificationMeta === 'object') targetRoom.messages[qIdx].classificationMeta = data.classificationMeta;
         delete targetRoom.messages[qIdx].queued;
         delete targetRoom.messages[qIdx].queuePos;
         delete targetRoom.messages[qIdx]._localPendingAt;

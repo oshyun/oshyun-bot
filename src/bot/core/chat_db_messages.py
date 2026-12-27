@@ -270,6 +270,8 @@ def _row_to_message_dict(
     }
     if iso_created_at:
         msg_dict["roomId"] = row["room_id"]
+    if isinstance(cls_meta, dict) and isinstance(cls_meta.get("replyMeta"), dict):
+        msg_dict["replyMeta"] = cls_meta["replyMeta"]
     if turn_titles_map and gid and gid in turn_titles_map:
         msg_dict["turnTitle"] = turn_titles_map[gid]
         msg_dict["containerTitle"] = turn_titles_map[gid]
