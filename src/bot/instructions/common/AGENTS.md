@@ -20,6 +20,7 @@
 - **코딩 저장소 (`AGENT_CODEDIR`)**: 격리 `git worktree`, 단위 테스트, `/simplify`, `main` merge, 재시작, `git push origin main` 필수. ACP 데몬(`acp_daemon.py`/`agy_acp.py`) 미수정 시 자가 종료 방지를 위해 `./scripts/restart.sh web`(필요 시 `cal`)만 실행.
 - **Android/앱 패치 OTA 자동 배포**: `android/` 변경 시 완료 전 `./scripts/publish_apk.sh --bump patch --notes "요약"` 및 `./scripts/check_ota_sync.sh` 필수(`versionCode`/`versionName` 상향 → APK 빌드 → 운영 `data/releases/` 배치 및 `latest.json` 갱신 → FCM 알림).
 - **정적 규칙 복사 금지**: 하위 세션은 작업공간의 `AGENTS.md`·`rules/`를 자동 로드한다. 위임 프롬프트에는 **과업 목표·핵심 요구사항·대상 파일/파라미터** 등 동적 컨텍스트만 전달한다.
+- **온디맨드 메모리 조회**: 기본 작업은 메모리 조회 없이 즉시 수행하고, 사용자 지시가 과거 문맥·기억을 알아야만 답할 수 있을 때에 한해 `session-ctl memory`로 온디맨드 조회한다.
 
 ## 2. 계층형 에이전트 귀속 맵
 - `__core__` (마스터): 최상위 순수 오케스트레이터 (`--parent __core__`).
