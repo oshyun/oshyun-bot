@@ -466,7 +466,19 @@ function renderMasterSubtaskTree(masterChildRooms) {
     `;
   };
 
-  // 미분류/단일건은 플랫 우선, 2건 이상 AI 주제 컨테이너는 최신 활동순 아코디언 카드로 그룹핑
+  // 미분류/단일건은 플랫, 2건 이상 AI 주제 컨테이너는 아코디언 카드로 구성 후 단일 최신 활동 시각(고정 우선) 기준으로 통합 정렬
+  const getRoomTs = (r) => (
+    typeof getRoomTimestamp === 'function'
+      ? getRoomTimestamp(r)
+      : (typeof parseTimestampMs === 'function' ? parseTimestampMs(r.updatedAt || r.createdAt) : Number(r.updatedAt || r.createdAt || 0))
+  );
+  const compareRooms = (a, b) => {
+    const pinA = a && a.pinned ? 1 : 0;
+    const pinB = b && b.pinned ? 1 : 0;
+    if (pinA !== pinB) return pinB - pinA;
+    return getRoomTs(b) - getRoomTs(a);
+  };
+
   const visibleRooms = filteredRooms.slice(0, 80);
   const containerBlocks = new Map();
   const rawBlocks = [];
@@ -474,41 +486,48 @@ function renderMasterSubtaskTree(masterChildRooms) {
   for (const r of visibleRooms) {
     const cid = r && r.containerId ? String(r.containerId).trim() : '';
     const ctitle = r && r.containerTitle ? String(r.containerTitle).trim() : '';
-    const ts = typeof getRoomTimestamp === 'function'
-      ? getRoomTimestamp(r)
-      : (typeof parseTimestampMs === 'function' ? parseTimestampMs(r.updatedAt || r.createdAt) : Number(r.updatedAt || r.createdAt || 0));
+    const ts = getRoomTs(r);
+    const isPinned = Boolean(r && r.pinned);
     if (cid && ctitle) {
       if (!containerBlocks.has(cid)) {
-        const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [], latestTs: ts };
+        const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [], latestTs: ts, hasPinned: isPinned };
         containerBlocks.set(cid, blk);
         rawBlocks.push(blk);
       }
       const blk = containerBlocks.get(cid);
       blk.rooms.push(r);
       if (ts > blk.latestTs) blk.latestTs = ts;
+      if (isPinned) blk.hasPinned = true;
     } else {
-      rawBlocks.push({ type: 'room', room: r, latestTs: ts });
+      rawBlocks.push({ type: 'room', room: r, latestTs: ts, hasPinned: isPinned });
     }
   }
 
-  const multiContainers = [];
-  const flatItems = [];
+  const unifiedBlocks = [];
   for (const blk of rawBlocks) {
     if (blk.type === 'room') {
-      flatItems.push({ room: blk.room, inlineTopicTitle: '' });
+      unifiedBlocks.push({ type: 'flat', room: blk.room, inlineTopicTitle: '', sortKey: blk.latestTs, hasPinned: blk.hasPinned });
     } else if (blk.rooms.length === 1) {
-      flatItems.push({ room: blk.rooms[0], inlineTopicTitle: blk.containerTitle });
+      unifiedBlocks.push({ type: 'flat', room: blk.rooms[0], inlineTopicTitle: blk.containerTitle, sortKey: blk.latestTs, hasPinned: blk.hasPinned });
     } else {
-      multiContainers.push(blk);
+      blk.rooms.sort(compareRooms);
+      unifiedBlocks.push({ ...blk, sortKey: blk.latestTs });
     }
   }
 
-  // 최신 활동 컨테이너가 위로 오도록 정렬
-  multiContainers.sort((a, b) => b.latestTs - a.latestTs);
+  unifiedBlocks.sort((a, b) => {
+    const pinA = a.hasPinned ? 1 : 0;
+    const pinB = b.hasPinned ? 1 : 0;
+    if (pinA !== pinB) return pinB - pinA;
+    return b.sortKey - a.sortKey;
+  });
 
-  const flatHtml = flatItems.map(item => renderRoomItemHtml(item.room, item.inlineTopicTitle)).join('');
-
-  const containersHtml = multiContainers.map((blk, idx) => {
+  let containerIdx = 0;
+  listEl.innerHTML = unifiedBlocks.map((blk) => {
+    if (blk.type === 'flat') {
+      return renderRoomItemHtml(blk.room, blk.inlineTopicTitle);
+    }
+    const idx = containerIdx++;
     const cKey = `flat__${activeFilter}__${blk.containerId}`;
     const legacyKeyMatch = Object.keys(window._topicContainerCollapsedMap).find(k => k.endsWith(`__${blk.containerId}`));
     const defaultCollapsed = idx >= 3; // 최신 3개 컨테이너 기본 펼침, 나머지는 기본 접힘
@@ -542,8 +561,6 @@ function renderMasterSubtaskTree(masterChildRooms) {
       </div>
     `;
   }).join('');
-
-  listEl.innerHTML = flatHtml + containersHtml;
 
   const runningRooms = Array.isArray(masterChildRooms) ? masterChildRooms.filter(isRoomRunning) : [];
   const totalCount = Array.isArray(masterChildRooms) ? masterChildRooms.length : 0;
