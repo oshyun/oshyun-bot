@@ -55,6 +55,9 @@ DOMAIN_ENV_MAPPINGS: list[tuple[str, str]] = [
     ("WEB__LOCKOUT_DURATION", "WEB_LOCKOUT_DURATION"),
     ("WEB__AUTH_DELAY", "WEB_AUTH_DELAY"),
 
+    # ── 토큰 버닝 (BURN__) ─────────────────────────────────────────────
+    ("BURN__ENABLED", "BURN_ENABLED"),
+
     # ── DuckDNS / 도메인 (DUCKDNS__) ──────────────────────────────────
     ("DUCKDNS__DOMAIN", "DUCKDNS_DOMAIN"),
     ("DUCKDNS__TOKEN", "DUCKDNS_TOKEN"),

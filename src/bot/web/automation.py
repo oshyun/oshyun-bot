@@ -395,8 +395,12 @@ async def handle_burn_run(request: web.Request) -> web.Response:
                 entry = burn_runner.schedule_burn_drain(start_at, model=model, floor_pct=floor_pct, task_id=task_id)
             except ValueError:
                 return web.json_response({"status": "error", "error": "startAt 은 ISO8601 형식이어야 합니다."}, status=400)
+            except RuntimeError as exc:
+                return web.json_response({"status": "error", "error": str(exc)}, status=403)
             await _broadcast_automation_update("burn")
             return web.json_response({"status": "ok", "scheduled": entry})
+        if not burn_runner.is_burn_enabled():
+            return web.json_response({"status": "error", "error": "토큰 버닝 기능이 비활성화되어 있습니다."}, status=403)
         started = burn_runner.start_burn_drain(
             bot=None, chat_id=0, send_to_chat=_notify_web_chat, vault_log=vault_log,
             model=model, floor_pct=floor_pct, task_id=task_id,

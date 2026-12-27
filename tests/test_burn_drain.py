@@ -94,5 +94,30 @@ class TestDrainSchedule(unittest.IsolatedAsyncioTestCase):
             br.schedule_burn_drain("not-a-date")
 
 
+class TestBurnDisabled(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_via_env_blocks_all_triggers(self):
+        state = {"drain_schedule": {"start_at": "2020-01-01T00:00:00+09:00", "fired": False}, "drain": {"active": True}}
+        with patch.dict("os.environ", {"BURN__ENABLED": "0"}), \
+             patch.object(br, "_get_burn_state", lambda: dict(state)), \
+             patch.object(br, "start_burn_drain", wraps=br.start_burn_drain) as start:
+            self.assertFalse(br.is_burn_enabled())
+            ok, reason, _ = br.evaluate_burn_condition(_usage(0.9), force=True)
+            self.assertFalse(ok)
+            self.assertIn("비활성화", reason)
+            self.assertFalse(br.start_burn_drain(bot=None, chat_id=0, send_to_chat=AsyncMock()))
+            self.assertFalse(await br.maybe_start_scheduled_drain(bot=None, chat_id=0, send_to_chat=AsyncMock()))
+            self.assertEqual(await br.recover_stuck_burn_tasks(bot=None, chat_id=0, send_to_chat=AsyncMock()), 0)
+            with self.assertRaises(RuntimeError):
+                br.schedule_burn_drain("2027-01-01T00:00:00+09:00")
+            self.assertEqual(start.call_count, 1)
+
+    async def test_disabled_via_state_file(self):
+        with patch.dict("os.environ", {}, clear=False), \
+             patch.object(br, "_get_burn_state", lambda: {"enabled": False}):
+            self.assertFalse(br.is_burn_enabled())
+            ok, _, _ = br.evaluate_burn_condition(_usage(0.9), force=False)
+            self.assertFalse(ok)
+
+
 if __name__ == "__main__":
     unittest.main()
