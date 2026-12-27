@@ -2,9 +2,22 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 워크트리에서 실행되더라도 운영 releases 디렉토리(메인 저장소 data/releases)에 배포되도록 공통 루트 해석
+GIT_COMMON_DIR="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null || true)"
+if [[ -n "$GIT_COMMON_DIR" ]]; then
+  if [[ "$GIT_COMMON_DIR" != /* ]]; then
+    GIT_COMMON_DIR="$(cd "$ROOT_DIR/$GIT_COMMON_DIR" && pwd)"
+  fi
+  MAIN_REPO_DIR="$(dirname "$GIT_COMMON_DIR")"
+else
+  MAIN_REPO_DIR="$ROOT_DIR"
+fi
 VERSION_FILE="$ROOT_DIR/android/version.properties"
-RELEASES_DIR="${DATA_DIR:-$ROOT_DIR/data}/releases"
+RELEASES_DIR="${DATA_DIR:-$MAIN_REPO_DIR/data}/releases"
 PY_BIN="$ROOT_DIR/.venv/bin/python3"
+if [[ ! -x "$PY_BIN" ]]; then
+  PY_BIN="$MAIN_REPO_DIR/.venv/bin/python3"
+fi
 if [[ ! -x "$PY_BIN" ]]; then
   PY_BIN="$(command -v python3)"
 fi
@@ -47,6 +60,20 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# 0. 병렬 워커 간 versionCode / latest.json 충돌 방지용 디렉토리 락
+mkdir -p "$RELEASES_DIR"
+LOCK_DIR="$RELEASES_DIR/.publish.lock"
+LOCK_WAIT=0
+while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+  LOCK_WAIT=$((LOCK_WAIT + 1))
+  if [[ "$LOCK_WAIT" -ge 120 ]]; then
+    echo "[publish_apk] 배포 락 획득 시간 초과(120초): $LOCK_DIR" >&2
+    exit 1
+  fi
+  sleep 1
+done
+trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
 
 # 1. version.properties 로드 및 선택적 bump
 read -r NEW_CODE NEW_NAME < <("$PY_BIN" - "$VERSION_FILE" "$BUMP" "$CUSTOM_VERSION_NAME" <<'PY'
