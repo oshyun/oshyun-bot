@@ -86,7 +86,7 @@
   <link rel="stylesheet" href="/css/layout-topbar.css?v=4">
   <link rel="stylesheet" href="/css/chat.css?v=53">
   <link rel="stylesheet" href="/css/a2ui.css?v=5">
-  <link rel="stylesheet" href="/css/chat-composer.css?v=5">
+  <link rel="stylesheet" href="/css/chat-composer.css?v=7">
   <link rel="stylesheet" href="/css/chat-turns.css?v=11">
   <link rel="stylesheet" href="/css/views-modals.css?v=30">
   <link rel="stylesheet" href="/css/responsive.css?v=28">
@@ -499,6 +499,7 @@
                 </div>
                 <button type="button" class="icon-btn reply-context-close" onclick="clearReplyContext()" title="이어서 답장 취소" aria-label="이어서 답장 취소">×</button>
               </div>
+              <div id="time-prompt-chips" class="time-prompt-chips" role="region" aria-label="시간대별 추천 프롬프트" hidden></div>
               <div id="composer-attachments" class="composer-attachments"></div>
               <div id="slash-command-menu" class="slash-command-menu" style="display:none;" role="listbox" aria-label="슬래시 커맨드 자동완성"></div>
               <div class="composer">
@@ -1778,7 +1779,8 @@
   <script src="/js/a2ui.js?v=2"></script>
   <script src="/js/markdown.js?v=28"></script>
   <script src="/js/image-lightbox.js?v=1"></script>
-  <script src="/js/composer.js?v=41"></script>
+  <script src="/js/composer.js?v=43"></script>
+  <script src="/js/prompt-suggestions.js?v=1"></script>
   <script src="/js/rooms-ui.js?v=42"></script>
   <script src="/js/room-config-bar.js?v=1"></script>
   <script src="/js/topbar-customizer.js?v=1"></script>
@@ -1786,14 +1788,14 @@
   <script src="/js/pwa-shortcut-modal.js?v=1"></script>
   <script src="/js/messages-subagent-parse.js?v=1"></script>
   <script src="/js/messages-subagents.js?v=4"></script>
-  <script src="/js/messages-actions.js?v=12"></script>
+  <script src="/js/messages-actions.js?v=13"></script>
   <script src="/js/user-nav-rail.js?v=2"></script>
   <script src="/js/messages-context-menu.js?v=1"></script>
   <script src="/js/messages.js?v=50"></script>
   <script src="/js/messages-flat-timeline.js?v=2"></script>
   <script src="/js/messages-flat-render.js?v=1"></script>
   <script src="/js/messages-turn-groups.js?v=1"></script>
-  <script src="/js/messages-turns.js?v=8"></script>
+  <script src="/js/messages-turns.js?v=9"></script>
   <script src="/js/gestures.js?v=30"></script>
   <script src="/js/voice.js?v=34"></script>
   <script src="/js/vault.js?v=27"></script>
@@ -1801,7 +1803,7 @@
   <script src="/js/settings-google.js?v=1"></script>
   <script src="/js/settings.js?v=32"></script>
   <script src="/js/prompts-center.js?v=28"></script>
-  <script src="/js/init.js?v=33"></script>
+  <script src="/js/init.js?v=34"></script>
   <script src="/js/automation.js?v=30"></script>
   <script src="/js/resizer.js?v=25"></script>
 </body>
