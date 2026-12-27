@@ -83,7 +83,7 @@ class MainActivity : AppCompatActivity() {
     private var lastImeVisible: Boolean? = null
     private var lastBackPressedMs = 0L
     @Volatile
-    private var webCanPullToRefresh = true
+    private var webCanPullToRefresh = false
     private val resetRefreshSpinnerRunnable = Runnable {
         if (::swipeRefreshLayout.isInitialized) {
             swipeRefreshLayout.isRefreshing = false
@@ -329,7 +329,7 @@ class MainActivity : AppCompatActivity() {
                     AppState.activeRoomId = ""
                     webCanPullToRefresh = false
                 } else {
-                    webCanPullToRefresh = true
+                    webCanPullToRefresh = false
                     AppState.pruneStaleRunningRooms(applicationContext)
                     syncFcmTokenWithServer()
                     if (!checkedUpdateOnLaunch) {

@@ -331,9 +331,17 @@ function initPullToRefresh() {
         pushNativePtrState(false);
         return;
       }
+      // 사이드바/내부 스크롤 컨테이너에서 스크롤이 진행 중이거나 최상단이 아니면 차단
       const scroller = getActiveScrollable(target);
       if (!scroller) {
-        pushNativePtrState(true);
+        pushNativePtrState(false);
+        return;
+      }
+      if (
+        scroller.closest &&
+        scroller.closest('#room-sidebar, .sidebar, #master-sidebar, .master-sidebar, #thread-slide-panel, #note-viewer-panel')
+      ) {
+        pushNativePtrState(false);
         return;
       }
       pushNativePtrState(getScrollTop(scroller) <= PTR_EDGE_TOLERANCE_PX);
@@ -345,7 +353,17 @@ function initPullToRefresh() {
       }
       syncNativePtrState(e.target);
     }, { passive: true });
-    window.addEventListener('scroll', () => {
+    window.addEventListener('scroll', (e) => {
+      const target = e.target;
+      if (
+        target &&
+        target.nodeType === 1 &&
+        target.closest &&
+        target.closest('#room-sidebar, .sidebar, #master-sidebar, .master-sidebar, #thread-slide-panel, #note-viewer-panel')
+      ) {
+        pushNativePtrState(false);
+        return;
+      }
       syncNativePtrState(null);
     }, { passive: true, capture: true });
     const scheduleNativePtrResync = () => {
