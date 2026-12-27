@@ -7,6 +7,7 @@ json_store 의 원자적 저장(tmp→replace)을 따른다. 스케줄러가 매
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import datetime
 
@@ -92,6 +93,11 @@ def update_schedule(sched_id: str, **fields) -> dict | None:
 
 def ensure_default_burn_schedule() -> dict | None:
     """schedules.json 에 토큰 버닝 스케줄이 없으면 매시 정각(0 * * * *) 기본 일반 스케줄을 등록한다."""
+    raw = os.getenv("BURN__ENABLED")
+    if raw is None:
+        raw = os.getenv("BURN_ENABLED")
+    if raw is not None and raw.strip().lower() in ("0", "false", "off", "no"):
+        return None
     items = list_all()
     if any(item.get("id") == "burn-auto" or item.get("kind") == "burn" for item in items):
         return None

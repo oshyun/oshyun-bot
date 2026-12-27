@@ -36,6 +36,19 @@ def _save_burn_state(state: dict[str, Any]) -> None:
     write_json_atomic(BURN_STATE_FILE, state, indent=2)
 
 
+_FALSY = frozenset({"0", "false", "off", "no"})
+
+
+def is_burn_enabled() -> bool:
+    """토큰 버닝 전역 활성 여부 (환경변수 BURN__ENABLED/BURN_ENABLED 또는 burn_state.json enabled)."""
+    raw = os.getenv("BURN__ENABLED")
+    if raw is None:
+        raw = os.getenv("BURN_ENABLED")
+    if raw is not None and raw.strip().lower() in _FALSY:
+        return False
+    return _get_burn_state().get("enabled") is not False
+
+
 def evaluate_burn_condition(
     usage_data: dict[str, Any] | None, *, force: bool = False
 ) -> tuple[bool, str, dict[str, Any]]:
@@ -43,6 +56,9 @@ def evaluate_burn_condition(
 
     반환값: (should_burn, reason, meta)
     """
+    if not is_burn_enabled():
+        return False, "토큰 버닝 기능이 비활성화되어 있습니다.", {}
+
     if force:
         return True, "사용자 수동 강제 실행", {}
 
@@ -533,6 +549,8 @@ async def recover_stuck_burn_tasks(
     1) 기존 세션 프로세스가 살아있으면 watch_agent 로 모니터링을 재개하고,
     2) 프로세스가 실행되고 있지 않으면 작업을 자동으로 즉시 다시 트리거한다.
     """
+    if not is_burn_enabled():
+        return 0
     running_tasks = [t for t in burn_todo.list_all() if t.get("status") == "running"]
     if not running_tasks:
         return 0
@@ -823,9 +841,9 @@ async def run_burn_drain(
 
 
 def start_burn_drain(**kwargs: Any) -> bool:
-    """드레인 루프를 백그라운드로 기동한다. 이미 실행 중이면 False."""
+    """드레인 루프를 백그라운드로 기동한다. 비활성화됐거나 이미 실행 중이면 False."""
     global _drain_task
-    if is_drain_running():
+    if not is_burn_enabled() or is_drain_running():
         return False
     _drain_task = asyncio.create_task(run_burn_drain(**kwargs))
     return True
@@ -835,6 +853,8 @@ def schedule_burn_drain(
     start_at: str, *, model: str | None = None, floor_pct: int = DRAIN_FLOOR_PCT, task_id: str | None = None,
 ) -> dict[str, Any]:
     """start_at(ISO8601) 시각 이후 스케줄러 루프가 드레인을 자동 기동하도록 예약한다."""
+    if not is_burn_enabled():
+        raise RuntimeError("토큰 버닝 기능이 비활성화되어 있습니다.")
     datetime.datetime.fromisoformat(start_at)  # 형식 검증(ValueError 전파)
     state = _get_burn_state()
     entry = {
@@ -848,7 +868,7 @@ def schedule_burn_drain(
 
 async def maybe_start_scheduled_drain(*, bot, chat_id: int, send_to_chat, vault_log=None) -> bool:
     """예약 시각 도래 또는 재시작으로 끊긴 활성 드레인을 감지해 기동한다(매분 호출용)."""
-    if is_drain_running():
+    if not is_burn_enabled() or is_drain_running():
         return False
     state = _get_burn_state()
     sched = state.get("drain_schedule") or {}
