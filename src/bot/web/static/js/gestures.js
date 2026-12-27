@@ -142,7 +142,12 @@ function initMobileSwipeGestures() {
 
 // ─── 모바일 당겨서 새로고침 (Pull to Refresh - 상단 당김 & 하단 당김 지원) ───
 const PTR_MAX_VISUAL_PX = 68;         // 인디케이터 최대 시각적 이동 한계
-const PTR_DAMPING_K = 480;            // 지수 감쇠(Asymptotic Rubber-band) 저항 계수 (유효 드래그 증가에 맞춘 비례 감쇠)
+const PTR_DAMPING_K = 260;            // 지수 감쇠(Asymptotic Rubber-band) 저항 계수
+const PTR_EDGE_TOLERANCE_PX = 4;      // 고해상도 DPR 서브픽셀 반올림 허용 오차 (상/하단 경계)
+const PTR_SCROLL_CANCEL_PX = 4;       // 터치 중 실제 스크롤로 간주하는 최소 scrollTop 변화량
+const PTR_OPPOSITE_CANCEL_PX = 16;    // 초기 미세 흔들림을 무시하고 반대 방향 스크롤로 취소하는 임계값
+const PTR_HORIZONTAL_CANCEL_PX = 18;  // 명확한 수평 스와이프로 간주해 PTR을 취소하는 최소 X 이동량
+const PTR_ANGLE_RATIO = 1.15;         // 수직 당김 방향 잠금 최소 비율 (한 손 엄지 대각선 당김 허용)
 
 let _ptrResetTimer = null;
 
@@ -184,6 +189,8 @@ function initPullToRefresh() {
 
   let startY = 0;
   let startX = 0;
+  let startScrollTop = 0;
+  let startDistFromBottom = 0;
   let startedAtTop = false;
   let startedAtBottom = false;
   let hasScrolledDuringTouch = false;
@@ -259,11 +266,11 @@ function initPullToRefresh() {
 
   function restoreScrollerAnchor() {
     if (!activeScroller || !pullDirection) return;
-    if (pullDirection === 'top' && activeScroller.scrollTop !== undefined && activeScroller.scrollTop < 2) {
+    if (pullDirection === 'top' && activeScroller.scrollTop !== undefined && activeScroller.scrollTop <= PTR_EDGE_TOLERANCE_PX) {
       activeScroller.scrollTop = 0;
     } else if (pullDirection === 'bottom' && activeScroller.scrollTop !== undefined) {
       const maxTop = Math.max(0, activeScroller.scrollHeight - activeScroller.clientHeight);
-      if (maxTop - activeScroller.scrollTop < 2) {
+      if (maxTop - activeScroller.scrollTop <= PTR_EDGE_TOLERANCE_PX) {
         activeScroller.scrollTop = maxTop;
       }
     }
@@ -288,7 +295,7 @@ function initPullToRefresh() {
       target &&
       target.closest &&
       target.closest(
-        'textarea, input, select, button, a, pre, code, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
+        'textarea, input, select, button, pre, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
       )
     );
   }
@@ -322,7 +329,7 @@ function initPullToRefresh() {
         pushNativePtrState(false);
         return;
       }
-      pushNativePtrState(getScrollTop(scroller) <= 1);
+      pushNativePtrState(getScrollTop(scroller) <= PTR_EDGE_TOLERANCE_PX);
     };
     window.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) {
@@ -364,7 +371,8 @@ function initPullToRefresh() {
       return;
     }
 
-    // 입력창, 컴포저, 모달, 버튼, 코드블록, 슬라이드 패널, 사이드바 등 인터랙티브 영역 터치 시 무시
+    // 입력창, 컴포저, 모달, 버튼, 코드블록(pre), 슬라이드 패널, 사이드바 등 인터랙티브 영역 터치 시 무시
+    // (인라인 a/code는 단순 탭에 간섭하지 않으므로 허용해 채팅 본문 위에서도 자연스럽게 당길 수 있게 함)
     const target = e.target;
     if (isPtrInteractiveTarget(target)) {
       isEligible = false;
@@ -381,10 +389,9 @@ function initPullToRefresh() {
     const scrollTop = getScrollTop(scroller);
     const distFromBottom = getDistFromBottom(scroller);
 
-    // 터치 시작 시점에 이미 최상단(<= 1px) 또는 최하단(<= 1px)에 정지해 있었는지 엄격히 확인
-    // (스크롤 도중 경계에 도달한 제스처가 곧바로 새로고침으로 이어지는 오작동을 원천 차단)
-    startedAtTop = scrollTop <= 1;
-    startedAtBottom = distFromBottom <= 1;
+    // 고해상도 DPR 반올림 오차(1~3px)를 고려해 최상단/최하단 정지 여부를 판정
+    startedAtTop = scrollTop <= PTR_EDGE_TOLERANCE_PX;
+    startedAtBottom = distFromBottom <= PTR_EDGE_TOLERANCE_PX;
 
     if (!startedAtTop && !startedAtBottom) {
       isEligible = false;
@@ -394,6 +401,8 @@ function initPullToRefresh() {
     activeScroller = scroller;
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
+    startScrollTop = scrollTop;
+    startDistFromBottom = distFromBottom;
     hasScrolledDuringTouch = false;
     isEligible = true;
     isPulling = false;
@@ -421,46 +430,58 @@ function initPullToRefresh() {
     // 실시간 스크롤 위치 재검증
     const curScrollTop = getScrollTop(activeScroller);
     const curDistBottom = getDistFromBottom(activeScroller);
-    const nowAtTop = curScrollTop <= 1;
-    const nowAtBottom = curDistBottom <= 1;
+    const nowAtTop = curScrollTop <= PTR_EDGE_TOLERANCE_PX;
+    const nowAtBottom = curDistBottom <= PTR_EDGE_TOLERANCE_PX;
+    const movedFromTop = (curScrollTop - startScrollTop) > PTR_SCROLL_CANCEL_PX;
+    const movedFromBottom = (curDistBottom - startDistFromBottom) > PTR_SCROLL_CANCEL_PX;
 
-    // 터치 시작 후 내부 컨텐츠가 실제로 스크롤되었으면 이번 제스처는 일반 스크롤로 간주하여 PTR 영구 취소
-    if (!nowAtTop && startedAtTop) {
-      hasScrolledDuringTouch = true;
-    }
-    if (!nowAtBottom && startedAtBottom) {
-      hasScrolledDuringTouch = true;
-    }
-    if (hasScrolledDuringTouch || (!nowAtTop && !nowAtBottom)) {
-      cancelPull();
-      return;
-    }
+    // 아직 당기기 방향이 잠기지 않았을 때만 스크롤 이탈 검사 수행
+    // (짧은 화면에서 startedAtTop && startedAtBottom이 동시에 true여도 드래그 반대쪽 경계 흔들림으로 취소되지 않게 함)
+    if (!pullDirection) {
+      if (totalDy > 0 && startedAtTop && !nowAtTop && movedFromTop) {
+        hasScrolledDuringTouch = true;
+      } else if (totalDy < 0 && startedAtBottom && !nowAtBottom && movedFromBottom) {
+        hasScrolledDuringTouch = true;
+      } else if (!nowAtTop && !nowAtBottom && (movedFromTop || movedFromBottom)) {
+        hasScrolledDuringTouch = true;
+      }
+      if (hasScrolledDuringTouch) {
+        cancelPull();
+        return;
+      }
 
-    // 수평 이동이 우세하면(사이드바 드로어/메모리 패널 스와이프 등) 즉시 PTR 취소
-    if (!isPulling && totalDx > 10 && totalDx * 1.25 > Math.abs(totalDy)) {
-      cancelPull();
-      return;
-    }
+      // 수평 이동이 명확히 우세하면(사이드바 드로어/메모리 패널 스와이프 등) 즉시 PTR 취소
+      if (totalDx > PTR_HORIZONTAL_CANCEL_PX && totalDx > Math.abs(totalDy) * 1.25) {
+        cancelPull();
+        return;
+      }
 
-    // 스크롤 가능한 컨텐츠가 있는 방향으로 밀면 일반 스크롤이므로 즉시 PTR 취소
-    const canCurrentlyScrollDown = curDistBottom > 1;
-    const canCurrentlyScrollUp = curScrollTop > 1;
-    if (!isPulling && ((canCurrentlyScrollDown && totalDy < -4) || (canCurrentlyScrollUp && totalDy > 4))) {
-      cancelPull();
-      return;
+      // 스크롤 가능한 방향으로 임계값 이상 밀면 일반 스크롤로 간주하여 PTR 취소
+      // (엄지 첫 터치의 4~5px 미세 흔들림으로 오취소되지 않도록 여유 확보)
+      const canCurrentlyScrollDown = curDistBottom > PTR_EDGE_TOLERANCE_PX;
+      const canCurrentlyScrollUp = curScrollTop > PTR_EDGE_TOLERANCE_PX;
+      if (
+        (canCurrentlyScrollDown && (totalDy < -PTR_OPPOSITE_CANCEL_PX || movedFromTop)) ||
+        (canCurrentlyScrollUp && (totalDy > PTR_OPPOSITE_CANCEL_PX || movedFromBottom))
+      ) {
+        cancelPull();
+        return;
+      }
     }
 
     const thresholdPx = typeof getPtrTriggerThresholdPx === 'function' ? getPtrTriggerThresholdPx() : 240;
-    const deadzonePx = typeof getPtrDeadzonePx === 'function' ? getPtrDeadzonePx(thresholdPx) : 72;
+    const deadzonePx = typeof getPtrDeadzonePx === 'function'
+      ? getPtrDeadzonePx(thresholdPx)
+      : Math.min(36, Math.max(18, Math.round(thresholdPx * 0.14)));
 
-    // 데드존을 넘기 전까지는 절대 e.preventDefault()를 호출하거나 방향을 잠그지 않음
+    // 데드존을 넘기 전까지는 방향을 잠그지 않아 일반 스크롤/탭과 충돌 방지
     if (!pullDirection) {
-      if (startedAtTop && nowAtTop && totalDy >= deadzonePx && totalDy > totalDx * 1.6) {
+      if (startedAtTop && nowAtTop && totalDy >= deadzonePx && totalDy > totalDx * PTR_ANGLE_RATIO) {
         pullDirection = 'top';
         ptrIndicator.classList.remove('from-bottom', 'returning');
         ptrIndicator.style.top = '';
         ptrIndicator.style.bottom = '';
-      } else if (startedAtBottom && nowAtBottom && -totalDy >= deadzonePx && -totalDy > totalDx * 1.6) {
+      } else if (startedAtBottom && nowAtBottom && -totalDy >= deadzonePx && -totalDy > totalDx * PTR_ANGLE_RATIO) {
         pullDirection = 'bottom';
         ptrIndicator.classList.remove('returning');
         ptrIndicator.classList.add('from-bottom');
@@ -496,7 +517,7 @@ function initPullToRefresh() {
     const pullDist = calcDampedPullDist(effectiveDy);
     const offsetY = isBottom ? (50 - pullDist) : (pullDist - 50);
     ptrIndicator.style.transform = `translate3d(0, ${offsetY}px, 0)`;
-    ptrIndicator.style.opacity = String(Math.min(effectiveDy / 50, 1));
+    ptrIndicator.style.opacity = String(Math.min(effectiveDy / 32, 1));
 
     if (signedDy >= thresholdPx) {
       if (!ptrIndicator.classList.contains('ready')) {

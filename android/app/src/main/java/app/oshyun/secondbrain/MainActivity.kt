@@ -143,14 +143,7 @@ class MainActivity : AppCompatActivity() {
             cameraPhotoUri = null
 
             val uris = if (result.resultCode == Activity.RESULT_OK) {
-                val parsed = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-                if (!parsed.isNullOrEmpty()) {
-                    parsed
-                } else if (capturedFile != null && capturedFile.exists() && capturedFile.length() > 0L && capturedUri != null) {
-                    arrayOf(capturedUri)
-                } else {
-                    null
-                }
+                extractFileChooserUris(result.resultCode, result.data, capturedFile, capturedUri)
             } else {
                 runCatching { capturedFile?.delete() }
                 null
@@ -400,15 +393,25 @@ class MainActivity : AppCompatActivity() {
                 this@MainActivity.filePathCallback?.onReceiveValue(null)
                 this@MainActivity.filePathCallback = filePathCallback
 
-                val baseIntent = fileChooserParams?.createIntent()
-                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-
                 val acceptTypes = fileChooserParams?.acceptTypes.orEmpty()
                 val wantsCamera = acceptTypes.isEmpty() || acceptTypes.any {
                     it.isBlank() || it == "*/*" || it.startsWith("image/")
+                }
+
+                val baseIntent = (fileChooserParams?.createIntent()
+                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = if (wantsCamera) "image/*" else "*/*"
+                    }).apply {
+                    if (action == Intent.ACTION_GET_CONTENT) {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                    if (type.isNullOrBlank()) {
+                        type = if (wantsCamera) "image/*" else "*/*"
+                    }
+                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
                 }
 
                 val extraIntents = mutableListOf<Intent>()
@@ -723,6 +726,29 @@ class MainActivity : AppCompatActivity() {
             lastBackPressedMs = now
             Toast.makeText(this, "한 번 더 누르면 앱이 종료됩니다.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun extractFileChooserUris(
+        resultCode: Int,
+        data: Intent?,
+        capturedFile: File?,
+        capturedUri: Uri?,
+    ): Array<Uri>? {
+        val collected = linkedSetOf<Uri>()
+        data?.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { collected.add(it) }
+            }
+        }
+        data?.data?.let { collected.add(it) }
+        if (collected.isEmpty()) {
+            WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                ?.forEach { uri -> if (uri != null) collected.add(uri) }
+        }
+        if (collected.isEmpty() && capturedFile != null && capturedFile.exists() && capturedFile.length() > 0L && capturedUri != null) {
+            collected.add(capturedUri)
+        }
+        return if (collected.isNotEmpty()) collected.toTypedArray() else null
     }
 
     private fun buildCameraCaptureIntent(): Intent? {
