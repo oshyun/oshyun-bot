@@ -545,14 +545,16 @@ msgContainer.appendChild(fakeSlotCard);
 
 ctx.handleWsEvent({ type: 'started', seq: 12, roomId: 'room-sub-1', jobId: 'j-1' });
 ctx.handleWsEvent({ type: 'agent_step', seq: 14, roomId: 'room-sub-1', jobId: 'j-1', step: { kind: 'tool_call', tool: 'read_file', title: 'read_file: ws.js', status: 'running' } });
-ctx.handleWsEvent({ type: 'progress', seq: 15, roomId: 'room-sub-1', jobId: 'j-1', feed: '생각하는 중… (5s)' });
-const writesAfterFirst = fakePreviewEl.innerHTMLWriteCount;
-assert.ok(writesAfterFirst >= 1, '최초 step 도착 시 live preview가 갱신되어야 함');
-assert.strictEqual(fakeSkelEl.style.display, 'none', '실시간 프리뷰가 채워지면 스켈레톤 바가 숨겨져야 함');
-ctx.handleWsEvent({ type: 'progress', seq: 16, roomId: 'room-sub-1', jobId: 'j-1', feed: '생각하는 중… (6s)' });
-assert.strictEqual(fakePreviewEl.innerHTMLWriteCount, writesAfterFirst, '동일한 live preview HTML은 중복 innerHTML 쓰기(DOM thrash)를 건너뛰어야 함');
+assert.strictEqual(ctx.roomLiveStates['room-sub-1'].feed, 'read_file: ws.js', 'agent_step은 상단 단일 feed 줄을 갱신해야 함');
+ctx.handleWsEvent({ type: 'progress', seq: 15, roomId: 'room-sub-1', jobId: 'j-1', feed: '생각하는 중… (6s)' });
 ctx.handleWsEvent({ type: 'progress', seq: 13, roomId: 'room-sub-1', jobId: 'j-1', feed: '생각하는 중… (2s)' }); // stale seq!
 assert.strictEqual(ctx.roomLiveStates['room-sub-1'].feed, '생각하는 중… (6s)', '오래된 seq의 progress 이벤트는 무시되어야 함');
+ctx.handleWsEvent({ type: 'stream_chunk', seq: 16, roomId: 'room-sub-1', jobId: 'j-1', text: '실시간 분석 중…' });
+const writesAfterFirst = fakePreviewEl.innerHTMLWriteCount;
+assert.ok(writesAfterFirst >= 1, '최초 stream 도착 시 live preview가 갱신되어야 함');
+assert.strictEqual(fakeSkelEl.style.display, 'none', '실시간 프리뷰가 채워지면 스켈레톤 바가 숨겨져야 함');
+ctx.handleWsEvent({ type: 'progress', seq: 17, roomId: 'room-sub-1', jobId: 'j-1', feed: '생각하는 중… (7s)' });
+assert.strictEqual(fakePreviewEl.innerHTMLWriteCount, writesAfterFirst, '동일한 live preview HTML은 중복 innerHTML 쓰기(DOM thrash)를 건너뛰어야 함');
 
 // 3. 비순차 완료: 202번이 먼저 완료되어도 순서는 201(실행 중) -> 202(완료) 유지 + 단일 리렌더(더블 렌더 없음)!
 const beforeResultRenderCount = renderCallCount;

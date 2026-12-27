@@ -539,7 +539,7 @@ console.log(JSON.stringify({
         self.assertTrue(data["pendingSec703HasThreadBtn"])
         self.assertFalse(data["pendingSec703HasOpenRoomBtn"])
         self.assertTrue(data["pendingSec703HasFeed"])
-        self.assertTrue(data["pendingSec703HasStep"])
+        self.assertFalse(data["pendingSec703HasStep"])
         self.assertTrue(data["pendingSec703HasStream"])
 
 

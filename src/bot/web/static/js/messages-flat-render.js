@@ -104,9 +104,6 @@ function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj =
     : Boolean(childLive && childLive.isRunning);
   if (!ownsLive) return '';
   const subRoom = typeof getRoomById === 'function' ? getRoomById(childRoomId) : null;
-  const parts = [];
-
-  const steps = childLive && Array.isArray(childLive.steps) ? childLive.steps : [];
   let streamPreview = childLive && typeof childLive.streamText === 'string' ? childLive.streamText.trim() : '';
   // 새 턴이 실행 중일 때 이전 턴의 완료/방향전환(steer) 메시지가 실시간 미리보기로 중복 노출되지 않도록
   // 반드시 현재 턴의 asstMsgId 와 일치하는 경우에만 DB 메시지에서 보완 조회한다.
@@ -117,39 +114,13 @@ function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj =
     }
   }
 
-  const activeFeed = String((childLive && childLive.feed) || '').trim();
-  if (steps.length > 0) {
-    const stepLimit = streamPreview ? 2 : 3;
-    const seenTitles = new Set();
-    if (activeFeed) seenTitles.add(activeFeed);
-    const dedupedSteps = [];
-    for (let i = steps.length - 1; i >= 0 && dedupedSteps.length < stepLimit; i -= 1) {
-      const st = steps[i];
-      const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
-      if (!title || seenTitles.has(title)) continue;
-      seenTitles.add(title);
-      dedupedSteps.unshift(st);
-    }
-    if (dedupedSteps.length > 0) {
-      const recentSteps = dedupedSteps.map(st => {
-        const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
-        const status = st && st.status ? String(st.status) : 'running';
-        const isDone = status === 'done' || status === 'completed';
-        const isErr = status === 'error' || status === 'failed';
-        const iconCls = isErr ? 'is-error' : (isDone ? 'is-done' : 'is-running');
-        return `<div class="slot-live-step-item"><span class="flat-delegation-dot ${iconCls}" aria-hidden="true"></span><span class="slot-live-step-text">${escapeHtml(title)}</span></div>`;
-      }).join('');
-      parts.push(`<div class="slot-live-steps-list">${recentSteps}</div>`);
-    }
-  }
-
-  if (streamPreview) {
-    const renderedHtml = typeof formatMarkdown === 'function'
-      ? formatMarkdown(streamPreview)
-      : escapeHtml(streamPreview);
-    parts.push(`<div class="slot-live-stream-rendered is-streaming">${renderedHtml}</div>`);
-  }
-  return parts.join('');
+  // 현재 실행 중인 도구 1줄은 상단 .slot-placeholder-top(liveFeed)에서만 표시하고,
+  // 미리보기 영역에는 스트리밍 응답 본문만 노출한다.
+  if (!streamPreview) return '';
+  const renderedHtml = typeof formatMarkdown === 'function'
+    ? formatMarkdown(streamPreview)
+    : escapeHtml(streamPreview);
+  return `<div class="slot-live-stream-rendered is-streaming">${renderedHtml}</div>`;
 }
 
 function _resolveSubagentSectionTitle(m, meta, label, childRoomId) {

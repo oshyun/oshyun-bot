@@ -171,7 +171,7 @@ const steerSlotHtml = ctx._buildSlotLivePreviewHtml('room-steer-dup', 'mt-steer-
 if (steerSlotHtml.includes('방향이 전환') || steerSlotHtml.includes('slot-live-stream-rendered')) {{
   throw new Error('stale previous turn steer message leaked into active slot preview: ' + steerSlotHtml);
 }}
-if (!steerSlotHtml.includes('AppPrefs.kt')) throw new Error('current step should still render');
+if (steerSlotHtml !== '') throw new Error('preview body should stay empty when only running tool exists (shown in top single line): ' + steerSlotHtml);
 
 // 6. steer 안내 문구는 🔄 이모지 대신 깔끔한 SVG pill(.steer-notice-row)로 렌더링되어야 함
 const steerNoticeHtml = ctx.tryBuildSteerNoticeHtml('🔄 **[위젯 작업]** 후속 지시(steer)로 방향 전환되었습니다.');
