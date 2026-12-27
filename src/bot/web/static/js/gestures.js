@@ -319,14 +319,21 @@ function initPullToRefresh() {
         window.OshyunAndroid.setPullToRefreshEnabled(next);
       } catch (_) {}
     };
+    const isNativePtrBlockedTarget = (target) => Boolean(
+      target &&
+      target.closest &&
+      target.closest(
+        'textarea, input, select, pre, [contenteditable="true"], .composer-wrap, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
+      )
+    );
     const syncNativePtrState = (target) => {
-      if (isPtrBlockedByOverlay() || isPtrInteractiveTarget(target)) {
+      if (isPtrBlockedByOverlay() || isNativePtrBlockedTarget(target)) {
         pushNativePtrState(false);
         return;
       }
       const scroller = getActiveScrollable(target);
       if (!scroller) {
-        pushNativePtrState(false);
+        pushNativePtrState(true);
         return;
       }
       pushNativePtrState(getScrollTop(scroller) <= PTR_EDGE_TOLERANCE_PX);
@@ -338,8 +345,8 @@ function initPullToRefresh() {
       }
       syncNativePtrState(e.target);
     }, { passive: true });
-    window.addEventListener('scroll', (e) => {
-      syncNativePtrState(e.target);
+    window.addEventListener('scroll', () => {
+      syncNativePtrState(null);
     }, { passive: true, capture: true });
     const scheduleNativePtrResync = () => {
       requestAnimationFrame(() => syncNativePtrState(null));
@@ -347,9 +354,11 @@ function initPullToRefresh() {
     window.addEventListener('touchend', scheduleNativePtrResync, { passive: true });
     window.addEventListener('touchcancel', scheduleNativePtrResync, { passive: true });
     window.addEventListener('resize', scheduleNativePtrResync, { passive: true });
+    window.addEventListener('load', scheduleNativePtrResync, { passive: true });
     document.addEventListener('visibilitychange', scheduleNativePtrResync);
     window.syncNativePullToRefresh = () => syncNativePtrState(null);
     syncNativePtrState(null);
+    setTimeout(scheduleNativePtrResync, 300);
     return;
   }
 
