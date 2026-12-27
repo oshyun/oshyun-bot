@@ -35,9 +35,8 @@ if _current_tts_mode not in VALID_TTS_MODES:
     _current_tts_mode = DEFAULT_TTS_MODE
 
 VOICE_MODE_PROMPT_SUFFIX = (
-    "\n\n[음성 대화 모드 지침: 사용자가 실시간 음성으로 대화 중이다. "
-    "볼트 조회·수정은 평소처럼 정확히 수행하되, 답변은 귀로 듣기 편하도록 핵심 위주로 "
-    "자연스러운 구어체 2~4문장 이내로 간결하게 말하라. 표나 긴 코드 블록은 피하라.]"
+    "\n\n[음성 대화 모드: 일반 응답 원칙(참고문서 숨김·극단적 컴팩트·구조화 응답은 A2UI 카드 우선)과 동일하게 답하되, "
+    "TTS 낭독용 정제 텍스트는 서버가 별도로 처리한다.]"
 )
 
 
@@ -72,7 +71,7 @@ def _summarize_a2ui_for_speech(raw_json: str) -> str:
         c = str(node.get("c") or node.get("type") or "").lower().strip()
         d = node.get("d") if isinstance(node.get("d"), dict) else node
         if c in ("callout", "banner"):
-            msg = d.get("m") or d.get("message") or d.get("text") or ""
+            msg = d.get("m") or d.get("message") or d.get("text") or d.get("title") or ""
             if msg:
                 parts.append(str(msg))
         elif c in ("steps", "steplist", "checklist", "metrics", "metricgrid", "kv", "keyvalue"):
@@ -102,7 +101,7 @@ def clean_text_for_speech(markdown_text: str) -> str:
 
     cleaned = markdown_text
     cleaned = re.sub(
-        r"```a2ui\s*\n([\s\S]*?)```",
+        r"```a2ui\b\s*([\s\S]*?)```",
         lambda m: _summarize_a2ui_for_speech(m.group(1)),
         cleaned,
         flags=re.IGNORECASE,

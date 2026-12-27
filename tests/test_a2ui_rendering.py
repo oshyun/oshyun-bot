@@ -9,7 +9,7 @@ import unittest
 from bot.core.a2ui_parser import parse_a2ui_components, parse_a2ui_nodes
 from bot.master.memory_text import clean_memory_markdown
 from bot.web.push import _extract_final_a2ui_lines
-from bot.web.speech import clean_text_for_speech
+from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
 from bot.web.widget import clean_widget_body, extract_widget_blocks
 
 
@@ -108,6 +108,33 @@ class TestA2uiRendering(unittest.TestCase):
         self.assertIn("아침 루틴", spoken)
         self.assertIn("클렌저: 1펌프 세안", spoken)
         self.assertNotIn("```", spoken)
+
+    def test_speech_handles_single_line_broken_a2ui_and_code_block(self):
+        single_line = '```a2ui {"c":"callout","d":{"title":"완료","m":"배포 끝"}}```'
+        spoken_single = clean_text_for_speech(single_line)
+        self.assertIn("배포 끝", spoken_single)
+        self.assertNotIn('{"c":', spoken_single)
+
+        broken = '```a2ui\n{"c":"callout","d":{"m":"깨짐\n```'
+        spoken_broken = clean_text_for_speech(broken)
+        self.assertIn("화면의 요약 카드", spoken_broken)
+        self.assertNotIn('{"c":', spoken_broken)
+
+        title_only = '```a2ui\n{"c":"callout","d":{"title":"제목만 있음"}}\n```'
+        self.assertIn("제목만 있음", clean_text_for_speech(title_only))
+
+        code_md = "확인해 보세요.\n```python\nprint('hello')\n```"
+        spoken_code = clean_text_for_speech(code_md)
+        self.assertIn("코드 블록은 화면을 참고해 주세요.", spoken_code)
+        self.assertNotIn("print", spoken_code)
+
+    def test_voice_mode_prompt_follows_normal_a2ui_rules(self):
+        self.assertIn("A2UI", VOICE_MODE_PROMPT_SUFFIX)
+        self.assertIn("일반 응답 원칙", VOICE_MODE_PROMPT_SUFFIX)
+        self.assertIn("TTS", VOICE_MODE_PROMPT_SUFFIX)
+        self.assertNotIn("구어체", VOICE_MODE_PROMPT_SUFFIX)
+        self.assertNotIn("2~4문장", VOICE_MODE_PROMPT_SUFFIX)
+        self.assertNotIn("표나 긴 코드 블록은 피하라", VOICE_MODE_PROMPT_SUFFIX)
 
     def test_index_and_light_theme_tokens(self):
         with open(self.index_html, "r", encoding="utf-8") as f:
