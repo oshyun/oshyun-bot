@@ -129,6 +129,52 @@ class TestWidgetApi(unittest.TestCase):
         self.assertTrue(payload["blocks"])
         self.assertEqual(payload["blocks"][0]["type"], "callout")
         self.assertTrue(payload["createdAtLabel"])
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual([item["messageId"] for item in payload["items"]], [4, 2])
+        self.assertEqual(payload["items"][0]["blocks"][0]["type"], "callout")
+        self.assertEqual(payload["items"][1]["body"], "이전 응답")
+
+    def test_get_master_latest_payload_limits_to_recent_5_assistant_messages(self):
+        messages = []
+        for i in range(1, 8):
+            messages.append({"id": i * 10 - 1, "role": "user", "text": f"질문 {i}", "createdAt": 1700000000.0 + i * 2})
+            messages.append(
+                {
+                    "id": i * 10,
+                    "role": "assistant",
+                    "text": f"```a2ui\n{{\"c\":\"callout\",\"d\":{{\"title\":\"응답 {i}\",\"m\":\"본문 {i}\"}}}}\n```",
+                    "createdAt": 1700000001.0 + i * 2,
+                }
+            )
+        # 빈 assistant 응답은 건너뛴다
+        messages.append({"id": 999, "role": "assistant", "text": "   ", "createdAt": 1700000100.0})
+
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value={"messages": messages}
+        ):
+            payload = get_master_latest_payload()
+
+        self.assertEqual(payload["count"], 5)
+        self.assertEqual([item["messageId"] for item in payload["items"]], [70, 60, 50, 40, 30])
+        self.assertEqual(payload["messageId"], 70)
+        self.assertEqual(payload["items"][4]["blocks"][0]["title"], "응답 3")
+
+    def test_get_master_latest_payload_clamps_limit_param(self):
+        messages = [
+            {"id": i, "role": "assistant", "text": f"응답 {i}", "createdAt": 1700000000.0 + i}
+            for i in range(1, 15)
+        ]
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value={"messages": messages}
+        ):
+            p_low = get_master_latest_payload(limit=0)
+            p_high = get_master_latest_payload(limit=99)
+            p_three = get_master_latest_payload(limit=3)
+
+        self.assertEqual(p_low["count"], 1)
+        self.assertEqual(p_high["count"], 10)
+        self.assertEqual(p_three["count"], 3)
+        self.assertEqual([i["messageId"] for i in p_three["items"]], [14, 13, 12])
 
     def test_get_master_latest_payload_empty_when_no_assistant_messages(self):
         with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
@@ -139,6 +185,8 @@ class TestWidgetApi(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertFalse(payload["available"])
         self.assertIsNone(payload["messageId"])
+        self.assertEqual(payload["items"], [])
+        self.assertEqual(payload["count"], 0)
 
     def test_route_serves_master_latest_json(self):
         async def _run():
@@ -157,7 +205,7 @@ class TestWidgetApi(unittest.TestCase):
                 "createdAtLabel": "12:00",
                 "updatedAt": 1700000105.0,
             }
-            with patch("bot.web.widget.get_master_latest_payload", return_value=fake_payload):
+            with patch("bot.web.widget.get_master_latest_payload", return_value=fake_payload) as mock_get:
                 async with TestClient(TestServer(app)) as client:
                     resp = await client.get("/api/widget/master-latest")
                     self.assertEqual(resp.status, 200)
@@ -165,6 +213,15 @@ class TestWidgetApi(unittest.TestCase):
                     data = await resp.json()
                     self.assertEqual(data["messageId"], 99)
                     self.assertEqual(data["body"], "테스트 본문")
+                    mock_get.assert_called_with(room_id="__core__", limit=5)
+
+                    resp2 = await client.get("/api/widget/master-latest?limit=3&roomId=__core__")
+                    self.assertEqual(resp2.status, 200)
+                    mock_get.assert_called_with(room_id="__core__", limit=3)
+
+                    resp3 = await client.get("/api/widget/master-latest?limit=invalid")
+                    self.assertEqual(resp3.status, 200)
+                    mock_get.assert_called_with(room_id="__core__", limit=5)
 
         asyncio.run(_run())
 

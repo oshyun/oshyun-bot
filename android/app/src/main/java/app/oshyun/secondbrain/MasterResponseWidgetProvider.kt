@@ -63,6 +63,12 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                     }
                 }
             }
+            ACTION_PREV_PAGE -> switchPage(appCtx, delta = -1)
+            ACTION_NEXT_PAGE -> switchPage(appCtx, delta = +1)
+            ACTION_JUMP_PAGE -> {
+                val targetIndex = intent.getIntExtra(EXTRA_PAGE_INDEX, 0)
+                setPage(appCtx, targetIndex)
+            }
             ACTION_ITEM_CLICK -> handleItemClick(appCtx, intent)
         }
     }
@@ -127,6 +133,10 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_REFRESH = "app.oshyun.secondbrain.ACTION_REFRESH_MASTER_WIDGET"
         const val ACTION_ITEM_CLICK = "app.oshyun.secondbrain.ACTION_MASTER_WIDGET_ITEM_CLICK"
+        const val ACTION_PREV_PAGE = "app.oshyun.secondbrain.ACTION_MASTER_WIDGET_PREV_PAGE"
+        const val ACTION_NEXT_PAGE = "app.oshyun.secondbrain.ACTION_MASTER_WIDGET_NEXT_PAGE"
+        const val ACTION_JUMP_PAGE = "app.oshyun.secondbrain.ACTION_MASTER_WIDGET_JUMP_PAGE"
+        const val EXTRA_PAGE_INDEX = "extra_widget_page_index"
         const val EXTRA_ITEM_ACTION = "extra_widget_item_action"
         const val EXTRA_ITEM_KEY = "extra_widget_item_key"
         const val EXTRA_ACTION_PAYLOAD = "extra_widget_action_payload"
@@ -141,6 +151,10 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
         private const val REQ_VOICE = 3002
         private const val REQ_REFRESH = 3003
         private const val REQ_LIST_TEMPLATE = 3004
+        private const val REQ_PREV_PAGE = 3005
+        private const val REQ_NEXT_PAGE = 3006
+        private const val REQ_JUMP_PAGE_BASE = 3010
+        private const val MAX_DOT_INDICATORS = 5
         private const val COMPACT_HEIGHT_THRESHOLD_DP = 140
 
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -167,12 +181,35 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun switchPage(context: Context, delta: Int) {
+            val cache = AppPrefs.getMasterWidgetCache(context)
+            val items = AppPrefs.parseMasterWidgetItems(cache)
+            if (items.size <= 1) return
+            val next = (cache.pageIndex + delta).coerceIn(0, items.size - 1)
+            setPage(context, next)
+        }
+
+        private fun setPage(context: Context, targetIndex: Int) {
+            val cache = AppPrefs.getMasterWidgetCache(context)
+            val items = AppPrefs.parseMasterWidgetItems(cache)
+            if (items.isEmpty()) return
+            val clamped = targetIndex.coerceIn(0, items.size - 1)
+            AppPrefs.setMasterWidgetPageIndex(context, clamped)
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, MasterResponseWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                updateWidgets(context, manager, ids)
+                @Suppress("DEPRECATION")
+                manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_master_list)
+            }
+        }
+
         private suspend fun fetchAndRender(context: Context) {
             val reqSeq = fetchSeq.incrementAndGet()
             fetchMutex.withLock {
                 if (reqSeq < fetchSeq.get()) return
                 val serverUrl = AppPrefs.getServerUrl(context)
-                val json = ServerApiClient.fetchMasterLatest(serverUrl)
+                val json = ServerApiClient.fetchMasterLatest(serverUrl, limit = MAX_DOT_INDICATORS)
                 if (reqSeq < fetchSeq.get()) return
                 if (json != null && json.optBoolean("ok", false)) {
                     val msgId = if (json.has("messageId") && !json.isNull("messageId")) {
@@ -183,8 +220,9 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                     val summary = json.optString("summary", "").trim()
                     val body = json.optString("body", "").trim()
                     val blocksJson = json.optJSONArray("blocks")?.toString() ?: ""
+                    val itemsJson = json.optJSONArray("items")?.toString() ?: ""
                     val timeLabel = json.optString("createdAtLabel", "").trim()
-                    val available = json.optBoolean("available", body.isNotEmpty() || summary.isNotEmpty())
+                    val available = json.optBoolean("available", body.isNotEmpty() || summary.isNotEmpty() || itemsJson.isNotEmpty())
                     if (available) {
                         AppPrefs.setMasterWidgetCache(
                             context = context,
@@ -193,6 +231,8 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                             body = body.ifEmpty { summary },
                             blocksJson = blocksJson,
                             timeLabel = timeLabel,
+                            itemsJson = itemsJson,
+                            resetPage = true,
                             statusText = "",
                         )
                     } else {
@@ -203,6 +243,8 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
                             body = "",
                             blocksJson = "",
                             timeLabel = timeLabel,
+                            itemsJson = "",
+                            resetPage = true,
                             statusText = "아직 마스터 응답이 없습니다.",
                         )
                     }
@@ -274,11 +316,69 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_master_voice, voiceIntent)
             views.setOnClickPendingIntent(R.id.widget_master_refresh, refreshPendingIntent)
 
-            if (cache.timeLabel.isNotBlank()) {
-                views.setTextViewText(R.id.widget_master_time, cache.timeLabel)
+            val items = AppPrefs.parseMasterWidgetItems(cache)
+            val pageCount = items.size
+            val pageIndex = if (pageCount > 0) cache.pageIndex.coerceIn(0, pageCount - 1) else 0
+            val activeTimeLabel = items.getOrNull(pageIndex)?.timeLabel?.ifBlank { cache.timeLabel } ?: cache.timeLabel
+
+            if (activeTimeLabel.isNotBlank()) {
+                views.setTextViewText(R.id.widget_master_time, activeTimeLabel)
                 views.setViewVisibility(R.id.widget_master_time, View.VISIBLE)
             } else {
                 views.setViewVisibility(R.id.widget_master_time, View.GONE)
+            }
+
+            if (pageCount > 1) {
+                views.setViewVisibility(R.id.widget_master_pager, View.VISIBLE)
+                views.setTextViewText(R.id.widget_master_page_label, "${pageIndex + 1}/$pageCount")
+
+                val prevIntent = PendingIntent.getBroadcast(
+                    context,
+                    REQ_PREV_PAGE,
+                    Intent(context, MasterResponseWidgetProvider::class.java).apply { action = ACTION_PREV_PAGE },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                val nextIntent = PendingIntent.getBroadcast(
+                    context,
+                    REQ_NEXT_PAGE,
+                    Intent(context, MasterResponseWidgetProvider::class.java).apply { action = ACTION_NEXT_PAGE },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                views.setOnClickPendingIntent(R.id.widget_master_prev, prevIntent)
+                views.setOnClickPendingIntent(R.id.widget_master_next, nextIntent)
+                views.setInt(R.id.widget_master_prev, "setImageAlpha", if (pageIndex > 0) 255 else 75)
+                views.setInt(R.id.widget_master_next, "setImageAlpha", if (pageIndex < pageCount - 1) 255 else 75)
+
+                val dotIds = intArrayOf(
+                    R.id.widget_dot_0,
+                    R.id.widget_dot_1,
+                    R.id.widget_dot_2,
+                    R.id.widget_dot_3,
+                    R.id.widget_dot_4,
+                )
+                dotIds.forEachIndexed { idx, dotId ->
+                    if (idx < pageCount) {
+                        views.setViewVisibility(dotId, View.VISIBLE)
+                        views.setImageViewResource(
+                            dotId,
+                            if (idx == pageIndex) R.drawable.widget_dot_active else R.drawable.widget_dot_inactive,
+                        )
+                        val jumpIntent = PendingIntent.getBroadcast(
+                            context,
+                            REQ_JUMP_PAGE_BASE + idx,
+                            Intent(context, MasterResponseWidgetProvider::class.java).apply {
+                                action = ACTION_JUMP_PAGE
+                                putExtra(EXTRA_PAGE_INDEX, idx)
+                            },
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        )
+                        views.setOnClickPendingIntent(dotId, jumpIntent)
+                    } else {
+                        views.setViewVisibility(dotId, View.GONE)
+                    }
+                }
+            } else {
+                views.setViewVisibility(R.id.widget_master_pager, View.GONE)
             }
 
             if (cache.statusText.isNotBlank()) {

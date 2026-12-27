@@ -81,12 +81,13 @@ object ServerApiClient {
             postJson(serverUrl, "/api/chat/room/cancel", payload)
         }
 
-    suspend fun fetchMasterLatest(serverUrl: String): JSONObject? =
+    suspend fun fetchMasterLatest(serverUrl: String, limit: Int = 5): JSONObject? =
         withContext(Dispatchers.IO) {
             val cleanBase = serverUrl.trimEnd('/')
+            val safeLimit = limit.coerceIn(1, 10)
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL("$cleanBase/api/widget/master-latest").openConnection() as HttpURLConnection).apply {
+                conn = (URL("$cleanBase/api/widget/master-latest?limit=$safeLimit").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     instanceFollowRedirects = false
                     applyCommonHeaders(this, cleanBase)

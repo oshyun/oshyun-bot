@@ -13,6 +13,8 @@ object AppPrefs {
     private const val KEY_MASTER_WIDGET_BLOCKS = "master_widget_blocks_json"
     private const val KEY_MASTER_WIDGET_MSG_ID = "master_widget_message_id"
     private const val KEY_MASTER_WIDGET_TIME = "master_widget_time"
+    private const val KEY_MASTER_WIDGET_ITEMS = "master_widget_items_json"
+    private const val KEY_MASTER_WIDGET_PAGE_INDEX = "master_widget_page_index"
     private const val KEY_MASTER_WIDGET_STATUS = "master_widget_status"
     private const val KEY_MASTER_WIDGET_CHECKED_KEYS = "master_widget_checked_keys"
     private const val KEY_MASTER_WIDGET_EXPANDED_KEYS = "master_widget_expanded_keys"
@@ -59,14 +61,73 @@ object AppPrefs {
         prefs(context).edit().putString(KEY_NOTIFICATION_MODE, normalized).apply()
     }
 
+    data class MasterWidgetItem(
+        val messageId: String,
+        val summary: String,
+        val body: String,
+        val blocksJson: String,
+        val timeLabel: String,
+    )
+
     data class MasterWidgetCache(
         val messageId: String,
         val summary: String,
         val body: String,
         val blocksJson: String,
         val timeLabel: String,
+        val itemsJson: String,
+        val pageIndex: Int,
         val statusText: String,
     )
+
+    fun parseMasterWidgetItems(cache: MasterWidgetCache): List<MasterWidgetItem> {
+        val raw = cache.itemsJson.trim()
+        if (raw.isNotEmpty()) {
+            val parsed = runCatching {
+                val arr = org.json.JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val msgId = if (obj.has("messageId") && !obj.isNull("messageId")) {
+                            obj.optString("messageId", "").trim()
+                        } else {
+                            ""
+                        }
+                        val summary = obj.optString("summary", "").trim()
+                        val body = obj.optString("body", "").trim().ifEmpty { summary }
+                        val blocksJson = obj.optJSONArray("blocks")?.toString() ?: ""
+                        val timeLabel = obj.optString("createdAtLabel", "").trim()
+                        if (body.isNotEmpty() || blocksJson.isNotEmpty()) {
+                            add(
+                                MasterWidgetItem(
+                                    messageId = msgId,
+                                    summary = summary,
+                                    body = body,
+                                    blocksJson = blocksJson,
+                                    timeLabel = timeLabel,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val legacyBody = cache.body.trim().ifEmpty { cache.summary.trim() }
+        return if (legacyBody.isNotEmpty() || cache.blocksJson.isNotBlank()) {
+            listOf(
+                MasterWidgetItem(
+                    messageId = cache.messageId,
+                    summary = cache.summary,
+                    body = legacyBody,
+                    blocksJson = cache.blocksJson,
+                    timeLabel = cache.timeLabel,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+    }
 
     fun getMasterWidgetCache(context: Context): MasterWidgetCache {
         val p = prefs(context)
@@ -76,6 +137,8 @@ object AppPrefs {
             body = p.getString(KEY_MASTER_WIDGET_BODY, "") ?: "",
             blocksJson = p.getString(KEY_MASTER_WIDGET_BLOCKS, "") ?: "",
             timeLabel = p.getString(KEY_MASTER_WIDGET_TIME, "") ?: "",
+            itemsJson = p.getString(KEY_MASTER_WIDGET_ITEMS, "") ?: "",
+            pageIndex = p.getInt(KEY_MASTER_WIDGET_PAGE_INDEX, 0).coerceAtLeast(0),
             statusText = p.getString(KEY_MASTER_WIDGET_STATUS, "") ?: "",
         )
     }
@@ -87,6 +150,8 @@ object AppPrefs {
         body: String,
         blocksJson: String = "",
         timeLabel: String,
+        itemsJson: String = "",
+        resetPage: Boolean = true,
         statusText: String = "",
     ) {
         val p = prefs(context)
@@ -99,16 +164,43 @@ object AppPrefs {
             .putString(KEY_MASTER_WIDGET_BODY, body)
             .putString(KEY_MASTER_WIDGET_BLOCKS, blocksJson)
             .putString(KEY_MASTER_WIDGET_TIME, timeLabel)
+            .putString(KEY_MASTER_WIDGET_ITEMS, itemsJson)
             .putString(KEY_MASTER_WIDGET_STATUS, statusText)
-        // 새 메시지이거나 messageId가 비어 있어도 본문/블록이 달라지면 이전 토글 상태를 정리해 누적 방지
-        val contentChanged = body != prevBody || blocksJson != prevBlocks
-        val msgIdChanged = (messageId.isNotEmpty() && messageId != prevMsgId) ||
-            (messageId.isEmpty() && prevMsgId.isNotEmpty())
-        if (msgIdChanged || contentChanged) {
+        if (resetPage) {
+            editor.putInt(KEY_MASTER_WIDGET_PAGE_INDEX, 0)
+        }
+        // items 목록이 없는 구버전 캐시이거나 목록이 완전히 비워지면 이전 토글 상태를 정리한다.
+        // items 목록이 있을 때는 여전히 남아 있는 messageId의 체크/펼침 상태를 보존한다.
+        val parsedNewItems = parseMasterWidgetItems(
+            MasterWidgetCache(messageId, summary, body, blocksJson, timeLabel, itemsJson, 0, statusText),
+        )
+        if (parsedNewItems.isEmpty()) {
             editor.remove(KEY_MASTER_WIDGET_CHECKED_KEYS)
             editor.remove(KEY_MASTER_WIDGET_EXPANDED_KEYS)
+        } else if (itemsJson.isBlank()) {
+            val contentChanged = body != prevBody || blocksJson != prevBlocks
+            val msgIdChanged = (messageId.isNotEmpty() && messageId != prevMsgId) ||
+                (messageId.isEmpty() && prevMsgId.isNotEmpty())
+            if (msgIdChanged || contentChanged) {
+                editor.remove(KEY_MASTER_WIDGET_CHECKED_KEYS)
+                editor.remove(KEY_MASTER_WIDGET_EXPANDED_KEYS)
+            }
+        } else {
+            val validPrefixes = parsedNewItems.mapNotNull { item ->
+                item.messageId.takeIf { it.isNotBlank() }?.let { "$it:" }
+            }
+            if (validPrefixes.isNotEmpty()) {
+                val checked = getWidgetCheckedKeys(context).filter { key -> validPrefixes.any { key.startsWith(it) } }.toSet()
+                val expanded = getWidgetExpandedKeys(context).filter { key -> validPrefixes.any { key.startsWith(it) } }.toSet()
+                editor.putStringSet(KEY_MASTER_WIDGET_CHECKED_KEYS, checked)
+                editor.putStringSet(KEY_MASTER_WIDGET_EXPANDED_KEYS, expanded)
+            }
         }
         editor.apply()
+    }
+
+    fun setMasterWidgetPageIndex(context: Context, index: Int) {
+        prefs(context).edit().putInt(KEY_MASTER_WIDGET_PAGE_INDEX, index.coerceAtLeast(0)).apply()
     }
 
     fun getWidgetCheckedKeys(context: Context): Set<String> =
