@@ -225,6 +225,7 @@ class ACPStreamJsonWriter:
         self._step_counter = 0
         self._thought_chunks: list[str] = []
         self._text_chunks: list[str] = []
+        self._reset_text_on_next_chunk = False
         self._active_tools: dict[str, dict[str, Any]] = {}
         self._latest_usage: dict[str, int] = {}
         self._closed = False
@@ -258,6 +259,11 @@ class ACPStreamJsonWriter:
             chunk = _extract_chunk_text(update)
             if chunk:
                 self._thought_chunks.clear()
+                if self._reset_text_on_next_chunk:
+                    if not chunk.strip():
+                        return
+                    self._text_chunks.clear()
+                    self._reset_text_on_next_chunk = False
                 self._text_chunks.append(chunk)
                 self._emit({
                     "event": "step_update",
@@ -271,6 +277,8 @@ class ACPStreamJsonWriter:
         elif kind == "agent_thought_chunk":
             chunk = _extract_chunk_text(update)
             if chunk:
+                if self._text_chunks:
+                    self._reset_text_on_next_chunk = True
                 self._thought_chunks.append(chunk)
                 self._emit({
                     "event": "step_update",
@@ -292,6 +300,8 @@ class ACPStreamJsonWriter:
 
             info = self._active_tools.get(call_id)
             if info is None:
+                if self._text_chunks:
+                    self._reset_text_on_next_chunk = True
                 self._step_counter += 1
                 info = {
                     "step_index": self._step_counter,
@@ -312,6 +322,8 @@ class ACPStreamJsonWriter:
                     },
                 })
             if status in ("completed", "done", "failed", "error", "cancelled") and not info.get("finished"):
+                if self._text_chunks:
+                    self._reset_text_on_next_chunk = True
                 info["finished"] = True
                 dur = round(max(0.0, time.monotonic() - float(info["started_at"])), 3)
                 out_text = _extract_tool_output_text(update)
@@ -661,6 +673,7 @@ class ACPClient:
         text_chunks: list[str] = []
         feed_lines: list[str] = []
         latest_usage: dict[str, int] = {}
+        segment_state: dict[str, bool] = {"reset_on_next": False}
 
         async def _dispatch_notif(notif: dict[str, Any]) -> None:
             if notif.get("method") != "session/update":
@@ -669,7 +682,9 @@ class ACPClient:
             update = params.get("update") if isinstance(params.get("update"), dict) else params
             if stream_writer is not None:
                 stream_writer.handle_update(update)
-            await self._handle_notification(update, text_chunks, feed_lines, latest_usage, on_progress)
+            await self._handle_notification(
+                update, text_chunks, feed_lines, latest_usage, on_progress, segment_state
+            )
 
         try:
             while not req_task.done():
@@ -741,18 +756,28 @@ class ACPClient:
         feed_lines: list[str],
         latest_usage: dict[str, int],
         on_progress: ProgressCb | None,
+        segment_state: dict[str, bool] | None = None,
     ) -> None:
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
         if kind == "agent_message_chunk":
             chunk = _extract_chunk_text(update)
             if chunk:
+                if segment_state is not None and segment_state.get("reset_on_next"):
+                    if not chunk.strip():
+                        return
+                    text_chunks.clear()
+                    segment_state["reset_on_next"] = False
                 text_chunks.append(chunk)
         elif kind == "agent_thought_chunk":
             chunk = _extract_chunk_text(update).strip()
+            if chunk and segment_state is not None and text_chunks:
+                segment_state["reset_on_next"] = True
             if chunk and on_progress is not None:
                 feed_lines.append(f"💭 {chunk[:120]}")
                 await on_progress("\n".join(feed_lines[-20:]))
         elif kind in ("tool_call", "tool_call_update"):
+            if segment_state is not None and text_chunks:
+                segment_state["reset_on_next"] = True
             title = str(update.get("title") or update.get("name") or update.get("tool") or "도구 실행")
             status = str(update.get("status") or "")
             if on_progress is not None:

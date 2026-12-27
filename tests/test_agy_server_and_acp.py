@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import bot.engine.agent_engine as agent_engine
 import bot.engine.engine_drivers as engine_drivers
-from bot.engine.agy_acp import ACPTransportError, AGYACPEngine, run_acp_turn
+from bot.engine.agy_acp import ACPStreamJsonWriter, ACPTransportError, AGYACPEngine, run_acp_turn
 
 
 class TestAgyCliBuildCmd(unittest.TestCase):
@@ -192,6 +192,54 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("--server", call_cmds[0])
                 self.assertEqual(out["result"], "폴백 성공")
                 self.assertEqual(out["session_id"], "s-fb")
+
+    def test_acp_stream_writer_resets_intermediate_text_after_tool_and_preserves_before_final(self):
+        """AcpStreamJsonWriter 는 도구/사고 이후 최종 답변이 시작되면 중간 문구를 제거하고, 미완료 시에는 보존한다."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_file = os.path.join(tmpdir, "out.jsonl")
+            writer = ACPStreamJsonWriter(out_file, model="gemini-helium")
+            writer.open()
+            writer.emit_init("sess-seg")
+            writer.handle_update({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc-1",
+                "name": "run_command",
+                "status": "in_progress",
+            })
+            writer.handle_update({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "단위 테스트 대기 중입니다."},
+            })
+            writer.handle_update({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tc-1",
+                "status": "completed",
+            })
+            # 최종 답변이 오기 전에는 진행 문구가 보존됨(취소/실패 대비)
+            self.assertEqual(writer.accumulated_text, "단위 테스트 대기 중입니다.")
+
+            # 공백 청크만으로는 초기화되지 않고 실제 최종 답변 시작 시 교체됨
+            writer.handle_update({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "  \n"},
+            })
+            self.assertEqual(writer.accumulated_text, "단위 테스트 대기 중입니다.")
+
+            writer.handle_update({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "최종 "},
+            })
+            writer.handle_update({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "답변입니다."},
+            })
+            writer.emit_result(status="OK")
+            writer.close()
+
+            with open(out_file, encoding="utf-8") as f:
+                events = [json.loads(line) for line in f if line.strip()]
+            result_ev = [ev for ev in events if ev.get("event") == "result"][-1]
+            self.assertEqual(result_ev["result"]["response"], "최종 답변입니다.")
 
 
 if __name__ == "__main__":

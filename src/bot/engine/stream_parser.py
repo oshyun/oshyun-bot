@@ -256,6 +256,9 @@ def _parse_stream(
     result_event: dict = {}
     token_usage: dict = {}
     agy_text_deltas: list[str] = []
+    agy_final_deltas: list[str] = []
+    agy_reset_on_next: bool = False
+    agy_had_segment_reset: bool = False
     agy_turn_has_error: bool = False
     turn_is_error: bool = False
     _RUNTIME_ABORT_ERROR_MARKERS = (
@@ -301,10 +304,21 @@ def _parse_stream(
             st = su.get("step_type")
             if st == "error_message":
                 agy_turn_has_error = True
+            elif st in ("tool", "thought"):
+                if agy_final_deltas:
+                    agy_reset_on_next = True
             elif st == "agent_response":
                 delta = su.get("text_delta")
                 if delta and isinstance(delta, str):
                     agy_text_deltas.append(delta)
+                    if agy_reset_on_next:
+                        if delta.strip():
+                            agy_final_deltas.clear()
+                            agy_reset_on_next = False
+                            agy_had_segment_reset = True
+                            agy_final_deltas.append(delta)
+                    else:
+                        agy_final_deltas.append(delta)
                     agy_turn_has_error = False
         elif event_name == "result":
             result_event = ev
@@ -343,6 +357,19 @@ def _parse_stream(
             elif isinstance(res_obj, str) and res_obj.strip():
                 result_text = res_obj.strip()
                 session_id = ev.get("session_id") or ev.get("conversation_id") or session_id
+
+    # 정상 완료 시 도구/사고 경계 이전의 중간 진행·계획성 문구가 result.response 에 합쳐진 경우
+    # 마지막 응답 세그먼트만 남긴다 (오류/취소 시에는 진행 내용 보존).
+    is_error_turn = turn_is_error or bool(result_event.get("is_error"))
+    if not is_error_turn and agy_had_segment_reset:
+        final_segment = "".join(agy_final_deltas).strip()
+        all_concat = "".join(agy_text_deltas).strip()
+        if final_segment and (
+            not result_text
+            or result_text == _NO_RESULT_TEXT
+            or result_text == all_concat
+        ):
+            result_text = final_segment
 
     # AGY 스트림에서 최종 result.response 가 비어있거나 누락된 경우, 스트리밍 delta 누적본으로 폴백
     if (not result_text or result_text == _NO_RESULT_TEXT) and agy_text_deltas:
