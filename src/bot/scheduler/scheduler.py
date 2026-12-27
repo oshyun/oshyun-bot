@@ -108,55 +108,31 @@ def build_master_schedule_prompt(
 
     lines = [
         "[정기 스케줄 실행 요청]",
-        f"- 스케줄 ID: {sid}",
+        f"- 스케줄 ID: {sid} | 주기: {cron_expr} | {trigger_label}",
         f"- 설명: {desc}",
-        f"- 실행 주기(cron): {cron_expr}",
-        f"- 트리거 유형: {trigger_label}",
-        f"- 권장 위임 에이전트: {target_label}",
-        f"- 지정 모델: {model or '(기본 정책)'}",
-    ]
-    if effort:
-        lines.append(f"- 추론 강도(effort): {effort}")
-    lines.extend([
+        f"- 권장 위임 에이전트: {target_label} | 모델: {model or '(기본)'}" + (f" | effort: {effort}" if effort else ""),
         "",
-        "[수행할 작업 지시]",
+        "[작업 지시]",
         prompt or desc,
-    ])
+    ]
     if usage_report is not None:
-        lines.extend(["", "[사전 조회된 AGY 사용량 리포트]", usage_report])
+        lines.extend(["", "[AGY 사용량 리포트]", usage_report])
     if mail_report is not None:
-        lines.extend(["", "[사전 수신된 메일 동기화 현황]", mail_report])
+        lines.extend(["", "[메일 동기화 현황]", mail_report])
 
-    lines.extend([
-        "",
-        "[마스터 에이전트 실행 지침]",
-        "- 모든 정기 스케줄은 하위 에이전트를 직접 실행하지 않고 마스터(__core__)가 단일 진입점으로 수신해 조율하며, 하위 작업 결과는 마스터 방(__core__)에 자동 바이패스 보고/노출됩니다.",
-        "- 사전 조회 리포트 브리핑 등 1~2초 내 즉답 가능한 작업만 직접 정리해 보고하고, "
-        "볼트 조회·분석·코드·토큰버닝 등 시간이 걸리는 작업은 `session-ctl`로 "
-        "하위 에이전트에 비동기 위임(--async)한 뒤 1줄 착수 안내만 남기고 즉시 턴을 종료하세요 (`--wait` 금지).",
-    ])
+    lines.append("")
+    lines.append("- 결과는 마스터 방(__core__)에 자동 바이패스됨. 즉답 가능 리포트 외는 `session-ctl --async` 위임 후 1줄 안내(`--wait` 금지).")
     if raw_target_agent and raw_target_agent != "__core__":
         if target_registered:
             if target_can_spawn and del_mode != "direct":
-                lines.append(
-                    f"- 권장 하위 에이전트(`{raw_target_agent}`)가 지정되어 있으므로 "
-                    f"`session-ctl spawn \"{desc}\" \"<수행 지시>\" --parent {raw_target_agent} --async` "
-                    f"(또는 종합 재분배 필요 시 `session-ctl send {raw_target_agent} \"<수행 지시>\" --async`)로 우선 위임하세요."
-                )
+                lines.append(f"- 권장 위임: `session-ctl spawn \"{desc}\" \"<지시>\" --parent {raw_target_agent} --async`")
             else:
-                lines.append(
-                    f"- 권장 하위 에이전트(`{raw_target_agent}`, direct 모드)가 지정되어 있으므로 "
-                    f"`session-ctl send {raw_target_agent} \"<수행 지시>\" --async` 로 직접 실행을 위임하세요."
-                )
+                lines.append(f"- 권장 위임: `session-ctl send {raw_target_agent} \"<지시>\" --async`")
         else:
-            lines.append(
-                f"- 지정된 하위 에이전트(`{raw_target_agent}`)가 현재 등록되어 있지 않으므로, "
-                "오류로 중단하지 말고 작업 성격에 맞는 활성 하위 에이전트(`__expert_vault__`, `__expert_coding__` 등)로 폴백 위임하세요."
-            )
-    if model:
-        lines.append(f"- 지정 모델(`{model}`)이 있으므로 하위 위임 시 `--model {model}` 을 우선 적용하세요.")
-    if effort:
-        lines.append(f"- 지정 추론 강도(`{effort}`)가 있으므로 하위 위임 시 `--effort {effort}` 을 우선 적용하세요.")
+            lines.append(f"- 미등록 대상(`{raw_target_agent}`) → 작업 성격에 맞는 활성 에이전트로 폴백 위임하세요.")
+    if model or effort:
+        flags = " ".join(f for f in (f"--model {model}" if model else "", f"--effort {effort}" if effort else "") if f)
+        lines.append(f"- 지정 옵션: `{flags}`")
     return "\n".join(lines)
 
 

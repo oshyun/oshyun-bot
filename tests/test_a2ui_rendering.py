@@ -129,12 +129,8 @@ class TestA2uiRendering(unittest.TestCase):
         self.assertNotIn("print", spoken_code)
 
     def test_voice_mode_prompt_follows_normal_a2ui_rules(self):
-        self.assertIn("A2UI", VOICE_MODE_PROMPT_SUFFIX)
-        self.assertIn("일반 응답 원칙", VOICE_MODE_PROMPT_SUFFIX)
-        self.assertIn("TTS", VOICE_MODE_PROMPT_SUFFIX)
-        self.assertNotIn("구어체", VOICE_MODE_PROMPT_SUFFIX)
-        self.assertNotIn("2~4문장", VOICE_MODE_PROMPT_SUFFIX)
-        self.assertNotIn("표나 긴 코드 블록은 피하라", VOICE_MODE_PROMPT_SUFFIX)
+        # 음성 모드 중복 접미사 제거(일반 응답 원칙과 동일, TTS 정제는 서버 처리).
+        self.assertEqual(VOICE_MODE_PROMPT_SUFFIX, "")
 
     def test_index_and_light_theme_tokens(self):
         with open(self.index_html, "r", encoding="utf-8") as f:

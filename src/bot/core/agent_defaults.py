@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from bot.core.paths import CODEDIR, INSTRUCTIONS_DIR, ROOT_DIR, WORKDIR
+from bot.core.paths import CODEDIR, INSTRUCTIONS_DIR, ROOT_DIR, RUNTIME_INSTRUCTIONS_DIR, WORKDIR
 
 CORE_ORCHESTRATOR_ROOM_ID = "__core__"
 EXPERT_GENERAL_ROOM_ID = "__expert_general__"
@@ -44,6 +44,7 @@ _STALE_PROMPT_MARKERS: tuple[str, ...] = (
     "gemini-4-hydrogen",
     "obsid.net 공유 링크와 함께",
     "참고하거나 수정한 볼트 노트는",
+    "주입 메모리",
 )
 
 _BUILTIN_REPO_MODE_MAP: dict[str, str] = {
@@ -67,12 +68,22 @@ def _read_repo_instruction(mode: str) -> str:
     return ""
 
 
+def _ensure_empty_orchestrator_workdir() -> str:
+    """순수 위임 오케스트레이터(__core__, __expert_coding__)가 리포/지침 AGENTS.md를 이중 로드하지 않도록 빈 cwd를 반환한다."""
+    empty_dir = os.path.join(RUNTIME_INSTRUCTIONS_DIR, "_empty_cwd")
+    try:
+        os.makedirs(empty_dir, exist_ok=True)
+    except OSError:
+        return WORKDIR
+    return empty_dir
+
+
 def _builtin_defaults() -> dict[str, dict[str, Any]]:
     """기본 내장 에이전트(__core__, __expert_vault__, __expert_coding__)의 초기 기본 설정을 반환한다."""
     vault_dir = WORKDIR
     code_dir = CODEDIR or WORKDIR
     scripts_dir = os.path.join(ROOT_DIR, "scripts")
-    orchestrator_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
+    orch_cwd = _ensure_empty_orchestrator_workdir()
     return {
         CORE_ORCHESTRATOR_ROOM_ID: {
             "id": CORE_ORCHESTRATOR_ROOM_ID,
@@ -84,7 +95,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "memoryScope": "master",
             "sessionNamespace": "core_",
             "roleDescription": "모든 하위 에이전트 및 채팅방(AGY 세션)을 총괄 조율하고 완료 보고를 브리핑하는 최상위 마스터 에이전트",
-            "workdir": orchestrator_dir if os.path.isdir(orchestrator_dir) else vault_dir,
+            "workdir": orch_cwd,
             "addDirs": [scripts_dir] if os.path.isdir(scripts_dir) else [],
             "model": None,
             "effort": "low",
@@ -92,10 +103,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "low",
             "systemPrompt": _read_repo_instruction("orchestrator"),
             "childPromptTemplate": (
-                "[마스터 직속 하위 세션 규칙]\n"
-                "1. 참고문서·파일링크·출처 목록은 기본 숨김(명시 요청 시에만 표시). 서론·배경·부가 팁·중복 카드 없이 결론·핵심 수치만 컴팩트 출력.\n"
-                "2. 볼트 조회는 `_bot/컨텍스트.md` 우선, 웹 검색은 볼트에 없을 때만 최소화.\n"
-                "3. 구조화 보고·목록·비교는 가능하면 A2UI 카드(```a2ui) 우선 사용."
+                "[마스터 직속 규칙] 참고·링크·출처 기본 숨김, 결론만 컴팩트 A2UI 우선 출력. "
+                "볼트는 `_bot/컨텍스트.md` 우선(웹 검색 최소화)."
             ),
             "injectChildTemplate": False,
             "delegationMode": "pure_orchestrator",
@@ -121,10 +130,8 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_vault"),
             "childPromptTemplate": (
-                "[세컨브레인 하위 워커 규칙]\n"
-                "1. `_bot/컨텍스트.md`(L1→L2→L3) 우선 확인 후 `grep -rni` 탐색(웹 검색은 볼트에 없을 때만 최소화).\n"
-                "2. 5대 도메인(건강/실손·할일·식재료·금융/카드·차량) 변동 시 연관 노트 일괄 갱신.\n"
-                "3. 볼트 `.md` 파일 표 위키링크 별칭은 `\\|` 이스케이프 준수. 채팅 보고 시 참고문서·위키링크·`obsid.net` 링크·출처 목록은 기본 숨김(명시 요청 시에만 표시)하고, 결론·핵심 수치만 컴팩트하게 A2UI 카드(```a2ui) 우선 출력."
+                "[세컨브레인 워커] `_bot/컨텍스트.md` 우선 조회·5대 도메인 연동 동기화·표 위키링크 `\\|` 이스케이프. "
+                "채팅 보고는 참고·링크 기본 숨김, 컴팩트 A2UI 우선."
             ),
             "injectChildTemplate": True,
             "delegationMode": "hybrid",
@@ -142,7 +149,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "memoryScope": "bot_dev",
             "sessionNamespace": "coding_",
             "roleDescription": "oshyun-bot 소스코드 개발·수정·테스트·배포를 하위 코딩 세션에 위임 총괄하는 봇개발 전문가 오케스트레이터",
-            "workdir": code_dir,
+            "workdir": orch_cwd,
             "addDirs": [p for p in (code_dir, scripts_dir) if p and os.path.isdir(p)],
             "model": None,
             "effort": "medium",
@@ -150,11 +157,9 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_coding"),
             "childPromptTemplate": (
-                "[봇개발 하위 워커 규칙]\n"
-                "1. 고유 `git worktree`에서 격리 수정(`main` 직접 수정 금지).\n"
-                "2. 전후 단위 테스트(`PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests`) 통과 확인.\n"
-                "3. Android/`android/` 변경 시 완료 전 `./scripts/publish_apk.sh --bump patch --notes \"요약\"` 및 `./scripts/check_ota_sync.sh` 실행 필수(후속 지시/steer로 방향 전환 시에도 동일).\n"
-                "4. `/simplify`, `main` merge, 워크트리 제거, 필요한 서비스 재시작, `git push origin main` 후 참고·부가 설명·중복 카드 없이 핵심 변경·테스트·배포 결과만 컴팩트 A2UI 카드(```a2ui)로 보고."
+                "[봇개발 워커] 고유 워크트리·테스트·`/simplify`·merge·재시작·push 필수. "
+                "`android/` 변경 시(steer 포함) `./scripts/publish_apk.sh`·`./scripts/check_ota_sync.sh` 필수. "
+                "결과만 컴팩트 A2UI 보고."
             ),
             "injectChildTemplate": True,
             "delegationMode": "pure_orchestrator",

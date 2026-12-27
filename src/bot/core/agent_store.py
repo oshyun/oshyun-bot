@@ -13,6 +13,7 @@ from bot.core.agent_defaults import (
     BUILTIN_AGENT_IDS,
     CONFIG_SCHEMA_VERSION,
     CORE_ORCHESTRATOR_ROOM_ID,
+    EXPERT_CODING_ROOM_ID,
     _LEGACY_MODEL_ALIASES,
     _builtin_defaults,
     _lock,
@@ -25,7 +26,7 @@ from bot.core.agent_instructions import (
     build_agent_runtime_instruction,
 )
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import AGENT_CONFIGS_FILE, RUNTIME_INSTRUCTIONS_DIR, WORKDIR
+from bot.core.paths import AGENT_CONFIGS_FILE, CODEDIR, INSTRUCTIONS_DIR, RUNTIME_INSTRUCTIONS_DIR, WORKDIR
 
 
 def _load_all_unlocked() -> dict[str, dict[str, Any]]:
@@ -45,7 +46,8 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
         if _needs_stale_prompt_refresh(str(raw_core.get("childPromptTemplate") or "")):
             raw_core["childPromptTemplate"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["childPromptTemplate"]
             migrated = True
-        if str(raw_core.get("workdir") or "").strip() == WORKDIR and os.path.isdir(defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]):
+        old_orch_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
+        if str(raw_core.get("workdir") or "").strip() in (WORKDIR, old_orch_dir) and os.path.isdir(defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]):
             raw_core["workdir"] = defaults_map[CORE_ORCHESTRATOR_ROOM_ID]["workdir"]
             migrated = True
     agents[CORE_ORCHESTRATOR_ROOM_ID] = _normalize_agent_record(
@@ -61,6 +63,9 @@ def _load_all_unlocked() -> dict[str, dict[str, Any]]:
             migrated = True
         if _needs_stale_prompt_refresh(str(raw_rec.get("childPromptTemplate") or "")):
             raw_rec["childPromptTemplate"] = defaults_map[b_id]["childPromptTemplate"]
+            migrated = True
+        if b_id == EXPERT_CODING_ROOM_ID and str(raw_rec.get("workdir") or "").strip() in (CODEDIR, WORKDIR):
+            raw_rec["workdir"] = defaults_map[b_id]["workdir"]
             migrated = True
         agents[b_id] = _normalize_agent_record(b_id, raw_rec, defaults_map, all_agents_raw=raw_agents)
 

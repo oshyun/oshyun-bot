@@ -34,7 +34,7 @@ class TestMasterRoutingConfig(unittest.TestCase):
 
     def test_orchestrator_instruction_uses_table_fewshot_and_post_consolidation_map(self) -> None:
         orch = _load_instruction_file("orchestrator")
-        self.assertIn("고속 라우팅 테이블", orch)
+        self.assertIn("고속 라우팅", orch)
         self.assertIn("Few-Shot", orch)
         self.assertIn("스킨케어", orch)
         self.assertIn("악보", orch)
@@ -42,7 +42,7 @@ class TestMasterRoutingConfig(unittest.TestCase):
         self.assertIn("__expert_coding__", orch)
         self.assertIn("session-ctl fanout", orch)
         self.assertIn("정적 규칙 복사 금지", orch)
-        self.assertIn("필수 동적 컨텍스트만 간결하게 전달", orch)
+        self.assertIn("과업 목표·첨부 경로·파라미터만 간결히 전달", orch)
         self.assertIn("--wait", orch)
 
     def test_benchmark_dataset_post_consolidation_schema(self) -> None:

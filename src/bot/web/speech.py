@@ -34,10 +34,8 @@ _current_tts_mode = os.getenv("WEB_TTS_MODE", DEFAULT_TTS_MODE)
 if _current_tts_mode not in VALID_TTS_MODES:
     _current_tts_mode = DEFAULT_TTS_MODE
 
-VOICE_MODE_PROMPT_SUFFIX = (
-    "\n\n[음성 대화 모드: 일반 응답 원칙(참고문서 숨김·극단적 컴팩트·구조화 응답은 A2UI 카드 우선)과 동일하게 답하되, "
-    "TTS 낭독용 정제 텍스트는 서버가 별도로 처리한다.]"
-)
+# 음성 대화 모드 추가 접미사 제거(일반 응답 원칙과 동일하며 TTS 정제는 서버가 처리).
+VOICE_MODE_PROMPT_SUFFIX = ""
 
 
 def _get_mod_val(attr_name: str, fallback: any) -> any:
