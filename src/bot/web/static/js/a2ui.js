@@ -187,9 +187,22 @@ function _renderA2uiActions(d) {
   return `<div class="a2ui-actions">${_renderA2uiActionButtons(btns)}</div>`;
 }
 
+const _A2UI_COMPONENT_TYPES = new Set([
+  'callout', 'banner',
+  'steps', 'steplist', 'checklist',
+  'metrics', 'metricgrid',
+  'kv', 'keyvalue',
+  'accordion', 'details',
+  'actions', 'actionbar',
+]);
+
 function renderA2uiComponent(node) {
   if (!node || typeof node !== 'object') return '';
-  const c = String(node.c || node.type || '').toLowerCase().trim();
+  let c = String(node.c || node.type || '').toLowerCase().trim();
+  if (!c && typeof node.t === 'string') {
+    const tCand = node.t.toLowerCase().trim();
+    if (_A2UI_COMPONENT_TYPES.has(tCand)) c = tCand;
+  }
   const d = (node.d && typeof node.d === 'object') ? node.d : node;
   switch (c) {
     case 'callout':
