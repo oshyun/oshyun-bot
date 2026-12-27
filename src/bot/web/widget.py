@@ -421,7 +421,23 @@ def _append_live_child_blocks(item: dict[str, Any], slots: list[tuple[dict[str, 
     item["hasLiveChild"] = True
 
 
-def _build_standalone_live_item(slot: dict[str, Any], live_snap: dict[str, Any] | None) -> dict[str, Any]:
+def _is_subagent_response_message(msg: dict[str, Any]) -> bool:
+    """메시지가 하위 에이전트(2차) 응답(thread_bypass / subagent_bypass)인지 판별한다."""
+    if str(msg.get("channel") or "").strip().lower() == "thread_bypass":
+        return True
+    steps = msg.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict) and (step.get("kind") == "subagent_bypass" or step.get("tool") == "bypass"):
+                return True
+    return False
+
+
+def _build_standalone_live_item(
+    slot: dict[str, Any],
+    live_snap: dict[str, Any] | None,
+    question: str = "",
+) -> dict[str, Any]:
     """착수 안내 본문이 없는 단독 활성 슬롯을 위젯 아이템으로 구성한다."""
     live_block = _build_live_child_block(slot, live_snap)
     body = f"[{live_block['title']}]\n{live_block['body']}" if live_block["body"] else f"[{live_block['title']}]"
@@ -429,6 +445,7 @@ def _build_standalone_live_item(slot: dict[str, Any], live_snap: dict[str, Any] 
     return {
         "messageId": slot.get("messageId"),
         "role": "assistant",
+        "question": question,
         "summary": live_block["body"][:180] if live_block["body"] else live_block["title"],
         "body": body,
         "blocks": [live_block],
@@ -481,13 +498,36 @@ def get_master_latest_payload(
     page = chat_db.get_messages_page(target_room_id, limit=max(40, clamped_limit * 10))
     messages = page.get("messages") or []
 
-    # 빈 text를 가진 활성 하위 에이전트 슬롯 플레이스홀더를 groupId 기준으로 수집한다.
+    # 각 메시지에 대응하는 직전 사용자 질문 텍스트를 선행 스캔으로 매핑한다.
+    last_user_question = ""
+    preceding_question_by_idx: dict[int, str] = {}
+    question_by_group: dict[str, str] = {}
+    for idx, msg in enumerate(messages):
+        role = str(msg.get("role") or "").strip().lower()
+        group_id = str(msg.get("groupId") or msg.get("containerId") or "").strip()
+        if role == "user":
+            q = _extract_user_question(msg.get("text"))
+            if q:
+                last_user_question = q
+                if group_id:
+                    question_by_group[group_id] = q
+        elif role == "assistant":
+            q = question_by_group.get(group_id, "") if group_id else ""
+            preceding_question_by_idx[idx] = q or last_user_question
+
+    # 빈 text를 가진 활성 하위 에이전트 슬롯 플레이스홀더와 2차 응답 존재 groupId를 수집한다.
     live_slots_by_group: dict[str, list[tuple[dict[str, Any], dict[str, Any] | None]]] = {}
     orphan_live_slots: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
-    for msg in reversed(messages):
+    groups_with_secondary: set[str] = set()
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
         if str(msg.get("role") or "").strip().lower() != "assistant":
             continue
-        if str(msg.get("text") or "").strip():
+        raw_text = str(msg.get("text") or "").strip()
+        group_id = str(msg.get("groupId") or msg.get("containerId") or "").strip()
+        if raw_text:
+            if group_id and _is_subagent_response_message(msg):
+                groups_with_secondary.add(group_id)
             continue
         slot = _extract_slot_meta(msg)
         if not slot:
@@ -495,23 +535,12 @@ def get_master_latest_payload(
         live_snap = _get_live_child_snapshot(slot["roomId"])
         if not live_snap and slot["status"] not in ("running", "queued"):
             continue
-        group_id = slot["groupId"]
+        slot["question"] = preceding_question_by_idx.get(idx, "")
         if group_id:
+            groups_with_secondary.add(group_id)
             live_slots_by_group.setdefault(group_id, []).append((slot, live_snap))
         else:
             orphan_live_slots.append((slot, live_snap))
-
-    # 각 메시지에 대응하는 직전 사용자 질문 텍스트를 선행 스캔으로 매핑한다.
-    last_user_question = ""
-    preceding_question_by_idx: dict[int, str] = {}
-    for idx, msg in enumerate(messages):
-        role = str(msg.get("role") or "").strip().lower()
-        if role == "user":
-            q = _extract_user_question(msg.get("text"))
-            if q:
-                last_user_question = q
-        elif role == "assistant":
-            preceding_question_by_idx[idx] = last_user_question
 
     items: list[dict[str, Any]] = []
     consumed_groups: set[str] = set()
@@ -522,8 +551,11 @@ def get_master_latest_payload(
         raw_text = str(msg.get("text") or "").strip()
         if not raw_text:
             continue
-        item = _build_widget_message_item(msg, question=preceding_question_by_idx.get(idx, ""))
         group_id = str(msg.get("groupId") or msg.get("containerId") or "").strip()
+        # 동일 질문(groupId)에 2차 하위 응답(진행 중/완료)이 존재하면 1차 마스터 착수 안내는 제외한다.
+        if group_id and group_id in groups_with_secondary and not _is_subagent_response_message(msg):
+            continue
+        item = _build_widget_message_item(msg, question=preceding_question_by_idx.get(idx, ""))
         if group_id and group_id in live_slots_by_group and group_id not in consumed_groups:
             _append_live_child_blocks(item, live_slots_by_group[group_id])
             consumed_groups.add(group_id)
@@ -531,13 +563,16 @@ def get_master_latest_payload(
         if len(items) >= clamped_limit:
             break
 
-    # 착수 안내 본문이 없는 단독 활성 슬롯도 누락 없이 상단에 반영한다.
+    # 착수 안내가 제외되었거나 본문이 없는 활성 2차 슬롯을 위젯 상단에 노출한다.
     unconsumed: list[tuple[dict[str, Any], dict[str, Any] | None]] = list(orphan_live_slots)
     for group_id, slot_list in live_slots_by_group.items():
         if group_id not in consumed_groups:
             unconsumed.extend(slot_list)
     if unconsumed:
-        live_items = [_build_standalone_live_item(slot, live_snap) for slot, live_snap in unconsumed]
+        live_items = [
+            _build_standalone_live_item(slot, live_snap, question=str(slot.get("question") or ""))
+            for slot, live_snap in unconsumed
+        ]
         items = (live_items + items)[:clamped_limit]
 
     now_ts = time.time()

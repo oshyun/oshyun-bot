@@ -257,7 +257,10 @@ class TestWidgetApi(unittest.TestCase):
         self.assertTrue(payload["isLive"])
         self.assertTrue(payload["hasLiveChild"])
         self.assertEqual(payload["count"], 1)
-        self.assertEqual(payload["messageId"], 101)
+        # 2차 실시간 응답이 시작됐으므로 1차 마스터 착수 안내(101)는 제외하고 2차 슬롯(102)만 노출
+        self.assertEqual(payload["messageId"], 102)
+        self.assertEqual(payload["question"], "벤치마크 해줘")
+        self.assertNotIn("봇개발 에이전트 하위 워커가 진행 중입니다.", payload["body"])
         live_blocks = [b for b in payload["blocks"] if b.get("isLive")]
         self.assertEqual(len(live_blocks), 1)
         self.assertEqual(live_blocks[0]["type"], "callout")
@@ -305,6 +308,9 @@ class TestWidgetApi(unittest.TestCase):
         ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=fake_live):
             payload = get_master_latest_payload()
 
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["messageId"], 202)
+        self.assertNotIn("봇개발 워커에서 확인 중입니다.", payload["body"])
         live_blocks = [b for b in payload["blocks"] if b.get("isLive")]
         self.assertEqual(len(live_blocks), 1)
         self.assertEqual(live_blocks[0]["title"], "봇개발 · 작업 중")
@@ -383,9 +389,76 @@ class TestWidgetApi(unittest.TestCase):
 
         self.assertFalse(payload["isLive"])
         self.assertFalse(payload["hasLiveChild"])
+        self.assertEqual(payload["count"], 1)
         self.assertEqual(payload["messageId"], 302)
         self.assertIn("최종 수정 및 배포 완료했습니다.", payload["body"])
+        self.assertNotIn("봇개발 워커가 진행 중입니다.", payload["body"])
         self.assertNotIn("확인 중입니다.", payload["body"])
+
+    def test_get_master_latest_payload_keeps_master_ack_when_secondary_not_started(self):
+        fake_page = {
+            "messages": [
+                {"id": 500, "role": "user", "text": "작업 부탁해", "groupId": "grp-wait", "createdAt": 1700000000.0},
+                {
+                    "id": 501,
+                    "role": "assistant",
+                    "channel": "web",
+                    "text": "봇개발 에이전트에서 처리 중입니다.",
+                    "groupId": "grp-wait",
+                    "steps": [],
+                    "createdAt": 1700000002.0,
+                },
+            ]
+        }
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value=fake_page
+        ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=None):
+            payload = get_master_latest_payload()
+
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["messageId"], 501)
+        self.assertEqual(payload["question"], "작업 부탁해")
+        self.assertIn("처리 중입니다.", payload["body"])
+
+    def test_get_master_latest_payload_dedups_recent_5_paired_turns(self):
+        messages = []
+        for i in range(1, 7):
+            gid = f"grp-{i}"
+            messages.append({"id": i * 10 + 1, "role": "user", "text": f"질문 {i}", "groupId": gid, "createdAt": 1700000000.0 + i * 10})
+            messages.append(
+                {
+                    "id": i * 10 + 2,
+                    "role": "assistant",
+                    "channel": "web",
+                    "text": f"마스터 착수 {i}",
+                    "groupId": gid,
+                    "steps": [],
+                    "createdAt": 1700000001.0 + i * 10,
+                }
+            )
+            messages.append(
+                {
+                    "id": i * 10 + 3,
+                    "role": "assistant",
+                    "channel": "thread_bypass",
+                    "text": f"최종 완료 {i}",
+                    "groupId": gid,
+                    "steps": [{"kind": "subagent_bypass", "status": "done", "roomId": f"room-{i}"}],
+                    "createdAt": 1700000005.0 + i * 10,
+                }
+            )
+
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value={"messages": messages}
+        ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=None):
+            payload = get_master_latest_payload()
+
+        self.assertEqual(payload["count"], 5)
+        self.assertEqual([item["messageId"] for item in payload["items"]], [63, 53, 43, 33, 23])
+        self.assertEqual([item["question"] for item in payload["items"]], ["질문 6", "질문 5", "질문 4", "질문 3", "질문 2"])
+        for item in payload["items"]:
+            self.assertNotIn("마스터 착수", item["body"])
+            self.assertIn("최종 완료", item["body"])
 
     def test_route_serves_master_latest_json(self):
         async def _run():
