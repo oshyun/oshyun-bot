@@ -424,16 +424,26 @@ function renderMasterSubtaskTree(masterChildRooms) {
     ? window._justMergedSidebarRoom
     : null;
 
-  const renderRoomItemHtml = (r, inlineTopicTitle = '') => {
+  const isRecentLabel = (label) => label === '방금' || /^\d분 전$/.test(label);
+  const chevronSvg = '<svg class="sb-topic-chev-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>';
+  const folderSvg = '<svg class="sb-topic-folder-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.3 1.5H12.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
+
+  const renderRoomItemHtml = (r, inlineTopicTitle = '', isChildItem = false) => {
     const safeId = escapeHtml(r.id);
     const isRunning = isRoomRunning(r);
     const isUnread = isRoomUnread(r);
     const relTime = formatRelativeTime(r.updatedAt || r.createdAt);
+    const fullTime = (typeof formatMessageFullDateTime === 'function')
+      ? formatMessageFullDateTime(r.updatedAt || r.createdAt)
+      : '';
+    const isPinned = Boolean(r && r.pinned);
     const cls = [
       'sb-tree-item',
+      isChildItem ? 'is-child-item' : 'is-flat-item',
       r.id === currentRoomId ? 'active' : '',
       isRunning ? 'running' : '',
       isUnread ? 'unread' : '',
+      isPinned ? 'is-pinned' : '',
     ].filter(Boolean).join(' ');
     const isMergingRoom = Boolean(justMerged && justMerged.roomId === r.id);
     const wrapCls = ['room-item-wrap', 'sb-tree-item-wrap', isMergingRoom ? 'is-merging-room' : ''].filter(Boolean).join(' ');
@@ -444,8 +454,13 @@ function renderMasterSubtaskTree(masterChildRooms) {
       ? `<span class="sb-inline-topic-tag" title="${escapeHtml(inlineTopicTitle)}">${escapeHtml(inlineTopicTitle)}</span>`
       : '';
     const agentBadge = ownerLabel
-      ? `<span class="sb-inline-agent-tag" style="color:${escapeHtml(owner.color || '#64748b')};">${escapeHtml(ownerLabel)}</span>`
+      ? `<span class="sb-inline-agent-tag" style="color:${escapeHtml(owner.color || 'var(--text-2)')};">${escapeHtml(ownerLabel)}</span>`
       : '';
+    const metaRow = (topicBadge || agentBadge)
+      ? `<div class="sb-tree-meta">${topicBadge}${agentBadge}</div>`
+      : '';
+    const timeCls = isRecentLabel(relTime) ? 'sb-tree-time is-recent' : 'sb-tree-time';
+    const timeTitle = fullTime ? `최근 활동: ${escapeHtml(fullTime)}` : '';
 
     return `
       <div class="${wrapCls}" data-room-id="${safeId}">
@@ -454,13 +469,19 @@ function renderMasterSubtaskTree(masterChildRooms) {
             ${ICONS.trash}
           </button>
         </div>
-        <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || '대화')}">
-          <span class="sb-tree-title">${escapeHtml(r.title || '대화')}</span>
-          ${topicBadge}
-          ${agentBadge}
-          ${relTime ? `<span class="sb-tree-time">${escapeHtml(relTime)}</span>` : ''}
-          ${isRunning ? '<span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
-          <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
+        <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || '대화')}${fullTime ? ` (${escapeHtml(fullTime)})` : ''}">
+          <div class="sb-tree-main">
+            <div class="sb-tree-row-top">
+              ${isPinned ? '<span class="sb-pin-indicator" title="고정됨" aria-label="고정됨">•</span>' : ''}
+              <span class="sb-tree-title">${escapeHtml(r.title || '대화')}</span>
+              <span class="sb-tree-right">
+                ${isRunning ? '<span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
+                ${relTime ? `<span class="${timeCls}"${timeTitle ? ` title="${timeTitle}"` : ''}>${escapeHtml(relTime)}</span>` : ''}
+                <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
+              </span>
+            </div>
+            ${metaRow}
+          </div>
         </div>
       </div>
     `;
@@ -522,10 +543,19 @@ function renderMasterSubtaskTree(masterChildRooms) {
     return b.sortKey - a.sortKey;
   });
 
+  const hasAnyPinned = unifiedBlocks.some(b => b.hasPinned);
+  const sortLabel = hasAnyPinned ? '고정 우선 · 최신 활동순' : '최신 활동순';
+  const sortHeaderHtml = `
+    <div class="sb-sort-meta-bar" aria-label="정렬 기준">
+      <span class="sb-sort-meta-label">↓ ${sortLabel}</span>
+      <span class="sb-sort-meta-count">${visibleRooms.length}건</span>
+    </div>
+  `;
+
   let containerIdx = 0;
-  listEl.innerHTML = unifiedBlocks.map((blk) => {
+  const bodyHtml = unifiedBlocks.map((blk) => {
     if (blk.type === 'flat') {
-      return renderRoomItemHtml(blk.room, blk.inlineTopicTitle);
+      return renderRoomItemHtml(blk.room, blk.inlineTopicTitle, false);
     }
     const idx = containerIdx++;
     const cKey = `flat__${activeFilter}__${blk.containerId}`;
@@ -543,24 +573,43 @@ function renderMasterSubtaskTree(masterChildRooms) {
     const hasRunning = blk.rooms.some(isRoomRunning);
     const unreadCount = blk.rooms.filter(isRoomUnread).length;
     const latestRelTime = formatRelativeTime(blk.latestTs);
+    const latestFullTime = (typeof formatMessageFullDateTime === 'function')
+      ? formatMessageFullDateTime(blk.latestTs)
+      : '';
     const isMergingCtr = Boolean(justMerged && justMerged.containerId === blk.containerId);
+    const topicTimeCls = isRecentLabel(latestRelTime) ? 'sb-topic-time is-recent' : 'sb-topic-time';
+    const stateLabel = isCollapsed ? '접힘' : '펼침';
+    const summaryText = `${blk.rooms.length}건 · ${stateLabel}`;
 
     return `
-      <div class="sb-topic-container ${isCollapsed ? 'is-collapsed' : ''} ${hasRunning ? 'has-running' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
-        <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}', ${defaultCollapsed})" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건)" role="button" aria-expanded="${!isCollapsed}">
-          <span class="sb-topic-chev">${isCollapsed ? '▸' : '▾'}</span>
-          <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
-          ${hasRunning ? '<span class="sb-topic-running-dot" title="실행 중"></span>' : ''}
-          ${unreadCount > 0 ? `<span class="sb-topic-unread-badge">${unreadCount}</span>` : ''}
-          ${latestRelTime ? `<span class="sb-topic-time">${escapeHtml(latestRelTime)}</span>` : ''}
-          <span class="sb-topic-count">${blk.rooms.length}</span>
+      <div class="sb-topic-container ${isCollapsed ? 'is-collapsed' : 'is-expanded'} ${hasRunning ? 'has-running' : ''} ${blk.hasPinned ? 'has-pinned' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
+        <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}', ${defaultCollapsed})" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건${latestFullTime ? `, 최근 ${escapeHtml(latestFullTime)}` : ''})" role="button" aria-expanded="${!isCollapsed}">
+          <span class="sb-topic-chev" aria-hidden="true">${chevronSvg}</span>
+          <span class="sb-topic-icon" aria-hidden="true">${folderSvg}</span>
+          <div class="sb-topic-header-main">
+            <div class="sb-topic-row-top">
+              ${blk.hasPinned ? '<span class="sb-pin-indicator" title="고정된 대화 포함" aria-label="고정된 대화 포함">•</span>' : ''}
+              <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
+            </div>
+            <div class="sb-topic-meta">
+              <span class="sb-topic-count">${summaryText}</span>
+              ${hasRunning ? '<span class="sb-topic-state-running">실행 중</span>' : ''}
+            </div>
+          </div>
+          <span class="sb-topic-right">
+            ${hasRunning ? '<span class="sb-topic-running-dot" title="실행 중"></span>' : ''}
+            ${unreadCount > 0 ? `<span class="sb-topic-unread-badge">${unreadCount}</span>` : ''}
+            ${latestRelTime ? `<span class="${topicTimeCls}"${latestFullTime ? ` title="최근 활동: ${escapeHtml(latestFullTime)}"` : ''}>${escapeHtml(latestRelTime)}</span>` : ''}
+          </span>
         </div>
         <div class="sb-topic-items" style="${isCollapsed ? 'display:none;' : ''}">
-          ${blk.rooms.map(r => renderRoomItemHtml(r, '')).join('')}
+          ${blk.rooms.map(r => renderRoomItemHtml(r, '', true)).join('')}
         </div>
       </div>
     `;
   }).join('');
+
+  listEl.innerHTML = sortHeaderHtml + bodyHtml;
 
   const runningRooms = Array.isArray(masterChildRooms) ? masterChildRooms.filter(isRoomRunning) : [];
   const totalCount = Array.isArray(masterChildRooms) ? masterChildRooms.length : 0;

@@ -295,6 +295,10 @@ const posMidA = html.indexOf('중간 컨테이너 A');
 const posOldFlat = html.indexOf('오래된 일반방');
 
 assert(posPinned > -1 && posTopContainer > -1 && posMidFlat > -1 && posMidContainer > -1 && posOldFlat > -1, 'All items must render');
+assert(html.includes('sb-sort-meta-bar') && html.includes('고정 우선 · 최신 활동순'), 'Sort header should indicate pinned-first latest sort');
+assert(html.includes('2건 · 펼침'), 'Expanded container should show count and state summary');
+assert(html.includes('is-flat-item') && html.includes('is-child-item'), 'Flat and child items should have distinct classes');
+assert(html.includes('sb-tree-time is-recent') && html.includes('sb-topic-time is-recent'), 'Recent timestamps should be highlighted');
 assert(posPinned < posTopContainer, 'Pinned room must stay above unpinned container');
 assert(posTopContainer < posMidFlat, 'Newer container (500) must appear above older flat room (400)');
 assert(posMidFlat < posMidContainer, 'Newer flat room (400) must appear above older container (300)');
@@ -315,6 +319,12 @@ assert(
   html2.indexOf('중간 컨테이너 A') < html2.indexOf('중간 컨테이너 B'),
   'Pinned room inside container must appear first within the container'
 );
+
+// 고정 방이 없으면 정렬 헤더는 단순 '최신 활동순'을 표시
+sandbox.chatRooms[1].pinned = false;
+sandbox.renderRoomList();
+const html3 = elements.get('sb-flat-room-list').innerHTML;
+assert(html3.includes('↓ 최신 활동순') && !html3.includes('고정 우선'), 'Sort header should show plain latest sort when no pinned room exists');
 
 console.log('OK');
 """
