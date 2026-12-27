@@ -79,6 +79,7 @@ function tryStartVoice(silentFailure = false) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.startNativeSpeechInput === 'function') {
+      if (typeof captureChatInputSelection === 'function') captureChatInputSelection();
       try { window.OshyunAndroid.startNativeSpeechInput(); } catch (_) {}
       return;
     }
@@ -93,6 +94,8 @@ let sttRestartTimer = null;
 let sttRestartAttempt = 0;
 let isUpdatingChatInputFromVoice = false;
 let lastVoiceAppliedText = '';
+let voiceInsertPrefix = '';
+let voiceInsertSuffix = '';
 let _syncVoiceSessionOffset = null;
 
 const STT_RETRY_BACKOFF_MS = [200, 500, 1000, 2000, 3000];
@@ -110,26 +113,56 @@ function resolveVoiceBaseBuffer(committedBuffer, currentInputText, lastAppliedTe
   return { base: String(committedBuffer || '').trim(), edited: false };
 }
 
-function applyVoiceInputText(text) {
-  const normalized = String(text || '').trim();
+function buildVoiceInputWithAnchors(prefix, spoken, suffix) {
+  const pre = String(prefix || '');
+  const mid = String(spoken || '');
+  const suf = String(suffix || '');
+  if (!mid) {
+    return { text: `${pre}${suf}`, caret: pre.length };
+  }
+  // 커서가 맨 끝에 있고 기존 텍스트가 공백으로 끝나지 않을 때만 자연스러운 공백 삽입
+  const isAppendingAtEnd = (!suf && pre.length > 0 && !/\s$/.test(pre) && !/^\s/.test(mid));
+  const inserted = isAppendingAtEnd ? ` ${mid}` : mid;
+  return {
+    text: `${pre}${inserted}${suf}`,
+    caret: pre.length + inserted.length,
+  };
+}
+
+function applyVoiceInputText(text, caretOffset) {
+  const nextText = String(text || '');
   isUpdatingChatInputFromVoice = true;
   try {
-    setChatInputText(normalized);
+    if (typeof caretOffset === 'number' && typeof setChatInputTextAndCaret === 'function') {
+      setChatInputTextAndCaret(nextText, caretOffset);
+    } else {
+      setChatInputText(nextText);
+    }
     onChatInput();
-    lastVoiceAppliedText = normalized;
+    lastVoiceAppliedText = nextText;
   } finally {
     isUpdatingChatInputFromVoice = false;
   }
 }
 
+function setVoiceInsertAnchorsFromCurrentInput(fallbackText = '') {
+  const sel = (typeof getChatInputSelectionOrLast === 'function')
+    ? getChatInputSelectionOrLast(true)
+    : null;
+  const baseText = sel ? sel.text : String(fallbackText || getChatInputText().trim());
+  voiceInsertPrefix = sel ? sel.text.slice(0, sel.start) : baseText;
+  voiceInsertSuffix = sel ? sel.text.slice(sel.end) : '';
+  voiceCommittedBuffer = '';
+  currentSpeechTranscript = baseText;
+  lastVoiceAppliedText = baseText;
+}
+
 function syncVoiceBufferFromManualEdit() {
   if (isUpdatingChatInputFromVoice || !isVoiceRecording) return false;
-  const liveInput = getChatInputText().trim();
+  const liveInput = getChatInputText();
   const resolved = resolveVoiceBaseBuffer(voiceCommittedBuffer, liveInput, lastVoiceAppliedText);
   if (!resolved.edited) return false;
-  voiceCommittedBuffer = resolved.base;
-  currentSpeechTranscript = resolved.base;
-  lastVoiceAppliedText = resolved.base;
+  setVoiceInsertAnchorsFromCurrentInput(resolved.base);
   if (typeof _syncVoiceSessionOffset === 'function') {
     _syncVoiceSessionOffset();
   }
@@ -139,6 +172,8 @@ function syncVoiceBufferFromManualEdit() {
 function resetVoiceBuffers() {
   currentSpeechTranscript = '';
   lastVoiceAppliedText = '';
+  voiceInsertPrefix = '';
+  voiceInsertSuffix = '';
   if (typeof voiceCommittedBuffer !== 'undefined') voiceCommittedBuffer = '';
 }
 
@@ -297,6 +332,7 @@ function toggleVoiceRecording() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.startNativeSpeechInput === 'function') {
+      if (typeof captureChatInputSelection === 'function') captureChatInputSelection();
       try { window.OshyunAndroid.startNativeSpeechInput(); } catch (_) {}
       return;
     }
@@ -322,10 +358,7 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
     releaseRecognition(true);
 
     if (!isRestart) {
-      const existing = getChatInputText().trim();
-      voiceCommittedBuffer = existing;
-      currentSpeechTranscript = existing;
-      lastVoiceAppliedText = existing;
+      setVoiceInsertAnchorsFromCurrentInput();
       hasDispatchedSpeech = false;
       sttRestartAttempt = 0;
     }
@@ -391,20 +424,21 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
       sessionFinalText = finalText.trim();
       sessionLatestText = joinVoiceSegments(finalText, interimText);
       if (!sessionLatestText) return;
-      const combined = joinVoiceSegments(voiceCommittedBuffer, sessionLatestText);
+      const spoken = joinVoiceSegments(voiceCommittedBuffer, sessionLatestText);
+      const built = buildVoiceInputWithAnchors(voiceInsertPrefix, spoken, voiceInsertSuffix);
 
-      if (combined) {
+      if (spoken) {
         sttRestartAttempt = 0;
-        currentSpeechTranscript = combined;
+        currentSpeechTranscript = built.text;
         // 한국어 IME 조합 중에는 DOM을 덮어쓰지 않아 조합 깨짐과 커서 유실을 방지
         if (typeof isImeComposing === 'undefined' || !isImeComposing) {
-          applyVoiceInputText(combined);
+          applyVoiceInputText(built.text, built.caret);
         }
       }
 
       if (manualMode) {
-        if (lastIsFinal && combined) {
-          const editCmd = detectVoiceEditCommand(combined);
+        if (lastIsFinal && spoken) {
+          const editCmd = detectVoiceEditCommand(spoken);
           if (editCmd.action === 'cancel_voice') {
             cancelVoiceInput();
             return;
@@ -412,7 +446,7 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
           if (editCmd.action === 'clear') {
             resetVoiceBuffers();
             _syncVoiceSessionOffset();
-            applyVoiceInputText('');
+            applyVoiceInputText('', 0);
             showToast('누적 내용을 비웠습니다. 다시 말씀해 주세요.');
             return;
           }
@@ -422,26 +456,29 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
               ? removeLastVoiceSegment(voiceCommittedBuffer)
               : voiceCommittedBuffer;
             voiceCommittedBuffer = nextBuffer;
-            currentSpeechTranscript = nextBuffer;
+            const undoneBuilt = buildVoiceInputWithAnchors(voiceInsertPrefix, nextBuffer, voiceInsertSuffix);
+            currentSpeechTranscript = undoneBuilt.text;
             _syncVoiceSessionOffset();
-            applyVoiceInputText(nextBuffer);
+            applyVoiceInputText(undoneBuilt.text, undoneBuilt.caret);
             showToast('방금 말한 내용을 지웠습니다.');
             return;
           }
-          const parsed = stripVoiceSendTrigger(combined);
+          const parsed = stripVoiceSendTrigger(spoken);
           if (parsed.triggered) {
-            if (parsed.text) {
+            const finalBuilt = buildVoiceInputWithAnchors(voiceInsertPrefix, parsed.text, voiceInsertSuffix);
+            const finalText = finalBuilt.text.trim();
+            if (finalText) {
               hasDispatchedSpeech = true;
               resetVoiceBuffers();
               stopVoiceRecording(true);
-              applyVoiceInputText('');
-              sendUserMessage(parsed.text, true);
+              applyVoiceInputText('', 0);
+              sendUserMessage(finalText, true);
               return;
             }
             // 본문 없이 '전송'만 말한 경우 트리거 단어만 비우고 계속 대기
             resetVoiceBuffers();
             _syncVoiceSessionOffset();
-            applyVoiceInputText('');
+            applyVoiceInputText('', 0);
             showToast('전송할 내용이 없습니다. 계속 말씀해 주세요.');
           }
         }
@@ -469,9 +506,10 @@ function startVoiceRecording(SpeechCtor, silentFailure = false, isRestart = fals
         ? joinVoiceSegments(voiceCommittedBuffer, sessionTail)
         : voiceCommittedBuffer;
       voiceCommittedBuffer = committed;
-      currentSpeechTranscript = committed;
+      const built = buildVoiceInputWithAnchors(voiceInsertPrefix, committed, voiceInsertSuffix);
+      currentSpeechTranscript = built.text;
       if (sessionTail && (typeof isImeComposing === 'undefined' || !isImeComposing)) {
-        applyVoiceInputText(committed);
+        applyVoiceInputText(built.text, built.caret);
       }
       let delayMs = 250;
       if (retryableErrorCode) {

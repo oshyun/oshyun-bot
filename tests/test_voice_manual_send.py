@@ -233,6 +233,90 @@ class TestVoiceManualSendFrontendAssets(unittest.TestCase):
         res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
+    def test_insert_chat_input_text_at_cursor_and_replace_selection(self):
+        import json
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parent.parent
+        composer_js = (root / "src/bot/web/static/js/composer.js").read_text(encoding="utf-8")
+        voice_js = (root / "src/bot/web/static/js/voice.js").read_text(encoding="utf-8")
+        settings_js = (root / "src/bot/web/static/js/settings-notifications.js").read_text(encoding="utf-8")
+        self.assertIn("function insertChatInputTextAtCursor", composer_js)
+        self.assertIn("function buildVoiceInputWithAnchors", voice_js)
+        self.assertIn("insertChatInputTextAtCursor", settings_js)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node 미설치로 JS 동작 검증 생략")
+
+        script = (
+            "const fs = require('fs');\n"
+            f"const composerCode = fs.readFileSync({json.dumps(str(root / 'src/bot/web/static/js/composer.js'))}, 'utf8');\n"
+            f"const voiceCode = fs.readFileSync({json.dumps(str(root / 'src/bot/web/static/js/voice.js'))}, 'utf8');\n"
+            "let taRange = null;\n"
+            "const fakeTa = {\n"
+            "  tagName: 'TEXTAREA', value: '오늘 오후 회의', selectionStart: 3, selectionEnd: 5,\n"
+            "  scrollTop: 0, scrollHeight: 80,\n"
+            "  setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; taRange = [a, b]; }\n"
+            "};\n"
+            "global.document = {\n"
+            "  activeElement: fakeTa,\n"
+            "  getElementById: (id) => id === 'chat-input' ? fakeTa : null,\n"
+            "  createRange: () => ({}),\n"
+            "};\n"
+            "global.window = {};\n"
+            "eval(composerCode);\n"
+            "eval(voiceCode);\n"
+            "// 1) 선택 영역 대체 (오후 -> 오전)\n"
+            "const r1 = insertChatInputTextAtCursor('오전', { spaceWhenAppending: true });\n"
+            "if (r1.text !== '오늘 오전 회의' || fakeTa.value !== '오늘 오전 회의' || taRange[0] !== 5 || taRange[1] !== 5) {\n"
+            "  console.error('replace selection failed', r1, fakeTa.value, taRange); process.exit(1);\n"
+            "}\n"
+            "// 2) 중간 커서 삽입 (오늘 오전| 회의 -> 오늘 오전 3시 회의)\n"
+            "const r2 = insertChatInputTextAtCursor(' 3시', { spaceWhenAppending: true });\n"
+            "if (r2.text !== '오늘 오전 3시 회의' || taRange[0] !== 8 || taRange[1] !== 8) {\n"
+            "  console.error('mid insert failed', r2, taRange); process.exit(1);\n"
+            "}\n"
+            "// 3) 맨 끝 커서 삽입 시 자동 공백 (오늘 회의| + 정리해줘)\n"
+            "fakeTa.value = '오늘 회의'; fakeTa.selectionStart = 5; fakeTa.selectionEnd = 5;\n"
+            "const r3 = insertChatInputTextAtCursor('정리해줘', { spaceWhenAppending: true });\n"
+            "if (r3.text !== '오늘 회의 정리해줘' || taRange[0] !== 10 || taRange[1] !== 10) {\n"
+            "  console.error('end append failed', r3, taRange); process.exit(1);\n"
+            "}\n"
+            "// 4) contenteditable 커서 및 선택 영역 대체\n"
+            "let ceCaret = null;\n"
+            "const textNode = { nodeType: 3, nodeValue: '가나다라마', textContent: '가나다라마' };\n"
+            "const fakeCe = {\n"
+            "  tagName: 'DIV', childElementCount: 0, textContent: '가나다라마', innerHTML: '', firstChild: textNode,\n"
+            "  scrollTop: 0, scrollHeight: 40,\n"
+            "  contains: (n) => n === fakeCe || n === textNode,\n"
+            "  querySelector: () => null,\n"
+            "};\n"
+            "const activeRange = { startContainer: textNode, startOffset: 1, commonAncestorContainer: textNode, toString: () => '나다' };\n"
+            "const sel = { rangeCount: 1, getRangeAt: () => activeRange, removeAllRanges() {}, addRange(r) { ceCaret = r; } };\n"
+            "global.document.activeElement = fakeCe;\n"
+            "global.document.getElementById = (id) => id === 'chat-input' ? fakeCe : null;\n"
+            "global.document.createRange = () => {\n"
+            "  const obj = { startOffset: 0, collapsed: false, selectNodeContents() {}, setEnd(_c, off) { this._end = off; }, toString() { return fakeCe.textContent.slice(0, this._end || 0); }, setStart(n, off) { this.node = n; this.startOffset = off; }, collapse(v) { this.collapsed = v; } };\n"
+            "  return obj;\n"
+            "};\n"
+            "global.window.getSelection = () => sel;\n"
+            "const r4 = insertChatInputTextAtCursor('XY', { spaceWhenAppending: true });\n"
+            "if (r4.text !== '가XY라마' || fakeCe.textContent !== '가XY라마' || !ceCaret || ceCaret.startOffset !== 3) {\n"
+            "  console.error('contenteditable replace failed', r4, fakeCe.textContent, ceCaret); process.exit(1);\n"
+            "}\n"
+            "// 5) buildVoiceInputWithAnchors\n"
+            "const b1 = buildVoiceInputWithAnchors('오늘 ', '오전', ' 회의');\n"
+            "if (b1.text !== '오늘 오전 회의' || b1.caret !== 5) { console.error('b1', b1); process.exit(1); }\n"
+            "const b2 = buildVoiceInputWithAnchors('오늘 회의', '정리해줘', '');\n"
+            "if (b2.text !== '오늘 회의 정리해줘' || b2.caret !== 10) { console.error('b2', b2); process.exit(1); }\n"
+            "const b3 = buildVoiceInputWithAnchors('가나다', 'AB', '라마');\n"
+            "if (b3.text !== '가나다AB라마' || b3.caret !== 5) { console.error('b3', b3); process.exit(1); }\n"
+        )
+        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

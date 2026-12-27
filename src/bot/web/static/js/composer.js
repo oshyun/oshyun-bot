@@ -161,6 +161,152 @@ function getChatInputText() {
   return `${longPart}\n\n${typed}`;
 }
 
+let _lastChatInputSelection = null;
+
+function captureChatInputSelection() {
+  const input = document.getElementById('chat-input');
+  if (!input) return null;
+  if ('value' in input && input.tagName === 'TEXTAREA') {
+    const val = input.value || '';
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : val.length;
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
+    const sel = { start: Math.min(start, end), end: Math.max(start, end), len: val.length };
+    _lastChatInputSelection = sel;
+    return sel;
+  }
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function' || typeof document.createRange !== 'function') {
+    return null;
+  }
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (typeof input.contains === 'function' && !input.contains(range.commonAncestorContainer)) {
+    return null;
+  }
+  try {
+    const preRange = document.createRange();
+    preRange.selectNodeContents(input);
+    preRange.setEnd(range.startContainer, range.startOffset);
+    const start = preRange.toString().length;
+    const selectedLength = range.toString().length;
+    const totalLen = (getRawChatInputTypedText(input) || '').length;
+    const clampedStart = Math.max(0, Math.min(start, totalLen));
+    const clampedEnd = Math.max(clampedStart, Math.min(start + selectedLength, totalLen));
+    const sel = { start: clampedStart, end: clampedEnd, len: totalLen };
+    _lastChatInputSelection = sel;
+    return sel;
+  } catch (_) {
+    return null;
+  }
+}
+
+function getChatInputSelectionOrLast(fallbackToEnd = true) {
+  const input = document.getElementById('chat-input');
+  const fullText = getRawChatInputTypedText(input);
+  const fullLen = fullText.length;
+  const live = captureChatInputSelection();
+  if (live && document.activeElement === input) {
+    return { start: live.start, end: live.end, text: fullText };
+  }
+  if (_lastChatInputSelection && _lastChatInputSelection.len === fullLen) {
+    return {
+      start: Math.max(0, Math.min(_lastChatInputSelection.start, fullLen)),
+      end: Math.max(0, Math.min(_lastChatInputSelection.end, fullLen)),
+      text: fullText,
+    };
+  }
+  if (live) {
+    return { start: live.start, end: live.end, text: fullText };
+  }
+  if (fallbackToEnd) {
+    return { start: fullLen, end: fullLen, text: fullText };
+  }
+  return null;
+}
+
+function setChatInputCaretAt(input, offset) {
+  if (!input || document.activeElement !== input) return;
+  try {
+    const text = ('value' in input && input.tagName === 'TEXTAREA')
+      ? (input.value || '')
+      : (input.textContent || '');
+    const clamped = Math.max(0, Math.min(Number(offset) || 0, text.length));
+    if ('value' in input && input.tagName === 'TEXTAREA') {
+      input.setSelectionRange(clamped, clamped);
+    } else if (typeof window !== 'undefined' && typeof window.getSelection === 'function' && typeof document.createRange === 'function') {
+      const range = document.createRange();
+      const firstChild = input.firstChild;
+      if (firstChild && firstChild.nodeType === 3) {
+        const nodeLen = (firstChild.nodeValue !== undefined ? firstChild.nodeValue : firstChild.textContent || '').length;
+        range.setStart(firstChild, Math.min(clamped, nodeLen));
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(input);
+        range.collapse(clamped <= 0);
+      }
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
+    _lastChatInputSelection = { start: clamped, end: clamped, len: text.length };
+    input.scrollTop = input.scrollHeight;
+  } catch (_) {}
+}
+
+function setChatInputTextAndCaret(text, caretOffset) {
+  const input = document.getElementById('chat-input');
+  if (!input) return;
+  const nextText = text || '';
+  if ('value' in input && input.tagName === 'TEXTAREA') {
+    input.value = nextText;
+  } else if (!nextText) {
+    input.innerHTML = '';
+  } else {
+    input.textContent = nextText;
+  }
+  if (typeof caretOffset === 'number') {
+    const clamped = Math.max(0, Math.min(caretOffset, nextText.length));
+    _lastChatInputSelection = { start: clamped, end: clamped, len: nextText.length };
+    setChatInputCaretAt(input, clamped);
+  } else if (nextText) {
+    moveChatInputCaretToEnd(input);
+  } else {
+    _lastChatInputSelection = { start: 0, end: 0, len: 0 };
+  }
+}
+
+function insertChatInputTextAtCursor(insertText, options = {}) {
+  const input = document.getElementById('chat-input');
+  if (!input) return { text: '', caret: 0 };
+  const rawInsert = String(insertText || '');
+  const sel = options.selection || getChatInputSelectionOrLast(true);
+  const fullText = sel.text;
+  const start = Math.max(0, Math.min(sel.start, fullText.length));
+  const end = Math.max(start, Math.min(sel.end, fullText.length));
+  const before = fullText.slice(0, start);
+  const after = fullText.slice(end);
+  const isAtEndWithoutSelection = (start === end && end === fullText.length);
+  let textToInsert = rawInsert;
+  if (options.spaceWhenAppending && isAtEndWithoutSelection && before && !/\s$/.test(before) && rawInsert && !/^\s/.test(rawInsert)) {
+    textToInsert = ` ${rawInsert}`;
+  }
+  const nextText = `${before}${textToInsert}${after}`;
+  const nextCaret = before.length + textToInsert.length;
+  setChatInputTextAndCaret(nextText, nextCaret);
+  return { text: nextText, caret: nextCaret, before, after, inserted: textToInsert };
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('selectionchange', () => {
+    const input = document.getElementById('chat-input');
+    if (input && document.activeElement === input) {
+      captureChatInputSelection();
+    }
+  });
+}
+
 function moveChatInputCaretToEnd(input) {
   if (!input || document.activeElement !== input) return;
   try {
