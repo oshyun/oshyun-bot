@@ -392,6 +392,61 @@ async def handle_batch_archive_chat_rooms(request: web.Request) -> web.Response:
     })
 
 
+async def handle_archive_stale_chat_rooms(request: web.Request) -> web.Response:
+    """POST /api/chat/rooms/archive-stale — 일정 기간 이상 미사용 유휴 대화방 안전 일괄 보관."""
+    payload: dict = {}
+    try:
+        payload = await request.json()
+    except Exception:
+        pass
+    if not isinstance(payload, dict):
+        payload = {}
+
+    try:
+        max_age_days = float(payload.get("maxAgeDays", payload.get("olderThanDays", 7.0)))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "maxAgeDays는 숫자여야 합니다."}, status=400)
+    if max_age_days < 0:
+        return web.json_response({"ok": False, "error": "maxAgeDays는 0 이상이어야 합니다."}, status=400)
+
+    dry_run = bool(payload.get("dryRun", False))
+
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    live_ids: set[str] = set()
+    try:
+        from bot.web.room_queue import is_room_busy
+        for r in current_chat_db.get_rooms(limit=500, include_archived=False):
+            rid = str(r.get("id") or "").strip()
+            if rid and is_room_busy(rid):
+                live_ids.add(rid)
+    except Exception:
+        pass
+
+    res = current_chat_db.archive_stale_rooms(
+        max_age_days=max_age_days,
+        exclude_room_ids=live_ids,
+        dry_run=dry_run,
+    )
+
+    if not dry_run and res.get("roomIds"):
+        broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
+        if broadcast_fn:
+            for tid in res["roomIds"]:
+                try:
+                    await broadcast_fn({
+                        "type": "room_archived",
+                        "roomId": tid,
+                        "isArchived": True,
+                    })
+                except Exception:
+                    pass
+        supervisor = get_master_supervisor()
+        if supervisor is not None:
+            supervisor.poke()
+
+    return web.json_response({"ok": True, **res})
+
+
 async def handle_api_cancel_room(request: web.Request) -> web.Response:
     """POST /api/chat/room/cancel (및 /api/chat/rooms/{room_id}/cancel) — 실행 중인 응답 취소 REST 폴백 엔드포인트."""
     room_id = request.match_info.get("room_id", "").strip()

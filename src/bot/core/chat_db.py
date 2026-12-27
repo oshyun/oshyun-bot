@@ -47,6 +47,7 @@ from bot.core.chat_db_rooms import (  # noqa: F401
     _filter_unprotected_targets,
     archive_room,
     archive_rooms_bulk,
+    archive_stale_rooms,
     cleanup_stale_running_rooms,
     cleanup_stale_slot_messages,
     delete_room,
