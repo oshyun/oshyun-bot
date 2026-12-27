@@ -306,18 +306,41 @@ function getSubAgentBypassSummaryText(m) {
   return '';
 }
 
+const _STEER_NOTICE_RE = /^(?:🔄\s*)?(?:\*\*\[[^\]]+\]\*\*\s*)?(후속\s*지시\(steer\)로\s*방향(?:이)?\s*전환되었습니다\.?)$/;
+
+function tryBuildSteerNoticeHtml(rawMarkdown, m = null) {
+  const text = String(rawMarkdown || '').trim();
+  if (!text) return '';
+  const match = text.match(_STEER_NOTICE_RE);
+  if (!match) return '';
+  const iconSvg = (typeof ICONS !== 'undefined' && ICONS && ICONS.steer)
+    ? ICONS.steer
+    : '<svg class="i" viewBox="0 0 24 24"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>';
+  const esc = typeof escapeHtml === 'function' ? escapeHtml : (s) => String(s || '');
+  return `<div class="steer-notice-row"><span class="steer-notice-icon" aria-hidden="true">${iconSvg}</span><span class="steer-notice-text">${esc(match[1])}</span></div>`;
+}
+
 function populateCollapsibleSubAgentMarkdownDom(mdEl, m, rawMarkdown) {
   const text = String(rawMarkdown || '').trim();
   const summaryText = getSubAgentBypassSummaryText(m);
   mdEl.innerHTML = '';
   mdEl.classList.remove('is-expanded');
 
+  const steerHtml = tryBuildSteerNoticeHtml(text, m);
+  if (steerHtml) {
+    const noticeDiv = document.createElement('div');
+    noticeDiv.className = 'sub-agent-original';
+    noticeDiv.innerHTML = steerHtml;
+    mdEl.appendChild(noticeDiv);
+    return;
+  }
+
   // 원문 무손실 기본 렌더링 우선: A2UI 카드·마크다운 표·코드블록 등 원문 서식을
   // 재요약이나 4줄 자르기로 훼손하지 않고 그대로 표출한다.
   if (text) {
     const origDiv = document.createElement('div');
     origDiv.className = 'sub-agent-original';
-    origDiv.innerHTML = formatMarkdown(text);
+    origDiv.innerHTML = formatMarkdown(text.replace(/^(🔄\s*)(?=후속\s*지시\(steer\)로)/gm, ''));
     mdEl.appendChild(origDiv);
 
     if (summaryText && summaryText !== text) {

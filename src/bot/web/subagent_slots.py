@@ -82,7 +82,7 @@ def cancel_slot_message_for_task(
                     cancel_step["spawnedAt"] = prev_meta["spawnedAt"]
                 _cancel_steps = [cancel_step]
                 slot_txt = (
-                    f"🔄 **[{_rec.get('title') or room_id}]** 후속 지시(steer)로 방향 전환되었습니다."
+                    f"**[{_rec.get('title') or room_id}]** 후속 지시(steer)로 방향 전환되었습니다."
                     if is_superseded
                     else f"🛑 **[{_rec.get('title') or room_id}]** 하위 작업이 취소되었습니다."
                 )
@@ -212,7 +212,7 @@ async def finalize_cancelled_watch_turn(
 
     curr_txt = str(stream_text or "").strip()
     suffix = (
-        "🔄 후속 지시(steer)로 방향이 전환되었습니다."
+        "후속 지시(steer)로 방향이 전환되었습니다."
         if is_steer_interrupt
         else "🛑 사용자에 의해 실행이 중단되었습니다."
     )
