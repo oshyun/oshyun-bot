@@ -284,7 +284,7 @@ function initPullToRefresh() {
     return (
       isAnyBlockingOverlayOpen() ||
       Boolean(sidebar && (sidebar.classList.contains('open') || sidebar.classList.contains('select-mode'))) ||
-      Boolean(window.innerWidth <= 1024 && masterSidebar && masterSidebar.classList.contains('open')) ||
+      Boolean(masterSidebar && masterSidebar.classList.contains('open')) ||
       Boolean(threadPanel && threadPanel.classList.contains('open')) ||
       Boolean(noteViewer && noteViewer.classList.contains('open'))
     );
@@ -357,7 +357,18 @@ function initPullToRefresh() {
     window.addEventListener('load', scheduleNativePtrResync, { passive: true });
     document.addEventListener('visibilitychange', scheduleNativePtrResync);
     window.syncNativePullToRefresh = () => syncNativePtrState(null);
-    pushNativePtrState(true);
+    if (typeof MutationObserver === 'function') {
+      const ptrObserver = new MutationObserver(() => {
+        syncNativePtrState(null);
+      });
+      ['room-sidebar', 'master-sidebar', 'thread-slide-panel', 'note-viewer-panel'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+          ptrObserver.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+        }
+      });
+    }
+    syncNativePtrState(null);
     setTimeout(scheduleNativePtrResync, 300);
     // 상단 당김은 네이티브 SwipeRefreshLayout이 담당하고, 하단(위로 당김)은 아래 웹 PTR 로직에서 계속 처리
   }
