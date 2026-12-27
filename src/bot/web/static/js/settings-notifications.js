@@ -154,15 +154,19 @@ window.OshyunNativeBridge = {
   onNativeSpeechResult(text) {
     const clean = String(text || '').trim();
     if (!clean) return;
-    const prev = (typeof getChatInputText === 'function')
-      ? String(getChatInputText() || '').trim()
-      : String((document.getElementById('chat-input')?.value || document.getElementById('chat-input')?.textContent || '')).trim();
-    const next = prev ? `${prev} ${clean}` : clean;
-    if (typeof setChatInputText === 'function') {
-      setChatInputText(next);
+    if (typeof insertChatInputTextAtCursor === 'function') {
+      insertChatInputTextAtCursor(clean, { spaceWhenAppending: true });
     } else {
-      const inputEl = document.getElementById('chat-input');
-      if (inputEl) inputEl.textContent = next;
+      const prev = (typeof getChatInputText === 'function')
+        ? String(getChatInputText() || '').trim()
+        : String((document.getElementById('chat-input')?.value || document.getElementById('chat-input')?.textContent || '')).trim();
+      const next = prev ? `${prev} ${clean}` : clean;
+      if (typeof setChatInputText === 'function') {
+        setChatInputText(next);
+      } else {
+        const inputEl = document.getElementById('chat-input');
+        if (inputEl) inputEl.textContent = next;
+      }
     }
     if (typeof onChatInput === 'function') onChatInput();
     if (typeof triggerHaptic === 'function') triggerHaptic('confirm');
