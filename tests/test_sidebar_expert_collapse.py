@@ -188,6 +188,144 @@ console.log('OK');
         self.assertEqual(res.returncode, 0, f"Node test failed:\n{res.stdout}\n{res.stderr}")
         self.assertIn("OK", res.stdout)
 
+    def test_unified_sort_interleaves_flat_rooms_and_containers(self):
+        node_bin = shutil.which("node") or "/Users/user/.nvm/versions/node/v24.18.0/bin/node"
+        if not os.path.isfile(node_bin):
+            self.skipTest("node binary not available")
+
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const staticDir = process.argv[1];
+const syncCode = fs.readFileSync(path.join(staticDir, 'js/rooms-sync.js'), 'utf8');
+const uiCode = fs.readFileSync(path.join(staticDir, 'js/rooms-ui.js'), 'utf8');
+
+const elements = new Map();
+function makeEl(id) {
+  const el = {
+    id,
+    innerHTML: '',
+    textContent: '',
+    innerText: '',
+    title: '',
+    style: {},
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+    setAttribute() {},
+    removeAttribute() {},
+    querySelectorAll() { return []; },
+  };
+  elements.set(id, el);
+  return el;
+}
+['sb-agent-chip-bar', 'sb-pinned-agent-wrap', 'sb-flat-room-list', 'room-list-pc'].forEach(makeEl);
+
+const storage = new Map();
+const sandbox = {
+  console,
+  window: { _justMergedSidebarRoom: null },
+  document: {
+    getElementById: (id) => elements.get(id) || null,
+    querySelector: () => null,
+    addEventListener: () => {},
+  },
+  localStorage: {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => storage.set(k, String(v)),
+  },
+  ICONS: { trash: '<svg></svg>' },
+  CORE_ROOM_ID: '__core__',
+  CORE_ROOM_TITLE: '마스터',
+  EXPERT_GENERAL_ROOM_ID: '__expert_general__',
+  EXPERT_GENERAL_TITLE: '일반 대화',
+  EXPERT_VAULT_ROOM_ID: '__expert_vault__',
+  EXPERT_VAULT_TITLE: '세컨브레인',
+  EXPERT_CODING_ROOM_ID: '__expert_coding__',
+  EXPERT_CODING_TITLE: '봇개발',
+  ORCHESTRATOR_ROOM_IDS: ['__core__', '__expert_general__', '__expert_vault__', '__expert_coding__'],
+  currentRoomId: '__core__',
+  currentView: 'chat',
+  roomSearchQuery: '',
+  isRoomSelectionMode: false,
+  serverStatus: null,
+  agentConfigs: [],
+  chatRooms: [
+    // 의도적으로 비정렬 상태로 넣어 컨테이너 내부/외부 통합 정렬 검증
+    { id: 'room-old-flat', title: '오래된 일반방', parentAgentId: '__expert_coding__', updatedAt: 100 },
+    { id: 'room-mid-c2-a', title: '중간 컨테이너 A', parentAgentId: '__expert_vault__', containerId: 'c-mid', containerTitle: '중간토픽', updatedAt: 200 },
+    { id: 'room-mid-c2-b', title: '중간 컨테이너 B', parentAgentId: '__expert_vault__', containerId: 'c-mid', containerTitle: '중간토픽', updatedAt: 300 },
+    { id: 'room-mid-flat', title: '중간 일반방', parentAgentId: '__expert_coding__', updatedAt: 400 },
+    { id: 'room-top-c1-old', title: '최신 컨테이너 구방', parentAgentId: '__expert_vault__', containerId: 'c-top', containerTitle: '최신토픽', updatedAt: 150 },
+    { id: 'room-top-c1-new', title: '최신 컨테이너 신방', parentAgentId: '__expert_vault__', containerId: 'c-top', containerTitle: '최신토픽', updatedAt: 500 },
+    { id: 'room-pinned-flat', title: '고정 일반방', parentAgentId: '__expert_coding__', updatedAt: 50, pinned: true },
+  ],
+  roomLiveStates: {},
+  latestMasterTasks: [],
+  isPendingMasterTask: () => false,
+  escapeHtml: (s) => String(s == null ? '' : s),
+  formatRelativeTime: () => '방금',
+  ensureCoreRoom: () => sandbox.chatRooms[0],
+  getAgentConfigById: () => null,
+  _formatAgentSlotSubMeta: () => ({ text: '대기', title: '' }),
+  saveChatRoomsToStorage: () => {},
+  getFilteredUniqueRooms: () => sandbox.chatRooms,
+  getAgentMonolineIconSvg: () => '<svg></svg>',
+  updateTopbarTitle: () => {},
+  updateRoomSelectionUi: () => {},
+};
+sandbox.window = sandbox;
+
+vm.createContext(sandbox);
+vm.runInContext(syncCode, sandbox);
+vm.runInContext(uiCode, sandbox);
+
+sandbox.renderRoomList();
+const html = elements.get('sb-flat-room-list').innerHTML;
+
+const posPinned = html.indexOf('고정 일반방');
+const posTopContainer = html.indexOf('data-container-id="c-top"');
+const posTopNew = html.indexOf('최신 컨테이너 신방');
+const posTopOld = html.indexOf('최신 컨테이너 구방');
+const posMidFlat = html.indexOf('중간 일반방');
+const posMidContainer = html.indexOf('data-container-id="c-mid"');
+const posMidB = html.indexOf('중간 컨테이너 B');
+const posMidA = html.indexOf('중간 컨테이너 A');
+const posOldFlat = html.indexOf('오래된 일반방');
+
+assert(posPinned > -1 && posTopContainer > -1 && posMidFlat > -1 && posMidContainer > -1 && posOldFlat > -1, 'All items must render');
+assert(posPinned < posTopContainer, 'Pinned room must stay above unpinned container');
+assert(posTopContainer < posMidFlat, 'Newer container (500) must appear above older flat room (400)');
+assert(posMidFlat < posMidContainer, 'Newer flat room (400) must appear above older container (300)');
+assert(posMidContainer < posOldFlat, 'Container (300) must appear above oldest flat room (100)');
+assert(posTopNew < posTopOld, 'Rooms inside container c-top must be sorted newest first');
+assert(posMidB < posMidA, 'Rooms inside container c-mid must be sorted newest first');
+
+// 고정된 방이 컨테이너 안에 있으면 해당 컨테이너 자체가 최상단(고정 그룹)으로 끌어올려짐
+sandbox.chatRooms[6].pinned = false;
+sandbox.chatRooms[1].pinned = true; // room-mid-c2-a inside c-mid
+sandbox.renderRoomList();
+const html2 = elements.get('sb-flat-room-list').innerHTML;
+assert(
+  html2.indexOf('data-container-id="c-mid"') < html2.indexOf('data-container-id="c-top"'),
+  'Container with pinned room must be lifted above unpinned container'
+);
+assert(
+  html2.indexOf('중간 컨테이너 A') < html2.indexOf('중간 컨테이너 B'),
+  'Pinned room inside container must appear first within the container'
+);
+
+console.log('OK');
+"""
+        res = subprocess.run(
+            [node_bin, "-e", script, STATIC_DIR],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, f"Node test failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
