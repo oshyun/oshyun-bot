@@ -92,7 +92,7 @@ class TestGmailScheduleIntegration(unittest.TestCase):
             mail_report=mail_report,
         )
         self.assertIn("스케줄 ID: sched_mail_1", prompt)
-        self.assertIn("[사전 수신된 메일 동기화 현황]", prompt)
+        self.assertIn("[메일 동기화 현황]", prompt)
         self.assertIn("📬 메일 3건 수신 완료", prompt)
 
     def test_scheduler_fire_executes_gmail_sync(self):

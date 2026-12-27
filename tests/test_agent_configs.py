@@ -328,8 +328,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         eff_prompt = agent_configs.get_effective_agent_system_prompt(cosmetics_id)
         self.assertIn("session-ctl spawn", eff_prompt)
         self.assertIn(f"--parent {cosmetics_id}", eff_prompt)
-        self.assertIn("~시켜", eff_prompt)
-        self.assertIn("사전 탐색 제로", eff_prompt)
+        self.assertIn("실무·명시 위임은 즉시 비동기 스폰", eff_prompt)
         self.assertIn("--wait", eff_prompt)
 
         # get_agent_instruction_content 호환성 검증
@@ -361,7 +360,7 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         self.assertIn("화장품 전문가 도메인 수칙", eff_prompt_domain)
         self.assertIn("레티날과 비타민C", eff_prompt_domain)
         self.assertIn("session-ctl spawn", eff_prompt_domain)
-        self.assertIn("~시켜", eff_prompt_domain)
+        self.assertIn("실무·명시 위임은 즉시 비동기 스폰", eff_prompt_domain)
         self.assertIn(f"--parent {cosmetics_id}", eff_prompt_domain)
 
     async def test_room_settings_default_inheritance_and_reset(self):
@@ -424,11 +423,11 @@ class TestAgentConfigsSystem(unittest.IsolatedAsyncioTestCase):
         import bot.engine.engine_drivers as engine_drivers
         from bot.core.paths import INSTRUCTIONS_DIR, WORKDIR
 
-        # 1. 마스터 에이전트 기본 workdir가 전용 인스트럭션 디렉토리인지 확인
+        # 1. 마스터 에이전트 기본 workdir가 전용 빈 런타임 디렉토리(_empty_cwd)인지 확인
         core_cfg = agent_configs.get_agent_config(agent_configs.CORE_ORCHESTRATOR_ROOM_ID)
         self.assertIsNotNone(core_cfg)
-        orch_dir = os.path.join(INSTRUCTIONS_DIR, "orchestrator")
-        self.assertEqual(core_cfg.get("workdir"), orch_dir)
+        orch_dir = str(core_cfg.get("workdir") or "")
+        self.assertTrue(orch_dir.endswith("_empty_cwd"))
 
         # 2. 화장품 에이전트 볼트 전용 디렉토리 및 AGENTS.md 보장 검증
         cosm_dir = agent_configs.ensure_cosmetics_agent_directory()

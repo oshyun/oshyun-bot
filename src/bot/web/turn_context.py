@@ -28,7 +28,6 @@ from bot.web.runtime_state import (
     _room_session_ids,
     _should_sync_global_session,
 )
-from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX
 
 _GREETING_ACTION_KEYWORDS = (
     "해줘", "해라", "알려", "어때", "왜", "어떻게", "언제", "누가",
@@ -180,18 +179,14 @@ def _build_reply_group_context(
             pass
 
     ref_lines = [
-        f"[참조 하위 스레드: {t} (Room ID: {rid}) — 후속 요청이 이 스레드의 연장선이면 session-ctl send로 이어서 지시하고, 다른 도메인/복합 작업이면 마스터가 직접 조율하세요.]"
+        f"[참조 스레드: {t} (Room: {rid}) — 연장선이면 session-ctl send, 다른 작업이면 신규 조율]"
         for rid, t in thread_refs
     ]
     if not lines and not ref_lines:
         return ""
     blocks: list[str] = []
     if lines:
-        blocks.append(
-            "[이어서 답장하는 이전 대화 맥락]\n"
-            "사용자가 아래 특정 대화 턴을 지정하여 이어서 질문했습니다. 이 맥락을 기준으로 답변하세요:\n"
-            + "\n".join(lines)
-        )
+        blocks.append("[이어서 답장 맥락]\n" + "\n".join(lines))
     if ref_lines:
         blocks.append("\n".join(ref_lines))
     return "\n\n".join(blocks)
@@ -524,10 +519,8 @@ def assemble_effective_prompt(
         joined = "\n".join(attached_paths)
         instruction = user_text or "이 이미지를 보고 분석 및 설명해 줘."
         effective_prompt = f"{instruction}\n\n첨부 파일 경로:\n{joined}"
-        if is_voice_mode:
-            effective_prompt += VOICE_MODE_PROMPT_SUFFIX
     else:
-        effective_prompt = user_text + VOICE_MODE_PROMPT_SUFFIX if is_voice_mode else user_text
+        effective_prompt = user_text
 
     cur_room_rec = current_chat_db.get_room(room_key) if current_chat_db else None
     parent_agent_id = cur_room_rec.get("parentAgentId") if cur_room_rec else None
@@ -552,11 +545,11 @@ def assemble_effective_prompt(
     if not is_orchestrator and (channel == "orchestrator" or parent_agent_id) and not raw_prompt:
         runtime_meta: list[str] = []
         if parent_agent_id:
-            runtime_meta.append(f"• 부모 에이전트(보고 대상): {parent_agent_id}")
+            runtime_meta.append(f"부모 에이전트(보고 대상): {parent_agent_id}")
         if task_id:
-            runtime_meta.append(f"• 작업 ID: {task_id} (완료 시 서버 자동 보고 연계)")
+            runtime_meta.append(f"작업 ID: {task_id}")
         if runtime_meta:
-            meta_header = "[런타임 작업 메타데이터]\n" + "\n".join(runtime_meta)
+            meta_header = "[런타임 작업 메타데이터] " + " | ".join(runtime_meta)
             if "[런타임 작업 메타데이터]" not in effective_prompt:
                 effective_prompt = f"{meta_header}\n\n{effective_prompt}"
 
@@ -580,9 +573,8 @@ def assemble_effective_prompt(
     ):
         agent_label = str(agent_cfg.get("name") or room_key).strip()
         effective_prompt += (
-            f"\n\n[⛔ 시스템 강제 제약: 너는 {room_key}({agent_label}) 순수 위임 오케스트레이터다. "
-            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command로 실무/코드/테스트/배포)을 전면 금지한다. "
-            f"단순 수정·질의 포함 예외 조항 0개. 오직 `session-ctl spawn --parent {room_key}`(또는 직속 하위 전문가 위임) 및 최소 `session-ctl` 상태 확인만 허용된다.]"
+            f"\n\n[위임 제약: {room_key}({agent_label})는 순수 위임 오케스트레이터다. "
+            f"직접 열람/편집/실행 금지, `session-ctl spawn --parent {room_key}` 또는 상태 조회만 허용.]"
         )
 
     full_raw_prompt = get_full_raw_prompt(

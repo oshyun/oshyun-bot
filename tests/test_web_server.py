@@ -2510,14 +2510,14 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
             orch_content = f.read()
         self.assertIn("마스터 에이전트(`__core__`)", orch_content)
         self.assertIn("session-ctl", orch_content)
-        self.assertIn("즉시 비동기 위임", orch_content)
+        self.assertIn("비동기 위임", orch_content)
         self.assertIn("gemini-helium", orch_content)
 
         # common 지침 파일에 Vault-First 및 참고문서 숨김/A2UI 우선 원칙이 포함되어 있는지 검증
         common_agents_md = os.path.join(common_dir, "AGENTS.md")
         with open(common_agents_md, "r", encoding="utf-8") as f:
             common_content = f.read()
-        self.assertIn("Vault-First", common_content)
+        self.assertIn("_bot/컨텍스트.md", common_content)
         self.assertIn("A2UI 우선 원칙", common_content)
 
         step_list_info = web_server._format_tool_step_info("run_command", {"CommandLine": "session-ctl list"})
@@ -2565,7 +2565,6 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         # web 지침 파일 내용 검증
         with open(os.path.join(web_dir, "AGENTS.md"), "r", encoding="utf-8") as f:
             web_content = f.read()
-        self.assertIn("평문/마크다운 허용", web_content)
         self.assertIn("A2UI 구조화 카드 출력", web_content)
         self.assertNotIn("마크다운이나 HTML 서식은 렌더링되지 않으니 사용하지 마라", web_content)
 

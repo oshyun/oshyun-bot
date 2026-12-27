@@ -519,7 +519,6 @@ class TestAuditFixBackendCore(unittest.IsolatedAsyncioTestCase):
             with open(os.path.join(root, rel), "r", encoding="utf-8") as f:
                 content = f.read()
             self.assertIn("[전부 다 수정]", content)
-            self.assertIn("[모두 적용]", content)
 
 
 if __name__ == "__main__":

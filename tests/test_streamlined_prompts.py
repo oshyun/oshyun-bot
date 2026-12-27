@@ -41,7 +41,7 @@ class TestStreamlinedInstructions(unittest.TestCase):
         """각 지침 문서에 정적 규칙 복사 금지 및 간결한 동적 컨텍스트 전달 원칙이 반영되었는지 확인."""
         orch = _load_instruction_file("orchestrator")
         self.assertIn("정적 규칙 복사 금지", orch)
-        self.assertIn("필수 동적 컨텍스트만 간결하게 전달", orch)
+        self.assertIn("과업 목표·첨부 경로·파라미터만 간결히 전달", orch)
 
         coding = _load_instruction_file("expert_coding")
         self.assertIn("정적 규칙 복사 금지", coding)
@@ -52,10 +52,10 @@ class TestStreamlinedInstructions(unittest.TestCase):
         self.assertIn("핵심 과업 목표 및 요구사항", vault)
 
         common = _load_instruction_file("common")
-        self.assertIn("프롬프트 위임 원칙", common)
+        self.assertIn("작업공간 & 위임·안전 규칙", common)
         self.assertIn("A2UI 우선 원칙", common)
-        self.assertIn('"c":"callout"', common)
-        self.assertIn('"c":"kv"', common)
+        self.assertIn("`callout`", common)
+        self.assertIn("`kv`", common)
 
         web = _load_instruction_file("web")
         self.assertIn("A2UI 구조화 카드 출력", web)
@@ -172,8 +172,8 @@ class TestRuntimeMetadataInjection(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(len(captured_prompts) > 0)
         injected_prompt = captured_prompts[0]
         self.assertIn("[런타임 작업 메타데이터]", injected_prompt)
-        self.assertIn("• 부모 에이전트(보고 대상): __expert_coding__", injected_prompt)
-        self.assertIn("• 작업 ID: task-test-777", injected_prompt)
+        self.assertIn("부모 에이전트(보고 대상): __expert_coding__", injected_prompt)
+        self.assertIn("작업 ID: task-test-777", injected_prompt)
         self.assertIn("버그를 수정해줘.", injected_prompt)
 
         # 환경변수 검증

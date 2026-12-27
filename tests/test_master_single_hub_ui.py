@@ -430,9 +430,9 @@ class TestReplyGroupThreadReferenceBackend(unittest.TestCase):
             reply_child_room_id="room-explicit-2",
             reply_thread_title="명시 스레드",
         )
-        self.assertIn("이어서 답장하는 이전 대화 맥락", ctx)
-        self.assertIn("[참조 하위 스레드: 명시 스레드 (Room ID: room-explicit-2)", ctx)
-        self.assertIn("[참조 하위 스레드: 스킨케어 루틴 (Room ID: room-skin-1)", ctx)
+        self.assertIn("이어서 답장 맥락", ctx)
+        self.assertIn("[참조 스레드: 명시 스레드 (Room: room-explicit-2)", ctx)
+        self.assertIn("[참조 스레드: 스킨케어 루틴 (Room: room-skin-1)", ctx)
         self.assertIn("session-ctl send", ctx)
 
     def test_build_reply_group_context_with_child_room_only(self) -> None:
@@ -450,7 +450,7 @@ class TestReplyGroupThreadReferenceBackend(unittest.TestCase):
         )
         self.assertIn("단독 스레드", ctx)
         self.assertIn("분석 결과입니다.", ctx)
-        self.assertIn("Room ID: room-only-1", ctx)
+        self.assertIn("Room: room-only-1", ctx)
 
 
 if __name__ == "__main__":

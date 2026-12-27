@@ -27,7 +27,7 @@ class TestReplyContext(unittest.TestCase):
                 "room-r1",
                 "grp-gmail1",
             )
-            self.assertIn("[이어서 답장하는 이전 대화 맥락]", ctx)
+            self.assertIn("[이어서 답장 맥락]", ctx)
             self.assertIn("수정권한 요청하는 스코프", ctx)
             self.assertIn("gmail.modify 스코프", ctx)
 

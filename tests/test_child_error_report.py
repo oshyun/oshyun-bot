@@ -33,7 +33,7 @@ class TestPure(unittest.TestCase):
             model="x", effort="medium", allowed_models=MODELS,
         )
         self.assertTrue(msg.startswith("[하위 작업 중단/오류 보고]"))
-        self.assertIn("[하위 작업 오류 보고]", msg)
+        self.assertNotIn("[하위 작업 오류 보고]", msg)
         self.assertIn("claude-sonnet-5-5", msg)
         self.assertIn("effort: medium", msg)
         self.assertIn("invalid model selection", msg)
@@ -95,7 +95,7 @@ class TestRouting(unittest.IsolatedAsyncioTestCase):
         enq.assert_awaited_once()
         kw = enq.call_args.kwargs
         self.assertEqual(kw["room_id"], "__expert_vault__")
-        self.assertIn("[하위 작업 오류 보고]", kw["user_text"])
+        self.assertIn("[하위 작업 중단/오류 보고]", kw["user_text"])
 
 
 if __name__ == "__main__":

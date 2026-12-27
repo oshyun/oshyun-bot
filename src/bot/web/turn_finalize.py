@@ -48,7 +48,7 @@ from bot.web.runtime_state import (
     filter_dev_steps,
     poke_master_supervisor,
 )
-from bot.web.speech import VOICE_MODE_PROMPT_SUFFIX, clean_text_for_speech
+from bot.web.speech import clean_text_for_speech
 from bot.web.turn_context import is_simple_greeting_fast_path
 
 _EMPTY_OR_PLACEHOLDER_REPLIES = (
@@ -339,11 +339,7 @@ async def _try_handle_npay_direct_command(
         }, effective_prompt
 
     if npay_res.mode == "agent" and npay_res.agent_prompt:
-        effective_prompt = (
-            npay_res.agent_prompt + VOICE_MODE_PROMPT_SUFFIX
-            if is_voice_mode
-            else npay_res.agent_prompt
-        )
+        effective_prompt = npay_res.agent_prompt
     return None, effective_prompt
 
 

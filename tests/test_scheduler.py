@@ -232,7 +232,7 @@ class TestScheduler(unittest.IsolatedAsyncioTestCase):
             trigger_master.assert_awaited_once()
             _, master_prompt = trigger_master.call_args[0]
             self.assertIn("수동 즉시 실행", master_prompt)
-            self.assertIn("[사전 조회된 AGY 사용량 리포트]", master_prompt)
+            self.assertIn("[AGY 사용량 리포트]", master_prompt)
             self.assertIn("주간 잔여 72%", master_prompt)
 
     async def test_fire_trigger_master_exception_notifies_fallback(self):

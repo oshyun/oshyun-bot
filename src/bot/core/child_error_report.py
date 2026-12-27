@@ -15,7 +15,7 @@ import time
 # 하위 채팅 오류를 부모로 보고할 때 재귀 보고를 막기 위해 제외하는 채널(보고·정기 턴 자체)
 NO_REPORT_CHANNELS = frozenset({"task_report", "schedule_trigger", "master_patrol"})
 
-ERROR_HEADER = "[하위 작업 중단/오류 보고] [하위 작업 오류 보고]"
+ERROR_HEADER = "[하위 작업 중단/오류 보고]"
 
 _ERROR_PATTERNS = re.compile(
     r"invalid model selection|model not recognized|⏱\s*시간 초과|에이전트 기동 실패",
