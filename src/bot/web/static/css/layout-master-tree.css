@@ -254,10 +254,38 @@
 }
 .sb-pin-indicator {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 5px;
   color: var(--accent);
-  font-size: 13px;
-  line-height: 1;
-  font-weight: 700;
+  background: var(--accent-soft);
+  border: 1px solid var(--selection-border);
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.sb-pin-indicator svg.i {
+  width: 10.5px;
+  height: 10.5px;
+}
+.sb-pin-indicator:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.sb-tree-item.is-pinned {
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+.sb-tree-item.selected {
+  background: var(--selection-bg) !important;
+  border-color: var(--selection-border);
+}
+.sb-topic-container.has-pinned > .sb-topic-header {
+  border-color: var(--selection-border);
+  box-shadow: inset 2.5px 0 0 var(--accent);
 }
 .sb-inline-topic-tag {
   flex-shrink: 0;
@@ -622,6 +650,29 @@
 @media (prefers-reduced-motion: reduce) {
   .run-spinner { animation: none; border-color: var(--accent); }
 }
+.sb-tree-pin-btn,
+.sb-topic-pin-btn {
+  display: none;
+  align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border-radius: 5px;
+  color: var(--text-3);
+  background: transparent; border: none;
+  cursor: pointer; flex-shrink: 0;
+  transition: background .12s ease, color .12s ease;
+}
+.sb-tree-pin-btn svg.i,
+.sb-topic-pin-btn svg.i {
+  width: 12px; height: 12px;
+}
+.sb-tree-pin-btn.is-pinned,
+.sb-topic-pin-btn.is-pinned {
+  color: var(--accent-text);
+}
+.sb-tree-item.active .sb-tree-pin-btn.is-pinned,
+.sb-tree-item.selected .sb-tree-pin-btn.is-pinned,
+.sb-topic-container.has-pinned .sb-topic-pin-btn.is-pinned {
+  display: inline-flex;
+}
 .sb-tree-del-btn {
   display: none;
   align-items: center; justify-content: center;
@@ -631,8 +682,15 @@
   cursor: pointer; flex-shrink: 0;
 }
 @media (hover: hover) and (pointer: fine) {
-  .sb-tree-item:hover .sb-tree-del-btn { display: inline-flex; }
+  .sb-tree-item:hover .sb-tree-pin-btn,
+  .sb-tree-item:hover .sb-tree-del-btn,
+  .room-item:hover .sb-tree-pin-btn,
+  .sb-topic-header:hover .sb-topic-pin-btn { display: inline-flex; }
   .sb-tree-item:not(.running):hover .sb-tree-time { display: none; }
+  .sb-tree-pin-btn:hover,
+  .sb-topic-pin-btn:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .sb-tree-pin-btn.is-pinned:hover,
+  .sb-topic-pin-btn.is-pinned:hover { background: var(--danger-soft); color: var(--danger); }
   .sb-tree-del-btn:hover { background: var(--bg-hover); color: var(--danger); }
 }
 .sb-general-header {

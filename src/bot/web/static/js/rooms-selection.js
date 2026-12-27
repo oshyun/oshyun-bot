@@ -2,7 +2,7 @@
 function syncRoomSelectionDom() {
   const sidebarEl = document.getElementById('room-sidebar');
   if (!sidebarEl) return false;
-  const items = sidebarEl.querySelectorAll('.room-item[data-room-id]');
+  const items = sidebarEl.querySelectorAll('.room-item[data-room-id], .sb-tree-item[data-room-id]');
   if (items.length === 0) return false;
   items.forEach(el => {
     const rid = el.getAttribute('data-room-id');
@@ -181,7 +181,16 @@ function updateRoomSelectionUi() {
   const deleteBtn = document.getElementById('btn-bulk-delete');
   const deleteLabel = document.getElementById('btn-bulk-delete-label');
 
-  if (pinBtn) pinBtn.disabled = count === 0;
+  if (pinBtn) {
+    pinBtn.disabled = count === 0;
+    const selectedTargets = count > 0 ? chatRooms.filter(r => r && selectedRoomIds.has(String(r.id))) : [];
+    const allPinned = selectedTargets.length > 0 && selectedTargets.every(r => Boolean(r.pinned));
+    pinBtn.classList.toggle('is-unpin', allPinned);
+    pinBtn.title = allPinned ? '선택한 대화 상단 고정 해제' : '선택한 대화 상단 고정';
+    pinBtn.innerHTML = allPinned
+      ? `${UNPIN_ICON_SVG}<span>고정 해제</span>`
+      : `${PIN_ICON_SVG}<span>고정</span>`;
+  }
   if (renameBtn) renameBtn.disabled = count !== 1;
   if (deleteBtn) deleteBtn.disabled = count === 0;
   if (deleteLabel) deleteLabel.innerText = count > 0 ? `삭제 (${count})` : '삭제';
@@ -202,6 +211,8 @@ function deleteSelectedRooms() {
 }
 
 const PINNED_ROOMS_STORAGE_KEY = 'oshyun_pinned_room_ids_v1';
+const PIN_ICON_SVG = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>';
+const UNPIN_ICON_SVG = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"/><path d="M15 9.34V6h1a2 2 0 0 0 0-4H7.89"/></svg>';
 
 function loadPinnedRoomIds() {
   try {
@@ -220,21 +231,54 @@ function savePinnedRoomIds(idSet) {
   } catch (_) {}
 }
 
+function _applyPinStateToRooms(targets, shouldPin) {
+  if (!Array.isArray(targets) || targets.length === 0) return;
+  const pinnedSet = loadPinnedRoomIds();
+  targets.forEach(r => {
+    r.pinned = Boolean(shouldPin);
+    const rid = String(r.id);
+    if (shouldPin) pinnedSet.add(rid);
+    else pinnedSet.delete(rid);
+  });
+  savePinnedRoomIds(pinnedSet);
+  if (typeof saveChatRoomsToStorage === 'function') saveChatRoomsToStorage();
+}
+
+function togglePinRoom(event, roomId) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  const rid = String(roomId || '').trim();
+  if (!rid) return;
+  const target = chatRooms.find(r => r && String(r.id) === rid);
+  if (!target) return;
+  const shouldPin = !Boolean(target.pinned);
+  _applyPinStateToRooms([target], shouldPin);
+  if (typeof renderRoomList === 'function') renderRoomList();
+  if (typeof showToast === 'function') {
+    showToast(shouldPin ? '대화를 상단에 고정했습니다.' : '상단 고정을 해제했습니다.');
+  }
+}
+
+function togglePinContainer(event, containerId) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  const cid = String(containerId || '').trim();
+  if (!cid) return;
+  const targets = chatRooms.filter(r => r && String(r.containerId || '').trim() === cid);
+  if (targets.length === 0) return;
+  const shouldPin = targets.some(r => !r.pinned);
+  _applyPinStateToRooms(targets, shouldPin);
+  if (typeof renderRoomList === 'function') renderRoomList();
+  if (typeof showToast === 'function') {
+    showToast(shouldPin ? `컨테이너(${targets.length}건)를 상단에 고정했습니다.` : '컨테이너 상단 고정을 해제했습니다.');
+  }
+}
+
 function togglePinSelectedRooms() {
   const ids = Array.from(selectedRoomIds);
   if (ids.length === 0) return;
   const targets = chatRooms.filter(r => r && selectedRoomIds.has(String(r.id)));
   if (targets.length === 0) return;
   const shouldPin = targets.some(r => !r.pinned);
-  const pinnedSet = loadPinnedRoomIds();
-  targets.forEach(r => {
-    r.pinned = shouldPin;
-    const rid = String(r.id);
-    if (shouldPin) pinnedSet.add(rid);
-    else pinnedSet.delete(rid);
-  });
-  savePinnedRoomIds(pinnedSet);
-  saveChatRoomsToStorage();
+  _applyPinStateToRooms(targets, shouldPin);
   exitRoomSelectionMode();
   showToast(shouldPin ? `${targets.length}개 대화를 상단에 고정했습니다.` : '상단 고정을 해제했습니다.');
 }

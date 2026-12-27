@@ -390,6 +390,17 @@ function toggleTopicContainerCollapsed(containerKey, defaultCollapsed = true) {
   renderRoomList();
 }
 
+function _getSidebarPinIcons() {
+  return {
+    pinSvg: (typeof PIN_ICON_SVG !== 'undefined')
+      ? PIN_ICON_SVG
+      : '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>',
+    unpinSvg: (typeof UNPIN_ICON_SVG !== 'undefined')
+      ? UNPIN_ICON_SVG
+      : '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"/><path d="M15 9.34V6h1a2 2 0 0 0 0-4H7.89"/></svg>',
+  };
+}
+
 function renderMasterSubtaskTree(masterChildRooms) {
   const listEl = document.getElementById('sb-flat-room-list');
   if (!listEl) return;
@@ -427,6 +438,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
   const isRecentLabel = (label) => label === '방금' || /^\d분 전$/.test(label);
   const chevronSvg = '<svg class="sb-topic-chev-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>';
   const folderSvg = '<svg class="sb-topic-folder-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.3 1.5H12.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
+  const { pinSvg, unpinSvg } = _getSidebarPinIcons();
 
   const renderRoomItemHtml = (r, inlineTopicTitle = '', isChildItem = false) => {
     const safeId = escapeHtml(r.id);
@@ -444,6 +456,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
       isRunning ? 'running' : '',
       isUnread ? 'unread' : '',
       isPinned ? 'is-pinned' : '',
+      (typeof selectedRoomIds !== 'undefined' && selectedRoomIds.has(String(r.id))) ? 'selected' : '',
     ].filter(Boolean).join(' ');
     const isMergingRoom = Boolean(justMerged && justMerged.roomId === r.id);
     const wrapCls = ['room-item-wrap', 'sb-tree-item-wrap', isMergingRoom ? 'is-merging-room' : ''].filter(Boolean).join(' ');
@@ -461,6 +474,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
       : '';
     const timeCls = isRecentLabel(relTime) ? 'sb-tree-time is-recent' : 'sb-tree-time';
     const timeTitle = fullTime ? `최근 활동: ${escapeHtml(fullTime)}` : '';
+    const pinBtnLabel = isPinned ? '고정 해제' : '상단 고정';
 
     return `
       <div class="${wrapCls}" data-room-id="${safeId}">
@@ -472,11 +486,12 @@ function renderMasterSubtaskTree(masterChildRooms) {
         <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || '대화')}${fullTime ? ` (${escapeHtml(fullTime)})` : ''}">
           <div class="sb-tree-main">
             <div class="sb-tree-row-top">
-              ${isPinned ? '<span class="sb-pin-indicator" title="고정됨" aria-label="고정됨">•</span>' : ''}
+              ${isPinned ? `<button type="button" class="sb-pin-indicator is-pinned" onclick="togglePinRoom(event, '${safeId}')" title="고정됨 (클릭 시 해제)" aria-label="고정됨">${pinSvg}</button>` : ''}
               <span class="sb-tree-title">${escapeHtml(r.title || '대화')}</span>
               <span class="sb-tree-right">
                 ${isRunning ? '<span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
                 ${relTime ? `<span class="${timeCls}"${timeTitle ? ` title="${timeTitle}"` : ''}>${escapeHtml(relTime)}</span>` : ''}
+                <button type="button" class="sb-tree-pin-btn ${isPinned ? 'is-pinned' : ''}" onclick="togglePinRoom(event, '${safeId}')" title="${pinBtnLabel}" aria-label="${pinBtnLabel}">${isPinned ? unpinSvg : pinSvg}</button>
                 <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
               </span>
             </div>
@@ -588,7 +603,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
           <span class="sb-topic-icon" aria-hidden="true">${folderSvg}</span>
           <div class="sb-topic-header-main">
             <div class="sb-topic-row-top">
-              ${blk.hasPinned ? '<span class="sb-pin-indicator" title="고정된 대화 포함" aria-label="고정된 대화 포함">•</span>' : ''}
+              ${blk.hasPinned ? `<button type="button" class="sb-pin-indicator is-pinned" onclick="togglePinContainer(event, '${safeCid}')" title="고정된 대화 포함 (클릭 시 해제)" aria-label="고정된 대화 포함">${pinSvg}</button>` : ''}
               <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
             </div>
             <div class="sb-topic-meta">
@@ -600,6 +615,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
             ${hasRunning ? '<span class="sb-topic-running-dot" title="실행 중"></span>' : ''}
             ${unreadCount > 0 ? `<span class="sb-topic-unread-badge">${unreadCount}</span>` : ''}
             ${latestRelTime ? `<span class="${topicTimeCls}"${latestFullTime ? ` title="최근 활동: ${escapeHtml(latestFullTime)}"` : ''}>${escapeHtml(latestRelTime)}</span>` : ''}
+            <button type="button" class="sb-topic-pin-btn ${blk.hasPinned ? 'is-pinned' : ''}" onclick="togglePinContainer(event, '${safeCid}')" title="${blk.hasPinned ? '컨테이너 고정 해제' : '컨테이너 상단 고정'}" aria-label="${blk.hasPinned ? '컨테이너 고정 해제' : '컨테이너 상단 고정'}">${blk.hasPinned ? unpinSvg : pinSvg}</button>
           </span>
         </div>
         <div class="sb-topic-items" style="${isCollapsed ? 'display:none;' : ''}">
@@ -662,16 +678,20 @@ function renderRoomList() {
             '<div class="sb-general-header-left"><span>검색 결과</span></div>' +
           '</div>'
         ];
+        const { pinSvg, unpinSvg } = _getSidebarPinIcons();
         for (const r of activeRooms) {
           const safeId = escapeHtml(r.id);
+          const isPinned = Boolean(r && r.pinned);
           const relTime = formatRelativeTime(r.updatedAt || r.createdAt);
           html.push(`
             <div class="room-item-wrap" data-room-id="${safeId}">
-              <div class="room-item ${r.id === currentRoomId ? 'active' : ''}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')">
+              <div class="room-item ${r.id === currentRoomId ? 'active' : ''} ${isPinned ? 'is-pinned' : ''}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')">
                 <div class="room-body">
                   <div class="room-row-top">
+                    ${isPinned ? `<button type="button" class="sb-pin-indicator is-pinned" onclick="togglePinRoom(event, '${safeId}')" title="고정됨 (클릭 시 해제)" aria-label="고정됨">${pinSvg}</button>` : ''}
                     <span class="room-title">${escapeHtml(r.title || '대화')}</span>
                     ${relTime ? `<span class="room-time">${escapeHtml(relTime)}</span>` : ''}
+                    <button type="button" class="sb-tree-pin-btn ${isPinned ? 'is-pinned' : ''}" onclick="togglePinRoom(event, '${safeId}')" title="${isPinned ? '고정 해제' : '상단 고정'}" aria-label="${isPinned ? '고정 해제' : '상단 고정'}">${isPinned ? unpinSvg : pinSvg}</button>
                   </div>
                   ${r._searchSnippet ? `<div class="room-search-snippet">${escapeHtml(r._searchSnippet)}</div>` : ''}
                 </div>
@@ -817,7 +837,7 @@ function bindRoomLongPressEvents() {
 
   const isIgnoredRoomTarget = (target) => (
     !target || !target.closest ||
-    Boolean(target.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn'))
+    Boolean(target.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn, .sb-pin-indicator, .sb-tree-pin-btn, .sb-topic-pin-btn'))
   );
 
   const startGesture = (itemEl, clientX, clientY, isMouse = false) => {
