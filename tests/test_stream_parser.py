@@ -223,6 +223,51 @@ class TestStreamParser(unittest.TestCase):
             res3 = stream_parser.extract_agy_transcript_final_response(conv_id)
             self.assertEqual(res3, "답변 2입니다.")
 
+    def test_agy_stream_strips_intermediate_progress_on_success(self):
+        """정상 완료 시 도구/사고 경계 이전 중간 진행 문구가 result.response 에 합쳐져 있어도 최종 세그먼트만 남긴다."""
+        intermediate = "단위 테스트(`task-52`) 실행 결과를 대기 중입니다. 완료되면 마무리하겠습니다."
+        final = "\n\n최종 완료 보고입니다."
+        lines = [
+            json.dumps({"event": "init", "conversation_id": "conv-seg-1"}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", "step_index": 33, "tool_name": "run_command"}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": intermediate}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE", "step_index": 33, "tool_name": "run_command"}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": final}}),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "conversation_id": "conv-seg-1",
+                    "status": "OK",
+                    "response": (intermediate + final).strip(),
+                },
+            }),
+        ]
+        parsed = stream_parser._parse_stream("\n".join(lines))
+        self.assertEqual(parsed["result"], "최종 완료 보고입니다.")
+        self.assertFalse(parsed["is_error"])
+
+    def test_agy_stream_preserves_intermediate_progress_on_error_cancel(self):
+        """오류/취소로 최종 답변 없이 종료되면 중간 진행 문구를 보존한다."""
+        intermediate = "단위 테스트(`task-52`) 실행 결과를 대기 중입니다."
+        lines = [
+            json.dumps({"event": "init", "conversation_id": "conv-seg-err"}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", "step_index": 1, "tool_name": "run_command"}}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": intermediate}}),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "conversation_id": "conv-seg-err",
+                    "status": "ERROR",
+                    "turn_error": True,
+                    "response": intermediate,
+                    "error": "사용자에 의해 작업이 취소되었습니다.",
+                },
+            }),
+        ]
+        parsed = stream_parser._parse_stream("\n".join(lines))
+        self.assertTrue(parsed["is_error"])
+        self.assertIn("취소", parsed["result"])
+
 
 if __name__ == "__main__":
     unittest.main()

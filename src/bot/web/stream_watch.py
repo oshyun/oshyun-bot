@@ -269,6 +269,7 @@ async def _run_stream_tail_loop(
     last_activity_ts = time.time()
     last_progress_heartbeat_ts = time.time()
     active_task_id = live_snapshot.get("taskId") or None
+    reset_stream_on_next = False
 
     async def _bcast_live(payload: dict[str, Any]) -> None:
         if active_task_id and "taskId" not in payload:
@@ -369,6 +370,8 @@ async def _run_stream_tail_loop(
                                 su = ev_obj.get("step_update") or {}
                                 st = su.get("step_type")
                                 state = su.get("state")
+                                if st in ("tool", "thought") and (live_snapshot.get("streamText") or "").strip():
+                                    reset_stream_on_next = True
                                 if st == "tool" and state in ("DONE", "ERROR") and collected_steps:
                                     s_idx = su.get("step_index")
                                     target_i = len(collected_steps) - 1
@@ -412,13 +415,25 @@ async def _run_stream_tail_loop(
                                         last_activity_ts = time.time()
                                         _room_live_feeds[room_key] = "답변 작성 중…"
                                         live_snapshot["feed"] = "답변 작성 중…"
-                                        live_snapshot["streamText"] = (live_snapshot.get("streamText") or "") + delta
-                                        await _bcast_live({
-                                            "type": "stream_delta",
-                                            "jobId": job_id,
-                                            "roomId": room_id,
-                                            "delta": delta,
-                                        })
+                                        if reset_stream_on_next:
+                                            if delta.strip():
+                                                live_snapshot["streamText"] = delta
+                                                reset_stream_on_next = False
+                                                await _bcast_live({
+                                                    "type": "stream_chunk",
+                                                    "jobId": job_id,
+                                                    "roomId": room_id,
+                                                    "text": delta,
+                                                    "isCumulative": True,
+                                                })
+                                        else:
+                                            live_snapshot["streamText"] = (live_snapshot.get("streamText") or "") + delta
+                                            await _bcast_live({
+                                                "type": "stream_delta",
+                                                "jobId": job_id,
+                                                "roomId": room_id,
+                                                "delta": delta,
+                                            })
                         now_ts = time.time()
                         cur_step_cnt = len(collected_steps)
                         cur_txt_len = len(live_snapshot.get("streamText") or "")

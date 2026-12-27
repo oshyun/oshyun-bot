@@ -272,6 +272,63 @@ class TestStreamWatchTailLoop(unittest.IsolatedAsyncioTestCase):
             if os.path.exists(temp_out_path):
                 os.remove(temp_out_path)
 
+    async def test_post_tool_agent_response_resets_live_stream_text(self):
+        """도구 실행 후 최종 답변이 시작되면 중간 진행 문구를 지우고 stream_chunk 로 교체 브로드캐스트한다."""
+        with tempfile.NamedTemporaryFile("w+", encoding="utf-8", delete=False) as f:
+            temp_path = f.name
+
+        try:
+            tail_stop_event = asyncio.Event()
+            broadcast_mock = AsyncMock()
+            chat_db_mock = MagicMock()
+            collected_steps = []
+            live_snapshot = {"streamText": "", "feed": ""}
+
+            loop_task = asyncio.create_task(
+                _run_stream_tail_loop(
+                    out_file_path=temp_path,
+                    tail_stop_event=tail_stop_event,
+                    room_key="room_seg",
+                    room_id="room_seg",
+                    job_id="job_seg",
+                    asst_msg_id=None,
+                    start_timestamp=0.0,
+                    collected_steps=collected_steps,
+                    live_snapshot=live_snapshot,
+                    agy_conv_id=None,
+                    current_broadcast=broadcast_mock,
+                    current_chat_db=chat_db_mock,
+                )
+            )
+
+            events = [
+                {"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": "테스트 대기 중입니다."}},
+                {"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE", "step_index": 1, "tool_name": "run_command"}},
+                {"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": "최종 답변 "}},
+                {"event": "step_update", "step_update": {"step_type": "agent_response", "state": "ACTIVE", "text_delta": "완료!"}},
+            ]
+            with open(temp_path, "a", encoding="utf-8") as f:
+                for ev in events:
+                    f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+                f.flush()
+
+            await asyncio.sleep(0.15)
+            tail_stop_event.set()
+            await loop_task
+
+            self.assertEqual(live_snapshot["streamText"], "최종 답변 완료!")
+            chunk_calls = [
+                call.args[0] for call in broadcast_mock.call_args_list
+                if call.args[0].get("type") == "stream_chunk"
+            ]
+            self.assertEqual(len(chunk_calls), 1)
+            self.assertEqual(chunk_calls[0]["text"], "최종 답변 ")
+            self.assertTrue(chunk_calls[0]["isCumulative"])
+
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
 
 if __name__ == "__main__":
     unittest.main()
