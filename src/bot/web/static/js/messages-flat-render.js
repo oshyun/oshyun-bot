@@ -108,13 +108,12 @@ function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj =
 
   const steps = childLive && Array.isArray(childLive.steps) ? childLive.steps : [];
   let streamPreview = childLive && typeof childLive.streamText === 'string' ? childLive.streamText.trim() : '';
-  if (!streamPreview && subRoom && Array.isArray(subRoom.messages) && subRoom.messages.length > 0) {
-    for (let i = subRoom.messages.length - 1; i >= 0; i--) {
-      const sm = subRoom.messages[i];
-      if (sm && (sm.sender || sm.role) !== 'user' && typeof sm.text === 'string' && sm.text.trim()) {
-        streamPreview = sm.text.trim();
-        break;
-      }
+  // 새 턴이 실행 중일 때 이전 턴의 완료/방향전환(steer) 메시지가 실시간 미리보기로 중복 노출되지 않도록
+  // 반드시 현재 턴의 asstMsgId 와 일치하는 경우에만 DB 메시지에서 보완 조회한다.
+  if (!streamPreview && childLive && childLive.asstMsgId && subRoom && Array.isArray(subRoom.messages)) {
+    const activeMsg = subRoom.messages.find(sm => sm && sm.id === childLive.asstMsgId && (sm.sender || sm.role) !== 'user');
+    if (activeMsg && typeof activeMsg.text === 'string' && activeMsg.text.trim()) {
+      streamPreview = activeMsg.text.trim();
     }
   }
 
@@ -243,7 +242,10 @@ function _buildSubstantiveSectionDom(item, room) {
   const info = _resolveConsolidatedSectionMeta(item, room);
   if (!info) return null;
   const section = _createConsolidatedSectionEl(info);
-  const bodyHtml = typeof formatMarkdown === 'function' ? formatMarkdown(item.cleanedText) : escapeHtml(item.cleanedText);
+  const steerHtml = typeof tryBuildSteerNoticeHtml === 'function'
+    ? tryBuildSteerNoticeHtml(item.cleanedText, item.entry && item.entry.m)
+    : '';
+  const bodyHtml = steerHtml || (typeof formatMarkdown === 'function' ? formatMarkdown(item.cleanedText) : escapeHtml(item.cleanedText));
   section.innerHTML = `<div class="consolidated-section-head"><span class="consolidated-section-identity"><span class="consolidated-agent-pill">${escapeHtml(info.label)}</span>${info.subTitleHtml}</span>${info.threadLinkHtml}</div><div class="consolidated-section-body">${bodyHtml}</div>`;
   return section;
 }

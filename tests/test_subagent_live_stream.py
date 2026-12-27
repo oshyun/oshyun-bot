@@ -152,6 +152,35 @@ const fakeA2uiTarget = {{ closest: (sel) => sel.includes('.a2ui-card') ? {{}} : 
 const fakeHeaderTarget = {{ closest: () => null }};
 if (!ctx._isSlotInteractiveClickTarget(fakeA2uiTarget)) throw new Error('a2ui click guard failed');
 if (ctx._isSlotInteractiveClickTarget(fakeHeaderTarget)) throw new Error('header should remain clickable');
+
+// 5. steer 재실행 시 이전 턴의 방향 전환 메시지가 새 실행 중 슬롯 실시간 미리보기로 중복 노출되지 않아야 함
+ctx.getRoomById = (id) => id === 'room-steer-dup' ? {{
+  id: 'room-steer-dup',
+  messages: [
+    {{ id: 11, sender: 'assistant', role: 'assistant', text: '🔄 후속 지시(steer)로 방향이 전환되었습니다.' }}
+  ]
+}} : null;
+ctx.roomLiveStates['room-steer-dup'] = {{
+  isRunning: true,
+  taskId: 'mt-steer-2',
+  asstMsgId: 22,
+  steps: [{{ title: 'read_file: AppPrefs.kt', status: 'running' }}],
+  streamText: '',
+}};
+const steerSlotHtml = ctx._buildSlotLivePreviewHtml('room-steer-dup', 'mt-steer-2');
+if (steerSlotHtml.includes('방향이 전환') || steerSlotHtml.includes('slot-live-stream-rendered')) {{
+  throw new Error('stale previous turn steer message leaked into active slot preview: ' + steerSlotHtml);
+}}
+if (!steerSlotHtml.includes('AppPrefs.kt')) throw new Error('current step should still render');
+
+// 6. steer 안내 문구는 🔄 이모지 대신 깔끔한 SVG pill(.steer-notice-row)로 렌더링되어야 함
+const steerNoticeHtml = ctx.tryBuildSteerNoticeHtml('🔄 **[위젯 작업]** 후속 지시(steer)로 방향 전환되었습니다.');
+if (!steerNoticeHtml.includes('steer-notice-row') || !steerNoticeHtml.includes('<svg')) {{
+  throw new Error('steer notice SVG pill missing: ' + steerNoticeHtml);
+}}
+if (steerNoticeHtml.includes('🔄')) {{
+  throw new Error('legacy emoji should be stripped from steer notice: ' + steerNoticeHtml);
+}}
 console.log('ALL_OK');
 """
         proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)

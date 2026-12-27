@@ -36,7 +36,7 @@ function _markSupersededSlotInRooms(supersededTaskId, supersededSlotMsgId, child
         const titleLabel = supersededTitle || m.subagentTitle || childRoomId || '하위 작업';
         m.isSlotPlaceholder = false;
         if (!String(m.text || '').trim()) {
-          m.text = `🔄 **[${titleLabel}]** 후속 지시(steer)로 방향 전환되었습니다.`;
+          m.text = `**[${titleLabel}]** 후속 지시(steer)로 방향 전환되었습니다.`;
         }
         if (Array.isArray(m.steps)) {
           m.steps = m.steps.map(s => (s && (s.kind === 'subagent_bypass' || s.tool === 'bypass'))
@@ -209,7 +209,7 @@ function _handleWsTurnSteered(data, targetRoom, liveState, isCurrentRoom, isThre
   if (data.supersededTaskId) {
     document.querySelectorAll(`.msg-slot-placeholder[data-task-id="${data.supersededTaskId}"]`).forEach(slotCard => {
       const feedEl = slotCard.querySelector('.slot-live-feed-text');
-      if (feedEl) feedEl.textContent = '🔄 후속 지시(steer)로 방향 전환되었습니다.';
+      if (feedEl) feedEl.textContent = '후속 지시(steer)로 방향 전환되었습니다.';
       const spinner = slotCard.querySelector('.spinner');
       if (spinner) spinner.style.display = 'none';
     });
