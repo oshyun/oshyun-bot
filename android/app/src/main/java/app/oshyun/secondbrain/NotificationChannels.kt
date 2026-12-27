@@ -35,7 +35,7 @@ object NotificationChannels {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         nm.createNotificationChannelGroup(
-            NotificationChannelGroup(GROUP_ID, "second-bot 알림")
+            NotificationChannelGroup(GROUP_ID, "Second Bot 알림")
         )
 
         val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)

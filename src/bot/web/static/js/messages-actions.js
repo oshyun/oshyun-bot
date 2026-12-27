@@ -405,7 +405,7 @@ function shareMessageByIndex(idx) {
   const room = getCurrentRoom();
   const m = room && room.messages && room.messages[idx];
   if (!m || !m.text) return;
-  const title = (room && room.title) ? `${room.title} - second-bot` : 'second-bot 답변';
+  const title = (room && room.title) ? `${room.title} - Second Bot` : 'Second Bot 답변';
   const cleanText = String(m.text).trim();
   if (!cleanText) return;
   if (typeof isAndroidNativeApp === 'function' && isAndroidNativeApp() && typeof window.OshyunAndroid.shareText === 'function') {

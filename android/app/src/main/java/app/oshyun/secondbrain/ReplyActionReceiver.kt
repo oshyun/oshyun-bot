@@ -28,7 +28,7 @@ class ReplyActionReceiver : BroadcastReceiver() {
         val channelId = intent.getStringExtra(NotificationHelper.EXTRA_CHANNEL_ID)
             ?: NotificationChannels.CHANNEL_CHAT
         val originalTitle = intent.getStringExtra(NotificationHelper.EXTRA_ORIGINAL_TITLE)
-            ?: "second-bot"
+            ?: "Second Bot"
 
         val replyGen = AppState.bumpRoomNotificationGen(roomKey)
 

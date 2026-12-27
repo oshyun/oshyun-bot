@@ -177,7 +177,7 @@ async function triggerRoomPwaInstall() {
 
 async function shareRoomShortcut() {
   const titleEl = document.getElementById('shortcut-modal-room-title');
-  const title = (titleEl ? titleEl.innerText : '대화방') + ' - second-bot';
+  const title = (titleEl ? titleEl.innerText : '대화방') + ' - Second Bot';
   const urlInput = document.getElementById('shortcut-modal-url');
   const url = (urlInput ? urlInput.value : window.location.href);
 

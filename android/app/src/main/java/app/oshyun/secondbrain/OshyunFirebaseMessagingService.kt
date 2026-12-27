@@ -33,7 +33,7 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
 
         when (eventType) {
             "progress_start", "progress_update" -> {
-                val title = data["title"].orEmpty().ifBlank { "second-bot" }
+                val title = data["title"].orEmpty().ifBlank { "Second Bot" }
                 val body = data["body"].orEmpty().ifBlank { "응답 생성 중…" }
                 val rawStartedAt = data["startedAt"]?.toLongOrNull()
                 val elapsedMs = data["elapsedMs"]?.toLongOrNull()
@@ -152,7 +152,7 @@ class OshyunFirebaseMessagingService : FirebaseMessagingService() {
                     return
                 }
 
-                val title = data["title"] ?: message.notification?.title ?: "second-bot"
+                val title = data["title"] ?: message.notification?.title ?: "Second Bot"
                 val body = data["body"] ?: message.notification?.body ?: "답변이 도착했습니다."
                 val channel = data["channel"] ?: NotificationChannels.CHANNEL_CHAT
 

@@ -974,7 +974,7 @@ class TestPwaSupport(AioHTTPTestCase):
         self.assertEqual(res.status, 200)
         self.assertIn("application/manifest+json", res.headers.get("Content-Type", ""))
         data = await res.json()
-        self.assertIn("오사카 여행 계획 - second-bot", data.get("name", ""))
+        self.assertIn("오사카 여행 계획 - Second Bot", data.get("name", ""))
         self.assertEqual(data.get("short_name"), "오사카 여행 계획")
         self.assertEqual(data.get("start_url"), "/?room=room_pwa_trip_99")
         self.assertEqual(data.get("id"), "/?room=room_pwa_trip_99")
@@ -1014,7 +1014,7 @@ class TestPwaSupport(AioHTTPTestCase):
         )
         self.assertEqual(res.status, 200)
         html_text = await res.text()
-        self.assertIn("<title>스마트 인공지능 연구 - second-bot</title>", html_text)
+        self.assertIn("<title>스마트 인공지능 연구 - Second Bot</title>", html_text)
         self.assertIn('apple-mobile-web-app-title" content="스마트 인공지능 연구"', html_text)
         self.assertIn('href="/manifest.json?room=room_pwa_study_77"', html_text)
 

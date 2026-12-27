@@ -669,7 +669,7 @@ class MainActivity : AppCompatActivity() {
                 if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
                 if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
                 setTitle(fileName)
-                setDescription("second-bot 파일 다운로드 중…")
+                setDescription("Second Bot 파일 다운로드 중…")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             }

@@ -86,7 +86,7 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const title = payload.title || '[oshyun-bot] 알림';
+  const title = payload.title || '[Second Bot] 알림';
   const roomId = payload.roomId || '';
   const targetUrl = payload.url || (roomId ? `/?room=${encodeURIComponent(roomId)}` : '/');
   const tag = payload.tag || (payload.msgId ? `msg-${payload.msgId}` : `room-${roomId || 'general'}`);

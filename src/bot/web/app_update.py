@@ -130,7 +130,7 @@ def build_update_fcm_notification(release: dict[str, Any]) -> dict[str, Any]:
         body = f"v{version_name}: {changelog}"
     return {
         "eventType": "app_update",
-        "title": "second-bot 업데이트",
+        "title": "Second Bot 업데이트",
         "body": body,
         "roomId": "",
         "tag": f"app-update-{version_code}",
