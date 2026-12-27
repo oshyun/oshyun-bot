@@ -413,12 +413,55 @@ if (sent[1] !== '오늘 루틴 완료') throw new Error('Simple action broken: '
         html_tone = self._render_markdown(f"```a2ui\n{tone_only}\n```")
         self.assertNotIn("a2ui-callout", html_tone)
 
-        # common/AGENTS.md가 {"c":...,"d":{...}} 래퍼 예시를 유지하는지 검증
+        # common/AGENTS.md는 경량화(a2ui-cards 스킬 참조 + c/d 래퍼 규칙 유지)
         common_path = os.path.join(self.repo_root, "src", "bot", "instructions", "common", "AGENTS.md")
         with open(common_path, encoding="utf-8") as fp:
             common_md = fp.read()
-        self.assertIn('{"c":"callout","d":{', common_md)
-        self.assertIn('{"c":"steps","d":{', common_md)
+        self.assertIn('{"c":"타입","d":{...}}', common_md)
+        self.assertIn("a2ui-cards", common_md)
+        self.assertNotIn('{"c":"callout","d":{', common_md)
+
+        # 온디맨드 a2ui-cards 스킬에 상세 스키마와 v1.0 안내가 존재하는지 검증
+        skill_path = os.path.join(
+            self.repo_root, "src", "bot", "instructions", "skills", "a2ui-cards", "SKILL.md"
+        )
+        with open(skill_path, encoding="utf-8") as fp:
+            skill_md = fp.read()
+        self.assertIn('{"c":"callout","d":{', skill_md)
+        self.assertIn('{"c":"steps","d":{', skill_md)
+        self.assertIn("v1.0", skill_md)
+
+    def test_v1_envelope_and_accessibility_supported(self):
+        v1_payload = {
+            "a2ui": "1.0",
+            "agent_to_renderer": {
+                "createSurface": {
+                    "@catalogId": "oshyun.bot.cards.v1",
+                    "components": [
+                        {
+                            "c": "callout",
+                            "@accessibility": {"label": "배포 완료 알림"},
+                            "d": {"t": "tip", "title": "v1.0 테스트", "m": "엔벨로프 정상"},
+                        }
+                    ],
+                }
+            },
+        }
+        raw = json.dumps(v1_payload, ensure_ascii=False)
+        nodes = parse_a2ui_components(raw)
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["d"]["title"], "v1.0 테스트")
+
+        update_payload = json.dumps(
+            {"updateComponents": {"components": [{"c": "kv", "d": {"items": [{"k": "버전", "v": "1.0"}]}}]}},
+            ensure_ascii=False,
+        )
+        self.assertEqual(len(parse_a2ui_components(update_payload)), 1)
+
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("a2ui-callout is-tip", html)
+        self.assertIn('aria-label="배포 완료 알림"', html)
+        self.assertIn("엔벨로프 정상", html)
 
 
 if __name__ == "__main__":

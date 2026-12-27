@@ -1,14 +1,18 @@
-"""a2ui_parser — 관대한 A2UI JSON 블록 파서 SSOT.
+"""a2ui_parser — 관대한 A2UI v1.0 호환 JSON 블록 파서 SSOT.
 
-단일 JSON 객체, JSON 배열, `{"components": [...]}`, 배열 없는 연속 객체(JSONL /
-공백 구분 / 들여쓴 다중 줄 객체)를 모두 일관되게 파싱한다. 일부 조각이 깨져 있어도
-정상 컴포넌트는 살리고 깨진 조각만 별도 리스트로 반환한다.
+단일 JSON 객체, JSON 배열, `{"components": [...]}`, A2UI v1.0 엔벨로프
+(`agent_to_renderer` / `createSurface` / `updateComponents`), 배열 없는 연속 객체
+(JSONL / 공백 구분 / 들여쓴 다중 줄 객체)를 모두 일관되게 파싱한다. 일부 조각이
+깨져 있어도 정상 컴포넌트는 살리고 깨진 조각만 별도 리스트로 반환한다.
 """
 
 from __future__ import annotations
 
 import json
 from typing import Any
+
+A2UI_PROTOCOL_VERSION = "1.0"
+A2UI_APP_CATALOG_ID = "oshyun.bot.cards.v1"
 
 
 def _append_parsed_value(value: Any, nodes: list[dict[str, Any]]) -> None:
@@ -18,6 +22,20 @@ def _append_parsed_value(value: Any, nodes: list[dict[str, Any]]) -> None:
             if isinstance(item, dict):
                 nodes.append(item)
     elif isinstance(value, dict):
+        # A2UI v1.0 wire envelope: agent_to_renderer -> createSurface / updateComponents
+        envelope = value.get("agent_to_renderer")
+        if isinstance(envelope, dict):
+            before = len(nodes)
+            _append_parsed_value(envelope, nodes)
+            if len(nodes) > before:
+                return
+        for surface_key in ("createSurface", "updateComponents"):
+            surface = value.get(surface_key)
+            if isinstance(surface, dict) and isinstance(surface.get("components"), list):
+                for item in surface["components"]:
+                    if isinstance(item, dict):
+                        nodes.append(item)
+                return
         comps = value.get("components")
         if isinstance(comps, list):
             for item in comps:

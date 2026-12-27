@@ -1,9 +1,13 @@
 /* ═══════════════════════════════════════════════════════════════
-   A2UI (Agent-to-User Interface) 선언적 컴포넌트 렌더러
+   A2UI v1.0 (Agent-to-User Interface) 선언적 컴포넌트 렌더러
    - ```a2ui ... ``` JSON 블록을 모바일/데스크톱 친화적 라이트 UI 위젯으로 렌더링
+   - 프로토콜 v1.0 엔벨로프(agent_to_renderer / createSurface / updateComponents / @accessibility) 호환
    - Strict XSS 방어: 모든 사용자/에이전트 텍스트는 escapeHtml() 후 제한적 **굵게**만 허용
    - Zero-dependency: 빌드 없이 Vanilla JS로 동작
    ═══════════════════════════════════════════════════════════════ */
+
+const A2UI_PROTOCOL_VERSION = '1.0';
+const A2UI_CATALOG_ID = 'oshyun.bot.cards.v1';
 
 function _a2uiEsc(val) {
   if (val === null || val === undefined) return '';
@@ -196,6 +200,14 @@ const _A2UI_COMPONENT_TYPES = new Set([
   'actions', 'actionbar',
 ]);
 
+function _applyA2uiAccessibility(html, node) {
+  if (!html || !node || typeof node !== 'object') return html;
+  const a11y = node['@accessibility'];
+  const label = a11y && typeof a11y === 'object' && a11y.label ? String(a11y.label).trim() : '';
+  if (!label) return html;
+  return html.replace(/^(<[a-z0-9-]+)/i, `$1 aria-label="${_a2uiEsc(label)}"`);
+}
+
 function renderA2uiComponent(node) {
   if (!node || typeof node !== 'object') return '';
   let c = String(node.c || node.type || '').toLowerCase().trim();
@@ -204,29 +216,37 @@ function renderA2uiComponent(node) {
     if (_A2UI_COMPONENT_TYPES.has(tCand)) c = tCand;
   }
   const d = (node.d && typeof node.d === 'object') ? node.d : node;
+  let rendered = '';
   switch (c) {
     case 'callout':
     case 'banner':
-      return _renderA2uiCallout(d);
+      rendered = _renderA2uiCallout(d);
+      break;
     case 'steps':
     case 'steplist':
     case 'checklist':
-      return _renderA2uiSteps(d);
+      rendered = _renderA2uiSteps(d);
+      break;
     case 'metrics':
     case 'metricgrid':
-      return _renderA2uiMetrics(d);
+      rendered = _renderA2uiMetrics(d);
+      break;
     case 'kv':
     case 'keyvalue':
-      return _renderA2uiKv(d);
+      rendered = _renderA2uiKv(d);
+      break;
     case 'accordion':
     case 'details':
-      return _renderA2uiAccordion(d);
+      rendered = _renderA2uiAccordion(d);
+      break;
     case 'actions':
     case 'actionbar':
-      return _renderA2uiActions(d);
+      rendered = _renderA2uiActions(d);
+      break;
     default:
       return '';
   }
+  return _applyA2uiAccessibility(rendered, node);
 }
 
 function _appendParsedA2uiValue(value, nodes) {
@@ -235,6 +255,20 @@ function _appendParsedA2uiValue(value, nodes) {
       if (item && typeof item === 'object' && !Array.isArray(item)) nodes.push(item);
     }
   } else if (value && typeof value === 'object') {
+    if (value.agent_to_renderer && typeof value.agent_to_renderer === 'object') {
+      const before = nodes.length;
+      _appendParsedA2uiValue(value.agent_to_renderer, nodes);
+      if (nodes.length > before) return;
+    }
+    for (const key of ['createSurface', 'updateComponents']) {
+      const surface = value[key];
+      if (surface && typeof surface === 'object' && Array.isArray(surface.components)) {
+        for (const item of surface.components) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) nodes.push(item);
+        }
+        return;
+      }
+    }
     if (Array.isArray(value.components)) {
       for (const item of value.components) {
         if (item && typeof item === 'object' && !Array.isArray(item)) nodes.push(item);

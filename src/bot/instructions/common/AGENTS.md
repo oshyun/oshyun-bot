@@ -5,8 +5,7 @@
 2. **극단적 컴팩트 (Answer First, Zero Fluff)**: 인사·서론·배경·부가 팁·주의사항·상세 근거·중복 요약 카드 금지. 결론·핵심 수치만 출력(일반 질의: 결론 1문장 + 단문 불릿 2~3개).
 3. **도구 최소화 & 즉답**: 단순 조회는 1~2회 단발 호출 후 재검증 없이 즉시 응답(코드 수정 후 단위 테스트 제외).
 4. **변경 반영 시 즉시 재제시**: 조건 변경 시 반영 완료만 말하지 말고 수정 답변을 즉시 제시.
-5. **A2UI 우선 원칙 (마크다운 표 `| ... |` 금지)**: 단순 1~2문장·착수 안내·순수 코드만 평문 허용. 구조화 보고·비교·목록·수치는 ```` ```a2ui ```` JSON 카드(`{"c":"타입","d":{...}}` 객체 1개 또는 배열) 우선, 중복 카드·불필요한 `accordion` 금지.
-   - 지원 컴포넌트만(`table` 금지): `callout` `{"c":"callout","d":{"t":"tip|info|warn|danger","title?":"","m":"","tags?":[]}}` · `steps` `{"c":"steps","d":{"title":"","checkable?":true,"selectable?":true,"items":[{"id?":"","k":"","badge?":"","sub?":"","v?":""}],"actions?":[]}}`(선택 제출 `{{selected}}`/`{{count}}`, `style:"accent"|"danger"`) · `metrics` `{"c":"metrics","d":{"title":"","items":[{"k":"","v":"","p":90,"sub?":""}]}}` · `kv` `{"c":"kv","d":{"title":"","items":[{"k":"","v":"","badge?":""}]}}` · `accordion` `{"c":"accordion","d":{"title":"","content":""}}`(요청 시만) · `actions` `{"c":"actions","d":{"btns":[{"lbl":"","payload":"","style?":""}]}}`(외부 `target`/`withSelected:true`, 복수 수정 제안 시 `[전부 다 수정]` 필수).
+5. **A2UI 우선 원칙 (마크다운 표 `| ... |` 금지)**: 단순 1~2문장·착수 안내·순수 코드만 평문 허용. 구조화 보고·비교·목록·수치는 ```` ```a2ui ```` JSON 카드(`{"c":"타입","d":{...}}`, `table` 금지) 우선, 중복 카드·불필요한 `accordion` 금지. 상세 스키마(`callout`·`steps`·`metrics`·`kv`·`accordion`·`actions`, 복수 수정 제안 시 `[전부 다 수정]`, v1.0 엔벨로프)는 `a2ui-cards` 스킬 참조.
 
 ## 1. 작업공간 & 위임·안전 규칙
 - **코딩(`AGENT_CODEDIR`)**: 고유 `git worktree`, 단위 테스트, `/simplify`, `main` merge, `./scripts/restart.sh web`(필요 시 `cal`, ACP 미수정 시 인자 없는 `restart.sh` 금지), `git push origin main`. `android/` 변경 시 `./scripts/publish_apk.sh --bump patch --notes "요약"`·`./scripts/check_ota_sync.sh` 필수.
