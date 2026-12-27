@@ -573,8 +573,9 @@ def assemble_effective_prompt(
     ):
         agent_label = str(agent_cfg.get("name") or room_key).strip()
         effective_prompt += (
-            f"\n\n[위임 제약: {room_key}({agent_label})는 순수 위임 오케스트레이터다. "
-            f"직접 열람/편집/실행 금지, `session-ctl spawn --parent {room_key}` 또는 상태 조회만 허용.]"
+            f"\n\n[⛔ 위임 제약: {room_key}({agent_label})는 순수 위임 오케스트레이터다(예외 조항 0개). "
+            "직접 파일 읽기(read_file/grep/find)·편집(edit_file/write_file)·명령 실행(run_command) 금지, "
+            f"`session-ctl spawn --parent {room_key}` 또는 최소 상태 조회만 허용.]"
         )
 
     full_raw_prompt = get_full_raw_prompt(

@@ -177,11 +177,14 @@ def build_agent_runtime_instruction(
                 "- 실무·명시 위임은 동적 라우팅 맵 대상으로 즉시 비동기 스폰(`--wait` 금지): "
                 "`session-ctl spawn \"<제목>\" \"<요구사항>\" --parent <전문가ID> --model <모델> --effort <레벨>`."
             )
+            start_line = "- 착수 1줄(*\"세컨브레인/봇개발 에이전트에서 처리 중입니다.\"*, 내부 ID 노출 금지) 후 즉시 종료."
         else:
             delegate_line = f"- 실무·명시 위임은 즉시 비동기 스폰(`--wait` 금지): `{spawn_cmd}`"
+            start_line = f"- 착수 1줄(*\"{name} 하위 워커([작업제목])를 스폰해 작업을 시작했습니다.\"*) 후 즉시 종료."
         sections.extend([
             f"- 직접 파일/코드 열람·편집 금지(`{workdir}` 지침은 하위 전용). 단순 인사·`session-ctl` 상태 조회 1회만 직접 응답.",
             delegate_line,
+            start_line,
             "- 정적 규칙 복사 금지(동적 목표·파라미터만 전달). 출력: 참고문서·파일링크·출처 기본 숨김, 극단적 컴팩트, A2UI 우선 원칙(common 준수).",
         ])
     elif can_spawn and delegation_mode == "hybrid":
