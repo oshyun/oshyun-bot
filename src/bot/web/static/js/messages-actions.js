@@ -60,6 +60,9 @@ function onMessagesScroll() {
   }
 
   updateScrollBottomButton();
+  if (typeof syncUserNavActiveFromScroll === 'function') {
+    syncUserNavActiveFromScroll();
+  }
 }
 
 function scrollToBottom(smooth = false, retry = false) {

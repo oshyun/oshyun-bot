@@ -251,6 +251,9 @@ function renderMessagesForCurrentRoom(forceScroll = false, options = {}) {
   if (typeof updateAllInlineChatChips === 'function') {
     updateAllInlineChatChips();
   }
+  if (typeof refreshUserNavRail === 'function') {
+    refreshUserNavRail();
+  }
 }
 
 
@@ -291,6 +294,9 @@ function _renderEmptyRoomView(container, room) {
     </div>
   `;
   updateScrollBottomButton();
+  if (typeof refreshUserNavRail === 'function') {
+    refreshUserNavRail();
+  }
 }
 
 function _collectActiveAndQueuedEntries(msgs, liveState) {

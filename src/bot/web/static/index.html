@@ -93,6 +93,7 @@
   <link rel="stylesheet" href="/css/master-inspector.css?v=27">
   <link rel="stylesheet" href="/css/prompts-center.css?v=24">
   <link rel="stylesheet" href="/css/mobile-native.css?v=6">
+  <link rel="stylesheet" href="/css/user-nav-rail.css?v=1">
 </head>
 <body>
   <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeRoomDrawer()"></div>
@@ -471,6 +472,10 @@
                 </div>
               </div>
             </div>
+            <nav id="user-nav-rail" class="user-nav-rail" aria-label="내 질문 이동" hidden>
+              <div id="user-nav-tooltip" class="user-nav-tooltip" role="status" aria-live="polite"></div>
+              <div id="user-nav-track" class="user-nav-track"></div>
+            </nav>
             <button type="button" id="btn-scroll-bottom" class="scroll-bottom-btn" onclick="scrollToBottomIfNear(true, true)">
               <svg class="i" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
               <span>맨 아래로</span>
@@ -1782,6 +1787,7 @@
   <script src="/js/messages-subagent-parse.js?v=1"></script>
   <script src="/js/messages-subagents.js?v=4"></script>
   <script src="/js/messages-actions.js?v=12"></script>
+  <script src="/js/user-nav-rail.js?v=1"></script>
   <script src="/js/messages-context-menu.js?v=1"></script>
   <script src="/js/messages.js?v=50"></script>
   <script src="/js/messages-flat-timeline.js?v=2"></script>
