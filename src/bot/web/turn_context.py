@@ -10,7 +10,6 @@ import uuid
 from typing import Any
 
 import bot.core.agent_configs as agent_configs
-import bot.master.master_memory as master_memory
 from bot.core.bot_logger import logger
 from bot.core.paths import CODEDIR, INSTRUCTIONS_DIR, WORKDIR, child_default_workdir, normalize_workdir_path
 from bot.engine.agent_engine import get_effort, get_full_raw_prompt, get_model
@@ -550,18 +549,7 @@ def assemble_effective_prompt(
         except Exception as rc_err:
             logger.debug("[turn_execution] 이어서 답장 맥락 주입 생략: %s", rc_err)
 
-    if is_orchestrator and not raw_prompt:
-        try:
-            orch_agent = master_memory.normalize_agent_id(room_key)
-            mem_ctx = master_memory.build_memory_prompt_context(
-                session_key=current_session_id,
-                agent_id=orch_agent,
-            )
-            if mem_ctx:
-                effective_prompt = f"{mem_ctx}\n\n[현재 요청]\n{effective_prompt}"
-        except Exception:
-            pass
-    elif not is_orchestrator and (channel == "orchestrator" or parent_agent_id) and not raw_prompt:
+    if not is_orchestrator and (channel == "orchestrator" or parent_agent_id) and not raw_prompt:
         runtime_meta: list[str] = []
         if parent_agent_id:
             runtime_meta.append(f"• 부모 에이전트(보고 대상): {parent_agent_id}")

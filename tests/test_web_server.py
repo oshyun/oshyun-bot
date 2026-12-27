@@ -2882,7 +2882,7 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         self.assertEqual(d_rst_def["memoryMode"], "keep")
         self.assertEqual(d_rst_def["memory"]["tiers"]["hot"]["itemCount"], 1)
 
-        # 5. __core__ WS 턴 실행 시 4계층 메모리 컨텍스트가 프롬프트에 주입되고 턴 응답이 hot 에 저장되는지 검증
+        # 5. __core__ WS 턴 실행 시 4계층 메모리가 프롬프트에 자동 주입되지 않고 턴 응답은 hot 에 저장되는지 검증
         master_memory.update_tier_limits({"hot": {"maxChars": 2400, "maxItems": 8}})
         master_memory.add_memory("핵심 기억: 세금 신고 기한 5월", title="세무일정")
         fake_proc = MagicMock(pid=54321, out_file=os.path.join(self._tmp_dir.name, "core_mem.jsonl"))
@@ -2916,8 +2916,11 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
                 self.assertIn("result", msg_types)
 
         self.assertTrue(captured_prompts)
-        self.assertIn("세무일정", captured_prompts[0])
-        self.assertIn("세금 신고 기한 5월", captured_prompts[0])
+        self.assertNotIn("4계층 메모리", captured_prompts[0])
+        self.assertNotIn("HOT 변경분", captured_prompts[0])
+        self.assertNotIn("세무일정", captured_prompts[0])
+        self.assertNotIn("세금 신고 기한 5월", captured_prompts[0])
+        self.assertIn("남은 일정 알려줘", captured_prompts[0])
         hot_texts = [it["text"] for it in master_memory.get_memory_snapshot(tier="hot")["tiers"]["hot"]["items"]]
         self.assertTrue(any("남은 일정 알려줘" in txt and "메모리 확인 후 답변드립니다." in txt for txt in hot_texts))
 

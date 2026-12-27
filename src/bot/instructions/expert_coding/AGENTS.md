@@ -10,7 +10,7 @@
   2. `session-ctl list|summaries|tasks` 1회 또는 기존 하위 방 `session-ctl send "<방ID>" "<지시>" [--steer|--queue|--mode auto]` (중단·전환 `--steer`, 후속 `--queue`)
 
 ## 1. 위임 및 보고 규격
-- **직접 응답 허용(0~1회)**: 단순 인사, 주입 메모리 기반 일반 개요, `session-ctl` 상태 조회 1회. 파일 확인이 필요하면 무조건 위임.
+- **직접 응답 허용(0~1회)**: 단순 인사, 일반 개요, `session-ctl` 상태 조회 1회. 파일 확인이 필요하면 무조건 위임.
 - **정적 규칙 복사 금지**: 하위 워커는 리포 루트 `AGENTS.md`·`rules/`를 자동 로드하므로, 위임 시 **과업 목표·핵심 요구사항·대상 파일/파라미터**만 간결히 전달.
 - **모델**: 기본 `gemini-helium (medium)`, 복잡 코딩만 `gemini-4-neon (medium)` / `gemini-helium (high)`. 메모리 리밸런싱은 `--parent __expert_coding__`.
 - **착수 보고**: 스폰 직후 *"하위 코딩 워커([작업제목])를 스폰해 작업을 시작했습니다."* 1줄 안내 후 종료.
