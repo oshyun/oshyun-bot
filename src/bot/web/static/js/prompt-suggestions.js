@@ -1,8 +1,14 @@
-// ─── 시간대(KST)별 예상 프롬프트 칩 컨트롤러 ───
+// ─── 시간대(KST)별 + 직전 대화 기반 후속 프롬프트 칩 컨트롤러 ───
 let _timePromptCache = null; // { slot, slotLabel, hour, suggestions }
 let _timePromptFetchInFlight = null;
 let _timePromptFetchedAt = 0;
 const TIME_PROMPT_REFRESH_MS = 15 * 60 * 1000;
+
+const _followupPromptCache = new Map(); // key -> { label, suggestions }
+const _followupFetchInFlight = new Map(); // key -> Promise
+const FOLLOWUP_CACHE_MAX = 30;
+const FOLLOWUP_MAX_TEXT_LEN = 2000;
+let _renderedPromptChipSig = '';
 
 function getTimePromptSuggestions() {
   if (!_timePromptCache || !Array.isArray(_timePromptCache.suggestions) || !_timePromptCache.suggestions.length) {
@@ -15,9 +21,13 @@ function getTimePromptSlotLabel() {
   return (_timePromptCache && _timePromptCache.slotLabel) ? String(_timePromptCache.slotLabel) : '';
 }
 
+function _getCurrentRoomForPrompts() {
+  if (typeof chatRooms === 'undefined' || !Array.isArray(chatRooms) || !currentRoomId) return null;
+  return chatRooms.find(r => r && r.id === currentRoomId) || null;
+}
+
 function _isCurrentRoomEmptyForPrompts() {
-  if (typeof chatRooms === 'undefined' || !Array.isArray(chatRooms) || !currentRoomId) return true;
-  const room = chatRooms.find(r => r && r.id === currentRoomId);
+  const room = _getCurrentRoomForPrompts();
   if (!room) return true;
   const msgs = Array.isArray(room.messages) ? room.messages : [];
   const hasLazy = Array.isArray(room.lazyContainers) && room.lazyContainers.length > 0;
@@ -27,9 +37,77 @@ function _isCurrentRoomEmptyForPrompts() {
   return msgs.length === 0 && !hasLazy && !isRunning;
 }
 
+function _extractRecentTurnsForFollowup(room) {
+  if (!room || !Array.isArray(room.messages) || !room.messages.length) {
+    return { key: '', turns: [] };
+  }
+  const collected = [];
+  for (let i = room.messages.length - 1; i >= 0 && collected.length < 4; i--) {
+    const m = room.messages[i];
+    if (!m) continue;
+    const rawRole = String(m.role || m.sender || '').toLowerCase();
+    const role = rawRole === 'user'
+      ? 'user'
+      : (rawRole === 'assistant' || rawRole === 'bot' ? 'assistant' : '');
+    if (!role) continue;
+    const rawText = typeof m.text === 'string' ? m.text.trim() : '';
+    if (!rawText) continue;
+    collected.push({
+      role,
+      text: rawText.slice(0, FOLLOWUP_MAX_TEXT_LEN),
+      sig: `${m.id || ''}:${rawText.length}:${rawText.slice(0, 24)}:${rawText.slice(-16)}`,
+    });
+  }
+  if (!collected.length) return { key: '', turns: [] };
+  collected.reverse();
+  const key = `${room.id}|${collected.map(t => `${t.role}:${t.sig}`).join('|')}`;
+  return {
+    key,
+    turns: collected.map(t => ({ role: t.role, text: t.text })),
+  };
+}
+
+function _setFollowupCacheEntry(key, value) {
+  if (_followupPromptCache.has(key)) {
+    _followupPromptCache.delete(key);
+  }
+  _followupPromptCache.set(key, value);
+  while (_followupPromptCache.size > FOLLOWUP_CACHE_MAX) {
+    const oldestKey = _followupPromptCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    _followupPromptCache.delete(oldestKey);
+  }
+}
+
+function _getActivePromptChipData() {
+  const room = _getCurrentRoomForPrompts();
+  if (room && !_isCurrentRoomEmptyForPrompts()) {
+    const { key } = _extractRecentTurnsForFollowup(room);
+    if (key && _followupPromptCache.has(key)) {
+      const cached = _followupPromptCache.get(key);
+      if (cached && Array.isArray(cached.suggestions) && cached.suggestions.length) {
+        return {
+          mode: 'followup',
+          label: cached.label || '이어서',
+          items: cached.suggestions,
+        };
+      }
+    }
+  }
+  const timeItems = getTimePromptSuggestions();
+  if (timeItems && timeItems.length) {
+    return {
+      mode: 'time',
+      label: getTimePromptSlotLabel(),
+      items: timeItems,
+    };
+  }
+  return null;
+}
+
 function _shouldShowTimePromptChips() {
-  const items = getTimePromptSuggestions();
-  if (!items || !items.length) return false;
+  const active = _getActivePromptChipData();
+  if (!active || !active.items.length) return false;
   if (_isCurrentRoomEmptyForPrompts()) return false;
   if (typeof isVoiceRecording !== 'undefined' && isVoiceRecording) return false;
   if (typeof getChatInputText === 'function' && getChatInputText().trim().length > 0) return false;
@@ -43,40 +121,99 @@ function _shouldShowTimePromptChips() {
 function renderTimePromptChips() {
   const wrap = document.getElementById('time-prompt-chips');
   if (!wrap) return;
-  const items = getTimePromptSuggestions();
-  if (!items || !items.length) {
+  const active = _getActivePromptChipData();
+  if (!active || !active.items.length) {
+    _renderedPromptChipSig = '';
     wrap.innerHTML = '';
     wrap.hidden = true;
     return;
   }
-  const slotLabel = getTimePromptSlotLabel();
-  const badgeHtml = slotLabel
-    ? `<span class="time-prompt-badge" aria-hidden="true">${escapeHtml(slotLabel)}</span>`
+  const renderSig = `${active.mode}:${active.label}:${active.items.map(it => it.id || it.title || '').join('|')}`;
+  if (renderSig === _renderedPromptChipSig) {
+    wrap.hidden = !_shouldShowTimePromptChips();
+    return;
+  }
+  _renderedPromptChipSig = renderSig;
+  const isFollowup = active.mode === 'followup';
+  const badgeClass = isFollowup
+    ? 'time-prompt-badge time-prompt-badge--followup'
+    : 'time-prompt-badge';
+  const chipClass = isFollowup
+    ? 'time-prompt-chip time-prompt-chip--followup'
+    : 'time-prompt-chip';
+  const badgeHtml = active.label
+    ? `<span class="${badgeClass}" aria-hidden="true">${escapeHtml(active.label)}</span>`
     : '';
-  const chipsHtml = items.map((it, idx) => `
+  const chipsHtml = active.items.map((it, idx) => `
     <button
       type="button"
-      class="time-prompt-chip"
+      class="${chipClass}"
       onpointerdown="event.preventDefault()"
       onclick="onTimePromptChipClick(${idx})"
       title="${escapeHtml(it.prompt || it.title || '')}"
     >${escapeHtml(it.title || it.tag || '추천')}</button>
   `).join('');
   wrap.innerHTML = `${badgeHtml}<div class="time-prompt-scroll" role="list">${chipsHtml}</div>`;
-  updateTimePromptChipsVisibility();
+  wrap.setAttribute('aria-label', isFollowup ? '직전 대화 기반 후속 추천' : '시간대별 추천 프롬프트');
+  wrap.hidden = !_shouldShowTimePromptChips();
+}
+
+function loadFollowupPromptSuggestions(room = null) {
+  const targetRoom = room || _getCurrentRoomForPrompts();
+  if (!targetRoom || _isCurrentRoomEmptyForPrompts()) return null;
+  const isRunning = (typeof ensureRoomLiveState === 'function')
+    ? Boolean(ensureRoomLiveState(targetRoom.id).isRunning)
+    : false;
+  if (isRunning) return null;
+
+  const { key, turns } = _extractRecentTurnsForFollowup(targetRoom);
+  if (!key || !turns.length) return null;
+  if (_followupPromptCache.has(key)) return _followupPromptCache.get(key);
+  if (_followupFetchInFlight.has(key)) return _followupFetchInFlight.get(key);
+
+  const req = fetch('/api/prompts/followups', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId: targetRoom.id, limit: 4, turns }),
+  })
+    .then(res => (res.ok ? res.json() : null))
+    .then(data => {
+      if (data && data.ok && Array.isArray(data.suggestions)) {
+        _setFollowupCacheEntry(key, {
+          label: data.label || '이어서',
+          suggestions: data.suggestions,
+        });
+        const curRoom = _getCurrentRoomForPrompts();
+        if (curRoom && _extractRecentTurnsForFollowup(curRoom).key === key) {
+          renderTimePromptChips();
+        }
+        return _followupPromptCache.get(key);
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      _followupFetchInFlight.delete(key);
+    });
+
+  _followupFetchInFlight.set(key, req);
+  return req;
 }
 
 function updateTimePromptChipsVisibility() {
   const wrap = document.getElementById('time-prompt-chips');
   if (!wrap) return;
-  const shouldShow = _shouldShowTimePromptChips();
-  wrap.hidden = !shouldShow;
+  renderTimePromptChips();
+  const room = _getCurrentRoomForPrompts();
+  if (room && !_isCurrentRoomEmptyForPrompts()) {
+    loadFollowupPromptSuggestions(room);
+  }
 }
 
 function onTimePromptChipClick(idx) {
-  const items = getTimePromptSuggestions();
-  if (!items || !items[idx] || !items[idx].prompt) return;
-  const prompt = String(items[idx].prompt);
+  const active = _getActivePromptChipData();
+  if (!active || !active.items[idx] || !active.items[idx].prompt) return;
+  const prompt = String(active.items[idx].prompt);
   // 모바일 키보드 자동 노출 방지를 위해 입력창 focus 없이 즉시 전송
   if (typeof sendUserMessage === 'function') {
     sendUserMessage(prompt, false);
