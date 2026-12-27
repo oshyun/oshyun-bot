@@ -27,7 +27,11 @@ function handleFileSelect(e) {
 function addAttachmentFiles(files) {
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    const previewUrl = file.type && file.type.startsWith('image/') ? URL.createObjectURL(file) : '';
+    const isImageFile = Boolean(
+      (file.type && file.type.startsWith('image/')) ||
+      /\.(png|jpe?g|gif|webp|bmp|heic|heif|svg)$/i.test(file.name || '')
+    );
+    const previewUrl = isImageFile ? URL.createObjectURL(file) : '';
     pendingAttachments.push({
       file: file,
       name: file.name,
