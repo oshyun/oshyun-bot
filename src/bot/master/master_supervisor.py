@@ -62,6 +62,16 @@ RECENT_ROOM_SECONDS = 3600
 RECENT_ROOM_LIMIT = 8
 # 종결된 위임 작업을 관계도에 남겨두는 시간.
 TASK_GRAPH_RETENTION_SECONDS = 24 * 3600
+def _env_float(key: str, default: float) -> float:
+    try:
+        return float(os.getenv(key, str(default)).strip() or default)
+    except ValueError:
+        return default
+
+
+# 오래된 유휴 하위 대화방 자동 보관(아카이브) 기준 일수 (0이면 비활성) 및 점검 주기(초).
+AUTO_ARCHIVE_STALE_DAYS = max(0.0, _env_float("AUTO_ARCHIVE_STALE_DAYS", 7.0))
+AUTO_ARCHIVE_INTERVAL_SECONDS = max(300, _env_int("AUTO_ARCHIVE_INTERVAL_SECONDS", 6 * 3600))
 
 STATUS_LABELS = {
     "queued": "대기",
@@ -485,6 +495,7 @@ class MasterSupervisor:
         self._last_memory_sig = ""
         self._last_graph: dict | None = None
         self._last_patrol_mono: float | None = None
+        self._last_auto_archive_mono: float | None = None
         self._activity_mono: dict[str, float] = {}
         self._missing_since_mono: dict[str, float] = {}
 
@@ -598,6 +609,7 @@ class MasterSupervisor:
         live_runs = snap.get("liveRuns") or []
 
         self._reconcile_now(now, live_runs)
+        self._maybe_auto_archive_stale_rooms(live_runs)
 
         # 안전망: 끝났는데 마스터에게 보고되지 않은 비동기 작업을 틱당 1건씩 보고(마스터 대기열 폭주 방지).
         notify_task = getattr(self.host, "notify_task", None)
@@ -619,6 +631,41 @@ class MasterSupervisor:
                 await self.start_patrol(reason="정기 점검", targets=targets)
 
         await self.broadcast_graph_if_changed()
+
+    def _maybe_auto_archive_stale_rooms(self, live_runs: list[dict]) -> int:
+        """LLM 호출 없이 주기적으로 오래된 유휴 대화방을 안전하게 자동 보관(아카이브)한다."""
+        if AUTO_ARCHIVE_STALE_DAYS <= 0:
+            return 0
+        mono_now = time.monotonic()
+        if (
+            self._last_auto_archive_mono is not None
+            and (mono_now - self._last_auto_archive_mono) < AUTO_ARCHIVE_INTERVAL_SECONDS
+        ):
+            return 0
+        self._last_auto_archive_mono = mono_now
+        live_room_ids = {
+            str(r.get("roomId") or "").strip()
+            for r in live_runs
+            if isinstance(r, dict) and r.get("roomId")
+        }
+        try:
+            from bot.core import chat_db
+
+            res = chat_db.archive_stale_rooms(
+                max_age_days=AUTO_ARCHIVE_STALE_DAYS,
+                exclude_room_ids=live_room_ids,
+            )
+            count = int(res.get("archivedCount") or 0)
+            if count > 0:
+                logger.info(
+                    "[master] 노후 유휴 대화방 %d건 자동 보관 완료 (기준: %.1f일)",
+                    count,
+                    AUTO_ARCHIVE_STALE_DAYS,
+                )
+            return count
+        except Exception as exc:
+            logger.debug("[master] 노후 대화방 자동 보관 오류: %s", exc)
+            return 0
 
     async def broadcast_graph_if_changed(self, *, force: bool = False) -> dict:
         graph = self.current_graph()

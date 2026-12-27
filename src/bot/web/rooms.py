@@ -65,6 +65,7 @@ from bot.web.rooms_lifecycle import (  # noqa: F401
     handle_api_delete_message,
     handle_api_delete_session,
     handle_archive_chat_room,
+    handle_archive_stale_chat_rooms,
     handle_batch_archive_chat_rooms,
 )
 from bot.web.rooms_queries import (  # noqa: F401

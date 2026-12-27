@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import time
 
 import bot.core.chat_db as chat_db
 import bot.master.master_tasks as master_tasks
@@ -23,12 +25,18 @@ _TOPIC_STOPWORDS = frozenset({
     "해줘", "해주세요", "알려줘", "알려주세요", "보여줘", "찾아줘", "만들어줘",
     "수정", "추가", "삭제", "업데이트", "개선", "적용", "검증", "진행", "실행",
     "완료", "처리", "방법", "기준", "규칙", "문제", "해결", "다시",
+    "중인", "원인", "파악", "첨부", "이미지", "스크린샷", "캡처", "사진", "경로",
+    "링크", "기존", "이전", "해당", "계속", "전부", "표시", "생성", "변경", "동작",
+    "사용", "기반", "필요", "가능", "여부", "경우", "부분", "항목", "방식", "형태",
+    "위치", "이후", "위해", "통해", "때문", "jpeg", "jpg", "png", "webp", "gif",
+    "pdf", "json", "txt", "log", "html", "css",
 })
 
 _GENERIC_SINGLE_TOKENS = frozenset({
     "웹", "ui", "ux", "앱", "봇", "코드", "버그", "기능", "설정", "화면",
     "노트", "볼트", "옵시디언", "문서", "파일", "시스템", "서버", "오류", "에러",
-    "패널", "버튼", "체크리스트",
+    "패널", "버튼", "체크리스트", "메시지", "응답", "입력", "출력", "패치",
+    "배포", "빌드", "지침", "기본값", "스크립트",
 })
 
 _KO_MULTI_SUFFIXES = (
@@ -38,7 +46,43 @@ _KO_MULTI_SUFFIXES = (
     "알려줘", "입니다", "합니다",
 )
 
-_SIMILAR_ROOM_THRESHOLD = 0.42
+_SIMILAR_ROOM_THRESHOLD = 0.55
+_TITLE_DISCONNECT_HISTORY_THRESHOLD = 0.72
+_REAL_EPOCH_TS_MIN = 1_000_000_000.0
+
+
+def _default_reuse_max_age_seconds() -> float:
+    try:
+        hours = float(os.getenv("ORCHESTRATOR_REUSE_MAX_AGE_HOURS", "72").strip() or "72")
+    except ValueError:
+        hours = 72.0
+    return max(0.0, hours * 3600.0)
+
+
+_SIMILAR_ROOM_MAX_AGE_SECONDS = _default_reuse_max_age_seconds()
+
+_RE_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+_RE_FILE_PATH = re.compile(
+    r"(?:[A-Za-z]:\\|/(?:Users|home|var|tmp|opt|etc|Volumes)/|\.{1,2}/|data/attached_files/)[^\s,)\]'\"<>]+"
+)
+_RE_WORKER_BOILERPLATE = re.compile(
+    r"\[(?:런타임 작업 메타데이터|봇개발 하위 워커(?: 동작)? 규칙)\][\s\S]*?(?=\[작업 지시\]|$)"
+)
+_RE_ATTACH_LABEL = re.compile(r"첨부\s*(?:이미지|스크린샷|파일|사진)\s*(?:\d+\s*장)?\s*[:：]?")
+_RE_HEX_OR_LONG_NUM = re.compile(r"\b(?:[0-9a-f]{8,}|\d{8,})\b", re.IGNORECASE)
+
+
+def _strip_noise_patterns(text: str) -> str:
+    """파일 경로·URL·워커 보일러플레이트·첨부 라벨·해시 ID 등 주제와 무관한 잡음을 제거한다."""
+    s = str(text or "")
+    if not s:
+        return ""
+    s = _RE_WORKER_BOILERPLATE.sub(" ", s)
+    s = _RE_URL.sub(" ", s)
+    s = _RE_FILE_PATH.sub(" ", s)
+    s = _RE_ATTACH_LABEL.sub(" ", s)
+    s = _RE_HEX_OR_LONG_NUM.sub(" ", s)
+    return s
 
 
 def _strip_ko_suffix(token: str) -> str:
@@ -64,10 +108,11 @@ def _strip_ko_suffix(token: str) -> str:
 
 
 def _extract_ordered_tokens(text: str) -> list[str]:
-    """텍스트에서 불용어와 조사를 제거한 핵심 주제 토큰 리스트(순서 유지)를 추출한다."""
+    """텍스트에서 경로·URL·불용어·조사를 제거한 핵심 주제 토큰 리스트(순서 유지)를 추출한다."""
     if not text:
         return []
-    raw_matches = re.findall(r"[가-힣a-z0-9]+", str(text).lower())
+    cleaned = _strip_noise_patterns(text)
+    raw_matches = re.findall(r"[가-힣a-z0-9]+", cleaned.lower())
     expanded: list[str] = []
     for tok in raw_matches:
         m = re.match(r"^([a-z0-9]{2,})([가-힣]{2,})$", tok)
@@ -133,12 +178,19 @@ def _score_query_history_similarity(
     req_all_bg: set[str],
     room_summary: dict | None,
 ) -> float:
-    """요청 토큰 집합과 채팅방 요약본(`queries`·`summary`) 간의 최대 유사도를 계산한다."""
+    """요청 토큰 집합과 채팅방 최근 요약본(`queries[-3:]`·`summary`) 간의 최대 유사도를 계산한다."""
     if not isinstance(room_summary, dict) or not req_all_tokens:
         return 0.0
-    history_texts: list[str] = [str(q) for q in (room_summary.get("queries") or []) if q]
-    if room_summary.get("summary"):
-        history_texts.append(str(room_summary["summary"]))
+    raw_queries = [str(q) for q in (room_summary.get("queries") or []) if q]
+    history_texts: list[str] = raw_queries[-3:]
+    custom_sum = str(room_summary.get("customSummary") or "").strip()
+    if custom_sum:
+        history_texts.append(custom_sum)
+    elif room_summary.get("summary"):
+        # 자동 합성 summary의 '[결과]' 본문(A2UI/JSON 잡음 포함)은 제외하고 주제·질문 요약만 비교한다.
+        raw_sum = str(room_summary["summary"]).split("| [결과]")[0].strip()
+        if raw_sum:
+            history_texts.append(raw_sum)
 
     best_q_sim = 0.0
     for hist in history_texts:
@@ -147,8 +199,7 @@ def _score_query_history_similarity(
             continue
         hist_bg = _extract_char_bigrams(hist_tokens)
         common_q = (req_all_tokens & hist_tokens) - _GENERIC_SINGLE_TOKENS
-        common_q_bg = req_all_bg & hist_bg
-        if len(common_q) < 2 and len(common_q_bg) < 2:
+        if len(common_q) < 2:
             continue
         q_sim = _compute_set_similarity(req_all_tokens, hist_tokens, req_all_bg, hist_bg)
         if q_sim > best_q_sim:
@@ -203,18 +254,22 @@ def _score_room_similarity(
     room_all_bg = _extract_char_bigrams(room_all_tokens)
     query_history_sim = _score_query_history_similarity(req_all_tokens, req_all_bg, room_summary)
 
-    # 오탐(False Positive) 방지 가드: 완화 기준 — 핵심 비범용 토큰 또는 바이그램이 전혀 없는 경우만 차단
+    # 오탐(False Positive) 방지 가드:
+    # 1) 핵심 비범용 토큰과 제목 바이그램이 모두 부족하면 즉시 차단
     if not non_generic_all and len(common_title_bg) < 2:
         return 0.0
-    if (
-        req_title_tokens
-        and room_title_tokens
+    # 2) 제목-주제 단절 가드: 요청 제목과 기존 방 제목 간 핵심 토큰/바이그램 접점이 전혀 없으면
+    #    최근 질의 이력과 매우 높은 일치(>= 0.72)가 아닌 한 무관한 방으로 판정해 컨텍스트 오염을 차단한다.
+    title_disconnected = (
+        bool(req_title_tokens)
+        and bool(room_title_tokens)
         and not non_generic_title
-        and len(common_title_bg) < 1
-        and query_history_sim < 0.40
-    ):
-        if len(non_generic_all) < 2:
+        and len(common_title_bg) < 2
+    )
+    if title_disconnected:
+        if query_history_sim < _TITLE_DISCONNECT_HISTORY_THRESHOLD:
             return 0.0
+        return min(1.0, query_history_sim * 0.85)
 
     norm_req_title = " ".join(req_title_list)
     norm_room_title = " ".join(room_title_list)
@@ -299,12 +354,14 @@ def _find_similar_orchestrator_room(
     exclude_orchestrator_rooms: bool = True,
     require_messages: bool = True,
     exclude_room_ids: set[str] | frozenset[str] | None = None,
+    max_age_seconds: float | None = _SIMILAR_ROOM_MAX_AGE_SECONDS,
 ) -> tuple[dict | None, float]:
     """기존 활성 채팅방 중 질문/주제가 가장 유사한 방과 유사도 점수를 반환한다.
 
     하위 워커 세션 스폰 시에는 상설/관리형 에이전트(마스터, 세컨브레인, 봇개발, 커스텀 에이전트)는
     절대로 하위 작업의 재사용 후보가 되어서는 안 되므로 exclude_orchestrator_rooms=True(기본값)로 배제한다.
-    또한 parent_agent_id가 지정된 경우 동일한 부모 에이전트가 소유한 방만 재사용 후보로 제한한다.
+    또한 parent_agent_id가 지정된 경우 동일한 부모 에이전트가 소유한 방만 재사용 후보로 제한하며,
+    max_age_seconds 초과 노후 방은 신규 작업의 컨텍스트 오염 방지를 위해 후보에서 제외한다.
     """
     from bot.web.rooms import _normalize_room_ts
     candidate_rooms = (
@@ -325,6 +382,7 @@ def _find_similar_orchestrator_room(
         pass
 
     room_summaries_map = _load_room_summaries_map(limit=300)
+    now_ts = time.time()
 
     best_room: dict | None = None
     best_score = 0.0
@@ -357,6 +415,15 @@ def _find_similar_orchestrator_room(
         elif room_parent and room_parent != CORE_ORCHESTRATOR_ROOM_ID:
             continue
 
+        ts = _normalize_room_ts(r.get("lastMessageAt") or r.get("updatedAt") or r.get("createdAt"))
+        if (
+            max_age_seconds is not None
+            and max_age_seconds > 0
+            and ts >= _REAL_EPOCH_TS_MIN
+            and (now_ts - ts) > max_age_seconds
+        ):
+            continue
+
         sid = str(r.get("sessionId") or "").strip() or None
         score = _score_room_similarity(
             title,
@@ -374,7 +441,6 @@ def _find_similar_orchestrator_room(
             if is_run or q_size > 0:
                 continue
 
-        ts = _normalize_room_ts(r.get("updatedAt") or r.get("createdAt"))
         if score > best_score + 1e-6 or (abs(score - best_score) <= 1e-6 and ts > best_ts):
             best_room = r
             best_score = score
@@ -417,5 +483,6 @@ def _resolve_orchestrator_target_room(target: str) -> dict | None:
         rooms=rooms,
         exclude_orchestrator_rooms=False,
         require_messages=False,
+        max_age_seconds=None,
     )
     return similar_room

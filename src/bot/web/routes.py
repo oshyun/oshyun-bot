@@ -43,6 +43,7 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
     r.add_post("/api/session/batch-delete", h.handle_api_delete_session)
     r.add_post("/api/session/batch-archive", h.handle_batch_archive_chat_rooms)
     r.add_post("/api/chat/rooms/batch-archive", h.handle_batch_archive_chat_rooms)
+    r.add_post("/api/chat/rooms/archive-stale", h.handle_archive_stale_chat_rooms)
     r.add_post("/api/chat/room/rename", h.handle_api_rename_room)
     r.add_post("/api/chat/room/settings", h.handle_api_room_settings)
     r.add_post("/api/chat/room/container", h.handle_api_room_container)

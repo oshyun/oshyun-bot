@@ -92,6 +92,57 @@ class TestChatDbArchive(unittest.TestCase):
         self.assertEqual(restore_count, 2)
         self.assertFalse(bool(chat_db.get_room("room-w1", db_path=self.db_path).get("isArchived")))
 
+    def test_archive_stale_rooms_safety_and_cutoff(self):
+        """노후 유휴 대화방만 안전 보관하고, 상설/실행중/최근/제외 방은 보호하는지 검증."""
+        import time
+
+        now = time.time()
+        old_ts = now - 10 * 86400
+        fresh_ts = now - 2 * 86400
+
+        # 상설 방 + 노후 유휴 방 + 최근 방 + 실행중 방 + exclude 방
+        chat_db.get_or_create_room("__core__", title="마스터", db_path=self.db_path)
+        chat_db.get_or_create_room("__custom_skincare__", title="스킨케어", db_path=self.db_path)
+        chat_db.get_or_create_room("room-old-idle", title="오래된 유휴 방", db_path=self.db_path)
+        chat_db.get_or_create_room("room-old-running", title="오래된 실행중 방", db_path=self.db_path)
+        chat_db.get_or_create_room("room-old-excluded", title="제외 방", db_path=self.db_path)
+        chat_db.get_or_create_room("room-fresh", title="최근 방", db_path=self.db_path)
+
+        chat_db.add_message("room-old-idle", "user", "옛날 질문", created_at=old_ts, db_path=self.db_path)
+        chat_db.add_message("room-old-running", "user", "실행중 질문", created_at=old_ts, db_path=self.db_path)
+        chat_db.add_message("room-old-excluded", "user", "제외 질문", created_at=old_ts, db_path=self.db_path)
+        chat_db.add_message("room-fresh", "user", "최근 질문", created_at=fresh_ts, db_path=self.db_path)
+        chat_db.update_room_status("room-old-running", status="running", db_path=self.db_path)
+
+        # dry_run은 DB를 변경하지 않고 대상만 반환
+        dry = chat_db.archive_stale_rooms(
+            max_age_days=7.0,
+            exclude_room_ids={"room-old-excluded"},
+            dry_run=True,
+            now_ts=now,
+            db_path=self.db_path,
+        )
+        self.assertTrue(dry["dryRun"])
+        self.assertEqual(dry["roomIds"], ["room-old-idle"])
+        self.assertFalse(bool(chat_db.get_room("room-old-idle", db_path=self.db_path).get("isArchived")))
+
+        # 실제 실행
+        res = chat_db.archive_stale_rooms(
+            max_age_days=7.0,
+            exclude_room_ids={"room-old-excluded"},
+            dry_run=False,
+            now_ts=now,
+            db_path=self.db_path,
+        )
+        self.assertEqual(res["archivedCount"], 1)
+        self.assertEqual(res["roomIds"], ["room-old-idle"])
+        self.assertTrue(bool(chat_db.get_room("room-old-idle", db_path=self.db_path).get("isArchived")))
+        self.assertFalse(bool(chat_db.get_room("room-old-running", db_path=self.db_path).get("isArchived")))
+        self.assertFalse(bool(chat_db.get_room("room-old-excluded", db_path=self.db_path).get("isArchived")))
+        self.assertFalse(bool(chat_db.get_room("room-fresh", db_path=self.db_path).get("isArchived")))
+        self.assertFalse(bool(chat_db.get_room("__core__", db_path=self.db_path).get("isArchived")))
+        self.assertFalse(bool(chat_db.get_room("__custom_skincare__", db_path=self.db_path).get("isArchived")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -704,6 +704,72 @@ def archive_rooms_bulk(
         return updated_count
 
 
+def archive_stale_rooms(
+    max_age_days: float = 7.0,
+    *,
+    exclude_room_ids: set[str] | frozenset[str] | None = None,
+    dry_run: bool = False,
+    now_ts: float | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """일정 기간(max_age_days) 이상 대화가 없는 유휴 대화방을 안전하게 일괄 보관(아카이브)한다.
+
+    상설/커스텀 에이전트, 실행/대기 중 방, exclude_room_ids는 항상 보호한다.
+    실제 마지막 메시지 시각(lastMessageAt)을 우선 기준으로 판정한다.
+    """
+    age_days = max(0.0, float(max_age_days))
+    now = float(now_ts) if now_ts is not None else time.time()
+    cutoff_ts = now - age_days * 86400.0
+    empty_cutoff_ts = now - min(age_days, 1.0) * 86400.0
+    excluded = {str(x).strip() for x in (exclude_room_ids or set()) if x and str(x).strip()}
+
+    stale_ids: list[str] = []
+    stale_titles: list[str] = []
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT {_ROOM_SELECT_COLS}
+            FROM rooms r
+            WHERE COALESCE(r.is_archived, 0) = 0
+              AND COALESCE(r.is_hidden, 0) = 0
+            ORDER BY COALESCE(r.updated_at, r.created_at) ASC;
+            """
+        ).fetchall()
+
+    for row in rows:
+        rid = str(row["id"] or "").strip()
+        if not rid or _is_protected_room_id(rid) or rid in excluded:
+            continue
+        status = str(row["status"] or "idle").strip().lower()
+        if status in ("running", "queued") or row["activeJobId"]:
+            continue
+        msg_count = int(row["messageCount"] or 0)
+        last_activity = _parse_timestamp(
+            row["lastMessageAt"] if msg_count > 0 else (row["updatedAt"] or row["createdAt"])
+        )
+        if last_activity <= 0:
+            last_activity = _parse_timestamp(row["updatedAt"] or row["createdAt"])
+        threshold_ts = empty_cutoff_ts if msg_count <= 0 else cutoff_ts
+        if last_activity > 0 and last_activity <= threshold_ts:
+            stale_ids.append(rid)
+            stale_titles.append(str(row["title"] or rid))
+
+    archived_count = 0
+    if stale_ids and not dry_run:
+        archived_count = archive_rooms_bulk(stale_ids, is_archived=True, db_path=db_path)
+    elif dry_run:
+        archived_count = len(stale_ids)
+
+    return {
+        "archivedCount": archived_count,
+        "roomIds": stale_ids,
+        "titles": stale_titles,
+        "maxAgeDays": age_days,
+        "cutoffTs": cutoff_ts,
+        "dryRun": dry_run,
+    }
+
+
 def delete_room(
     room_id_or_session_id: str,
     hard_delete: bool = True,
