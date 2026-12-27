@@ -140,13 +140,14 @@ function initMobileSwipeGestures() {
   }, { passive: true });
 }
 
-// ─── 모바일 당겨서 새로고침 (Pull to Refresh - 상단 당김 & 하단 당김 지원) ───
-const PTR_MAX_VISUAL_PX = 68;         // 인디케이터 최대 시각적 이동 한계
+// ─── 모바일 당겨서 새로고침 (Pull to Refresh - 상단 당김 & 하단 당김 통합 SSOT) ───
+const PTR_MAX_VISUAL_PX = 68;         // 웹 인디케이터 최대 시각적 이동 한계
 const PTR_DAMPING_K = 260;            // 지수 감쇠(Asymptotic Rubber-band) 저항 계수
 const PTR_EDGE_TOLERANCE_PX = 4;      // 고해상도 DPR 서브픽셀 반올림 허용 오차 (상/하단 경계)
-const PTR_SCROLL_CANCEL_PX = 4;       // 터치 중 실제 스크롤로 간주하는 최소 scrollTop 변화량
-const PTR_OPPOSITE_CANCEL_PX = 16;    // 초기 미세 흔들림을 무시하고 반대 방향 스크롤로 취소하는 임계값
+const PTR_SCROLL_CANCEL_PX = 3;       // 터치 중 실제 스크롤로 간주하는 최소 scrollTop 변화량
+const PTR_OPPOSITE_CANCEL_PX = 14;    // 초기 미세 흔들림을 무시하고 반대 방향 스크롤로 취소하는 임계값
 const PTR_HORIZONTAL_CANCEL_PX = 18;  // 명확한 수평 스와이프로 간주해 PTR을 취소하는 최소 X 이동량
+const PTR_CAPTURE_SLOP_PX = 10;       // 경계 방향 당김 시 Chromium 스크롤/오버스크롤 선점 슬롭
 const PTR_ANGLE_RATIO = 1.15;         // 수직 당김 방향 잠금 최소 비율 (한 손 엄지 대각선 당김 허용)
 
 let _ptrResetTimer = null;
@@ -187,6 +188,12 @@ function initPullToRefresh() {
   const ptrText = document.getElementById('ptr-text');
   if (!ptrIndicator || !ptrText) return;
 
+  const PTR_BLOCKED_CONTAINERS_SELECTOR =
+    '#room-sidebar, .sidebar, #master-sidebar, .master-sidebar, #thread-slide-panel, .thread-sidebar, #note-viewer-panel, .note-sidebar, .drawer-backdrop, .master-drawer-backdrop, .thread-drawer-backdrop, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, #modal-prompts-center, .image-lightbox, [role="dialog"]';
+  const PTR_INTERACTIVE_SELECTOR =
+    'textarea, input, select, button, pre, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, ' +
+    PTR_BLOCKED_CONTAINERS_SELECTOR;
+
   let startY = 0;
   let startX = 0;
   let startScrollTop = 0;
@@ -196,42 +203,71 @@ function initPullToRefresh() {
   let hasScrolledDuringTouch = false;
   let isEligible = false;
   let isPulling = false;
+  let isReadyState = false;
   let pullDirection = null; // 'top' | 'bottom' | null
   let activeScroller = null;
+  let trackedScrollers = [];
+  let nativeRafId = null;
+  let pendingNativeUpdate = null;
 
-  function getActiveScrollable(touchTarget) {
-    // 1) 터치 대상에서 가장 가까운 실제 스크롤 가능 조상 우선 탐색
-    let el = touchTarget && touchTarget.nodeType === 1 ? touchTarget : (touchTarget && touchTarget.parentElement ? touchTarget.parentElement : null);
+  function normalizeEventElement(target) {
+    if (!target) return null;
+    if (target.nodeType === 1) return target;
+    return target.parentElement || null;
+  }
+
+  function isScrollableElement(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    const ov = window.getComputedStyle(el).overflowY;
+    if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') return false;
+    return (
+      el.scrollHeight > el.clientHeight + 1 ||
+      el.id === 'messages-container' ||
+      el.id === 'view-automation' ||
+      el.id === 'vault-preview' ||
+      el.id === 'vault-tree-container' ||
+      el.classList.contains('page-scroll')
+    );
+  }
+
+  function collectScrollableAncestors(touchTarget) {
+    const list = [];
+    let el = normalizeEventElement(touchTarget);
     while (el && el !== document.body && el !== document.documentElement) {
-      const ov = window.getComputedStyle(el).overflowY;
-      if (ov === 'auto' || ov === 'scroll' || ov === 'overlay') {
-        if (
-          el.scrollHeight > el.clientHeight + 1 ||
-          el.id === 'messages-container' ||
-          el.id === 'view-automation' ||
-          el.id === 'vault-preview' ||
-          el.id === 'vault-tree-container' ||
-          el.classList.contains('page-scroll')
-        ) {
-          return el;
-        }
+      if (isScrollableElement(el)) {
+        list.push(el);
       }
       el = el.parentElement;
     }
-    if (currentView === 'chat') {
-      return document.getElementById('messages-container');
-    }
-    if (currentView === 'vault') {
+    if (list.length > 0) return list;
+
+    let fallback = null;
+    if (typeof currentView !== 'undefined' && currentView === 'chat') {
+      fallback = document.getElementById('messages-container');
+    } else if (typeof currentView !== 'undefined' && currentView === 'vault') {
       const previewEl = document.getElementById('vault-preview');
-      if (previewEl && previewEl.style.display !== 'none') return previewEl;
-      return document.getElementById('vault-tree-container') ||
-             document.getElementById('view-vault');
+      fallback = (previewEl && previewEl.style.display !== 'none')
+        ? previewEl
+        : (document.getElementById('vault-tree-container') || document.getElementById('view-vault'));
+    } else {
+      const activeView = (typeof currentView !== 'undefined' ? document.getElementById('view-' + currentView) : null) ||
+        document.querySelector('.view.active');
+      fallback = activeView ? (activeView.querySelector('.page-scroll') || activeView) : document.querySelector('.main');
     }
-    const activeView = document.getElementById('view-' + currentView) || document.querySelector('.view.active');
-    if (activeView) {
-      return activeView.querySelector('.page-scroll') || activeView;
-    }
-    return document.querySelector('.main');
+    return fallback ? [fallback] : [];
+  }
+
+  function getActiveScrollable(touchTarget) {
+    const chain = collectScrollableAncestors(touchTarget);
+    return chain.length > 0 ? chain[0] : null;
+  }
+
+  function areAllScrollersAtTop(scrollers) {
+    return scrollers.length > 0 && scrollers.every((s) => getScrollTop(s) <= PTR_EDGE_TOLERANCE_PX);
+  }
+
+  function areAllScrollersAtBottom(scrollers) {
+    return scrollers.length > 0 && scrollers.every((s) => getDistFromBottom(s) <= PTR_EDGE_TOLERANCE_PX);
   }
 
   function getScrollTop(scroller) {
@@ -291,152 +327,186 @@ function initPullToRefresh() {
   }
 
   function isPtrInteractiveTarget(target) {
-    return Boolean(
-      target &&
-      target.closest &&
-      target.closest(
-        'textarea, input, select, button, pre, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
-      )
-    );
+    const el = normalizeEventElement(target);
+    return Boolean(el && el.closest && el.closest(PTR_INTERACTIVE_SELECTOR));
   }
 
-  const hasNativePtr = (
-    typeof isAndroidNativeApp === 'function' &&
-    isAndroidNativeApp() &&
-    window.OshyunAndroid &&
-    typeof window.OshyunAndroid.setPullToRefreshEnabled === 'function'
-  );
-  if (hasNativePtr) {
-    if (document.body) {
-      document.body.classList.add('native-ptr-enabled');
-    }
-    let lastNativePtrEnabled = null;
-    const pushNativePtrState = (enabled) => {
-      const next = Boolean(enabled);
-      if (lastNativePtrEnabled === next) return;
-      lastNativePtrEnabled = next;
-      try {
-        window.OshyunAndroid.setPullToRefreshEnabled(next);
-      } catch (_) {}
-    };
-    const isNativePtrBlockedTarget = (target) => Boolean(
-      target &&
-      target.closest &&
-      target.closest(
-        'textarea, input, select, pre, [contenteditable="true"], .composer-wrap, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
-      )
-    );
-    const syncNativePtrState = (target) => {
-      if (isPtrBlockedByOverlay() || isNativePtrBlockedTarget(target)) {
-        pushNativePtrState(false);
-        return;
-      }
-      // 사이드바/내부 스크롤 컨테이너에서 스크롤이 진행 중이거나 최상단이 아니면 차단
-      const scroller = getActiveScrollable(target);
-      if (!scroller) {
-        pushNativePtrState(false);
-        return;
-      }
-      if (
-        scroller.closest &&
-        scroller.closest('#room-sidebar, .sidebar, #master-sidebar, .master-sidebar, #thread-slide-panel, #note-viewer-panel')
-      ) {
-        pushNativePtrState(false);
-        return;
-      }
-      pushNativePtrState(getScrollTop(scroller) <= PTR_EDGE_TOLERANCE_PX);
-    };
-    window.addEventListener('touchstart', (e) => {
-      if (!e.touches || e.touches.length !== 1) {
-        pushNativePtrState(false);
-        return;
-      }
-      syncNativePtrState(e.target);
-    }, { passive: true });
-    window.addEventListener('scroll', (e) => {
-      const target = e.target;
-      if (
-        target &&
-        target.nodeType === 1 &&
-        target.closest &&
-        target.closest('#room-sidebar, .sidebar, #master-sidebar, .master-sidebar, #thread-slide-panel, #note-viewer-panel')
-      ) {
-        pushNativePtrState(false);
-        return;
-      }
-      syncNativePtrState(null);
-    }, { passive: true, capture: true });
-    const scheduleNativePtrResync = () => {
-      requestAnimationFrame(() => syncNativePtrState(null));
-    };
-    window.addEventListener('touchend', scheduleNativePtrResync, { passive: true });
-    window.addEventListener('touchcancel', scheduleNativePtrResync, { passive: true });
-    window.addEventListener('resize', scheduleNativePtrResync, { passive: true });
-    window.addEventListener('load', scheduleNativePtrResync, { passive: true });
-    document.addEventListener('visibilitychange', scheduleNativePtrResync);
-    window.syncNativePullToRefresh = () => syncNativePtrState(null);
-    if (typeof MutationObserver === 'function') {
-      const ptrObserver = new MutationObserver(() => {
-        syncNativePtrState(null);
-      });
-      ['room-sidebar', 'master-sidebar', 'thread-slide-panel', 'note-viewer-panel'].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) {
-          ptrObserver.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
-        }
-      });
-    }
-    syncNativePtrState(null);
-    setTimeout(scheduleNativePtrResync, 300);
-    // 상단 당김은 네이티브 SwipeRefreshLayout이 담당하고, 하단(위로 당김)은 아래 웹 PTR 로직에서 계속 처리
+  function isBlockedContainer(el) {
+    return Boolean(el && el.closest && el.closest(PTR_BLOCKED_CONTAINERS_SELECTOR));
   }
+
+  const isAndroidNative = typeof isAndroidNativeApp === 'function' && isAndroidNativeApp();
+  const hasNativeOverlayPtr = Boolean(
+    isAndroidNative &&
+    window.OshyunAndroid &&
+    typeof window.OshyunAndroid.updatePullToRefresh === 'function' &&
+    typeof window.OshyunAndroid.finishPullToRefresh === 'function' &&
+    typeof window.OshyunAndroid.cancelPullToRefresh === 'function'
+  );
+
+  // 구버전 APK(SwipeRefreshLayout 인터셉트 방식)와 공존 시 사이드바 오작동 방지를 위해 레거시 플래그는 항상 false 유지
+  if (isAndroidNative && window.OshyunAndroid && typeof window.OshyunAndroid.setPullToRefreshEnabled === 'function') {
+    try {
+      window.OshyunAndroid.setPullToRefreshEnabled(false);
+    } catch (_) {}
+  }
+
+  if (hasNativeOverlayPtr && document.body) {
+    document.body.classList.add('native-ptr-enabled');
+  }
+
+  function flushNativePtrUpdate() {
+    nativeRafId = null;
+    if (!hasNativeOverlayPtr || !pendingNativeUpdate) return;
+    const payload = pendingNativeUpdate;
+    pendingNativeUpdate = null;
+    try {
+      window.OshyunAndroid.updatePullToRefresh(
+        payload.direction,
+        payload.progress,
+        payload.ready,
+        payload.bottomOffset
+      );
+    } catch (_) {}
+  }
+
+  function emitNativePtrProgress(direction, progress, ready, bottomOffset) {
+    if (!hasNativeOverlayPtr) return;
+    pendingNativeUpdate = { direction, progress, ready, bottomOffset };
+    if (!nativeRafId) {
+      nativeRafId = requestAnimationFrame(flushNativePtrUpdate);
+    }
+  }
+
+  function emitNativePtrCancel() {
+    if (nativeRafId) {
+      cancelAnimationFrame(nativeRafId);
+      nativeRafId = null;
+    }
+    pendingNativeUpdate = null;
+    if (!hasNativeOverlayPtr) return;
+    try {
+      window.OshyunAndroid.cancelPullToRefresh();
+    } catch (_) {}
+  }
+
+  function emitNativePtrFinish(direction, shouldTrigger, bottomOffset) {
+    if (nativeRafId) {
+      cancelAnimationFrame(nativeRafId);
+      nativeRafId = null;
+    }
+    pendingNativeUpdate = null;
+    if (!hasNativeOverlayPtr) return;
+    try {
+      window.OshyunAndroid.finishPullToRefresh(direction, Boolean(shouldTrigger), bottomOffset);
+    } catch (_) {}
+  }
+
+  function triggerPtrHaptic(style) {
+    if (isAndroidNative && window.OshyunAndroid && typeof window.OshyunAndroid.performHaptic === 'function') {
+      try {
+        window.OshyunAndroid.performHaptic(style || 'light');
+        return;
+      } catch (_) {}
+    }
+    if (navigator.vibrate) {
+      try { navigator.vibrate(style === 'tick' ? 15 : 10); } catch (_) {}
+    }
+  }
+
+  function cancelPull() {
+    isEligible = false;
+    isReadyState = false;
+    if (isPulling || pullDirection) {
+      isPulling = false;
+      if (hasNativeOverlayPtr) {
+        emitNativePtrCancel();
+      } else {
+        resetPullToRefreshIndicator(false);
+      }
+    }
+    pullDirection = null;
+    activeScroller = null;
+    trackedScrollers = [];
+  }
+
+  window.syncNativePullToRefresh = () => {
+    if (isPtrBlockedByOverlay()) {
+      cancelPull();
+    }
+  };
+
+  if (typeof MutationObserver === 'function') {
+    const ptrObserver = new MutationObserver(() => {
+      if (isPtrBlockedByOverlay()) {
+        cancelPull();
+      }
+    });
+    ['room-sidebar', 'master-sidebar', 'thread-slide-panel', 'note-viewer-panel'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        ptrObserver.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+      }
+    });
+  }
+
+  // 터치 진행 중 실제 스크롤 이벤트가 발생하면 일반 스크롤 제스처로 확정해 PTR 영구 취소
+  window.addEventListener('scroll', (e) => {
+    if (!isEligible || pullDirection) return;
+    const targetEl = normalizeEventElement(e.target);
+    if (!targetEl) return;
+    if (isBlockedContainer(targetEl) || trackedScrollers.includes(targetEl)) {
+      hasScrolledDuringTouch = true;
+      cancelPull();
+    }
+  }, { passive: true, capture: true });
 
   window.addEventListener('touchstart', (e) => {
-    // 단일 터치 제스처일 때 데스크톱/태블릿/모바일 크기와 무관하게 당겨서 새로고침(PTR) 상시 유지
+    // 단일 터치 제스처일 때 데스크톱/태블릿/모바일 크기와 무관하게 당겨서 새로고침(PTR) 상시 유지 (핀치 줌 등 멀티터치 즉시 제외)
     if (!e.touches || e.touches.length !== 1) {
-      isEligible = false;
+      cancelPull();
       return;
     }
 
     // 이전 복귀 애니메이션이 진행 중이었다면 즉시 정지 및 클린업하여 타이머/트랜스폼 경합 원천 방지
-    if (_ptrResetTimer || ptrIndicator.classList.contains('returning')) {
+    if (!hasNativeOverlayPtr && (_ptrResetTimer || ptrIndicator.classList.contains('returning'))) {
       resetPullToRefreshIndicator(true);
     }
 
-    // 모바일 사이드바·우측 슬라이드 패널·모달이 열려 있거나 다중 선택 모드이면 무시
+    // 모바일 사이드바·우측 슬라이드 패널·모달이 열려 있거나 다중 선택 모드이면 즉시 차단
     if (isPtrBlockedByOverlay()) {
       isEligible = false;
       return;
     }
 
-    // 입력창, 컴포저, 모달, 버튼, 코드블록(pre), 슬라이드 패널, 사이드바 등 인터랙티브 영역 터치 시 무시
-    // (인라인 a/code는 단순 탭에 간섭하지 않으므로 허용해 채팅 본문 위에서도 자연스럽게 당길 수 있게 함)
+    // 입력창, 컴포저, 모달, 버튼, 코드블록(pre), 슬라이드 패널, 사이드바 등 인터랙티브/차단 영역 터치 시 즉시 차단
     const target = e.target;
     if (isPtrInteractiveTarget(target)) {
       isEligible = false;
       return;
     }
 
-    // 유효한 활성 스크롤러가 없으면 무시
-    const scroller = getActiveScrollable(target);
-    if (!scroller) {
+    // 터치 지점의 모든 중첩 스크롤 조상을 수집해 사이드바·오버레이 소속 여부와 경계 상태를 동기 검증
+    const scrollers = collectScrollableAncestors(target);
+    if (scrollers.length === 0 || scrollers.some((s) => isBlockedContainer(s))) {
       isEligible = false;
       return;
     }
 
+    const scroller = scrollers[0];
     const scrollTop = getScrollTop(scroller);
     const distFromBottom = getDistFromBottom(scroller);
 
-    // 고해상도 DPR 반올림 오차(1~3px)를 고려해 최상단/최하단 정지 여부를 판정
-    // 네이티브 SwipeRefreshLayout 활성 시 상단 당김(top)은 네이티브에 위임하고 하단(bottom)만 웹에서 처리
-    startedAtTop = hasNativePtr ? false : (scrollTop <= PTR_EDGE_TOLERANCE_PX);
-    startedAtBottom = distFromBottom <= PTR_EDGE_TOLERANCE_PX;
+    // 모든 중첩 스크롤 조상이 최상단(<= 4px) 또는 최하단(<= 4px)에 정지해 있을 때만 시작 자격 부여
+    startedAtTop = areAllScrollersAtTop(scrollers);
+    startedAtBottom = areAllScrollersAtBottom(scrollers);
 
     if (!startedAtTop && !startedAtBottom) {
       isEligible = false;
       return;
     }
 
+    trackedScrollers = scrollers;
     activeScroller = scroller;
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
@@ -445,32 +515,28 @@ function initPullToRefresh() {
     hasScrolledDuringTouch = false;
     isEligible = true;
     isPulling = false;
+    isReadyState = false;
     pullDirection = null;
   }, { passive: true });
 
-  function cancelPull() {
-    isEligible = false;
-    if (isPulling || pullDirection) {
-      isPulling = false;
-      resetPullToRefreshIndicator(false);
-    }
-    pullDirection = null;
-    activeScroller = null;
-  }
-
   window.addEventListener('touchmove', (e) => {
     if (!isEligible || !activeScroller || !e.touches || e.touches.length !== 1) return;
+
+    if (isPtrBlockedByOverlay()) {
+      cancelPull();
+      return;
+    }
 
     const currentY = e.touches[0].clientY;
     const currentX = e.touches[0].clientX;
     const totalDy = currentY - startY;
     const totalDx = Math.abs(currentX - startX);
 
-    // 실시간 스크롤 위치 재검증
+    // 실시간 중첩 스크롤 위치 재검증
     const curScrollTop = getScrollTop(activeScroller);
     const curDistBottom = getDistFromBottom(activeScroller);
-    const nowAtTop = curScrollTop <= PTR_EDGE_TOLERANCE_PX;
-    const nowAtBottom = curDistBottom <= PTR_EDGE_TOLERANCE_PX;
+    const nowAtTop = areAllScrollersAtTop(trackedScrollers);
+    const nowAtBottom = areAllScrollersAtBottom(trackedScrollers);
     const movedFromTop = (curScrollTop - startScrollTop) > PTR_SCROLL_CANCEL_PX;
     const movedFromBottom = (curDistBottom - startDistFromBottom) > PTR_SCROLL_CANCEL_PX;
 
@@ -495,8 +561,7 @@ function initPullToRefresh() {
         return;
       }
 
-      // 스크롤 가능한 방향으로 임계값 이상 밀면 일반 스크롤로 간주하여 PTR 취소
-      // (엄지 첫 터치의 4~5px 미세 흔들림으로 오취소되지 않도록 여유 확보)
+      // 스크롤 가능한 방향으로 임계값 이상 밀면 일반 스크롤로 간주하여 PTR 영구 취소
       const canCurrentlyScrollDown = curDistBottom > PTR_EDGE_TOLERANCE_PX;
       const canCurrentlyScrollUp = curScrollTop > PTR_EDGE_TOLERANCE_PX;
       if (
@@ -508,24 +573,35 @@ function initPullToRefresh() {
       }
     }
 
-    const thresholdPx = typeof getPtrTriggerThresholdPx === 'function' ? getPtrTriggerThresholdPx() : 240;
+    const thresholdPx = typeof getPtrTriggerThresholdPx === 'function' ? getPtrTriggerThresholdPx() : 160;
     const deadzonePx = typeof getPtrDeadzonePx === 'function'
       ? getPtrDeadzonePx(thresholdPx)
-      : Math.min(36, Math.max(18, Math.round(thresholdPx * 0.14)));
+      : Math.min(24, Math.max(12, Math.round(thresholdPx * 0.1)));
 
-    // 데드존을 넘기 전까지는 방향을 잠그지 않아 일반 스크롤/탭과 충돌 방지
+    // 경계 방향의 의도적 수직 당김이 슬롭(10px)을 넘으면 즉시 preventDefault()로 Chromium 스크롤/오버스크롤 선점
+    const pullingDownFromTop = startedAtTop && nowAtTop && totalDy >= PTR_CAPTURE_SLOP_PX && totalDy > totalDx * PTR_ANGLE_RATIO;
+    const pullingUpFromBottom = startedAtBottom && nowAtBottom && -totalDy >= PTR_CAPTURE_SLOP_PX && -totalDy > totalDx * PTR_ANGLE_RATIO;
+    if (!pullDirection && (pullingDownFromTop || pullingUpFromBottom)) {
+      if (e.cancelable) e.preventDefault();
+    }
+
+    // 데드존을 넘기 전까지는 방향을 잠그지 않아 미세 탭/스크롤과 충돌 방지
     if (!pullDirection) {
       if (startedAtTop && nowAtTop && totalDy >= deadzonePx && totalDy > totalDx * PTR_ANGLE_RATIO) {
         pullDirection = 'top';
-        ptrIndicator.classList.remove('from-bottom', 'returning');
-        ptrIndicator.style.top = '';
-        ptrIndicator.style.bottom = '';
+        if (!hasNativeOverlayPtr) {
+          ptrIndicator.classList.remove('from-bottom', 'returning');
+          ptrIndicator.style.top = '';
+          ptrIndicator.style.bottom = '';
+        }
       } else if (startedAtBottom && nowAtBottom && -totalDy >= deadzonePx && -totalDy > totalDx * PTR_ANGLE_RATIO) {
         pullDirection = 'bottom';
-        ptrIndicator.classList.remove('returning');
-        ptrIndicator.classList.add('from-bottom');
-        ptrIndicator.style.bottom = `${getBottomOffset()}px`;
-        ptrIndicator.style.top = 'auto';
+        if (!hasNativeOverlayPtr) {
+          ptrIndicator.classList.remove('returning');
+          ptrIndicator.classList.add('from-bottom');
+          ptrIndicator.style.bottom = `${getBottomOffset()}px`;
+          ptrIndicator.style.top = 'auto';
+        }
       } else {
         return;
       }
@@ -538,90 +614,111 @@ function initPullToRefresh() {
     if (signedDy < deadzonePx) {
       if (isPulling) {
         isPulling = false;
-        ptrIndicator.classList.remove('pulling', 'ready');
-        ptrIndicator.style.transform = '';
-        ptrIndicator.style.opacity = '';
+        isReadyState = false;
+        if (hasNativeOverlayPtr) {
+          emitNativePtrCancel();
+        } else {
+          ptrIndicator.classList.remove('pulling', 'ready');
+          ptrIndicator.style.transform = '';
+          ptrIndicator.style.opacity = '';
+        }
       }
       pullDirection = null;
       return;
     }
 
-    // 데드존을 확실히 넘어 인디케이터가 노출되는 시점부터만 네이티브 바운스 차단
+    // 인디케이터가 노출되는 동안 네이티브 바운스/스크롤 차단 및 앵커 고정
     if (e.cancelable) e.preventDefault();
     restoreScrollerAnchor();
 
     isPulling = true;
-    ptrIndicator.classList.add('pulling');
     const effectiveDy = signedDy - deadzonePx;
-    const pullDist = calcDampedPullDist(effectiveDy);
-    const offsetY = isBottom ? (50 - pullDist) : (pullDist - 50);
-    ptrIndicator.style.transform = `translate3d(0, ${offsetY}px, 0)`;
-    ptrIndicator.style.opacity = String(Math.min(effectiveDy / 32, 1));
+    const effectiveSpan = Math.max(40, thresholdPx - deadzonePx);
+    const progress = effectiveDy / effectiveSpan;
+    const nextReady = signedDy >= thresholdPx;
 
-    if (signedDy >= thresholdPx) {
-      if (!ptrIndicator.classList.contains('ready')) {
+    if (nextReady && !isReadyState) {
+      isReadyState = true;
+      triggerPtrHaptic('light');
+    } else if (!nextReady && isReadyState) {
+      isReadyState = false;
+    }
+
+    if (hasNativeOverlayPtr) {
+      emitNativePtrProgress(pullDirection, progress, isReadyState, getBottomOffset());
+    } else {
+      ptrIndicator.classList.add('pulling');
+      const pullDist = calcDampedPullDist(effectiveDy);
+      const offsetY = isBottom ? (50 - pullDist) : (pullDist - 50);
+      ptrIndicator.style.transform = `translate3d(0, ${offsetY}px, 0)`;
+      ptrIndicator.style.opacity = String(Math.min(effectiveDy / 32, 1));
+
+      if (isReadyState) {
         ptrIndicator.classList.add('ready');
         ptrText.innerText = '놓아서 새로고침';
-        if (navigator.vibrate) {
-          try { navigator.vibrate(10); } catch (_) {}
-        }
+      } else {
+        ptrIndicator.classList.remove('ready');
+        ptrText.innerText = isBottom ? '올려서 새로고침' : '당겨서 새로고침';
       }
-    } else {
-      ptrIndicator.classList.remove('ready');
-      ptrText.innerText = isBottom ? '올려서 새로고침' : '당겨서 새로고침';
     }
   }, { passive: false });
 
-  function finishPull() {
+  function finishPull(isCancelledEvent = false) {
     if (!isEligible && !isPulling && !pullDirection) return;
     isEligible = false;
 
-    if (pullDirection || isPulling) {
-      const wasReady = isPulling && ptrIndicator.classList.contains('ready');
+    const currentDir = pullDirection;
+    const wasReady = !isCancelledEvent && isPulling && isReadyState;
+    isReadyState = false;
+
+    if (currentDir || isPulling) {
       isPulling = false;
-      ptrIndicator.classList.remove('pulling');
       restoreScrollerAnchor();
 
-      if (wasReady) {
-        ptrIndicator.classList.remove('ready', 'returning');
-        ptrIndicator.classList.add('refreshing');
-        ptrText.innerText = '새로고치는 중…';
-
-        if (pullDirection === 'bottom') {
-          ptrIndicator.style.transform = 'translate3d(0, -12px, 0)';
-        } else {
-          ptrIndicator.style.transform = 'translate3d(0, 12px, 0)';
-        }
-        ptrIndicator.style.opacity = '1';
-
-        if (navigator.vibrate) {
-          try { navigator.vibrate(15); } catch (_) {}
-        }
-
-        const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-          (typeof socket !== 'undefined' && socket && socket.readyState !== WebSocket.OPEN);
-        if (isOffline) {
-          // 오프라인 상태에서 하드 리로드하면 화면이 날아가며 깜박이므로 부드럽게 재연결만 시도
-          if (typeof connectWs === 'function') connectWs();
-          if (typeof syncRoomsWithServer === 'function') syncRoomsWithServer().catch(() => {});
-          if (typeof showToast === 'function') showToast('서버에 다시 연결하는 중입니다…');
-          setTimeout(() => resetPullToRefreshIndicator(false), 450);
-        } else {
-          setTimeout(() => {
-            window.location.reload();
-          }, 260);
-        }
+      if (hasNativeOverlayPtr) {
+        emitNativePtrFinish(currentDir || 'top', wasReady, getBottomOffset());
       } else {
-        // 취소 또는 임계값 미달 복귀 시: returning 트랜지션을 활성화하여 잔존 없이 부드럽게 원복
-        resetPullToRefreshIndicator(false);
+        ptrIndicator.classList.remove('pulling');
+        if (wasReady) {
+          ptrIndicator.classList.remove('ready', 'returning');
+          ptrIndicator.classList.add('refreshing');
+          ptrText.innerText = '새로고치는 중…';
+
+          if (currentDir === 'bottom') {
+            ptrIndicator.style.transform = 'translate3d(0, -12px, 0)';
+          } else {
+            ptrIndicator.style.transform = 'translate3d(0, 12px, 0)';
+          }
+          ptrIndicator.style.opacity = '1';
+
+          triggerPtrHaptic('tick');
+
+          const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+            (typeof socket !== 'undefined' && socket && socket.readyState !== WebSocket.OPEN);
+          if (isOffline) {
+            // 오프라인 상태에서 하드 리로드하면 화면이 날아가며 깜박이므로 부드럽게 재연결만 시도
+            if (typeof connectWs === 'function') connectWs();
+            if (typeof syncRoomsWithServer === 'function') syncRoomsWithServer().catch(() => {});
+            if (typeof showToast === 'function') showToast('서버에 다시 연결하는 중입니다…');
+            setTimeout(() => resetPullToRefreshIndicator(false), 450);
+          } else {
+            setTimeout(() => {
+              window.location.reload();
+            }, 260);
+          }
+        } else {
+          // 취소 또는 임계값 미달 복귀 시: returning 트랜지션을 활성화하여 잔존 없이 부드럽게 원복
+          resetPullToRefreshIndicator(false);
+        }
       }
     }
     pullDirection = null;
     activeScroller = null;
+    trackedScrollers = [];
   }
 
-  window.addEventListener('touchend', finishPull, { passive: true });
-  window.addEventListener('touchcancel', finishPull, { passive: true });
+  window.addEventListener('touchend', () => finishPull(false), { passive: true });
+  window.addEventListener('touchcancel', () => finishPull(true), { passive: true });
 }
 
 // ─── 모바일 핀치 줌인/줌아웃 채팅방 본문 글자 크기 실시간 조절 ───

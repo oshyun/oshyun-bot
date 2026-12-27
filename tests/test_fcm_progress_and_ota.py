@@ -332,17 +332,32 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
         self.assertIn("InputConnectionCompat.createWrapper", rich_kt)
         self.assertIn("ViewCompat.setOnReceiveContentListener", rich_kt)
 
+        with open(os.path.join(android_dir, "NativePullRefreshView.kt"), "r", encoding="utf-8") as fh:
+            ptr_view_kt = fh.read()
+        self.assertIn("CircularProgressDrawable", ptr_view_kt)
+        self.assertIn("fun updatePull(", ptr_view_kt)
+        self.assertIn("fun startRefreshing(", ptr_view_kt)
+        self.assertIn("fun cancelPull(", ptr_view_kt)
+        self.assertIn("fun stopRefreshing(", ptr_view_kt)
+
         with open(os.path.join(android_dir, "MainActivity.kt"), "r", encoding="utf-8") as fh:
             main_kt = fh.read()
         self.assertIn("WindowInsetsCompat.CONSUMED", main_kt)
         self.assertIn("wasNetworkLost", main_kt)
-        self.assertIn("SwipeRefreshLayout", main_kt)
-        self.assertIn("setOnChildScrollUpCallback", main_kt)
+        self.assertIn("NativePullRefreshView", main_kt)
+        self.assertIn("View.OVER_SCROLL_NEVER", main_kt)
+        self.assertNotIn("SwipeRefreshLayout", main_kt)
+        self.assertIn("onUpdatePullToRefresh", main_kt)
+        self.assertIn("onFinishPullToRefresh", main_kt)
+        self.assertIn("onCancelPullToRefresh", main_kt)
         self.assertIn("onNativeRefresh", main_kt)
 
         with open(os.path.join(android_dir, "AndroidJsBridge.kt"), "r", encoding="utf-8") as fh:
             bridge_kt = fh.read()
         self.assertIn("fun setPullToRefreshEnabled(", bridge_kt)
+        self.assertIn("fun updatePullToRefresh(", bridge_kt)
+        self.assertIn("fun finishPullToRefresh(", bridge_kt)
+        self.assertIn("fun cancelPullToRefresh(", bridge_kt)
 
         gradle_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
@@ -357,7 +372,9 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
 
         with open(os.path.join(static_dir, "js", "gestures.js"), "r", encoding="utf-8") as fh:
             gestures_js = fh.read()
-        self.assertIn("setPullToRefreshEnabled", gestures_js)
+        self.assertIn("updatePullToRefresh", gestures_js)
+        self.assertIn("finishPullToRefresh", gestures_js)
+        self.assertIn("cancelPullToRefresh", gestures_js)
         self.assertIn("native-ptr-enabled", gestures_js)
         self.assertIn("syncNativePullToRefresh", gestures_js)
 
@@ -370,6 +387,250 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
             ws_js = fh.read()
         self.assertIn("_connBannerTimer", ws_js)
         self.assertIn("_wsReconnectTimer", ws_js)
+
+    def test_android_native_ptr_gesture_scenarios(self):
+        """Android WebView 통합 PTR: 상/하단 당김 트리거 및 사이드바/중간스크롤 오작동 차단을 실제 JS 실행으로 검증."""
+        import shutil
+        import subprocess
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable")
+
+        static_dir = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "src", "bot", "web", "static",
+        )
+        prefs_path = os.path.join(static_dir, "js", "core-preferences.js")
+        gestures_path = os.path.join(static_dir, "js", "gestures.js")
+
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+
+function makeClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add: (...c) => c.forEach((x) => set.add(x)),
+    remove: (...c) => c.forEach((x) => set.delete(x)),
+    contains: (c) => set.has(c),
+    toggle: (c, force) => (force === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : (force ? set.add(c) : set.delete(c))),
+  };
+}
+
+function makeEl(id, { classes = [], overflowY = 'visible', scrollTop = 0, scrollHeight = 600, clientHeight = 600, parent = null, selectors = [] } = {}) {
+  const el = {
+    nodeType: 1,
+    id,
+    classList: makeClassList(classes),
+    style: {},
+    parentElement: parent,
+    scrollTop,
+    scrollHeight,
+    clientHeight,
+    offsetHeight: clientHeight,
+    innerText: '',
+    _overflowY: overflowY,
+    _selectors: new Set(selectors),
+    closest(sel) {
+      const parts = sel.split(',').map((s) => s.trim()).filter(Boolean);
+      let cur = this;
+      while (cur) {
+        for (const p of parts) {
+          if (p.startsWith('#') && cur.id === p.slice(1)) return cur;
+          if (p.startsWith('.') && cur.classList && cur.classList.contains(p.slice(1))) return cur;
+          if (cur._selectors && cur._selectors.has(p)) return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+  };
+  return el;
+}
+
+const listeners = {};
+const body = makeEl('body');
+const html = makeEl('html');
+const messages = makeEl('messages-container', { overflowY: 'auto', scrollTop: 0, scrollHeight: 1500, clientHeight: 600, parent: body });
+const msgBubble = makeEl('msg-bubble', { parent: messages });
+const msgTextNode = { nodeType: 3, parentElement: msgBubble };
+const sidebar = makeEl('room-sidebar', { classes: ['sidebar'], parent: body });
+const sbScroll = makeEl('sb-scroll-area', { overflowY: 'auto', scrollTop: 0, scrollHeight: 1200, clientHeight: 500, parent: sidebar });
+const sbRoomText = { nodeType: 3, parentElement: sbScroll };
+const ptrIndicator = makeEl('ptr-indicator', { parent: body });
+const ptrText = makeEl('ptr-text', { parent: ptrIndicator });
+const composerWrap = makeEl('composer-wrap', { classes: ['composer-wrap'], clientHeight: 72, parent: body });
+
+const byId = {
+  'messages-container': messages,
+  'room-sidebar': sidebar,
+  'sb-scroll-area': sbScroll,
+  'ptr-indicator': ptrIndicator,
+  'ptr-text': ptrText,
+};
+
+const calls = { updates: [], finishes: [], cancels: [], haptics: [], legacyEnabled: [] };
+
+const sandbox = {
+  console,
+  Math,
+  Number,
+  Boolean,
+  String,
+  Date,
+  setTimeout,
+  clearTimeout,
+  requestAnimationFrame: (cb) => { cb(); return 1; },
+  cancelAnimationFrame: () => {},
+  currentView: 'chat',
+  navigator: { onLine: true, vibrate: () => {} },
+  localStorage: { getItem: () => null, setItem: () => {} },
+  isAndroidNativeApp: () => true,
+  window: null,
+  document: {
+    body,
+    documentElement: html,
+    getElementById: (id) => byId[id] || null,
+    querySelector: (sel) => (sel === '.composer-wrap' ? composerWrap : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  },
+};
+sandbox.window = {
+  innerWidth: 412,
+  innerHeight: 800,
+  OshyunAndroid: {
+    setPullToRefreshEnabled: (v) => calls.legacyEnabled.push(v),
+    updatePullToRefresh: (dir, progress, ready, bottom) => calls.updates.push({ dir, progress, ready, bottom }),
+    finishPullToRefresh: (dir, trigger, bottom) => calls.finishes.push({ dir, trigger, bottom }),
+    cancelPullToRefresh: () => calls.cancels.push(true),
+    performHaptic: (s) => calls.haptics.push(s),
+  },
+  getComputedStyle: (el) => ({ overflowY: el._overflowY || 'visible' }),
+  addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+  location: { reload: () => {} },
+};
+
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+sandbox.initPullToRefresh();
+
+function resetCalls() {
+  calls.updates.length = 0;
+  calls.finishes.length = 0;
+  calls.cancels.length = 0;
+  calls.haptics.length = 0;
+}
+
+function fire(type, ev) {
+  for (const fn of (listeners[type] || [])) fn(ev);
+}
+
+function touchEv(target, x, y) {
+  let prevented = false;
+  return {
+    target,
+    touches: [{ clientX: x, clientY: y }],
+    cancelable: true,
+    preventDefault() { prevented = true; },
+    get prevented() { return prevented; },
+  };
+}
+
+// 1) 상단 최상단에서 아래로 당김 -> 트리거 성공
+resetCalls();
+messages.scrollTop = 0;
+messages.scrollHeight = 1500;
+messages.clientHeight = 600;
+fire('touchstart', touchEv(msgTextNode, 180, 200));
+const mv1 = touchEv(msgTextNode, 185, 220);
+fire('touchmove', mv1);
+fire('touchmove', touchEv(msgTextNode, 190, 380));
+fire('touchend', {});
+if (!mv1.prevented) throw new Error('top pull did not capture preventDefault');
+if (calls.finishes.length !== 1 || calls.finishes[0].dir !== 'top' || calls.finishes[0].trigger !== true) {
+  throw new Error('top pull failed: ' + JSON.stringify(calls.finishes));
+}
+
+// 2) 하단 최하단에서 위로 당김 -> 트리거 성공
+resetCalls();
+messages.scrollTop = 898.5; // DPR 서브픽셀 오차 1.5px 시뮬레이션
+fire('touchstart', touchEv(msgTextNode, 180, 500));
+const mv2 = touchEv(msgTextNode, 182, 480);
+fire('touchmove', mv2);
+fire('touchmove', touchEv(msgTextNode, 184, 320));
+fire('touchend', {});
+if (!mv2.prevented) throw new Error('bottom pull did not capture preventDefault');
+if (calls.finishes.length !== 1 || calls.finishes[0].dir !== 'bottom' || calls.finishes[0].trigger !== true) {
+  throw new Error('bottom pull failed: ' + JSON.stringify(calls.finishes));
+}
+
+// 3) 사이드바 스크롤 내린 뒤 다시 올릴 때 (모바일 .open + 데스크톱 상시 노출 둘 다!) -> 절대 트리거 금지
+for (const isOpen of [true, false]) {
+  resetCalls();
+  sidebar.classList.toggle('open', isOpen);
+  messages.scrollTop = 0;
+  sbScroll.scrollTop = 250;
+  fire('touchstart', touchEv(sbRoomText, 120, 220));
+  fire('touchmove', touchEv(sbRoomText, 120, 440));
+  fire('touchend', {});
+  if (calls.updates.length !== 0 || calls.finishes.length !== 0) {
+    throw new Error(`sidebar scroll-up triggered PTR (open=${isOpen}): ` + JSON.stringify(calls));
+  }
+}
+sidebar.classList.remove('open');
+
+// 4) 채팅 중간(scrollTop=300)에서 최상단(0)까지 올려도 같은 터치에서는 절대 트리거 금지
+resetCalls();
+messages.scrollTop = 300;
+fire('touchstart', touchEv(msgBubble, 180, 200));
+messages.scrollTop = 0;
+fire('touchmove', touchEv(msgBubble, 180, 420));
+fire('touchend', {});
+if (calls.updates.length !== 0 || calls.finishes.length !== 0) {
+  throw new Error('mid-scroll to top triggered PTR: ' + JSON.stringify(calls));
+}
+
+// 5) 최상단에서 한 터치로 아래 스크롤 후 손을 떼지 않고 다시 위로 올려도 절대 트리거 금지
+resetCalls();
+messages.scrollTop = 0;
+fire('touchstart', touchEv(msgBubble, 180, 300));
+messages.scrollTop = 120;
+fire('scroll', { target: messages });
+fire('touchmove', touchEv(msgBubble, 180, 200));
+messages.scrollTop = 0;
+fire('touchmove', touchEv(msgBubble, 180, 500));
+fire('touchend', {});
+if (calls.finishes.some((f) => f.trigger)) {
+  throw new Error('down-then-up in single touch triggered PTR: ' + JSON.stringify(calls));
+}
+
+// 6) 짧은 대화방(scrollHeight <= clientHeight)에서 아래/위 당김 모두 성공
+messages.scrollTop = 0;
+messages.scrollHeight = 400;
+messages.clientHeight = 600;
+for (const [dir, startY, endY] of [['top', 200, 390], ['bottom', 500, 310]]) {
+  resetCalls();
+  fire('touchstart', touchEv(msgBubble, 180, startY));
+  fire('touchmove', touchEv(msgBubble, 180, endY));
+  fire('touchend', {});
+  if (calls.finishes.length !== 1 || calls.finishes[0].dir !== dir || calls.finishes[0].trigger !== true) {
+    throw new Error(`short-view ${dir} pull failed: ` + JSON.stringify(calls.finishes));
+  }
+}
+
+console.log('ALL_ANDROID_PTR_SCENARIOS_PASSED');
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script, prefs_path, gestures_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
+        self.assertIn("ALL_ANDROID_PTR_SCENARIOS_PASSED", proc.stdout)
 
 
 if __name__ == "__main__":

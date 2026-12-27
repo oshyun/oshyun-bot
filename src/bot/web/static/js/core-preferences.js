@@ -199,9 +199,9 @@ function resetAllFontSizes() {
 
 // ─── 당겨서 새로고침(Pull-to-Refresh) 임계 거리 설정 ───
 const STORAGE_KEY_PTR_THRESHOLD = 'oshyun_ptr_threshold_px';
-const PTR_THRESHOLD_MIN = 140;
+const PTR_THRESHOLD_MIN = 100;
 const PTR_THRESHOLD_MAX = 540;
-const PTR_THRESHOLD_DEFAULT = 240;
+const PTR_THRESHOLD_DEFAULT = 160;
 
 function normalizePtrThreshold(val) {
   const num = Number(val);
@@ -222,7 +222,7 @@ function getPtrTriggerThresholdPx() {
 
 function getPtrDeadzonePx(thresholdPx) {
   const t = thresholdPx !== undefined ? thresholdPx : getPtrTriggerThresholdPx();
-  return Math.min(36, Math.max(18, Math.round(t * 0.14)));
+  return Math.min(24, Math.max(12, Math.round(t * 0.1)));
 }
 
 function updatePtrThresholdUi(val) {

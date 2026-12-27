@@ -19,6 +19,9 @@ class AndroidJsBridge(
     private val onSetKeepScreenOn: (enabled: Boolean) -> Unit,
     private val onPasteClipboardImage: () -> Unit,
     private val onSetPullToRefreshEnabled: (enabled: Boolean) -> Unit,
+    private val onUpdatePullToRefresh: (direction: String, progress: Float, ready: Boolean, bottomOffsetDp: Float) -> Unit,
+    private val onFinishPullToRefresh: (direction: String, shouldTrigger: Boolean, bottomOffsetDp: Float) -> Unit,
+    private val onCancelPullToRefresh: () -> Unit,
 ) {
     @JavascriptInterface
     fun isNativeApp(): Boolean = true
@@ -67,6 +70,31 @@ class AndroidJsBridge(
     @JavascriptInterface
     fun setPullToRefreshEnabled(enabled: Boolean) {
         onSetPullToRefreshEnabled(enabled)
+    }
+
+    @JavascriptInterface
+    fun updatePullToRefresh(direction: String?, progress: Float, ready: Boolean, bottomOffsetDp: Float) {
+        val dir = if (direction == NativePullRefreshView.DIRECTION_BOTTOM) {
+            NativePullRefreshView.DIRECTION_BOTTOM
+        } else {
+            NativePullRefreshView.DIRECTION_TOP
+        }
+        onUpdatePullToRefresh(dir, progress, ready, bottomOffsetDp)
+    }
+
+    @JavascriptInterface
+    fun finishPullToRefresh(direction: String?, shouldTrigger: Boolean, bottomOffsetDp: Float) {
+        val dir = if (direction == NativePullRefreshView.DIRECTION_BOTTOM) {
+            NativePullRefreshView.DIRECTION_BOTTOM
+        } else {
+            NativePullRefreshView.DIRECTION_TOP
+        }
+        onFinishPullToRefresh(dir, shouldTrigger, bottomOffsetDp)
+    }
+
+    @JavascriptInterface
+    fun cancelPullToRefresh() {
+        onCancelPullToRefresh()
     }
 
     @JavascriptInterface
