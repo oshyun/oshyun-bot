@@ -87,7 +87,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "workdir": orchestrator_dir if os.path.isdir(orchestrator_dir) else vault_dir,
             "addDirs": [scripts_dir] if os.path.isdir(scripts_dir) else [],
             "model": None,
-            "effort": "medium",
+            "effort": "low",
             "childModel": None,
             "childEffort": "low",
             "systemPrompt": _read_repo_instruction("orchestrator"),

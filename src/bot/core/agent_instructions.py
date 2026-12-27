@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from bot.core.agent_defaults import (
+    CORE_ORCHESTRATOR_ROOM_ID,
     DELEGATION_MODES,
     _BUILTIN_REPO_MODE_MAP,
     _lock,
@@ -178,14 +179,24 @@ def build_agent_runtime_instruction(
     ]
 
     if can_spawn and delegation_mode == "pure_orchestrator":
+        if agent_id == CORE_ORCHESTRATOR_ROOM_ID:
+            delegate_line = (
+                "- 모든 실무·명시 위임은 아래 동적 라우팅 맵의 대상 전문가로 즉시 비동기 스폰(`--wait` 금지): "
+                "`session-ctl spawn \"<작업제목>\" \"<핵심 과업 목표 및 요구사항>\" --parent <전문가ID> --model <모델> --effort <레벨>` "
+                "(`--parent __core__`는 `master-dreaming` 등 마스터 자체 과업에만 사용)."
+            )
+            start_line = "- 착수 1줄(*\"세컨브레인/봇개발 에이전트에서 처리 중입니다.\"*, 내부 ID 노출 금지) 후 즉시 종료. 완료 보고 수신 시 핵심만 브리핑."
+        else:
+            delegate_line = f"- 모든 실무·명시 위임(`~시켜`, `~해줘`, `스폰해` 등)은 즉시 비동기 스폰(`--wait` 금지): `{spawn_cmd}`"
+            start_line = f"- 착수 1줄(*\"{name} 하위 워커([작업제목])를 스폰해 작업을 시작했습니다.\"*) 후 즉시 종료. 완료 보고 수신 시 핵심만 브리핑."
         sections.extend([
             "",
             "## 런타임 실행 원칙 (사전 탐색 제로 · 즉시 위임)",
             f"- 파일·노트·소스 직접 열람/편집 금지(`{workdir}` 내 `AGENTS.md`·`rules/`는 하위 워커 전용).",
-            f"- 모든 실무·명시 위임(`~시켜`, `~해줘`, `스폰해` 등)은 즉시 비동기 스폰(`--wait` 금지): `{spawn_cmd}`",
+            delegate_line,
             "- 직접 응답(0~1회): 인사, 주입 메모리 즉답, `session-ctl list|summaries|tasks|read` 조회 1회.",
             "- 정적 규칙 복사 금지: 위임 시 **과업 목표·핵심 요구사항·대상/파라미터**만 전달.",
-            f"- 착수 1줄(*\"{name} 하위 워커([작업제목])를 스폰해 작업을 시작했습니다.\"*) 후 즉시 종료. 완료 보고 수신 시 핵심만 브리핑.",
+            start_line,
         ])
     elif can_spawn and delegation_mode == "hybrid":
         sections.extend([
@@ -216,11 +227,10 @@ def build_agent_runtime_instruction(
     if user_sys_prompt:
         sections.extend(["", "## 도메인 전용 시스템 지침", user_sys_prompt])
 
-    if can_spawn and child_tpl:
-        inject_label = "자동 주입 활성" if inject_child else "자동 주입 비활성"
+    if can_spawn and child_tpl and inject_child:
         sections.extend([
             "",
-            f"## 하위 작업 자동 주입 프리셋 (childPromptTemplate · {inject_label})",
+            "## 하위 작업 자동 주입 프리셋 (childPromptTemplate · 자동 주입 활성)",
             "하위 세션 스폰 시 아래 프리셋이 작업 지시 상단에 자동 결합되므로 매번 중복 작성하지 마라:",
             "```text",
             child_tpl,
