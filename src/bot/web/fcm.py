@@ -280,6 +280,21 @@ def pop_progress_room(room_id: str | None) -> bool:
     return _active_progress_rooms.pop(room_key, None) is not None
 
 
+def _normalize_started_at_ms(raw: Any, now_ts: float) -> int:
+    """초(s) 또는 밀리초(ms) 타임스탬프를 밀리초(ms) 정수로 정규화한다."""
+    fallback_ms = int(now_ts * 1000)
+    if raw is None or raw == "":
+        return fallback_ms
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return fallback_ms
+    if val <= 0:
+        return fallback_ms
+    started_ms = int(val) if val >= 1_000_000_000_000 else int(val * 1000)
+    return min(started_ms, fallback_ms)
+
+
 def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] | None:
     """WS started/progress/agent_step/cancelled 이벤트로부터 진행 중 FCM 페이로드를 생성한다."""
     if not isinstance(payload, dict):
@@ -295,11 +310,7 @@ def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] |
             return None
         user_preview = _short_text(payload.get("userText"), max_len=50)
         body = f"응답 생성 중… ({user_preview})" if user_preview else "응답 생성 중…"
-        started_at = payload.get("startedAt")
-        try:
-            started_ms = int(float(started_at) * 1000) if started_at else int(now_ts * 1000)
-        except (TypeError, ValueError):
-            started_ms = int(now_ts * 1000)
+        started_ms = _normalize_started_at_ms(payload.get("startedAt"), now_ts)
         _active_progress_rooms[room_key] = {
             "lastSentAt": now_ts,
             "lastFeed": body,

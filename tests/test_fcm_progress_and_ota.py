@@ -51,6 +51,32 @@ class TestFcmProgressNotifications(unittest.TestCase):
         self.assertEqual(msg["message"]["data"]["channel"], "oshyun_progress")
         self.assertEqual(msg["message"]["data"]["startedAt"], "1700000000500")
 
+    def test_started_keeps_millisecond_timestamp_without_double_scaling(self) -> None:
+        ms_ts = int((time.time() - 5.0) * 1000)
+        with patch.object(push, "_resolve_room_info", return_value=("마스터", False)):
+            notif = fcm.build_progress_fcm_notification({
+                "type": "started",
+                "roomId": "__core__",
+                "userText": "밀리초 테스트",
+                "startedAt": ms_ts,
+            })
+        self.assertIsNotNone(notif)
+        assert notif is not None
+        self.assertEqual(notif["startedAt"], ms_ts)
+
+        # 미래 타임스탬프가 들어오면 현재 시각으로 클램프해 음수 경과시간을 방지한다.
+        future_ms = int((time.time() + 86400.0) * 1000)
+        with patch.object(push, "_resolve_room_info", return_value=("마스터", False)):
+            clamped = fcm.build_progress_fcm_notification({
+                "type": "started",
+                "roomId": "__core__",
+                "userText": "미래 타임스탬프",
+                "startedAt": future_ms,
+            })
+        self.assertIsNotNone(clamped)
+        assert clamped is not None
+        self.assertLessEqual(clamped["startedAt"], int(time.time() * 1000))
+
     def test_progress_throttles_and_deduplicates_feed(self) -> None:
         with patch.object(push, "_resolve_room_info", return_value=("대화방", False)):
             fcm.build_progress_fcm_notification({"type": "started", "roomId": "r1"})
