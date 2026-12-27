@@ -201,6 +201,26 @@ class TestAppUpdateRoutes(AioHTTPTestCase):
         self.assertEqual(bad.status, 404)
 
     @unittest_run_loop
+    async def test_download_apple_release_artifacts(self) -> None:
+        os.makedirs(self._releases_dir, exist_ok=True)
+        for fname, mime, payload in (
+            ("second-bot-macos-v1.0.0.dmg", "application/x-apple-diskimage", b"FAKE-DMG"),
+            ("second-bot-macos-v1.0.0.app.zip", "application/zip", b"FAKE-ZIP"),
+            ("second-bot-ipados-v1.0.0.ipa", "application/octet-stream", b"FAKE-IPA"),
+        ):
+            with open(os.path.join(self._releases_dir, fname), "wb") as fh:
+                fh.write(payload)
+            resp = await self.client.get(f"/api/app/download/{fname}")
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), mime)
+            self.assertEqual(await resp.read(), payload)
+
+        # APK 외 확장자는 resolve_release_apk_path(기본 OTA)에서 제외
+        self.assertIsNone(app_update.resolve_release_apk_path("second-bot-macos-v1.0.0.dmg"))
+        bad_ext = await self.client.get("/api/app/download/notes.txt")
+        self.assertEqual(bad_ext.status, 404)
+
+    @unittest_run_loop
     async def test_notify_update_sends_fcm(self) -> None:
         missing = await self.client.post("/api/app/notify-update")
         self.assertEqual(missing.status, 404)

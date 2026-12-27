@@ -18,21 +18,43 @@ LATEST_RELEASE_FILE = os.path.join(RELEASES_DIR, "latest.json")
 LAST_NOTIFIED_FILE = os.path.join(STATE_DIR, "app_update_notified.json")
 
 
-def _is_safe_filename(filename: str) -> bool:
+_RELEASE_CONTENT_TYPES: dict[str, str] = {
+    ".apk": "application/vnd.android.package-archive",
+    ".dmg": "application/x-apple-diskimage",
+    ".zip": "application/zip",
+    ".ipa": "application/octet-stream",
+}
+
+
+def _get_release_content_type(filename: str) -> str | None:
+    lower = filename.lower()
+    for ext, mime in _RELEASE_CONTENT_TYPES.items():
+        if lower.endswith(ext):
+            return mime
+    return None
+
+
+def _is_safe_filename(filename: str, *, allow_non_apk: bool = False) -> bool:
     if not filename or filename in (".", ".."):
         return False
     if "/" in filename or "\\" in filename or ".." in filename:
         return False
-    return filename.endswith(".apk")
+    if allow_non_apk:
+        return _get_release_content_type(filename) is not None
+    return filename.lower().endswith(".apk")
 
 
-def resolve_release_apk_path(filename: str | None = None) -> tuple[str, str] | None:
-    """배포 디렉토리 내 안전한 APK 절대 경로와 파일명을 반환한다."""
+def resolve_release_file_path(
+    filename: str | None = None,
+    *,
+    allow_non_apk: bool = False,
+) -> tuple[str, str] | None:
+    """배포 디렉토리 내 안전한 릴리즈 파일(.apk/.dmg/.zip/.ipa) 절대 경로와 파일명을 반환한다."""
     target = str(filename or "").strip()
     if not target:
         meta = read_json(LATEST_RELEASE_FILE, {}, expect_type=dict)
         target = str(meta.get("filename") or "").strip()
-    if not _is_safe_filename(target):
+    if not _is_safe_filename(target, allow_non_apk=allow_non_apk):
         return None
     releases_root = os.path.realpath(RELEASES_DIR)
     candidate = os.path.realpath(os.path.join(releases_root, target))
@@ -41,6 +63,11 @@ def resolve_release_apk_path(filename: str | None = None) -> tuple[str, str] | N
     if not os.path.isfile(candidate):
         return None
     return candidate, target
+
+
+def resolve_release_apk_path(filename: str | None = None) -> tuple[str, str] | None:
+    """배포 디렉토리 내 안전한 APK 절대 경로와 파일명을 반환한다."""
+    return resolve_release_file_path(filename, allow_non_apk=False)
 
 
 def get_latest_release() -> dict[str, Any] | None:
@@ -224,14 +251,15 @@ def register_app_update_routes(web_app: web.Application) -> None:
 
     async def handle_app_download(request: web.Request) -> web.StreamResponse:
         req_filename = request.match_info.get("filename")
-        resolved = resolve_release_apk_path(req_filename)
+        resolved = resolve_release_file_path(req_filename, allow_non_apk=bool(req_filename))
         if resolved is None:
-            return web.json_response({"ok": False, "error": "배포된 APK 파일을 찾을 수 없습니다."}, status=404)
+            return web.json_response({"ok": False, "error": "배포된 파일을 찾을 수 없습니다."}, status=404)
         abs_path, safe_name = resolved
+        content_type = _get_release_content_type(safe_name) or "application/octet-stream"
         return web.FileResponse(
             path=abs_path,
             headers={
-                "Content-Type": "application/vnd.android.package-archive",
+                "Content-Type": content_type,
                 "Content-Disposition": f'attachment; filename="{safe_name}"',
                 "Cache-Control": "no-store",
             },

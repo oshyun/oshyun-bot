@@ -10,24 +10,27 @@
 - **JS 브리지**: `window.OshyunApple` (`WKScriptMessageHandler`) + `window.OshyunNativeBridge` 호출
 - **업데이트 확인**: `/api/app/version` 조회 및 비교 (macOS/iPadOS는 안내 알림 표시)
 
-## macOS 실행 (Xcode 불필요)
+## macOS 빌드 및 배포 (Xcode 불필요)
 ```bash
 cd apple
 swift test --disable-sandbox -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
-./scripts/build_macos_app.sh
-open "dist/Second Bot.app"
+./scripts/build_macos_app.sh              # dist/Second Bot.app 생성
+./scripts/build_macos_app.sh --archive    # .app.zip 및 .dmg 생성
+./scripts/build_macos_app.sh --publish    # data/releases/ 배포 포함
 ```
+- 웹 서버 다운로드 엔드포인트: `/api/app/download/<파일명>` (`.dmg`, `.zip`, `.ipa`, `.apk` 지원)
+- 애드혹 서명(`codesign --sign -`) 빌드는 최초 실행 시 Gatekeeper 경고가 뜰 수 있음 → 우클릭 `열기` 또는 `xattr -dr com.apple.quarantine "/Applications/Second Bot.app"` 실행.
 
-## iPadOS 및 서명된 macOS 빌드 (Xcode 필요)
-1. App Store에서 Xcode 설치 후 개발자 디렉터리 전환:
+## iPadOS 빌드 및 배포 (Xcode + Apple Developer 계정 필요)
+1. App Store에서 Xcode 설치 및 iOS 플랫폼(SDK) 추가 후 개발자 디렉터리 전환:
    ```bash
    sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
    ```
 2. `brew install xcodegen`
-3. 프로젝트 생성 및 빌드:
+3. `.ipa` 아카이브 생성 및 배포:
    ```bash
    cd apple
-   ./scripts/generate_xcode.sh
-   open SecondBotApple.xcodeproj
+   chmod +x scripts/build_ipados_ipa.sh
+   DEVELOPMENT_TEAM=<TEAM_ID> PUBLISH=1 ./scripts/build_ipados_ipa.sh
    ```
-4. Xcode에서 Signing & Capabilities의 Team 설정 후 iPad 기기 또는 시뮬레이터에 설치.
+4. 무료 Apple ID 사용 시 Xcode에서 `SecondBotApple.xcodeproj`를 열어 `Signing & Capabilities` Team 선택 후 USB 연결 iPad에 직접 설치(7일 만료).
