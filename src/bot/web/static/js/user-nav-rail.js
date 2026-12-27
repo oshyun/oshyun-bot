@@ -2,17 +2,26 @@
 const USER_NAV_MIN_ITEMS = 2;
 const USER_NAV_MAX_PREVIEW_LEN = 26;
 const USER_NAV_TOOLTIP_HIDE_MS = 900;
+const USER_NAV_IDLE_HIDE_MS = 1800;
 const USER_NAV_DENSE_THRESHOLD = 12;
+const USER_NAV_PRECISION_OFFSET_PX = 36;
+const USER_NAV_PRECISION_EXIT_PX = 24;
+const USER_NAV_PRECISION_FACTOR = 0.25;
 
 const _userNavState = {
   items: [],
   activeIdx: -1,
   isDragging: false,
+  isPrecision: false,
+  precisionAnchorY: 0,
+  precisionAnchorIdx: 0,
   pointerId: null,
+  startX: 0,
   startY: 0,
   moved: false,
   rafId: null,
   tooltipTimer: null,
+  idleTimer: null,
   initialized: false,
 };
 
@@ -60,7 +69,35 @@ function _syncUserNavInputFocusState(focused) {
   rail.classList.toggle('is-input-focused', Boolean(focused));
   if (focused) {
     _hideUserNavTooltip(true);
+    _sleepUserNavRail(true);
   }
+}
+
+function _sleepUserNavRail(immediate = false) {
+  const rail = document.getElementById('user-nav-rail');
+  if (_userNavState.idleTimer) {
+    clearTimeout(_userNavState.idleTimer);
+    _userNavState.idleTimer = null;
+  }
+  if (!rail) return;
+  if (immediate) {
+    rail.classList.remove('is-awake');
+    return;
+  }
+  _userNavState.idleTimer = setTimeout(() => {
+    _userNavState.idleTimer = null;
+    if (!_userNavState.isDragging) {
+      rail.classList.remove('is-awake');
+    }
+  }, USER_NAV_IDLE_HIDE_MS);
+}
+
+function wakeUserNavRail() {
+  const rail = document.getElementById('user-nav-rail');
+  if (!rail || rail.hidden || _userNavState.items.length < USER_NAV_MIN_ITEMS) return;
+  if (_isComposerInputElement(document.activeElement)) return;
+  rail.classList.add('is-awake');
+  _sleepUserNavRail(false);
 }
 
 function _applyUserNavTickDistances(activeIdx) {
@@ -81,7 +118,11 @@ function _updateUserNavTooltip(idx, showNow = false) {
   if (!rail || !tooltip || !item) return;
 
   const total = _userNavState.items.length;
+  const modeHtml = _userNavState.isPrecision
+    ? '<span class="user-nav-tooltip-mode">정밀</span>'
+    : '';
   tooltip.innerHTML =
+    modeHtml +
     `<span class="user-nav-tooltip-idx">${idx + 1}/${total}</span>` +
     `<span class="user-nav-tooltip-text">${escapeHtml(item.preview)}</span>`;
 
@@ -157,6 +198,13 @@ function calcUserNavIndexFromY(clientY, trackRect, count) {
   return Math.round(clamped * (count - 1));
 }
 
+function calcUserNavPrecisionIndex(anchorIdx, deltaY, trackHeight, count, factor = USER_NAV_PRECISION_FACTOR) {
+  if (count <= 1 || trackHeight <= 0 || factor <= 0) return Math.max(0, Math.min(count - 1, anchorIdx));
+  const stepPx = (trackHeight / (count - 1)) / factor;
+  const deltaSteps = Math.round(deltaY / stepPx);
+  return Math.max(0, Math.min(count - 1, anchorIdx + deltaSteps));
+}
+
 function scrollToUserNavIndex(idx, options = {}) {
   const container = document.getElementById('messages-container');
   const item = _userNavState.items[idx];
@@ -212,10 +260,11 @@ function refreshUserNavRail() {
 
   if (items.length < USER_NAV_MIN_ITEMS) {
     rail.hidden = true;
-    rail.classList.remove('is-visible', 'is-scrubbing', 'is-dense');
+    rail.classList.remove('is-visible', 'is-awake', 'is-scrubbing', 'is-precision', 'is-dense');
     track.innerHTML = '';
     _userNavState.activeIdx = -1;
     _hideUserNavTooltip(true);
+    _sleepUserNavRail(true);
     return;
   }
 
@@ -242,6 +291,7 @@ function refreshUserNavRail() {
 
 function syncUserNavActiveFromScroll() {
   if (_userNavState.isDragging) return;
+  wakeUserNavRail();
   if (_userNavState.rafId !== null) return;
   const run = () => {
     _userNavState.rafId = null;
@@ -261,6 +311,19 @@ function syncUserNavActiveFromScroll() {
   }
 }
 
+function _setPrecisionMode(rail, active, anchorY, anchorIdx) {
+  if (_userNavState.isPrecision === active) return;
+  _userNavState.isPrecision = active;
+  if (active) {
+    _userNavState.precisionAnchorY = anchorY;
+    _userNavState.precisionAnchorIdx = anchorIdx;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(10); } catch (_) {}
+    }
+  }
+  if (rail) rail.classList.toggle('is-precision', active);
+}
+
 function _onUserNavPointerDown(ev) {
   const rail = document.getElementById('user-nav-rail');
   const track = document.getElementById('user-nav-track');
@@ -270,11 +333,18 @@ function _onUserNavPointerDown(ev) {
   ev.preventDefault();
   ev.stopPropagation();
 
+  if (_userNavState.idleTimer) {
+    clearTimeout(_userNavState.idleTimer);
+    _userNavState.idleTimer = null;
+  }
+
   _userNavState.isDragging = true;
   _userNavState.pointerId = ev.pointerId;
+  _userNavState.startX = ev.clientX;
   _userNavState.startY = ev.clientY;
   _userNavState.moved = false;
-  rail.classList.add('is-scrubbing');
+  _setPrecisionMode(rail, false, ev.clientY, _userNavState.activeIdx);
+  rail.classList.add('is-awake', 'is-scrubbing');
   if (rail.setPointerCapture && ev.pointerId !== undefined) {
     try { rail.setPointerCapture(ev.pointerId); } catch (_) {}
   }
@@ -288,15 +358,33 @@ function _onUserNavPointerDown(ev) {
 function _onUserNavPointerMove(ev) {
   if (!_userNavState.isDragging) return;
   if (_userNavState.pointerId !== null && ev.pointerId !== _userNavState.pointerId) return;
+  const rail = document.getElementById('user-nav-rail');
   const track = document.getElementById('user-nav-track');
   if (!track || _userNavState.items.length < USER_NAV_MIN_ITEMS) return;
 
   ev.preventDefault();
-  if (Math.abs(ev.clientY - _userNavState.startY) > 4) {
+  if (Math.abs(ev.clientY - _userNavState.startY) > 4 || Math.abs(ev.clientX - _userNavState.startX) > 4) {
     _userNavState.moved = true;
   }
 
-  const idx = calcUserNavIndexFromY(ev.clientY, track.getBoundingClientRect(), _userNavState.items.length);
+  const pullLeftPx = _userNavState.startX - ev.clientX;
+  if (!_userNavState.isPrecision && pullLeftPx >= USER_NAV_PRECISION_OFFSET_PX) {
+    _setPrecisionMode(rail, true, ev.clientY, _userNavState.activeIdx);
+  } else if (_userNavState.isPrecision && pullLeftPx < USER_NAV_PRECISION_EXIT_PX) {
+    _setPrecisionMode(rail, false, ev.clientY, _userNavState.activeIdx);
+  }
+
+  const trackRect = track.getBoundingClientRect();
+  const idx = _userNavState.isPrecision
+    ? calcUserNavPrecisionIndex(
+        _userNavState.precisionAnchorIdx,
+        ev.clientY - _userNavState.precisionAnchorY,
+        trackRect.height,
+        _userNavState.items.length,
+        USER_NAV_PRECISION_FACTOR
+      )
+    : calcUserNavIndexFromY(ev.clientY, trackRect, _userNavState.items.length);
+
   if (idx !== _userNavState.activeIdx) {
     scrollToUserNavIndex(idx, { smooth: false });
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -316,6 +404,7 @@ function _onUserNavPointerUp(ev) {
   if (rail && rail.releasePointerCapture && ev.pointerId !== undefined) {
     try { rail.releasePointerCapture(ev.pointerId); } catch (_) {}
   }
+  _setPrecisionMode(rail, false, ev.clientY, _userNavState.activeIdx);
   if (rail) rail.classList.remove('is-scrubbing');
 
   const wasMoved = _userNavState.moved;
@@ -327,6 +416,7 @@ function _onUserNavPointerUp(ev) {
     scrollToUserNavIndex(idx, { smooth: true });
   }
   _hideUserNavTooltip(false);
+  _sleepUserNavRail(false);
 }
 
 function initUserNavRailListeners() {

@@ -12,13 +12,13 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "src" / "bot" / "web" / "s
 class TestUserNavRailStaticAndTokens(unittest.TestCase):
     def test_index_html_mounts_user_nav_rail_and_assets(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/css/user-nav-rail.css?v=1"', html)
-        self.assertIn('src="/js/user-nav-rail.js?v=1"', html)
+        self.assertIn('href="/css/user-nav-rail.css?v=2"', html)
+        self.assertIn('src="/js/user-nav-rail.js?v=2"', html)
         self.assertIn('id="user-nav-rail"', html)
         self.assertIn('id="user-nav-tooltip"', html)
         self.assertIn('id="user-nav-track"', html)
 
-    def test_css_uses_light_emerald_tokens_and_keyboard_hiding(self):
+    def test_css_uses_light_emerald_tokens_and_precision_mode(self):
         css = (STATIC_DIR / "css" / "user-nav-rail.css").read_text(encoding="utf-8")
         for token in (
             "var(--bg-subtle)",
@@ -36,6 +36,10 @@ class TestUserNavRailStaticAndTokens(unittest.TestCase):
         self.assertIn(".composer:focus-within", css)
         self.assertIn("touch-action: none", css)
         self.assertIn('[data-dist="0"]', css)
+        self.assertIn(".user-nav-rail.is-visible.is-awake", css)
+        self.assertIn(".user-nav-rail.is-precision .user-nav-track", css)
+        self.assertIn(".user-nav-tooltip-mode", css)
+        self.assertIn("min-width: 48px", css)
 
     def test_hooks_wired_in_messages_modules(self):
         turns_js = (STATIC_DIR / "js" / "messages-turns.js").read_text(encoding="utf-8")
@@ -45,7 +49,7 @@ class TestUserNavRailStaticAndTokens(unittest.TestCase):
 
 
 class TestUserNavRailJsBehavior(unittest.TestCase):
-    def test_rail_visibility_snap_and_auto_expand(self):
+    def test_rail_visibility_idle_hide_precision_and_auto_expand(self):
         js_path = STATIC_DIR / "js" / "user-nav-rail.js"
         node_script = r"""
 const assert = require('assert');
@@ -85,7 +89,6 @@ function makeTick() {
 const ticks = [];
 const track = {
   children: ticks,
-  innerHTML: '',
   appendChild: (frag) => {
     (frag.children || [frag]).forEach(c => ticks.push(c));
   },
@@ -103,10 +106,11 @@ const tooltip = {
   classList: makeClassList(),
 };
 
+const listeners = {};
 const rail = {
   hidden: true,
   classList: makeClassList(),
-  addEventListener: () => {},
+  addEventListener: (ev, fn) => { listeners[ev] = fn; },
   getBoundingClientRect: () => ({ top: 100, height: 100 }),
 };
 
@@ -127,10 +131,11 @@ const collapsedTurn = {
   querySelector: () => null,
 };
 
+let timers = [];
 let expandedTurnId = null;
 const sandbox = {
   console,
-  setTimeout: () => 1,
+  setTimeout: (fn) => { timers.push(fn); return timers.length; },
   clearTimeout: () => {},
   escapeHtml: (s) => String(s),
   isAutoScrollPinned: true,
@@ -202,12 +207,37 @@ assert.strictEqual(ticks[1].getAttribute('data-dist'), '1');
 assert.strictEqual(ticks[2].getAttribute('data-dist'), '2');
 assert.ok(ticks[0].getAttribute('title').endsWith('…'));
 
-// 3) 드래그/탭 Y좌표 → 스냅 인덱스 변환
+// 3) 스크롤 시 is-awake 활성화, 유휴 타이머 실행 시 자동 숨김
+sandbox.syncUserNavActiveFromScroll();
+assert.strictEqual(rail.classList.contains('is-awake'), true);
+const lastTimer = timers.pop();
+if (lastTimer) lastTimer();
+assert.strictEqual(rail.classList.contains('is-awake'), false);
+
+// 4) 드래그/탭 Y좌표 → 스냅 인덱스 변환 및 정밀 모드 감도 검증
 assert.strictEqual(sandbox.calcUserNavIndexFromY(80, { top: 100, height: 100 }, 3), 0);
 assert.strictEqual(sandbox.calcUserNavIndexFromY(150, { top: 100, height: 100 }, 3), 1);
 assert.strictEqual(sandbox.calcUserNavIndexFromY(240, { top: 100, height: 100 }, 3), 2);
+assert.strictEqual(sandbox.calcUserNavPrecisionIndex(1, 10, 100, 5, 0.25), 1);
+assert.strictEqual(sandbox.calcUserNavPrecisionIndex(1, 100, 100, 5, 0.25), 2);
+assert.strictEqual(sandbox.calcUserNavPrecisionIndex(1, -100, 100, 5, 0.25), 0);
+assert.strictEqual(sandbox.calcUserNavPrecisionIndex(4, 200, 100, 5, 0.25), 4);
 
-// 4) 접힌 턴 안의 질문으로 이동 시 자동 펼침 + 툴팁 + 스크롤
+// 5) 왼쪽으로 당기면 정밀 모드 진입 + 툴팁 '정밀' 배지 표시 + 해제
+const noopEv = { preventDefault() {}, stopPropagation() {} };
+listeners.pointerdown({ ...noopEv, pointerId: 1, button: 0, clientX: 300, clientY: 150 });
+assert.strictEqual(rail.classList.contains('is-scrubbing'), true);
+assert.strictEqual(rail.classList.contains('is-precision'), false);
+
+listeners.pointermove({ ...noopEv, pointerId: 1, clientX: 250, clientY: 150 });
+assert.strictEqual(rail.classList.contains('is-precision'), true);
+assert.ok(tooltip.innerHTML.includes('정밀'));
+
+listeners.pointerup({ ...noopEv, pointerId: 1, clientX: 250, clientY: 150 });
+assert.strictEqual(rail.classList.contains('is-precision'), false);
+assert.strictEqual(rail.classList.contains('is-scrubbing'), false);
+
+// 6) 접힌 턴 안의 질문으로 이동 시 자동 펼침 + 툴팁 + 스크롤
 const ok = sandbox.scrollToUserNavIndex(0, { smooth: true });
 assert.strictEqual(ok, true);
 assert.strictEqual(expandedTurnId, 'turn-1');
@@ -218,7 +248,7 @@ assert.strictEqual(scrollCalls.length, 1);
 assert.strictEqual(scrollCalls[0].behavior, 'smooth');
 assert.strictEqual(sandbox.isAutoScrollPinned, false);
 
-// 5) 스크롤 바닥 도달 시 마지막 질문 활성
+// 7) 스크롤 바닥 도달 시 마지막 질문 활성
 container.scrollTop = 600;
 assert.strictEqual(sandbox.getActiveUserNavIndex(container), 2);
 """
