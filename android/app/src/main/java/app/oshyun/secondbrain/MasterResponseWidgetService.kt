@@ -308,17 +308,24 @@ private class MasterResponseViewsFactory(
 
     private fun loadFromCache() {
         val cache = AppPrefs.getMasterWidgetCache(context)
+        val items = AppPrefs.parseMasterWidgetItems(cache)
+        val safeIndex = if (items.isEmpty()) 0 else cache.pageIndex.coerceIn(0, items.size - 1)
+        val active = items.getOrNull(safeIndex)
         checkedKeys = AppPrefs.getWidgetCheckedKeys(context)
         expandedKeys = AppPrefs.getWidgetExpandedKeys(context)
-        val msgPrefix = cache.messageId.ifBlank {
-            "${cache.body.hashCode()}_${cache.blocksJson.hashCode()}"
+        if (active == null) {
+            rows = emptyList()
+            return
+        }
+        val msgPrefix = active.messageId.ifBlank {
+            "${active.body.hashCode()}_${active.blocksJson.hashCode()}"
         }
 
-        val parsedRows = parseBlocksJson(cache.blocksJson, msgPrefix)
+        val parsedRows = parseBlocksJson(active.blocksJson, msgPrefix)
         rows = if (parsedRows.isNotEmpty()) {
             parsedRows
         } else {
-            val fallback = cache.body.ifBlank { cache.summary }.trim()
+            val fallback = active.body.ifBlank { active.summary }.trim()
             if (fallback.isEmpty()) {
                 emptyList()
             } else {

@@ -23,6 +23,8 @@ from bot.web.push import (
 )
 
 DEFAULT_MASTER_ROOM_ID = "__core__"
+DEFAULT_WIDGET_ITEM_LIMIT = 5
+MAX_WIDGET_ITEM_LIMIT = 10
 MAX_WIDGET_BODY_LEN = 4000
 MAX_WIDGET_A2UI_ITEMS = 20
 MAX_WIDGET_BLOCKS = 60
@@ -314,29 +316,59 @@ def _format_timestamp_label(created_at: Any) -> str:
     return dt.strftime("%m/%d %H:%M")
 
 
-def get_master_latest_payload(room_id: str = DEFAULT_MASTER_ROOM_ID) -> dict[str, Any]:
-    """지정 방(기본: 마스터 `__core__`)의 최근 assistant 응답 위젯 페이로드를 생성한다."""
+def _clamp_item_limit(raw_limit: Any) -> int:
+    try:
+        val = int(raw_limit)
+    except (TypeError, ValueError):
+        return DEFAULT_WIDGET_ITEM_LIMIT
+    return max(1, min(MAX_WIDGET_ITEM_LIMIT, val))
+
+
+def _build_widget_message_item(msg: dict[str, Any]) -> dict[str, Any]:
+    raw_text = str(msg.get("text") or "")
+    body = clean_widget_body(raw_text)
+    summary = clean_push_body(raw_text, max_len=180)
+    blocks = extract_widget_blocks(raw_text)
+    created_at = msg.get("createdAt")
+    return {
+        "messageId": msg.get("id"),
+        "role": "assistant",
+        "summary": summary or body[:180],
+        "body": body or summary,
+        "blocks": blocks,
+        "createdAt": created_at,
+        "createdAtLabel": _format_timestamp_label(created_at),
+    }
+
+
+def get_master_latest_payload(
+    room_id: str = DEFAULT_MASTER_ROOM_ID,
+    limit: int = DEFAULT_WIDGET_ITEM_LIMIT,
+) -> dict[str, Any]:
+    """지정 방(기본: 마스터 `__core__`)의 최근 assistant 응답 목록(기본 5건) 위젯 페이로드를 생성한다."""
     target_room_id = str(room_id or DEFAULT_MASTER_ROOM_ID).strip() or DEFAULT_MASTER_ROOM_ID
+    clamped_limit = _clamp_item_limit(limit)
     room = chat_db.get_room(target_room_id)
     room_title = str(
         (room or {}).get("title") or ("마스터" if target_room_id == DEFAULT_MASTER_ROOM_ID else target_room_id)
     ).strip()
 
-    page = chat_db.get_messages_page(target_room_id, limit=40)
+    page = chat_db.get_messages_page(target_room_id, limit=max(40, clamped_limit * 10))
     messages = page.get("messages") or []
 
-    latest_msg: dict[str, Any] | None = None
+    assistant_msgs: list[dict[str, Any]] = []
     for msg in reversed(messages):
         if str(msg.get("role") or "").strip().lower() != "assistant":
             continue
         raw_text = str(msg.get("text") or "").strip()
         if not raw_text:
             continue
-        latest_msg = msg
-        break
+        assistant_msgs.append(msg)
+        if len(assistant_msgs) >= clamped_limit:
+            break
 
     now_ts = time.time()
-    if not latest_msg:
+    if not assistant_msgs:
         return {
             "ok": True,
             "available": False,
@@ -349,26 +381,27 @@ def get_master_latest_payload(room_id: str = DEFAULT_MASTER_ROOM_ID) -> dict[str
             "blocks": [],
             "createdAt": None,
             "createdAtLabel": "",
+            "items": [],
+            "count": 0,
             "updatedAt": now_ts,
         }
 
-    raw_text = str(latest_msg.get("text") or "")
-    body = clean_widget_body(raw_text)
-    summary = clean_push_body(raw_text, max_len=180)
-    blocks = extract_widget_blocks(raw_text)
-    created_at = latest_msg.get("createdAt")
+    items = [_build_widget_message_item(msg) for msg in assistant_msgs]
+    latest = items[0]
     return {
         "ok": True,
         "available": True,
         "roomId": target_room_id,
         "roomTitle": room_title,
-        "messageId": latest_msg.get("id"),
+        "messageId": latest["messageId"],
         "role": "assistant",
-        "summary": summary or body[:180],
-        "body": body or summary,
-        "blocks": blocks,
-        "createdAt": created_at,
-        "createdAtLabel": _format_timestamp_label(created_at),
+        "summary": latest["summary"],
+        "body": latest["body"],
+        "blocks": latest["blocks"],
+        "createdAt": latest["createdAt"],
+        "createdAtLabel": latest["createdAtLabel"],
+        "items": items,
+        "count": len(items),
         "updatedAt": now_ts,
     }
 
@@ -378,7 +411,8 @@ def register_widget_routes(web_app: web.Application) -> None:
 
     async def handle_widget_master_latest(request: web.Request) -> web.Response:
         room_id = request.query.get("roomId", DEFAULT_MASTER_ROOM_ID).strip() or DEFAULT_MASTER_ROOM_ID
-        payload = get_master_latest_payload(room_id=room_id)
+        limit = _clamp_item_limit(request.query.get("limit"))
+        payload = get_master_latest_payload(room_id=room_id, limit=limit)
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
     web_app.router.add_get("/api/widget/master-latest", handle_widget_master_latest)

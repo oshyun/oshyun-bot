@@ -132,6 +132,9 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="app.oshyun.secondbrain.ACTION_REFRESH_MASTER_WIDGET" />
                 <action android:name="app.oshyun.secondbrain.ACTION_MASTER_WIDGET_ITEM_CLICK" />
+                <action android:name="app.oshyun.secondbrain.ACTION_MASTER_WIDGET_PREV_PAGE" />
+                <action android:name="app.oshyun.secondbrain.ACTION_MASTER_WIDGET_NEXT_PAGE" />
+                <action android:name="app.oshyun.secondbrain.ACTION_MASTER_WIDGET_JUMP_PAGE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
