@@ -357,7 +357,7 @@ function initPullToRefresh() {
     window.addEventListener('load', scheduleNativePtrResync, { passive: true });
     document.addEventListener('visibilitychange', scheduleNativePtrResync);
     window.syncNativePullToRefresh = () => syncNativePtrState(null);
-    syncNativePtrState(null);
+    pushNativePtrState(true);
     setTimeout(scheduleNativePtrResync, 300);
     return;
   }

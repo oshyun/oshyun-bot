@@ -195,6 +195,8 @@ class MainActivity : AppCompatActivity() {
         swipeRefreshLayout = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
             setProgressBackgroundColorSchemeColor(Color.WHITE)
+            setDistanceToTriggerSync(dp(84))
+            setProgressViewOffset(false, dp(16), dp(92))
             setOnChildScrollUpCallback { _, _ -> !canNativeSwipeRefresh() }
             setOnRefreshListener { handleNativeSwipeRefresh() }
         }
