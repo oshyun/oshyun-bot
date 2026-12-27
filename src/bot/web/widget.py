@@ -11,6 +11,7 @@ from aiohttp import web
 
 from bot.core import chat_db
 from bot.core.a2ui_parser import parse_a2ui_components
+from bot.web import runtime_state
 from bot.web.push import (
     _A2UI_BLOCK_RE,
     _CODE_BLOCK_RE,
@@ -213,7 +214,7 @@ def _extract_widget_a2ui_lines(text: str) -> list[str]:
     return lines
 
 
-def _clean_markdown_prose_lines(raw_text: str) -> list[str]:
+def _clean_markdown_prose_lines(raw_text: str, *, filter_interim: bool = True) -> list[str]:
     """A2UI 블록을 제거한 일반 마크다운 텍스트를 위젯용 평문 줄 목록으로 정제한다."""
     text = _A2UI_BLOCK_RE.sub("", raw_text)
     text = _CODE_BLOCK_RE.sub(" [코드] ", text)
@@ -238,6 +239,8 @@ def _clean_markdown_prose_lines(raw_text: str) -> list[str]:
         if line:
             cleaned.append(line)
 
+    if not filter_interim:
+        return cleaned
     non_interim = [line for line in cleaned if not _INTERIM_LINE_RE.search(line)]
     return non_interim if non_interim else cleaned
 
@@ -264,14 +267,19 @@ def extract_widget_blocks(raw: str | None, max_blocks: int = MAX_WIDGET_BLOCKS) 
     return blocks[:max_blocks]
 
 
-def clean_widget_body(raw: str | None, max_len: int = MAX_WIDGET_BODY_LEN) -> str:
+def clean_widget_body(
+    raw: str | None,
+    max_len: int = MAX_WIDGET_BODY_LEN,
+    *,
+    filter_interim: bool = True,
+) -> str:
     """위젯 본문 표시용으로 A2UI 핵심 텍스트와 일반 본문을 줄바꿈 보존 형태로 정제한다."""
     if not raw:
         return ""
     text = str(raw).replace("\r\n", "\n").replace("\r", "\n")
 
     a2ui_lines = _extract_widget_a2ui_lines(text)
-    prose_lines = _clean_markdown_prose_lines(text)
+    prose_lines = _clean_markdown_prose_lines(text, filter_interim=filter_interim)
 
     sections: list[str] = []
     if prose_lines:
@@ -308,6 +316,129 @@ def _clamp_item_limit(raw_limit: Any) -> int:
     return max(1, min(MAX_WIDGET_ITEM_LIMIT, val))
 
 
+_SUBAGENT_ROOM_ID_RE = re.compile(r"^room-[a-zA-Z0-9_\-]+$")
+
+
+def _extract_slot_meta(msg: dict[str, Any]) -> dict[str, Any] | None:
+    """assistant 슬롯 플레이스홀더 메시지에서 활성 하위 에이전트 위임 메타데이터를 추출한다."""
+    steps = msg.get("steps")
+    if not isinstance(steps, list):
+        return None
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("kind") != "subagent_bypass":
+            continue
+        room_id = str(step.get("roomId") or step.get("bypassedFromRoomId") or "").strip()
+        if not room_id:
+            continue
+        status = str(step.get("status") or "").strip().lower()
+        is_placeholder = bool(step.get("isSlotPlaceholder"))
+        if not (is_placeholder or status in ("running", "queued")):
+            continue
+        return {
+            "roomId": room_id,
+            "title": str(step.get("title") or "").strip(),
+            "agentName": str(step.get("agentName") or "").strip() or "하위 에이전트",
+            "status": status or "running",
+            "reason": str(step.get("reason") or "").strip(),
+            "taskId": str(step.get("taskId") or "").strip(),
+            "createdAt": msg.get("createdAt"),
+            "messageId": msg.get("id"),
+            "groupId": str(msg.get("groupId") or msg.get("containerId") or "").strip(),
+        }
+    return None
+
+
+def _get_live_child_snapshot(child_room_id: str) -> dict[str, Any] | None:
+    """실행 중인 하위 에이전트 방의 실시간 스냅샷을 안전하게 조회한다."""
+    if not child_room_id:
+        return None
+    try:
+        snap = runtime_state.get_live_run_for_room(child_room_id)
+    except Exception:
+        return None
+    if isinstance(snap, dict) and snap.get("isRunning"):
+        return snap
+    return None
+
+
+def _build_live_child_block(slot: dict[str, Any], live_snap: dict[str, Any] | None) -> dict[str, Any]:
+    """진행 중 하위 채팅 슬롯을 기존 Android RemoteViews callout 호환 블록으로 변환한다."""
+    agent_name = slot["agentName"] or "하위 에이전트"
+    sub_title = slot["title"]
+    is_queued = slot["status"] == "queued" and not live_snap
+    stream_raw = str((live_snap or {}).get("streamText") or "").strip()
+    feed = str(
+        (live_snap or {}).get("feed")
+        or slot["reason"]
+        or ("대기열 대기 중…" if is_queued else "하위 에이전트가 작업을 실행하고 있습니다…")
+    ).strip()
+
+    if stream_raw:
+        title = f"{agent_name} · 실시간 응답 중"
+        body = clean_widget_body(stream_raw, filter_interim=False) or feed
+        live_state = "streaming"
+    else:
+        title = f"{agent_name} · {'대기 중' if is_queued else '작업 중'}"
+        body = feed
+        live_state = "queued" if is_queued else "running"
+
+    tags = (
+        [sub_title]
+        if sub_title and sub_title != agent_name and not _SUBAGENT_ROOM_ID_RE.match(sub_title)
+        else []
+    )
+    return {
+        "type": "callout",
+        "tone": "info",
+        "title": title,
+        "body": body,
+        "tags": tags,
+        "isLive": True,
+        "liveState": live_state,
+        "childRoomId": slot["roomId"],
+    }
+
+
+def _append_live_child_blocks(item: dict[str, Any], slots: list[tuple[dict[str, Any], dict[str, Any] | None]]) -> None:
+    """위젯 응답 아이템에 활성 하위 채팅 실시간 callout 블록과 평문 요약을 부착한다."""
+    if not slots:
+        return
+    blocks = list(item.get("blocks") or [])
+    body_sections = [item["body"]] if item.get("body") else []
+    for slot, live_snap in slots:
+        live_block = _build_live_child_block(slot, live_snap)
+        blocks.append(live_block)
+        section_text = f"[{live_block['title']}]\n{live_block['body']}" if live_block["body"] else f"[{live_block['title']}]"
+        body_sections.append(section_text)
+    item["blocks"] = blocks[:MAX_WIDGET_BLOCKS]
+    merged_body = "\n\n".join(body_sections).strip()
+    if len(merged_body) > MAX_WIDGET_BODY_LEN:
+        merged_body = merged_body[: MAX_WIDGET_BODY_LEN - 1].rstrip() + "…"
+    item["body"] = merged_body
+    item["isLive"] = True
+    item["hasLiveChild"] = True
+
+
+def _build_standalone_live_item(slot: dict[str, Any], live_snap: dict[str, Any] | None) -> dict[str, Any]:
+    """착수 안내 본문이 없는 단독 활성 슬롯을 위젯 아이템으로 구성한다."""
+    live_block = _build_live_child_block(slot, live_snap)
+    body = f"[{live_block['title']}]\n{live_block['body']}" if live_block["body"] else f"[{live_block['title']}]"
+    created_at = slot.get("createdAt")
+    return {
+        "messageId": slot.get("messageId"),
+        "role": "assistant",
+        "summary": live_block["body"][:180] if live_block["body"] else live_block["title"],
+        "body": body,
+        "blocks": [live_block],
+        "createdAt": created_at,
+        "createdAtLabel": _format_timestamp_label(created_at),
+        "isLive": True,
+        "hasLiveChild": True,
+    }
+
+
 def _build_widget_message_item(msg: dict[str, Any]) -> dict[str, Any]:
     raw_text = str(msg.get("text") or "")
     body = clean_widget_body(raw_text)
@@ -340,19 +471,54 @@ def get_master_latest_payload(
     page = chat_db.get_messages_page(target_room_id, limit=max(40, clamped_limit * 10))
     messages = page.get("messages") or []
 
-    assistant_msgs: list[dict[str, Any]] = []
+    # 빈 text를 가진 활성 하위 에이전트 슬롯 플레이스홀더를 groupId 기준으로 수집한다.
+    live_slots_by_group: dict[str, list[tuple[dict[str, Any], dict[str, Any] | None]]] = {}
+    orphan_live_slots: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    for msg in reversed(messages):
+        if str(msg.get("role") or "").strip().lower() != "assistant":
+            continue
+        if str(msg.get("text") or "").strip():
+            continue
+        slot = _extract_slot_meta(msg)
+        if not slot:
+            continue
+        live_snap = _get_live_child_snapshot(slot["roomId"])
+        if not live_snap and slot["status"] not in ("running", "queued"):
+            continue
+        group_id = slot["groupId"]
+        if group_id:
+            live_slots_by_group.setdefault(group_id, []).append((slot, live_snap))
+        else:
+            orphan_live_slots.append((slot, live_snap))
+
+    items: list[dict[str, Any]] = []
+    consumed_groups: set[str] = set()
     for msg in reversed(messages):
         if str(msg.get("role") or "").strip().lower() != "assistant":
             continue
         raw_text = str(msg.get("text") or "").strip()
         if not raw_text:
             continue
-        assistant_msgs.append(msg)
-        if len(assistant_msgs) >= clamped_limit:
+        item = _build_widget_message_item(msg)
+        group_id = str(msg.get("groupId") or msg.get("containerId") or "").strip()
+        if group_id and group_id in live_slots_by_group and group_id not in consumed_groups:
+            _append_live_child_blocks(item, live_slots_by_group[group_id])
+            consumed_groups.add(group_id)
+        items.append(item)
+        if len(items) >= clamped_limit:
             break
 
+    # 착수 안내 본문이 없는 단독 활성 슬롯도 누락 없이 상단에 반영한다.
+    unconsumed: list[tuple[dict[str, Any], dict[str, Any] | None]] = list(orphan_live_slots)
+    for group_id, slot_list in live_slots_by_group.items():
+        if group_id not in consumed_groups:
+            unconsumed.extend(slot_list)
+    if unconsumed:
+        live_items = [_build_standalone_live_item(slot, live_snap) for slot, live_snap in unconsumed]
+        items = (live_items + items)[:clamped_limit]
+
     now_ts = time.time()
-    if not assistant_msgs:
+    if not items:
         return {
             "ok": True,
             "available": False,
@@ -367,10 +533,11 @@ def get_master_latest_payload(
             "createdAtLabel": "",
             "items": [],
             "count": 0,
+            "isLive": False,
+            "hasLiveChild": False,
             "updatedAt": now_ts,
         }
 
-    items = [_build_widget_message_item(msg) for msg in assistant_msgs]
     latest = items[0]
     return {
         "ok": True,
@@ -386,6 +553,8 @@ def get_master_latest_payload(
         "createdAtLabel": latest["createdAtLabel"],
         "items": items,
         "count": len(items),
+        "isLive": bool(latest.get("isLive")),
+        "hasLiveChild": bool(latest.get("hasLiveChild")),
         "updatedAt": now_ts,
     }
 
