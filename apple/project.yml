@@ -1,0 +1,44 @@
+name: SecondBotApple
+options:
+  bundleIdPrefix: app.oshyun.secondbrain
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+packages:
+  SecondBotCore:
+    path: .
+targets:
+  SecondBot-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/SecondBotApp
+    dependencies:
+      - package: SecondBotCore
+        product: SecondBotCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.oshyun.secondbrain.macos
+        PRODUCT_NAME: Second Bot
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        CODE_SIGN_ENTITLEMENTS: Config/SecondBot-macOS.entitlements
+        INFOPLIST_FILE: Config/Info-macOS.plist
+        ENABLE_HARDENED_RUNTIME: YES
+  SecondBot-iPadOS:
+    type: application
+    platform: iOS
+    sources:
+      - Sources/SecondBotApp
+    dependencies:
+      - package: SecondBotCore
+        product: SecondBotCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.oshyun.secondbrain.ios
+        PRODUCT_NAME: Second Bot
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "2"
+        SUPPORTS_MACCATALYST: NO
+        INFOPLIST_FILE: Config/Info-iPadOS.plist
