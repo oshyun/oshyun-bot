@@ -386,6 +386,8 @@ async def _handle_ws_chat(incoming: dict, *, send_json_safe, enqueue_turn_fn) ->
         extra_turn_kwargs["reply_to_thread_title"] = str(incoming["replyToThreadTitle"]).strip() or None
     elif routed_from_title:
         extra_turn_kwargs["reply_to_thread_title"] = routed_from_title
+    if incoming.get("replyToPreview"):
+        extra_turn_kwargs["reply_to_preview"] = str(incoming["replyToPreview"]).strip() or None
 
     if routed_from_room_id:
         await send_json_safe({

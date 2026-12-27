@@ -69,6 +69,7 @@ from bot.web.turn_context import (
     _build_reply_group_context,  # noqa: F401
     _has_missing_workdir_error,
     assemble_effective_prompt,
+    build_reply_meta,
     is_simple_greeting_fast_path,  # noqa: F401
     persist_initial_turn_messages,
     resolve_room_execution_config,
@@ -106,6 +107,7 @@ async def execute_chat_turn(
     reply_to_group_id: str | None = None,
     reply_to_child_room_id: str | None = None,
     reply_to_thread_title: str | None = None,
+    reply_to_preview: str | None = None,
     on_complete: Callable[[dict[str, Any]], Any] | None = None,
     user_created_at: float | None = None,
 ) -> dict[str, Any]:
@@ -202,6 +204,15 @@ async def execute_chat_turn(
     full_raw_prompt = prompt_ctx["full_raw_prompt"]
     parent_agent_id = prompt_ctx["parent_agent_id"] or exec_cfg["parent_agent_id"]
 
+    reply_meta = build_reply_meta(
+        room_key=room_key,
+        explicit_reply_gid=group_ctx["explicit_reply_gid"],
+        reply_to_child_room_id=reply_to_child_room_id,
+        reply_to_thread_title=reply_to_thread_title,
+        reply_to_preview=reply_to_preview,
+        current_chat_db=current_chat_db,
+    )
+
     msg_ctx = persist_initial_turn_messages(
         room_key=room_key,
         user_text=user_text,
@@ -217,6 +228,7 @@ async def execute_chat_turn(
         active_model=active_model,
         active_effort=active_effort,
         current_chat_db=current_chat_db,
+        reply_meta=reply_meta,
     )
     actual_user_msg_id = msg_ctx["actual_user_msg_id"]
     resolved_user_created_at = msg_ctx["resolved_user_created_at"]
@@ -321,6 +333,10 @@ async def execute_chat_turn(
         "startedAt": live_snapshot["startedAt"],
         "userCreatedAt": resolved_user_created_at,
     }
+    if reply_meta:
+        started_payload["replyMeta"] = reply_meta
+        started_payload["classificationMeta"] = {"replyMeta": reply_meta}
+        live_snapshot["replyMeta"] = reply_meta
     if task_id:
         started_payload["taskId"] = task_id
     await current_broadcast(started_payload)

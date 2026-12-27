@@ -1,3 +1,56 @@
+function buildUserReplyContextLabelDom(m, idx) {
+  if (!m || typeof m !== 'object') return null;
+  const meta = (m.replyMeta && typeof m.replyMeta === 'object')
+    ? m.replyMeta
+    : ((m.classificationMeta && typeof m.classificationMeta.replyMeta === 'object') ? m.classificationMeta.replyMeta : null);
+  const targetGid = String((meta && meta.groupId) || m.replyToGroupId || '').trim();
+  const childRoomId = String((meta && meta.childRoomId) || m.replyToChildRoomId || '').trim();
+  const threadTitle = String((meta && meta.threadTitle) || m.replyToThreadTitle || '').trim();
+  let preview = String((meta && meta.preview) || m.replyToPreview || threadTitle || '').replace(/\s+/g, ' ').trim();
+  if (!targetGid && !childRoomId && !threadTitle && !preview) return null;
+
+  let targetIdx = -1;
+  if (targetGid && typeof getCurrentRoom === 'function') {
+    const curRoom = getCurrentRoom();
+    if (curRoom && Array.isArray(curRoom.messages)) {
+      for (let i = Math.min(idx - 1, curRoom.messages.length - 1); i >= 0; i--) {
+        const cm = curRoom.messages[i];
+        if (!cm) continue;
+        const cGid = String(cm.groupId || cm.group_id || cm.containerId || '').trim();
+        if (cGid && cGid === targetGid) {
+          targetIdx = i;
+          if (!preview && (cm.sender || cm.role) === 'user') {
+            preview = String(cm.text || '').replace(/\s+/g, ' ').trim();
+          }
+          break;
+        }
+      }
+      if (!preview && targetIdx !== -1) {
+        const cm = curRoom.messages[targetIdx];
+        preview = String((cm && (cm.turnTitle || cm.containerTitle || cm.text)) || '').replace(/\s+/g, ' ').trim();
+      }
+    }
+  }
+  const cleanBase = (typeof summarizeReplyTargetText === 'function'
+    ? summarizeReplyTargetText(preview, 36)
+    : (preview.length > 36 ? preview.slice(0, 35).trim() + '…' : preview)) || '이전 대화';
+  const labelText = cleanBase.endsWith('에 대한 후속 질문') ? cleanBase : `${cleanBase}에 대한 후속 질문`;
+
+  const isClickable = targetIdx >= 0 && typeof jumpToMessageByIndex === 'function';
+  const el = document.createElement(isClickable ? 'button' : 'div');
+  el.className = 'user-reply-context-label' + (isClickable ? '' : ' is-static');
+  if (isClickable) {
+    el.type = 'button';
+    el.title = '원본 대화로 이동';
+    el.onclick = (ev) => {
+      ev.stopPropagation();
+      jumpToMessageByIndex(targetIdx);
+    };
+  }
+  el.innerHTML = `<svg class="user-reply-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg><span class="user-reply-text">${escapeHtml(labelText)}</span>`;
+  return el;
+}
+
 function buildQueueStatusTagDom(idx, orderNum) {
   const qTag = document.createElement('div');
   qTag.className = 'queue-status-tag';
@@ -277,6 +330,10 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
       orchTag.className = 'orch-msg-tag' + orchCls;
       orchTag.innerHTML = `<span>${escapeHtml(orchLabel)}</span>`;
       row.appendChild(orchTag);
+    }
+    const userReplyLabel = buildUserReplyContextLabelDom(m, idx);
+    if (userReplyLabel) {
+      row.appendChild(userReplyLabel);
     }
     if (isQueued) {
       row.appendChild(buildQueueStatusTagDom(idx, qOrder || m.queuePos || 1));
