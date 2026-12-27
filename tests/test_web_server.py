@@ -3972,12 +3972,15 @@ console.log(JSON.stringify(out));
         ptr_block = content.split('function initPullToRefresh(')[1].split('function initVisualViewportHandler(')[0]
         self.assertIn("document.getElementById('master-sidebar')", ptr_block)
         self.assertIn('.master-drawer-backdrop', ptr_block)
-        # 스크롤할 내용이 없는 짧은 대화방 및 빈 화면에서도 당겨서 새로고침(PTR)이 정상 트리거되도록 하는 판정 로직 및 상향된 임계값/원복 로직 검증
-        self.assertIn('startedAtTop = scrollTop <= 1;', ptr_block)
-        self.assertIn('startedAtBottom = distFromBottom <= 1;', ptr_block)
+        # 스크롤할 내용이 없는 짧은 대화방 및 빈 화면에서도 당겨서 새로고침(PTR)이 안정적으로 트리거되도록 판정/원복 로직 검증
+        self.assertIn('startedAtTop = scrollTop <= PTR_EDGE_TOLERANCE_PX;', ptr_block)
+        self.assertIn('startedAtBottom = distFromBottom <= PTR_EDGE_TOLERANCE_PX;', ptr_block)
         self.assertIn('hasScrolledDuringTouch', ptr_block)
         self.assertIn('const PTR_MAX_VISUAL_PX = 68;', content)
-        self.assertIn('const PTR_DAMPING_K = 480;', content)
+        self.assertIn('const PTR_DAMPING_K = 260;', content)
+        self.assertIn('const PTR_EDGE_TOLERANCE_PX = 4;', content)
+        self.assertIn('const PTR_ANGLE_RATIO = 1.15;', content)
+        self.assertIn('Math.min(36, Math.max(18, Math.round(t * 0.14)))', content)
         self.assertIn('resetPullToRefreshIndicator(', ptr_block)
         self.assertIn('restoreScrollerAnchor()', ptr_block)
         self.assertIn('.ptr-indicator.returning', content)

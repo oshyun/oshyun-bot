@@ -222,7 +222,7 @@ function getPtrTriggerThresholdPx() {
 
 function getPtrDeadzonePx(thresholdPx) {
   const t = thresholdPx !== undefined ? thresholdPx : getPtrTriggerThresholdPx();
-  return Math.min(80, Math.max(40, Math.round(t * 0.3)));
+  return Math.min(36, Math.max(18, Math.round(t * 0.14)));
 }
 
 function updatePtrThresholdUi(val) {
