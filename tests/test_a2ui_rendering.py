@@ -396,6 +396,30 @@ if (sent[1] !== '오늘 루틴 완료') throw new Error('Simple action broken: '
         self.assertIn("알림 본문", lines)
         self.assertTrue(any("푸시" in line for line in lines))
 
+    def test_flat_t_key_component_renders_and_common_prompt_preserves_wrapper(self):
+        raw = (
+            '{"t":"steps","title":"바로 이어서 개선할 포인트 3가지",'
+            '"items":[{"k":"항목1","badge":"우선 추천","sub":"설명"}],'
+            '"actions":[{"lbl":"1번 진행","payload":"1번 진행"}]}'
+        )
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("a2ui-steps", html)
+        self.assertIn("바로 이어서 개선할 포인트 3가지", html)
+        self.assertIn("항목1", html)
+        self.assertNotIn("<pre>", html)
+
+        # callout의 tone("tip")이 컴포넌트 타입으로 오인되지 않아야 함
+        tone_only = '{"t":"tip","m":"경고"}'
+        html_tone = self._render_markdown(f"```a2ui\n{tone_only}\n```")
+        self.assertNotIn("a2ui-callout", html_tone)
+
+        # common/AGENTS.md가 {"c":...,"d":{...}} 래퍼 예시를 유지하는지 검증
+        common_path = os.path.join(self.repo_root, "src", "bot", "instructions", "common", "AGENTS.md")
+        with open(common_path, encoding="utf-8") as fp:
+            common_md = fp.read()
+        self.assertIn('{"c":"callout","d":{', common_md)
+        self.assertIn('{"c":"steps","d":{', common_md)
+
 
 if __name__ == "__main__":
     unittest.main()
