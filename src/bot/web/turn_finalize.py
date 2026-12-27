@@ -81,7 +81,6 @@ def _schedule_background_classifiers(
 ) -> None:
     try:
         from bot.web.container_classifier import (
-            schedule_room_container_classification,
             schedule_turn_container_classification,
             should_skip_turn_classification,
         )
@@ -112,15 +111,6 @@ def _schedule_background_classifiers(
                 live_snapshots_map=_room_live_snapshots,
                 skip_ai_attach_fallback=skip_ai,
                 allow_short_continuation_attach=bool(not is_new_session and not group_ctx["is_expired_or_scheduled"]),
-            )
-        if not is_orchestrator and room_db and not room_db.get("containerId"):
-            schedule_room_container_classification(
-                room_id=room_key,
-                title=new_title,
-                message=user_text,
-                parent_agent_id=parent_agent_id,
-                chat_db_mod=current_chat_db,
-                broadcast_fn=current_broadcast,
             )
     except Exception as cls_err:
         logger.debug("[turn_execution] 백그라운드 컨테이너 분류 예약 생략: %s", cls_err)

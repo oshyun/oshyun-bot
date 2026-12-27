@@ -190,6 +190,38 @@ class TestSpawnSimilarityIsolation(unittest.IsolatedAsyncioTestCase):
                     conn.execute("DELETE FROM rooms WHERE id = ?;", (created_rid,))
                     conn.commit()
 
+    def test_relaxed_reuse_matches_idle_and_skips_running(self):
+        """완화된 재활용 기준(0.42)으로 유휴 동일 주제 방은 재사용하고, 병렬 실행 중인 방은 건너뛰어 새 방을 생성하도록 한다."""
+        idle_room = {
+            "id": "room-idle-1",
+            "title": "스킨케어 저녁 루틴",
+            "preview": "보유 화장품 기준 저녁 스킨케어 순서 추천",
+            "parentAgentId": "__expert_vault__",
+            "messageCount": 2,
+            "updatedAt": 1000,
+        }
+        # 부분 키워드만 겹쳐도 유휴 방 재사용
+        matched_idle, score_idle = _find_similar_orchestrator_room(
+            "스킨케어 루틴 수정",
+            "오늘 저녁 피부 루틴 다시 추천",
+            rooms=[idle_room],
+            parent_agent_id="__expert_vault__",
+        )
+        self.assertIsNotNone(matched_idle)
+        self.assertEqual(matched_idle["id"], "room-idle-1")
+        self.assertGreaterEqual(score_idle, 0.42)
+
+        # 병렬 실행 중인 방은 완전 일치여도 건너뛰어 임시 새 방을 생성
+        with patch("bot.web.orchestrator_similarity._is_room_currently_running", return_value=(True, 0, "")):
+            matched_run, score_run = _find_similar_orchestrator_room(
+                "스킨케어 저녁 루틴",
+                "보유 화장품 기준 저녁 스킨케어 순서 추천",
+                rooms=[idle_room],
+                parent_agent_id="__expert_vault__",
+            )
+            self.assertIsNone(matched_run)
+            self.assertEqual(score_run, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

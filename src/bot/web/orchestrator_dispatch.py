@@ -99,16 +99,7 @@ async def _resolve_spawn_room_and_container(
     current_chat_db: Any,
     exclude_room_ids: set[str] | None = None,
 ) -> tuple[dict | None, float, str | None, str | None, dict[str, Any] | None]:
-    """스폰 요청에 대해 기존 방 재사용 여부 및 명시적 컨테이너 지정을 판별한다(미지정 시 지연 분류)."""
-    from bot.web.container_classifier import make_container_id
-
-    req_cid = str(payload.get("containerId") or payload.get("container_id") or "").strip() or None
-    req_ctitle = str(
-        payload.get("containerTitle") or payload.get("container_title") or payload.get("container") or ""
-    ).strip()[:40] or None
-    if req_ctitle and not req_cid:
-        req_cid = make_container_id(req_ctitle)
-
+    """스폰 요청에 대해 기존 유휴 유사 방 재사용 여부만 판별한다(컨테이너 기능 제거됨)."""
     _collect_parent_spawn_candidates(parent_agent_id)
     matched_room: dict | None = None
     sim_score = 0.0
@@ -131,15 +122,7 @@ async def _resolve_spawn_room_and_container(
         else:
             matched_room, sim_score = find_similar_fn(room_title, message, parent_agent_id=parent_agent_id)
 
-    assigned_cid: str | None = req_cid
-    assigned_ctitle: str | None = req_ctitle
-    assigned_cmeta: dict[str, Any] | None = {"source": "manual"} if (req_cid or req_ctitle) else None
-    if not assigned_cid and matched_room and matched_room.get("containerId"):
-        assigned_cid = matched_room.get("containerId")
-        assigned_ctitle = matched_room.get("containerTitle")
-        assigned_cmeta = matched_room.get("containerMeta")
-
-    return matched_room, sim_score, assigned_cid, assigned_ctitle, assigned_cmeta
+    return matched_room, sim_score, None, None, None
 
 
 def _bind_existing_room_for_dispatch(
@@ -326,26 +309,6 @@ async def _prepare_spawn_target(
         room_id, session_id, existing_room_title = _bind_existing_room_for_dispatch(
             matched_room, current_chat_db, clean_model, clean_effort
         )
-        if assigned_cid and not matched_room.get("containerId"):
-            try:
-                current_chat_db.update_room(
-                    room_id,
-                    container_id=assigned_cid,
-                    container_title=assigned_ctitle,
-                    container_meta=assigned_cmeta,
-                )
-                await current_broadcast({
-                    "type": "container_assigned",
-                    "scope": "room_topic",
-                    "roomId": room_id,
-                    "parentAgentId": parent_agent_id,
-                    "containerId": assigned_cid,
-                    "containerTitle": assigned_ctitle,
-                    "containerMeta": assigned_cmeta,
-                    "classificationMeta": assigned_cmeta,
-                })
-            except Exception:
-                pass
         merged_title = _merge_room_titles(existing_room_title, room_title)
         room_title = merged_title
         if merged_title != existing_room_title:
@@ -434,19 +397,6 @@ async def _prepare_spawn_target(
         },
         "byOrchestrator": True,
     })
-    if not assigned_cid:
-        try:
-            from bot.web.container_classifier import schedule_room_container_classification
-            schedule_room_container_classification(
-                room_id=room_id,
-                title=room_title,
-                message=message,
-                parent_agent_id=parent_agent_id,
-                chat_db_mod=current_chat_db,
-                broadcast_fn=current_broadcast,
-            )
-        except Exception:
-            pass
     return {
         "room_id": room_id,
         "session_id": None,

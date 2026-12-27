@@ -678,9 +678,6 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
             (prevMeta && (prevMeta.isOrchestratorChild || prevMeta.byOrchestrator))
           ),
           parentAgentId: sRoom.parentAgentId || (prevMeta && prevMeta.parentAgentId) || null,
-          containerId: sRoom.containerId || (prevMeta && prevMeta.containerId) || null,
-          containerTitle: sRoom.containerTitle || (prevMeta && prevMeta.containerTitle) || null,
-          containerMeta: sRoom.containerMeta || (prevMeta && prevMeta.containerMeta) || null,
           historyLoaded: preservedHistoryLoaded,
           hasMoreHistory: Boolean(prevMeta && prevMeta.hasMoreHistory),
           oldestMsgId: (prevMeta && prevMeta.oldestMsgId) || null,

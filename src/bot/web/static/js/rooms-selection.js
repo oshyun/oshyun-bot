@@ -258,20 +258,6 @@ function togglePinRoom(event, roomId) {
   }
 }
 
-function togglePinContainer(event, containerId) {
-  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
-  const cid = String(containerId || '').trim();
-  if (!cid) return;
-  const targets = chatRooms.filter(r => r && String(r.containerId || '').trim() === cid);
-  if (targets.length === 0) return;
-  const shouldPin = targets.some(r => !r.pinned);
-  _applyPinStateToRooms(targets, shouldPin);
-  if (typeof renderRoomList === 'function') renderRoomList();
-  if (typeof showToast === 'function') {
-    showToast(shouldPin ? `컨테이너(${targets.length}건)를 상단에 고정했습니다.` : '컨테이너 상단 고정을 해제했습니다.');
-  }
-}
-
 function togglePinSelectedRooms() {
   const ids = Array.from(selectedRoomIds);
   if (ids.length === 0) return;

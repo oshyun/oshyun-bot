@@ -117,7 +117,7 @@ console.log('OK');
         self.assertIn("OK", res.stdout)
 
     def test_sidebar_declutter_minimal_pickle_rules(self):
-        """사이드바 세그먼트 플랫 리스트 및 단일 토픽 인라인 평탄화 검증."""
+        """사이드바 세그먼트 플랫 리스트(컨테이너 그룹 제거) 검증."""
         layout_css = self._read("css", "layout.css")
         self.assertIn(".sb-agent-chip-bar", layout_css)
         self.assertIn(".sb-pinned-agent-wrap", layout_css)
@@ -126,8 +126,9 @@ console.log('OK');
         self.assertIn("border-bottom: none;", layout_css)
 
         rooms_ui_js = self._read("js", "rooms-ui.js")
-        self.assertIn("blk.rooms.length === 1", rooms_ui_js)
-        self.assertIn("sb-inline-topic-tag", rooms_ui_js)
+        self.assertNotIn("sb-topic-container", rooms_ui_js)
+        self.assertNotIn("sb-inline-topic-tag", rooms_ui_js)
+        self.assertIn("is-flat-item", rooms_ui_js)
 
 
 if __name__ == "__main__":

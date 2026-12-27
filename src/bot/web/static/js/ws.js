@@ -716,11 +716,9 @@ function _handleWsRoomMetaEvent(data) {
     return true;
   }
   if (data.type === 'container_assigned' && (data.scope === 'room_topic' || (!data.scope && data.containerId && !data.newGroupId && !data.msgIds))) {
-    handleRoomTopicContainerAssigned(data);
     return true;
   }
   if (data.type === 'room_container_updated') {
-    handleRoomTopicContainerAssigned(data);
     return true;
   }
   if (data.type === 'room_renamed') {
@@ -755,9 +753,6 @@ function _handleWsRoomMetaEvent(data) {
         byOrchestrator: isChild,
         isOrchestratorChild: isChild,
         parentAgentId: resolvedParent,
-        containerId: sRoom.containerId || null,
-        containerTitle: sRoom.containerTitle || null,
-        containerMeta: sRoom.containerMeta || null,
         historyLoaded: false,
         updatedAt: Date.now(),
         createdAt: Date.now(),
@@ -771,9 +766,6 @@ function _handleWsRoomMetaEvent(data) {
       if (sRoom.model) existing.model = sRoom.model;
       if (sRoom.effort) existing.effort = sRoom.effort;
       if (resolvedParent) existing.parentAgentId = resolvedParent;
-      if (sRoom.containerId) existing.containerId = sRoom.containerId;
-      if (sRoom.containerTitle) existing.containerTitle = sRoom.containerTitle;
-      if (sRoom.containerMeta) existing.containerMeta = sRoom.containerMeta;
       if (isChild) {
         existing.byOrchestrator = true;
         existing.isOrchestratorChild = true;
@@ -805,8 +797,6 @@ function _handleWsOrchestratorDispatch(data) {
       byOrchestrator: true,
       isOrchestratorChild: true,
       parentAgentId: dispatchParent,
-      containerId: data.containerId || null,
-      containerTitle: data.containerTitle || null,
       historyLoaded: false,
       updatedAt: Date.now(),
       createdAt: Date.now(),
@@ -818,8 +808,6 @@ function _handleWsOrchestratorDispatch(data) {
     if (data.model !== undefined && data.model !== null) targetRoom.model = data.model;
     if (data.effort !== undefined && data.effort !== null) targetRoom.effort = data.effort;
     if (dispatchParent) targetRoom.parentAgentId = dispatchParent;
-    if (data.containerId) targetRoom.containerId = data.containerId;
-    if (data.containerTitle) targetRoom.containerTitle = data.containerTitle;
     targetRoom.isOrchestratorChild = true;
   }
   if (targetRoom && data.text) {

@@ -36,13 +36,13 @@ class TestSidebarSegmentedFlat(unittest.TestCase):
         self.assertIn(".sb-topic-container", css)
         self.assertIn(".sb-tree-item, .sb-topic-header { min-height: 44px;", css)
 
-        # 3. JS 로직: 세그먼트 필터 + 토픽 접힘 localStorage 영속화
+        # 3. JS 로직: 세그먼트 필터 + 컨테이너 그룹 UI 제거 확인
         self.assertIn("function setSidebarAgentFilter(", rooms_sync)
         self.assertIn("function getAllSidebarAgents(", rooms_sync)
         self.assertIn("oshyun_sidebar_agent_filter", rooms_sync)
-        self.assertIn("function toggleTopicContainerCollapsed(", rooms_ui)
-        self.assertIn("oshyun_sidebar_collapsed_topics", rooms_ui)
-        self.assertIn("sb-inline-topic-tag", rooms_ui)
+        self.assertNotIn("function toggleTopicContainerCollapsed(", rooms_ui)
+        self.assertNotIn("sb-topic-container", rooms_ui)
+        self.assertNotIn("sb-inline-topic-tag", rooms_ui)
 
     def test_js_syntax_and_runtime_segmented_flat_behavior(self):
         node_bin = shutil.which("node") or "/Users/user/.nvm/versions/node/v24.18.0/bin/node"
@@ -153,17 +153,18 @@ vm.createContext(sandbox);
 vm.runInContext(syncCode, sandbox);
 vm.runInContext(uiCode, sandbox);
 
-// 1. 전체 필터에서 단일 토픽은 인라인 태그로 평탄화되고, 2건 이상 토픽은 .sb-topic-container 로 묶인다.
+// 1. 전체 필터에서 컨테이너 없이 모든 방이 Flat 목록으로 렌더링된다.
 sandbox.renderRoomList();
 const chipHtml = elements.get('sb-agent-chip-bar').innerHTML;
 assert(chipHtml.includes('data-agent-filter="__all__"'), 'All chip missing');
 assert(chipHtml.includes('data-agent-filter="__expert_coding__"'), 'Coding chip missing');
 
 const flatHtmlAll = elements.get('sb-flat-room-list').innerHTML;
-assert(flatHtmlAll.includes('sb-inline-topic-tag'), '1-item container should flatten with inline topic tag');
-assert(flatHtmlAll.includes('sb-topic-container'), 'Multi-item container should render .sb-topic-container');
-assert(flatHtmlAll.includes('sb-topic-running-dot'), 'Running indicator missing on topic header');
-assert(flatHtmlAll.includes('sb-topic-unread-badge'), 'Unread count badge missing on topic header');
+assert(!flatHtmlAll.includes('sb-inline-topic-tag'), 'Inline topic tag should be removed');
+assert(!flatHtmlAll.includes('sb-topic-container'), 'Container group UI should be removed');
+assert(flatHtmlAll.includes('단일 주제 방') && flatHtmlAll.includes('묶음 방 A') && flatHtmlAll.includes('묶음 방 B'), 'All rooms must render flat');
+assert(flatHtmlAll.includes('run-spinner'), 'Running indicator missing on active room');
+assert(flatHtmlAll.includes('sb-tree-dot'), 'Unread dot missing on unread room');
 
 // 2. 세그먼트 필터 전환: __expert_vault__ 선택 시 볼트 방만 노출되고 핀 고정 카드가 세컨브레인으로 변경된다.
 sandbox.setSidebarAgentFilter('__expert_vault__');
@@ -172,12 +173,6 @@ const flatHtmlVault = elements.get('sb-flat-room-list').innerHTML;
 assert(flatHtmlVault.includes('볼트 방'), 'Vault room should be visible');
 assert(!flatHtmlVault.includes('묶음 방 A'), 'Coding room should be filtered out');
 assert(elements.get('sb-pinned-agent-wrap').innerHTML.includes('세컨브레인'), 'Pinned card should switch to 세컨브레인');
-
-// 3. 토픽 컨테이너 토글 시 localStorage 영속화 확인
-sandbox.setSidebarAgentFilter('__expert_coding__');
-sandbox.toggleTopicContainerCollapsed('flat____expert_coding____c-multi', false);
-assert.strictEqual(sandbox.window._topicContainerCollapsedMap['flat____expert_coding____c-multi'], true);
-assert(storage.get('oshyun_sidebar_collapsed_topics').includes('c-multi'), 'Collapse state should persist to localStorage');
 console.log('OK');
 """
         res = subprocess.run(
@@ -285,39 +280,36 @@ sandbox.renderRoomList();
 const html = elements.get('sb-flat-room-list').innerHTML;
 
 const posPinned = html.indexOf('고정 일반방');
-const posTopContainer = html.indexOf('data-container-id="c-top"');
 const posTopNew = html.indexOf('최신 컨테이너 신방');
-const posTopOld = html.indexOf('최신 컨테이너 구방');
 const posMidFlat = html.indexOf('중간 일반방');
-const posMidContainer = html.indexOf('data-container-id="c-mid"');
 const posMidB = html.indexOf('중간 컨테이너 B');
 const posMidA = html.indexOf('중간 컨테이너 A');
+const posTopOld = html.indexOf('최신 컨테이너 구방');
 const posOldFlat = html.indexOf('오래된 일반방');
 
-assert(posPinned > -1 && posTopContainer > -1 && posMidFlat > -1 && posMidContainer > -1 && posOldFlat > -1, 'All items must render');
+assert(posPinned > -1 && posTopNew > -1 && posMidFlat > -1 && posMidB > -1 && posMidA > -1 && posTopOld > -1 && posOldFlat > -1, 'All items must render');
+assert(!html.includes('sb-topic-container'), 'Container groups must not render');
 assert(html.includes('sb-sort-meta-bar') && html.includes('고정 우선 · 최신 활동순'), 'Sort header should indicate pinned-first latest sort');
-assert(html.includes('2건 · 펼침'), 'Expanded container should show count and state summary');
-assert(html.includes('is-flat-item') && html.includes('is-child-item'), 'Flat and child items should have distinct classes');
-assert(html.includes('sb-tree-time is-recent') && html.includes('sb-topic-time is-recent'), 'Recent timestamps should be highlighted');
-assert(posPinned < posTopContainer, 'Pinned room must stay above unpinned container');
-assert(posTopContainer < posMidFlat, 'Newer container (500) must appear above older flat room (400)');
-assert(posMidFlat < posMidContainer, 'Newer flat room (400) must appear above older container (300)');
-assert(posMidContainer < posOldFlat, 'Container (300) must appear above oldest flat room (100)');
-assert(posTopNew < posTopOld, 'Rooms inside container c-top must be sorted newest first');
-assert(posMidB < posMidA, 'Rooms inside container c-mid must be sorted newest first');
+assert(html.includes('sb-tree-time is-recent'), 'Recent timestamps should be highlighted');
+assert(posPinned < posTopNew, 'Pinned room must stay above unpinned rooms');
+assert(posTopNew < posMidFlat, '500 must appear above 400');
+assert(posMidFlat < posMidB, '400 must appear above 300');
+assert(posMidB < posMidA, '300 must appear above 200');
+assert(posMidA < posTopOld, '200 must appear above 150');
+assert(posTopOld < posOldFlat, '150 must appear above 100');
 
-// 고정된 방이 컨테이너 안에 있으면 해당 컨테이너 자체가 최상단(고정 그룹)으로 끌어올려짐
+// 컨테이너 소속이었던 방 하나를 고정하면 그 방만 최상단으로 올라온다.
 sandbox.chatRooms[6].pinned = false;
-sandbox.chatRooms[1].pinned = true; // room-mid-c2-a inside c-mid
+sandbox.chatRooms[1].pinned = true; // room-mid-c2-a (200)
 sandbox.renderRoomList();
 const html2 = elements.get('sb-flat-room-list').innerHTML;
 assert(
-  html2.indexOf('data-container-id="c-mid"') < html2.indexOf('data-container-id="c-top"'),
-  'Container with pinned room must be lifted above unpinned container'
+  html2.indexOf('중간 컨테이너 A') < html2.indexOf('최신 컨테이너 신방'),
+  'Pinned room must lift to the top independently'
 );
 assert(
-  html2.indexOf('중간 컨테이너 A') < html2.indexOf('중간 컨테이너 B'),
-  'Pinned room inside container must appear first within the container'
+  html2.indexOf('최신 컨테이너 신방') < html2.indexOf('중간 컨테이너 B'),
+  'Unpinned sibling stays in chronological position'
 );
 
 // 고정 방이 없으면 정렬 헤더는 단순 '최신 활동순'을 표시
@@ -457,14 +449,14 @@ vm.runInContext(selCode, sandbox);
 vm.runInContext(syncCode, sandbox);
 vm.runInContext(uiCode, sandbox);
 
-// 1. 고정된 방/컨테이너에 SVG 핀 배지와 고정 해제 버튼이 렌더링된다.
+// 1. 고정된 방에 SVG 핀 배지와 고정 해제 버튼이 렌더링된다 (컨테이너 버튼 제거됨).
 sandbox.renderRoomList();
 const html = elements.get('sb-flat-room-list').innerHTML;
-assert(html.includes('class="sb-pin-indicator is-pinned"'), 'Pinned room/container must render pin indicator button');
+assert(html.includes('class="sb-pin-indicator is-pinned"'), 'Pinned room must render pin indicator button');
 assert(!html.includes('>•</span>'), 'Legacy plain bullet dot must be replaced with SVG pin badge');
 assert(html.includes('title="고정 해제"'), 'Pinned room must render unpin button');
 assert(html.includes('title="상단 고정"'), 'Unpinned room must render pin button');
-assert(html.includes('title="컨테이너 고정 해제"'), 'Container with pinned room must render container unpin button');
+assert(!html.includes('컨테이너 고정 해제'), 'Container pin button must be removed');
 
 // 2. 다중 선택 바: 고정 방만 선택 시 '고정 해제' 라벨/스타일로 전환된다.
 sandbox.selectedRoomIds = new Set(['r-pin']);
@@ -485,15 +477,7 @@ sandbox.togglePinRoom({ stopPropagation() {} }, 'r-pin');
 assert.strictEqual(byId('r-pin').pinned, false, 'togglePinRoom must unpin pinned room');
 assert(lastToast.includes('해제'), 'Toast must confirm unpin');
 
-// 4. 컨테이너 일괄 고정 / 해제 토글
-sandbox.togglePinContainer({ stopPropagation() {} }, 'c-1');
-assert.strictEqual(byId('r-c1').pinned, true, 'togglePinContainer must pin remaining unpinned rooms first');
-assert.strictEqual(byId('r-c2').pinned, true, 'togglePinContainer must pin all rooms in container');
-sandbox.togglePinContainer({ stopPropagation() {} }, 'c-1');
-assert.strictEqual(byId('r-c1').pinned, false, 'togglePinContainer must unpin all when all are pinned');
-assert.strictEqual(byId('r-c2').pinned, false, 'togglePinContainer must unpin all when all are pinned');
-
-// 5. syncRoomSelectionDom은 .sb-tree-item[data-room-id]도 함께 선택해야 한다.
+// 4. syncRoomSelectionDom은 .sb-tree-item[data-room-id]도 함께 선택해야 한다.
 let queriedSelector = '';
 elements.set('room-sidebar', {
   querySelectorAll(sel) {
