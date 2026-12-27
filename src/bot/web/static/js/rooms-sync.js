@@ -808,7 +808,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
         await loadChatHistoryFromServer(cur.id, cur.sessionId);
       }
       if (typeof addBreadcrumb === 'function') addBreadcrumb('rooms_sync', `대화방 ${data.rooms.length}개 로드 성공`);
-      if (!alreadyLoaded) focusChatInput();
+      if (!alreadyLoaded) focusChatInput({ isInitialLoad: true });
     } else {
       throw new Error((data && data.error) || '대화방 목록 응답 형식 비정상');
     }
@@ -831,7 +831,7 @@ async function loadChatRoomsFromServer(autoSelectFirst = false, _forceServerSync
     // 이미 로드된 상태에서 오프라인/일시 실패 시 전체 DOM 재렌더로 화면이 깜박이지 않도록 기존 화면 유지
     if (!alreadyLoaded || !cur) {
       renderMessagesForCurrentRoom(true);
-      focusChatInput();
+      focusChatInput({ isInitialLoad: true });
     }
   } finally {
     isInitialRoomsLoading = false;

@@ -28,8 +28,14 @@ if (document.readyState === 'loading') {
 window.OshyunNativeBridge = {
   openRoom(roomId) {
     const cleanId = String(roomId || '').trim();
+    if (typeof blurChatInput === 'function') blurChatInput();
     if (cleanId && typeof selectRoom === 'function') {
-      selectRoom(cleanId);
+      selectRoom(cleanId, { suppressFocus: true });
+    }
+  },
+  blurChatInput() {
+    if (typeof blurChatInput === 'function') {
+      blurChatInput();
     }
   },
   syncFcmStatus() {
@@ -163,8 +169,9 @@ window.OshyunNativeBridge = {
     if (typeof showToast === 'function') showToast('음성 입력이 반영되었습니다.');
   },
   startVoiceShortcut() {
+    if (typeof blurChatInput === 'function') blurChatInput();
     if (typeof currentRoomId !== 'undefined' && currentRoomId !== '__core__' && typeof selectRoom === 'function') {
-      selectRoom('__core__', { historyMode: 'replace' });
+      selectRoom('__core__', { historyMode: 'replace', suppressFocus: true });
     }
     if (typeof currentView !== 'undefined' && currentView !== 'chat' && typeof switchView === 'function') {
       switchView('chat');

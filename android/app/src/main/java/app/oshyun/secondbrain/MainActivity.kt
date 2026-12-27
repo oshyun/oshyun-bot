@@ -24,6 +24,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
@@ -181,6 +182,8 @@ class MainActivity : AppCompatActivity() {
 
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
         webView = RichContentWebView(this).apply {
             onImageStreamsReceived = { openedStreams ->
@@ -203,6 +206,7 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         setContentView(rootContainer)
+        suppressSoftKeyboard()
 
         // 시스템 바·노치(컷아웃)·키보드(IME) 인셋 자동 반영
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
@@ -318,6 +322,13 @@ class MainActivity : AppCompatActivity() {
                         "window.OshyunNativeBridge && window.OshyunNativeBridge.syncRunningRooms && window.OshyunNativeBridge.syncRunningRooms();",
                         null
                     )
+                    if (!pendingVoiceShortcut) {
+                        suppressSoftKeyboard()
+                        webView.evaluateJavascript(
+                            "window.OshyunNativeBridge && window.OshyunNativeBridge.blurChatInput && window.OshyunNativeBridge.blurChatInput();",
+                            null
+                        )
+                    }
                     deliverPendingActions()
                 }
             }
@@ -441,6 +452,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         captureIncomingActions(intent)
+        suppressSoftKeyboard()
 
         val roomId = WidgetIntents.extractRoomIdFromIntent(intent)
         if (roomId.isNotEmpty()) {
@@ -459,6 +471,11 @@ class MainActivity : AppCompatActivity() {
                 val baseUrl = AppPrefs.getServerUrl(this).trimEnd('/')
                 webView.loadUrl("$baseUrl/?room=${Uri.encode(roomId)}")
             }
+        } else if (pageLoadedOnce && !pendingVoiceShortcut) {
+            webView.evaluateJavascript(
+                "window.OshyunNativeBridge && window.OshyunNativeBridge.blurChatInput && window.OshyunNativeBridge.blurChatInput();",
+                null
+            )
         }
 
         if (pageLoadedOnce) {
@@ -469,6 +486,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         AppState.isForeground = true
+        suppressSoftKeyboard()
+        if (pageLoadedOnce && !pendingVoiceShortcut) {
+            webView.evaluateJavascript(
+                "window.OshyunNativeBridge && window.OshyunNativeBridge.blurChatInput && window.OshyunNativeBridge.blurChatInput();",
+                null
+            )
+        }
         if (AppState.activeRoomId.isNotEmpty()) {
             NotificationHelper.cancelRoomNotification(this, AppState.activeRoomId)
             if (AppPrefs.getNotificationMode(this) == "background") {
@@ -727,6 +751,15 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             Toast.makeText(this, "이 기기에서 음성 인식을 사용할 수 없습니다.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun suppressSoftKeyboard() {
+        if (!::rootContainer.isInitialized || !::webView.isInitialized) return
+        webView.clearFocus()
+        rootContainer.requestFocus()
+        WindowInsetsControllerCompat(window, rootContainer).hide(WindowInsetsCompat.Type.ime())
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
     }
 
     private fun updateKeepScreenOn(enabled: Boolean) {

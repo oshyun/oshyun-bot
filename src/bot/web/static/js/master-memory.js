@@ -813,7 +813,7 @@ function switchView(viewName) {
       selectRoom(CORE_ROOM_ID);
     }
     syncMasterModeUi();
-    focusChatInput();
+    focusChatInput({ isInitialLoad: true });
     scrollToBottomIfNear(true);
   }
 }

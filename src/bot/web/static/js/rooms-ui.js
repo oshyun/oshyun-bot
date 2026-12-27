@@ -58,16 +58,36 @@ function updateRoomWorkdirUI() {
   }
 }
 
+function blurChatInput() {
+  const input = document.getElementById('chat-input');
+  if (input && document.activeElement === input) {
+    try { input.blur(); } catch (_) {}
+  }
+}
+
 function focusChatInput(options = {}) {
   // isInitialLoad: 앱 첫 실행 시 모바일/터치 기기에서 키보드가 화면 절반을 가리지 않도록 건너뜀
   const isInitial = typeof options === 'boolean' ? options : !!(options && options.isInitialLoad);
+  const suppressFocus = Boolean(options && options.suppressFocus);
+  if (suppressFocus) {
+    blurChatInput();
+    return;
+  }
   if (isInitial && isTouchOrMobileDevice()) {
+    return;
+  }
+  const isNative = typeof isAndroidNativeApp === 'function' && isAndroidNativeApp();
+  if (isInitial && isNative) {
+    blurChatInput();
     return;
   }
 
   const isForce = !!(options && options.force);
   // 모바일/터치 기기에서 사용자가 자동 키보드 표시 설정을 끈 경우(기본값) 포커스 건너뜀
   if (isTouchOrMobileDevice() && !isForce && !getMobileAutofocus()) {
+    return;
+  }
+  if (isNative && !isForce && !getMobileAutofocus()) {
     return;
   }
 
@@ -165,7 +185,7 @@ function createNewChat(force = false, options = {}) {
 }
 
 async function selectRoom(roomId, options = {}) {
-  const { keepDrawerOpen = false, historyMode = 'push' } = (options || {});
+  const { keepDrawerOpen = false, historyMode = 'push', suppressFocus = false } = (options || {});
   const prevRoomId = currentRoomId;
   closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
@@ -211,7 +231,7 @@ async function selectRoom(roomId, options = {}) {
   saveChatRoomsToStorage();
   renderRoomList();
   updateSessionBar({ skipMasterUi: true });
-  focusChatInput();
+  focusChatInput({ suppressFocus });
 
   syncMasterModeUi({ closeSidebar: true, loadData: true });
 
@@ -234,7 +254,7 @@ async function selectRoom(roomId, options = {}) {
   if (!keepDrawerOpen) {
     closeRoomDrawer();
   }
-  focusChatInput();
+  focusChatInput({ suppressFocus });
 }
 
 let openSwipedRoomItem = null;
