@@ -124,6 +124,7 @@ class TestWidgetApi(unittest.TestCase):
         self.assertEqual(payload["roomId"], "__core__")
         self.assertEqual(payload["roomTitle"], "마스터")
         self.assertEqual(payload["messageId"], 4)
+        self.assertEqual(payload["question"], "다음 질문")
         self.assertIn("완료되었습니다.", payload["body"])
         self.assertIn("완료되었습니다.", payload["summary"])
         self.assertTrue(payload["blocks"])
@@ -131,8 +132,28 @@ class TestWidgetApi(unittest.TestCase):
         self.assertTrue(payload["createdAtLabel"])
         self.assertEqual(payload["count"], 2)
         self.assertEqual([item["messageId"] for item in payload["items"]], [4, 2])
+        self.assertEqual(payload["items"][0]["question"], "다음 질문")
+        self.assertEqual(payload["items"][1]["question"], "질문")
         self.assertEqual(payload["items"][0]["blocks"][0]["type"], "callout")
         self.assertEqual(payload["items"][1]["body"], "이전 응답")
+
+    def test_get_master_latest_payload_normalizes_and_truncates_question(self):
+        long_q = "  " + ("가" * 130) + "\n\t질문  "
+        fake_page = {
+            "messages": [
+                {"id": 1, "role": "user", "text": long_q, "createdAt": 1700000000.0},
+                {"id": 2, "role": "assistant", "text": "답변", "createdAt": 1700000010.0},
+            ]
+        }
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value=fake_page
+        ):
+            payload = get_master_latest_payload()
+
+        self.assertEqual(len(payload["question"]), 120)
+        self.assertTrue(payload["question"].endswith("…"))
+        self.assertNotIn("\n", payload["question"])
+        self.assertEqual(payload["items"][0]["question"], payload["question"])
 
     def test_get_master_latest_payload_limits_to_recent_5_assistant_messages(self):
         messages = []

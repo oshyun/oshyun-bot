@@ -152,6 +152,24 @@
             android:src="@drawable/ic_widget_chevron_right" />
     </LinearLayout>
 
+    <!-- 현재 응답에 대응하는 사용자 질문 (컴팩트 1줄 말줄임) -->
+    <TextView
+        android:id="@+id/widget_master_question"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/widget_badge_neutral"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4dp"
+        android:textColor="#3F3F46"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- 스크롤 가능한 최근 마스터 응답 본문 -->
     <FrameLayout
         android:layout_width="match_parent"

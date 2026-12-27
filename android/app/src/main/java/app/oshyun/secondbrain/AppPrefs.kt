@@ -67,6 +67,7 @@ object AppPrefs {
         val body: String,
         val blocksJson: String,
         val timeLabel: String,
+        val question: String = "",
     )
 
     data class MasterWidgetCache(
@@ -97,6 +98,7 @@ object AppPrefs {
                         val body = obj.optString("body", "").trim().ifEmpty { summary }
                         val blocksJson = obj.optJSONArray("blocks")?.toString() ?: ""
                         val timeLabel = obj.optString("createdAtLabel", "").trim()
+                        val question = obj.optString("question", "").trim()
                         if (body.isNotEmpty() || blocksJson.isNotEmpty()) {
                             add(
                                 MasterWidgetItem(
@@ -105,6 +107,7 @@ object AppPrefs {
                                     body = body,
                                     blocksJson = blocksJson,
                                     timeLabel = timeLabel,
+                                    question = question,
                                 ),
                             )
                         }

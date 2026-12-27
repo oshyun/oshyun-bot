@@ -73,7 +73,14 @@ while ! mkdir "$LOCK_DIR" 2>/dev/null; do
   fi
   sleep 1
 done
-trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+COPIED_GS_JSON=""
+cleanup_publish() {
+  if [[ -n "$COPIED_GS_JSON" && -f "$COPIED_GS_JSON" ]]; then
+    rm -f "$COPIED_GS_JSON"
+  fi
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+trap cleanup_publish EXIT
 
 # 1. version.properties 로드 및 선택적 bump
 read -r NEW_CODE NEW_NAME < <("$PY_BIN" - "$VERSION_FILE" "$BUMP" "$CUSTOM_VERSION_NAME" <<'PY'
@@ -123,6 +130,10 @@ PY
 echo "[publish_apk] 배포 버전: v${NEW_NAME} (versionCode=${NEW_CODE})"
 
 # 2. APK 빌드 (기존 debug keystore 고정 서명으로 기기 원터치 덮어쓰기 업그레이드 보장)
+if [[ ! -f "$ROOT_DIR/android/app/google-services.json" && -f "$MAIN_REPO_DIR/android/app/google-services.json" ]]; then
+  cp "$MAIN_REPO_DIR/android/app/google-services.json" "$ROOT_DIR/android/app/google-services.json"
+  COPIED_GS_JSON="$ROOT_DIR/android/app/google-services.json"
+fi
 "$ROOT_DIR/scripts/build_apk.sh" debug
 
 BUILT_APK="$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
@@ -165,7 +176,7 @@ PY
 # 4. FCM 업데이트 푸시 자동 발송 (--no-notify 로만 생략 가능)
 if [[ "$SEND_NOTIFY" -eq 1 ]]; then
   echo "[publish_apk] 등록된 모든 기기에 업데이트 FCM 알림 발송 중…"
-  PYTHONPATH="$ROOT_DIR/src" "$PY_BIN" - <<'PY'
+  DATA_DIR="${DATA_DIR:-$MAIN_REPO_DIR/data}" PYTHONPATH="$ROOT_DIR/src" "$PY_BIN" - <<'PY'
 import asyncio
 from bot.web.app_update import check_and_notify_new_release
 

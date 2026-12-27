@@ -319,7 +319,16 @@ class MasterResponseWidgetProvider : AppWidgetProvider() {
             val items = AppPrefs.parseMasterWidgetItems(cache)
             val pageCount = items.size
             val pageIndex = if (pageCount > 0) cache.pageIndex.coerceIn(0, pageCount - 1) else 0
-            val activeTimeLabel = items.getOrNull(pageIndex)?.timeLabel?.ifBlank { cache.timeLabel } ?: cache.timeLabel
+            val activeItem = items.getOrNull(pageIndex)
+            val activeTimeLabel = activeItem?.timeLabel?.ifBlank { cache.timeLabel } ?: cache.timeLabel
+            val activeQuestion = activeItem?.question?.trim().orEmpty()
+
+            if (activeQuestion.isNotBlank()) {
+                views.setTextViewText(R.id.widget_master_question, "Q. $activeQuestion")
+                views.setViewVisibility(R.id.widget_master_question, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_master_question, View.GONE)
+            }
 
             if (activeTimeLabel.isNotBlank()) {
                 views.setTextViewText(R.id.widget_master_time, activeTimeLabel)
