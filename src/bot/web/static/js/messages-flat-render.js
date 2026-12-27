@@ -117,17 +117,30 @@ function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj =
     }
   }
 
+  const activeFeed = String((childLive && childLive.feed) || '').trim();
   if (steps.length > 0) {
     const stepLimit = streamPreview ? 2 : 3;
-    const recentSteps = steps.slice(-stepLimit).map(st => {
+    const seenTitles = new Set();
+    if (activeFeed) seenTitles.add(activeFeed);
+    const dedupedSteps = [];
+    for (let i = steps.length - 1; i >= 0 && dedupedSteps.length < stepLimit; i -= 1) {
+      const st = steps[i];
       const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
-      const status = st && st.status ? String(st.status) : 'running';
-      const isDone = status === 'done' || status === 'completed';
-      const isErr = status === 'error' || status === 'failed';
-      const iconCls = isErr ? 'is-error' : (isDone ? 'is-done' : 'is-running');
-      return `<div class="slot-live-step-item"><span class="flat-delegation-dot ${iconCls}" aria-hidden="true"></span><span class="slot-live-step-text">${escapeHtml(title)}</span></div>`;
-    }).join('');
-    parts.push(`<div class="slot-live-steps-list">${recentSteps}</div>`);
+      if (!title || seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      dedupedSteps.unshift(st);
+    }
+    if (dedupedSteps.length > 0) {
+      const recentSteps = dedupedSteps.map(st => {
+        const title = String((st && (st.title || st.tool)) || '작업 진행 중…').trim();
+        const status = st && st.status ? String(st.status) : 'running';
+        const isDone = status === 'done' || status === 'completed';
+        const isErr = status === 'error' || status === 'failed';
+        const iconCls = isErr ? 'is-error' : (isDone ? 'is-done' : 'is-running');
+        return `<div class="slot-live-step-item"><span class="flat-delegation-dot ${iconCls}" aria-hidden="true"></span><span class="slot-live-step-text">${escapeHtml(title)}</span></div>`;
+      }).join('');
+      parts.push(`<div class="slot-live-steps-list">${recentSteps}</div>`);
+    }
   }
 
   if (streamPreview) {
