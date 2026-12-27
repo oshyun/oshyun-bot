@@ -188,6 +188,184 @@ class TestWidgetApi(unittest.TestCase):
         self.assertEqual(payload["items"], [])
         self.assertEqual(payload["count"], 0)
 
+    def test_get_master_latest_payload_includes_live_child_stream(self):
+        fake_page = {
+            "messages": [
+                {"id": 100, "role": "user", "text": "벤치마크 해줘", "createdAt": 1700000000.0},
+                {
+                    "id": 101,
+                    "role": "assistant",
+                    "text": "봇개발 에이전트 하위 워커가 진행 중입니다.\n- 테스트셋 준비",
+                    "groupId": "grp-bench",
+                    "steps": [],
+                    "createdAt": 1700000010.0,
+                },
+                {
+                    "id": 102,
+                    "role": "assistant",
+                    "text": "",
+                    "channel": "thread_bypass",
+                    "groupId": "grp-bench",
+                    "steps": [
+                        {
+                            "kind": "subagent_bypass",
+                            "isSlotPlaceholder": True,
+                            "roomId": "room-1798353537783-5c2f",
+                            "title": "마스터 위임 모델·프롬프트 벤치마크 및 확정",
+                            "agentName": "봇개발",
+                            "status": "running",
+                            "reason": "백그라운드 실행 중…",
+                        }
+                    ],
+                    "createdAt": 1700000009.0,
+                },
+            ]
+        }
+        fake_live = {
+            "roomId": "room-1798353537783-5c2f",
+            "isRunning": True,
+            "feed": "도구 실행 중…",
+            "streamText": "Stage 1B 완료. 현재 전체 50건 대상 본 검증을 백그라운드에서 실행 중입니다.",
+        }
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value=fake_page
+        ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=fake_live):
+            payload = get_master_latest_payload()
+
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["isLive"])
+        self.assertTrue(payload["hasLiveChild"])
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["messageId"], 101)
+        live_blocks = [b for b in payload["blocks"] if b.get("isLive")]
+        self.assertEqual(len(live_blocks), 1)
+        self.assertEqual(live_blocks[0]["type"], "callout")
+        self.assertEqual(live_blocks[0]["tone"], "info")
+        self.assertEqual(live_blocks[0]["title"], "봇개발 · 실시간 응답 중")
+        # 진행 중 스트림에서는 '백그라운드에서 실행 중' 문구를 숨기지 않고 그대로 노출
+        self.assertIn("백그라운드에서 실행 중입니다.", live_blocks[0]["body"])
+        self.assertEqual(live_blocks[0]["tags"], ["마스터 위임 모델·프롬프트 벤치마크 및 확정"])
+        self.assertIn("[봇개발 · 실시간 응답 중]", payload["body"])
+
+    def test_get_master_latest_payload_live_child_without_stream_shows_feed(self):
+        fake_page = {
+            "messages": [
+                {
+                    "id": 201,
+                    "role": "assistant",
+                    "text": "봇개발 워커에서 확인 중입니다.",
+                    "groupId": "grp-work",
+                    "steps": [],
+                    "createdAt": 1700000010.0,
+                },
+                {
+                    "id": 202,
+                    "role": "assistant",
+                    "text": "",
+                    "groupId": "grp-work",
+                    "steps": [
+                        {
+                            "kind": "subagent_bypass",
+                            "isSlotPlaceholder": True,
+                            "roomId": "room-work-1",
+                            "title": "버그 수정",
+                            "agentName": "봇개발",
+                            "status": "running",
+                            "reason": "백그라운드 실행 중…",
+                        }
+                    ],
+                    "createdAt": 1700000011.0,
+                },
+            ]
+        }
+        fake_live = {"roomId": "room-work-1", "isRunning": True, "feed": "파일 탐색 중…", "streamText": ""}
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value=fake_page
+        ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=fake_live):
+            payload = get_master_latest_payload()
+
+        live_blocks = [b for b in payload["blocks"] if b.get("isLive")]
+        self.assertEqual(len(live_blocks), 1)
+        self.assertEqual(live_blocks[0]["title"], "봇개발 · 작업 중")
+        self.assertEqual(live_blocks[0]["body"], "파일 탐색 중…")
+        self.assertEqual(live_blocks[0]["liveState"], "running")
+
+    def test_get_master_latest_payload_orphan_live_slot_included(self):
+        fake_page = {
+            "messages": [
+                {
+                    "id": 401,
+                    "role": "assistant",
+                    "text": "",
+                    "groupId": "grp-orphan",
+                    "steps": [
+                        {
+                            "kind": "subagent_bypass",
+                            "isSlotPlaceholder": True,
+                            "roomId": "room-orphan-1",
+                            "title": "단독 작업",
+                            "agentName": "봇개발",
+                            "status": "running",
+                            "reason": "백그라운드 실행 중…",
+                        }
+                    ],
+                    "createdAt": 1700000099.0,
+                },
+            ]
+        }
+        fake_live = {"roomId": "room-orphan-1", "isRunning": True, "feed": "실행 중…", "streamText": "중간 결과 출력 중"}
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value=fake_page
+        ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=fake_live):
+            payload = get_master_latest_payload()
+
+        self.assertTrue(payload["available"])
+        self.assertTrue(payload["isLive"])
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["blocks"][0]["title"], "봇개발 · 실시간 응답 중")
+        self.assertEqual(payload["blocks"][0]["body"], "중간 결과 출력 중")
+
+    def test_get_master_latest_payload_completed_child_replaces_live_and_hides_interim(self):
+        fake_page = {
+            "messages": [
+                {
+                    "id": 301,
+                    "role": "assistant",
+                    "text": "봇개발 워커가 진행 중입니다.",
+                    "groupId": "grp-done",
+                    "steps": [],
+                    "createdAt": 1700000010.0,
+                },
+                {
+                    "id": 302,
+                    "role": "assistant",
+                    "text": "확인 중입니다.\n최종 수정 및 배포 완료했습니다.",
+                    "groupId": "grp-done",
+                    "steps": [
+                        {
+                            "kind": "subagent_bypass",
+                            "isSlotPlaceholder": False,
+                            "roomId": "room-done-1",
+                            "title": "버그 수정",
+                            "agentName": "봇개발",
+                            "status": "done",
+                        }
+                    ],
+                    "createdAt": 1700000050.0,
+                },
+            ]
+        }
+        with patch("bot.web.widget.chat_db.get_room", return_value={"id": "__core__", "title": "마스터"}), patch(
+            "bot.web.widget.chat_db.get_messages_page", return_value=fake_page
+        ), patch("bot.web.widget.runtime_state.get_live_run_for_room", return_value=None):
+            payload = get_master_latest_payload()
+
+        self.assertFalse(payload["isLive"])
+        self.assertFalse(payload["hasLiveChild"])
+        self.assertEqual(payload["messageId"], 302)
+        self.assertIn("최종 수정 및 배포 완료했습니다.", payload["body"])
+        self.assertNotIn("확인 중입니다.", payload["body"])
+
     def test_route_serves_master_latest_json(self):
         async def _run():
             app = web.Application()
