@@ -306,9 +306,13 @@ async def _prepare_spawn_target(
     )
 
     if matched_room is not None:
+        explicit_model = opts["explicit_model"]
+        explicit_effort = opts["explicit_effort"]
         room_id, session_id, existing_room_title = _bind_existing_room_for_dispatch(
-            matched_room, current_chat_db, clean_model, clean_effort
+            matched_room, current_chat_db, explicit_model, explicit_effort
         )
+        reused_model = explicit_model if explicit_model is not None else (matched_room.get("model") or None)
+        reused_effort = explicit_effort if explicit_effort is not None else (matched_room.get("effort") or None)
         merged_title = _merge_room_titles(existing_room_title, room_title)
         room_title = merged_title
         if merged_title != existing_room_title:
@@ -352,8 +356,8 @@ async def _prepare_spawn_target(
             "assigned_ctitle": assigned_ctitle,
             "is_orchestrator_target": False,
             "effective_message": effective_message,
-            "clean_model": clean_model,
-            "clean_effort": clean_effort,
+            "clean_model": reused_model,
+            "clean_effort": reused_effort,
         }
 
     room_id = f"room-{int(time.time() * 1000)}-{uuid.uuid4().hex[:4]}"
@@ -483,8 +487,10 @@ async def _prepare_send_target(
             status=404,
         )
     room_id, session_id, room_title = _bind_existing_room_for_dispatch(
-        matched, current_chat_db, opts["clean_model"], opts["clean_effort"]
+        matched, current_chat_db, explicit_model, explicit_effort
     )
+    resolved_model = explicit_model if explicit_model is not None else (matched.get("model") or None)
+    resolved_effort = explicit_effort if explicit_effort is not None else (matched.get("effort") or None)
     return {
         "room_id": room_id,
         "session_id": session_id,
@@ -498,8 +504,8 @@ async def _prepare_send_target(
         "assigned_ctitle": None,
         "is_orchestrator_target": False,
         "effective_message": opts["effective_message"],
-        "clean_model": opts["clean_model"],
-        "clean_effort": opts["clean_effort"],
+        "clean_model": resolved_model,
+        "clean_effort": resolved_effort,
     }, None
 
 

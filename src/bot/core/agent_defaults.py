@@ -100,7 +100,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "model": None,
             "effort": "low",
             "childModel": None,
-            "childEffort": "low",
+            "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("orchestrator"),
             "childPromptTemplate": (
                 "[마스터 직속 규칙] 참고·링크·출처 기본 숨김, 결론만 컴팩트 A2UI 우선 출력. "
