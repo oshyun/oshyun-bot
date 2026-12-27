@@ -380,53 +380,29 @@ class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fb_new["containerId"].startswith("ctr-"))
 
     async def test_reconcile_unclassified_rooms_once_excludes_orchestrators(self):
+        """주제 컨테이너 기능 제거 후 reconcile_unclassified_rooms_once 는 no-op([])을 반환한다."""
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "chat.db")
             chat_db.init_db(db_path, migrate_legacy=False)
-            chat_db.get_or_create_room("__expert_vault__", title="세컨브레인 에이전트", parent_agent_id="__core__", db_path=db_path)
             chat_db.get_or_create_room(
                 "room-unclassified-1",
                 title="인터넷 500메가 비용 조사",
                 parent_agent_id="__expert_vault__",
                 db_path=db_path,
             )
-            chat_db.add_message("room-unclassified-1", "user", "국내 인터넷 500Mbps 요금 비교", db_path=db_path)
-
-            broadcasts: list[dict] = []
-            async def fake_broadcast(ev: dict):
-                broadcasts.append(ev)
-
             with mock.patch("bot.core.paths.CHAT_DB_FILE", db_path), \
-                 mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path), \
-                 mock.patch.object(
-                     container_classifier,
-                     "classify_room_container_sync",
-                     return_value={
-                         "decision": "new_container",
-                         "targetRoomId": None,
-                         "containerId": "ctr-net-1",
-                         "containerTitle": "통신 및 인터넷 요금",
-                         "confidence": 0.91,
-                         "reason": "인터넷 요금 조사",
-                         "source": "ai",
-                     },
-                 ):
-                container_classifier._reconcile_failures.clear()
+                 mock.patch("bot.core.chat_db.CHAT_DB_FILE", db_path):
                 updated = await container_classifier.reconcile_unclassified_rooms_once(
                     chat_db_mod=chat_db,
                     is_orchestrator_fn=lambda rid: bool(rid and rid.startswith("__")),
-                    broadcast_fn=fake_broadcast,
                 )
-            self.assertEqual(len(updated), 1)
-            self.assertEqual(updated[0]["roomId"], "room-unclassified-1")
-            self.assertEqual(updated[0]["containerId"], "ctr-net-1")
-            self.assertIsNone(chat_db.get_room("__expert_vault__", db_path=db_path)["containerId"])
-            self.assertEqual(chat_db.get_room("room-unclassified-1", db_path=db_path)["containerId"], "ctr-net-1")
-            self.assertTrue(any(e.get("type") == "container_assigned" and e.get("scope") == "room_topic" for e in broadcasts))
+            self.assertEqual(updated, [])
+            self.assertIsNone(chat_db.get_room("room-unclassified-1", db_path=db_path)["containerId"])
 
 
 class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_spawn_assigns_ai_container_and_manual_update_api(self):
+        """주제 컨테이너 기능 제거 후 스폰은 containerId=None, 컨테이너 API는 410을 반환한다."""
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "chat.db")
             tasks_path = os.path.join(tmp, "tasks.json")
@@ -442,24 +418,11 @@ class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestC
                  mock.patch("bot.web.orchestrator.chat_db", chat_db), \
                  mock.patch("bot.web.rooms.chat_db", chat_db), \
                  mock.patch("bot.web.rooms._append_room_message", return_value=1), \
-                 mock.patch("bot.web.room_queue.enqueue_room_turn", return_value={"already_running": False, "queue_size": 1}), \
-                 mock.patch("bot.web.turn_title.resolve_gemini_api_key", return_value="AIzaFakeKey12345678901234567890123"), \
-                 mock.patch(
-                     "bot.web.container_classifier.classify_room_container_sync",
-                     return_value={
-                         "decision": "new_container",
-                         "targetRoomId": None,
-                         "containerId": "ctr-ui-container",
-                         "containerTitle": "컨테이너 UI 개선",
-                         "confidence": 0.9,
-                         "reason": "ai_new_container",
-                         "source": "ai",
-                     },
-                 ):
+                 mock.patch("bot.web.room_queue.enqueue_room_turn", return_value={"already_running": False, "queue_size": 1}):
                 payload = {
                     "action": "spawn",
                     "title": "사이드바 그룹 렌더링",
-                    "message": "전문가 하위 방을 주제 컨테이너별로 묶어 렌더링",
+                    "message": "전문가 하위 방을 평탄화하여 렌더링",
                     "parentAgentId": "__expert_coding__",
                     "wait": False,
                 }
@@ -472,25 +435,22 @@ class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestC
                 self.assertEqual(resp.status, 200)
                 body = json.loads(resp.text)
                 self.assertTrue(body["ok"])
-                # 지연 병합: 스폰 즉시 응답에서는 containerId=None 이며 백그라운드 태스크가 분류를 완료한다
                 self.assertIsNone(body["containerId"])
 
-                await asyncio.sleep(0.08)
-                created_rid = body["roomId"]
-                db_room = chat_db.get_room(created_rid, db_path=db_path)
-                self.assertEqual(db_room["containerId"], "ctr-ui-container")
-                self.assertEqual(db_room["containerTitle"], "컨테이너 UI 개선")
+                await asyncio.sleep(0.05)
+                db_room = chat_db.get_room(body["roomId"], db_path=db_path)
+                self.assertIsNone(db_room["containerId"])
+                self.assertIsNone(db_room["containerTitle"])
 
-                # 수동 컨테이너 변경 API 검증
                 req_upd = make_mocked_request("POST", "/api/chat/room/container")
-                async def _upd_json():
-                    return {"roomId": created_rid, "containerTitle": "수동 지정 컨테이너"}
-                req_upd.json = _upd_json
                 resp_upd = await rooms.handle_api_room_container(req_upd)
-                self.assertEqual(resp_upd.status, 200)
-                upd_body = json.loads(resp_upd.text)
-                self.assertEqual(upd_body["containerTitle"], "수동 지정 컨테이너")
-                self.assertTrue(upd_body["containerId"].startswith("ctr-"))
+                self.assertEqual(resp_upd.status, 410)
+                self.assertTrue(json.loads(resp_upd.text).get("disabled"))
+
+                req_cls = make_mocked_request("POST", "/api/orchestrator/containers/classify")
+                resp_cls = await rooms.handle_api_containers_classify(req_cls)
+                self.assertEqual(resp_cls.status, 410)
+                self.assertTrue(json.loads(resp_cls.text).get("disabled"))
 
 
 class TestFrontendContainerRendering(unittest.TestCase):
@@ -513,20 +473,14 @@ class TestFrontendContainerRendering(unittest.TestCase):
         )
 
         self.assertIn("data.type === 'container_assigned'", ws_js)
-        self.assertIn("handleRoomTopicContainerAssigned", ws_js)
         self.assertIn("handleTurnContainerAssigned", ws_js)
-        self.assertIn("sb-topic-container", rooms_ui_js)
-        self.assertIn("is-merging-room", rooms_ui_js)
-        self.assertIn("toggleTopicContainerCollapsed", rooms_ui_js)
-        self.assertIn("containerId: sRoom.containerId", rooms_sync_js)
+        self.assertNotIn("sb-topic-container", rooms_ui_js)
+        self.assertNotIn("toggleTopicContainerCollapsed", rooms_ui_js)
+        self.assertNotIn("containerId: sRoom.containerId", rooms_sync_js)
         self.assertIn("turn-ai-badge", messages_js)
         self.assertIn("is-pending-container", messages_js)
         self.assertIn("is-merging-container", messages_js)
         self.assertIn("is-merging-msg", messages_js)
-        self.assertIn(".sb-topic-container", layout_css)
-        self.assertIn(".sb-core-tree > .sb-topic-container::before", layout_css)
-        self.assertIn(".sb-core-tree > .sb-topic-container::after", layout_css)
-        self.assertIn(".sb-topic-items > .sb-tree-item-wrap::before", layout_css)
         self.assertIn(".turn-ai-badge", chat_css)
 
         topic_css = layout_css[layout_css.find("/* AI 주제 컨테이너 그룹"):]
@@ -818,90 +772,26 @@ class TestAdjacentTurnMergeAndComprehensiveTitle(unittest.IsolatedAsyncioTestCas
         self.assertIn("최종 비교 답변", transcript)
 
     async def test_room_container_merge_updates_sibling_titles_with_parent_context(self):
+        """주제 컨테이너 기능 제거 후 classify_and_assign_room_container 는 None(no-op)을 반환한다."""
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = os.path.join(tmpdir, "chat.db")
             chat_db.init_db(db_path=db_path, migrate_legacy=False)
-
             parent_id = "__expert_coding__"
-            chat_db.get_or_create_room(parent_id, title="봇개발 에이전트", db_path=db_path)
-            t0 = time.time() - 60
-            chat_db.add_message(
-                parent_id,
-                "user",
-                "화장품 에이전트 시스템 프롬프트 확인해줘",
-                group_id="grp-p1",
-                created_at=t0,
-                db_path=db_path,
-            )
-            chat_db.add_message(
-                parent_id,
-                "user",
-                "이상한게 봇개발 경로에도 AGENTS.md 있는데 너는 스폰 잘하잖아",
-                group_id="grp-p1",
-                created_at=t0 + 30,
-                db_path=db_path,
-            )
-            chat_db.set_turn_title("grp-p1", parent_id, "화장품·봇개발 AGENTS.md 스폰 차이 분석", db_path=db_path)
-
-            chat_db.get_or_create_room(
-                "room-worker-1",
-                title="화장품 에이전트 시스템 프롬프트 확인",
-                parent_agent_id=parent_id,
-                container_id="ctr-prev1",
-                container_title="화장품 에이전트 시스템 프롬프트 검증",
-                db_path=db_path,
-            )
             chat_db.get_or_create_room(
                 "room-worker-2",
                 title="봇개발 vs 커스텀 AGENTS.md 비교",
                 parent_agent_id=parent_id,
                 db_path=db_path,
             )
-
             proxy = _make_chat_db_proxy(db_path)
-            captured_prompts = []
-
-            def _fake_room_gemini(system_prompt, user_prompt, **kwargs):
-                captured_prompts.append(user_prompt)
-                return {
-                    "decision": "existing_container",
-                    "targetRoomId": None,
-                    "containerId": "ctr-prev1",
-                    "containerTitle": "화장품·봇개발 지침 주입 및 스폰 비교",
-                    "confidence": 0.93,
-                    "reason": "직전 작업방과 연속 주제",
-                }
-
-            broadcasts = []
-
-            async def _broadcast(ev):
-                broadcasts.append(ev)
-
-            with mock.patch.object(container_classifier, "_call_gemini_flash_json", side_effect=_fake_room_gemini):
-                info = await container_classifier.classify_and_assign_room_container(
-                    "room-worker-2",
-                    title="봇개발 vs 커스텀 AGENTS.md 비교",
-                    message="__expert_coding__과 커스텀 에이전트 지침 주입 경로 비교",
-                    parent_agent_id=parent_id,
-                    chat_db_mod=proxy,
-                    broadcast_fn=_broadcast,
-                )
-
-            self.assertIsNotNone(info)
-            self.assertEqual(info["containerId"], "ctr-prev1")
-            self.assertEqual(info["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
-            self.assertTrue(info["isMerge"])
-            self.assertTrue(captured_prompts)
-            self.assertIn("[상위 에이전트 최근 질문 흐름]", captured_prompts[0])
-            self.assertIn("[직전 하위 작업방]", captured_prompts[0])
-
-            r1 = chat_db.get_room("room-worker-1", db_path=db_path)
-            r2 = chat_db.get_room("room-worker-2", db_path=db_path)
-            self.assertEqual(r1["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
-            self.assertEqual(r2["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
-
-            ctrs = chat_db.list_expert_containers(parent_agent_id=parent_id, db_path=db_path)
-            self.assertEqual(ctrs[0]["containerTitle"], "화장품·봇개발 지침 주입 및 스폰 비교")
+            info = await container_classifier.classify_and_assign_room_container(
+                "room-worker-2",
+                title="봇개발 vs 커스텀 AGENTS.md 비교",
+                message="__expert_coding__과 커스텀 에이전트 지침 주입 경로 비교",
+                parent_agent_id=parent_id,
+                chat_db_mod=proxy,
+            )
+            self.assertIsNone(info)
 
 
 if __name__ == "__main__":

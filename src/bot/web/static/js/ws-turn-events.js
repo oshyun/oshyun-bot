@@ -867,44 +867,8 @@ function _handleWsTurnContainerOrTitle(data) {
   }
 }
 
-function handleRoomTopicContainerAssigned(data) {
-  const targetId = String(data.roomId || '').trim();
-  const room = targetId ? getRoomById(targetId) : null;
-  if (!room) return;
-  const newCid = data.containerId || null;
-  room.containerId = newCid;
-  room.containerTitle = data.containerTitle || null;
-  room.containerMeta = data.containerMeta || data.classificationMeta || null;
-  if (newCid && data.containerTitle && Array.isArray(chatRooms)) {
-    chatRooms.forEach(r => {
-      if (r && r.id !== targetId && r.containerId === newCid) {
-        r.containerTitle = data.containerTitle;
-      }
-    });
-  }
-
-  // 접혀 있던 주제 컨테이너로 병합 시 자동 펼침 + 하이라이트 표시
-  if (newCid && typeof window !== 'undefined') {
-    if (window._topicContainerCollapsedMap) {
-      Object.keys(window._topicContainerCollapsedMap).forEach(k => {
-        if (k.endsWith(`__${newCid}`)) {
-          window._topicContainerCollapsedMap[k] = false;
-        }
-      });
-    }
-    window._justMergedSidebarRoom = {
-      roomId: targetId,
-      containerId: newCid,
-      isMerge: Boolean(data.isMerge),
-      at: Date.now(),
-    };
-  }
-  saveChatRoomsToStorage();
-  if (typeof scheduleSidebarRenderForContainer === 'function') {
-    scheduleSidebarRenderForContainer();
-  } else {
-    renderRoomList();
-  }
+function handleRoomTopicContainerAssigned(_data) {
+  // 주제 컨테이너 기능 제거로 no-op (하위호환 유지)
 }
 
 function handleTurnContainerAssigned(data) {

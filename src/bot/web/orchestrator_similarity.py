@@ -38,7 +38,7 @@ _KO_MULTI_SUFFIXES = (
     "알려줘", "입니다", "합니다",
 )
 
-_SIMILAR_ROOM_THRESHOLD = 0.68
+_SIMILAR_ROOM_THRESHOLD = 0.42
 
 
 def _strip_ko_suffix(token: str) -> str:
@@ -203,17 +203,17 @@ def _score_room_similarity(
     room_all_bg = _extract_char_bigrams(room_all_tokens)
     query_history_sim = _score_query_history_similarity(req_all_tokens, req_all_bg, room_summary)
 
-    # 오탐(False Positive) 방지 가드: 범용 단어 또는 2글자 단어 1개만 겹치는 경우 차단
-    if len(non_generic_all) < 2 and len(common_title_bg) < 2:
+    # 오탐(False Positive) 방지 가드: 완화 기준 — 핵심 비범용 토큰 또는 바이그램이 전혀 없는 경우만 차단
+    if not non_generic_all and len(common_title_bg) < 2:
         return 0.0
     if (
         req_title_tokens
         and room_title_tokens
         and not non_generic_title
-        and len(common_title_bg) < 2
-        and query_history_sim < 0.58
+        and len(common_title_bg) < 1
+        and query_history_sim < 0.40
     ):
-        if len(non_generic_all) < 3:
+        if len(non_generic_all) < 2:
             return 0.0
 
     norm_req_title = " ".join(req_title_list)
@@ -370,8 +370,8 @@ def _find_similar_orchestrator_room(
 
         if not include_running:
             is_run, q_size, _ = _is_room_currently_running(rid, sid)
-            # 병렬 팬아웃 중 다른 작업 방에 잘못 합쳐지지 않도록 실행 중인 방은 완전 일치만 허용
-            if (is_run or q_size > 0) and score < 0.95:
+            # 병렬 동시 실행 중인 방은 건너뛰어 임시 새 방을 생성하고, 유휴 상태일 때만 기존 단일 방 재활용
+            if is_run or q_size > 0:
                 continue
 
         ts = _normalize_room_ts(r.get("updatedAt") or r.get("createdAt"))

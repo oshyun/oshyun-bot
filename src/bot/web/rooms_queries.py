@@ -174,106 +174,26 @@ async def handle_api_room_settings(request: web.Request) -> web.Response:
     return web.json_response(resp_data)
 
 
-async def handle_api_room_container(request: web.Request) -> web.Response:
-    """POST /api/chat/room/container — 대화방의 소속 주제 컨테이너를 변경·고정하고 브로드캐스트한다."""
-    try:
-        payload = await request.json()
-    except Exception:
-        return web.json_response({"ok": False, "error": "유효하지 않은 JSON 요청입니다."}, status=400)
-    if not isinstance(payload, dict):
-        return web.json_response({"ok": False, "error": "JSON 객체가 필요합니다."}, status=400)
-
-    room_id = str(payload.get("roomId") or payload.get("id") or "").strip()
-    if not room_id:
-        return web.json_response({"ok": False, "error": "roomId 가 필요합니다."}, status=400)
-
-    raw_cid = payload.get("containerId")
-    raw_ctitle = payload.get("containerTitle")
-    clean_ctitle = str(raw_ctitle).strip()[:40] if isinstance(raw_ctitle, str) and raw_ctitle.strip() else None
-    clean_cid = str(raw_cid).strip() if isinstance(raw_cid, str) and raw_cid.strip() else None
-    if clean_ctitle and not clean_cid:
-        from bot.web.container_classifier import make_container_id
-        clean_cid = make_container_id(clean_ctitle)
-
-    current_chat_db = _get_mod_attr("chat_db", chat_db)
-    existing = current_chat_db.get_room(room_id)
-    if not existing:
-        return web.json_response({"ok": False, "error": "대상 대화방을 찾을 수 없습니다."}, status=404)
-
-    meta = {"source": "manual", "updatedAt": time.time()} if (clean_cid or clean_ctitle) else None
-    current_chat_db.update_room(
-        room_id,
-        container_id=clean_cid,
-        container_title=clean_ctitle,
-        container_meta=meta,
+async def handle_api_room_container(_request: web.Request) -> web.Response:
+    """POST /api/chat/room/container — 주제 컨테이너 기능 제거로 비활성화됨(하위호환 410)."""
+    return web.json_response(
+        {"ok": False, "disabled": True, "error": "주제 컨테이너 기능이 제거되었습니다."},
+        status=410,
     )
-    broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
-    if broadcast_fn:
-        await broadcast_fn({
-            "type": "container_assigned",
-            "scope": "room_topic",
-            "roomId": room_id,
-            "parentAgentId": existing.get("parentAgentId"),
-            "containerId": clean_cid,
-            "containerTitle": clean_ctitle,
-            "containerMeta": meta,
-            "classificationMeta": meta,
-        })
-    return web.json_response({
-        "ok": True,
-        "roomId": room_id,
-        "containerId": clean_cid,
-        "containerTitle": clean_ctitle,
-        "containerMeta": meta,
-    })
 
 
-async def handle_api_containers_classify(request: web.Request) -> web.Response:
-    """POST /api/orchestrator/containers/classify — 미분류 전문가 하위 채팅방들을 AI 기반으로 컨테이너에 일괄 분배한다."""
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
-
-    parent_agent_id = str(payload.get("parentAgentId") or payload.get("parent_agent_id") or "").strip() or None
-    force_all = bool(payload.get("forceAll"))
-    try:
-        limit = min(max(int(payload.get("limit", 12)), 1), 30)
-    except (TypeError, ValueError):
-        limit = 12
-
-    current_chat_db = _get_mod_attr("chat_db", chat_db)
-    from bot.web.container_classifier import classify_and_assign_room_container
-
-    rooms = current_chat_db.get_rooms(limit=100, include_hidden=False, include_archived=False)
-    targets = [
-        r for r in rooms
-        if r.get("id")
-        and not _is_orchestrator_room_id(r.get("id"))
-        and (not parent_agent_id or r.get("parentAgentId") == parent_agent_id)
-        and (force_all or not r.get("containerId"))
-    ][:limit]
-
-    updated_rooms: list[dict[str, Any]] = []
-    broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
-
-    for r in targets:
-        rid = str(r["id"])
-        info = await classify_and_assign_room_container(
-            rid,
-            title=str(r.get("title") or ""),
-            message=str(r.get("preview") or ""),
-            parent_agent_id=r.get("parentAgentId"),
-            chat_db_mod=current_chat_db,
-            broadcast_fn=broadcast_fn,
-            force=force_all,
-        )
-        if info:
-            updated_rooms.append(info)
-
-    return web.json_response({"ok": True, "classifiedCount": len(updated_rooms), "rooms": updated_rooms})
+async def handle_api_containers_classify(_request: web.Request) -> web.Response:
+    """POST /api/orchestrator/containers/classify — 주제 컨테이너 기능 제거로 비활성화됨(하위호환 410)."""
+    return web.json_response(
+        {
+            "ok": False,
+            "disabled": True,
+            "error": "주제 컨테이너 기능이 제거되었습니다.",
+            "classifiedCount": 0,
+            "rooms": [],
+        },
+        status=410,
+    )
 
 
 async def handle_chat_rooms(_request: web.Request) -> web.Response:

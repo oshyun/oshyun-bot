@@ -327,68 +327,8 @@ function isMasterSubtaskRoom(r) {
   return true; // 모든 대화방이 에이전트 계층 트리(일반대화/세컨브레인/봇개발/마스터/커스텀)에 일원화 렌더링됨
 }
 
-const TOPIC_COLLAPSE_STORAGE_KEY = 'oshyun_sidebar_collapsed_topics';
-
-function _loadTopicContainerCollapsedMap() {
-  try {
-    const raw = localStorage.getItem(TOPIC_COLLAPSE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function _saveTopicContainerCollapsedMap() {
-  try {
-    localStorage.setItem(TOPIC_COLLAPSE_STORAGE_KEY, JSON.stringify(window._topicContainerCollapsedMap || {}));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-window._topicContainerCollapsedMap = window._topicContainerCollapsedMap || _loadTopicContainerCollapsedMap();
 window._isSidebarTreeHovered = false;
 window._deferredSidebarRenderTimer = null;
-
-function scheduleSidebarRenderForContainer() {
-  if (window._isSidebarTreeHovered) {
-    if (window._deferredSidebarRenderTimer) clearTimeout(window._deferredSidebarRenderTimer);
-    window._deferredSidebarRenderTimer = setTimeout(() => {
-      window._deferredSidebarRenderTimer = null;
-      if (typeof renderRoomList === 'function') renderRoomList();
-    }, 1200);
-    return;
-  }
-  if (typeof renderRoomList === 'function') renderRoomList();
-}
-
-if (typeof document !== 'undefined') {
-  document.addEventListener('DOMContentLoaded', () => {
-    const sb = document.querySelector('.sidebar-rooms, #room-list, .sb-scroll-area');
-    if (sb) {
-      sb.addEventListener('mouseenter', () => { window._isSidebarTreeHovered = true; });
-      sb.addEventListener('mouseleave', () => {
-        window._isSidebarTreeHovered = false;
-        if (window._deferredSidebarRenderTimer) {
-          clearTimeout(window._deferredSidebarRenderTimer);
-          window._deferredSidebarRenderTimer = null;
-          if (typeof renderRoomList === 'function') renderRoomList();
-        }
-      });
-    }
-  });
-}
-
-function toggleTopicContainerCollapsed(containerKey, defaultCollapsed = true) {
-  if (!containerKey) return;
-  const hasExplicit = Object.prototype.hasOwnProperty.call(window._topicContainerCollapsedMap, containerKey);
-  const currentlyCollapsed = hasExplicit ? Boolean(window._topicContainerCollapsedMap[containerKey]) : Boolean(defaultCollapsed);
-  window._topicContainerCollapsedMap[containerKey] = !currentlyCollapsed;
-  _saveTopicContainerCollapsedMap();
-  renderRoomList();
-}
 
 function _getSidebarPinIcons() {
   return {
@@ -431,16 +371,10 @@ function renderMasterSubtaskTree(masterChildRooms) {
     return Boolean(r.unread || hasPendingTask);
   };
 
-  const justMerged = (typeof window !== 'undefined' && window._justMergedSidebarRoom && (Date.now() - window._justMergedSidebarRoom.at) < 1500)
-    ? window._justMergedSidebarRoom
-    : null;
-
   const isRecentLabel = (label) => label === '방금' || /^\d분 전$/.test(label);
-  const chevronSvg = '<svg class="sb-topic-chev-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>';
-  const folderSvg = '<svg class="sb-topic-folder-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.3 1.5H12.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
   const { pinSvg, unpinSvg } = _getSidebarPinIcons();
 
-  const renderRoomItemHtml = (r, inlineTopicTitle = '', isChildItem = false) => {
+  const renderRoomItemHtml = (r) => {
     const safeId = escapeHtml(r.id);
     const isRunning = isRoomRunning(r);
     const isUnread = isRoomUnread(r);
@@ -451,26 +385,19 @@ function renderMasterSubtaskTree(masterChildRooms) {
     const isPinned = Boolean(r && r.pinned);
     const cls = [
       'sb-tree-item',
-      isChildItem ? 'is-child-item' : 'is-flat-item',
+      'is-flat-item',
       r.id === currentRoomId ? 'active' : '',
       isRunning ? 'running' : '',
       isUnread ? 'unread' : '',
       isPinned ? 'is-pinned' : '',
       (typeof selectedRoomIds !== 'undefined' && selectedRoomIds.has(String(r.id))) ? 'selected' : '',
     ].filter(Boolean).join(' ');
-    const isMergingRoom = Boolean(justMerged && justMerged.roomId === r.id);
-    const wrapCls = ['room-item-wrap', 'sb-tree-item-wrap', isMergingRoom ? 'is-merging-room' : ''].filter(Boolean).join(' ');
+    const wrapCls = 'room-item-wrap sb-tree-item-wrap';
     const owner = agentMap.get(resolveOwnerId(r));
     const showOwnerTag = activeFilter === '__all__' && owner && owner.id !== CORE_ROOM_ID;
     const ownerLabel = showOwnerTag ? (owner.shortName || owner.name || '') : '';
-    const topicBadge = inlineTopicTitle
-      ? `<span class="sb-inline-topic-tag" title="${escapeHtml(inlineTopicTitle)}">${escapeHtml(inlineTopicTitle)}</span>`
-      : '';
-    const agentBadge = ownerLabel
-      ? `<span class="sb-inline-agent-tag" style="color:${escapeHtml(owner.color || 'var(--text-2)')};">${escapeHtml(ownerLabel)}</span>`
-      : '';
-    const metaRow = (topicBadge || agentBadge)
-      ? `<div class="sb-tree-meta">${topicBadge}${agentBadge}</div>`
+    const metaRow = ownerLabel
+      ? `<div class="sb-tree-meta"><span class="sb-inline-agent-tag" style="color:${escapeHtml(owner.color || 'var(--text-2)')};">${escapeHtml(ownerLabel)}</span></div>`
       : '';
     const timeCls = isRecentLabel(relTime) ? 'sb-tree-time is-recent' : 'sb-tree-time';
     const timeTitle = fullTime ? `최근 활동: ${escapeHtml(fullTime)}` : '';
@@ -502,7 +429,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
     `;
   };
 
-  // 미분류/단일건은 플랫, 2건 이상 AI 주제 컨테이너는 아코디언 카드로 구성 후 단일 최신 활동 시각(고정 우선) 기준으로 통합 정렬
+  // 컨테이너 그룹 제거: 모든 방을 고정(핀) 우선 + 최신 활동순 Flat 목록으로 단순화
   const getRoomTs = (r) => (
     typeof getRoomTimestamp === 'function'
       ? getRoomTimestamp(r)
@@ -515,50 +442,8 @@ function renderMasterSubtaskTree(masterChildRooms) {
     return getRoomTs(b) - getRoomTs(a);
   };
 
-  const visibleRooms = filteredRooms.slice(0, 80);
-  const containerBlocks = new Map();
-  const rawBlocks = [];
-
-  for (const r of visibleRooms) {
-    const cid = r && r.containerId ? String(r.containerId).trim() : '';
-    const ctitle = r && r.containerTitle ? String(r.containerTitle).trim() : '';
-    const ts = getRoomTs(r);
-    const isPinned = Boolean(r && r.pinned);
-    if (cid && ctitle) {
-      if (!containerBlocks.has(cid)) {
-        const blk = { type: 'container', containerId: cid, containerTitle: ctitle, rooms: [], latestTs: ts, hasPinned: isPinned };
-        containerBlocks.set(cid, blk);
-        rawBlocks.push(blk);
-      }
-      const blk = containerBlocks.get(cid);
-      blk.rooms.push(r);
-      if (ts > blk.latestTs) blk.latestTs = ts;
-      if (isPinned) blk.hasPinned = true;
-    } else {
-      rawBlocks.push({ type: 'room', room: r, latestTs: ts, hasPinned: isPinned });
-    }
-  }
-
-  const unifiedBlocks = [];
-  for (const blk of rawBlocks) {
-    if (blk.type === 'room') {
-      unifiedBlocks.push({ type: 'flat', room: blk.room, inlineTopicTitle: '', sortKey: blk.latestTs, hasPinned: blk.hasPinned });
-    } else if (blk.rooms.length === 1) {
-      unifiedBlocks.push({ type: 'flat', room: blk.rooms[0], inlineTopicTitle: blk.containerTitle, sortKey: blk.latestTs, hasPinned: blk.hasPinned });
-    } else {
-      blk.rooms.sort(compareRooms);
-      unifiedBlocks.push({ ...blk, sortKey: blk.latestTs });
-    }
-  }
-
-  unifiedBlocks.sort((a, b) => {
-    const pinA = a.hasPinned ? 1 : 0;
-    const pinB = b.hasPinned ? 1 : 0;
-    if (pinA !== pinB) return pinB - pinA;
-    return b.sortKey - a.sortKey;
-  });
-
-  const hasAnyPinned = unifiedBlocks.some(b => b.hasPinned);
+  const visibleRooms = [...filteredRooms].sort(compareRooms).slice(0, 80);
+  const hasAnyPinned = visibleRooms.some(r => Boolean(r && r.pinned));
   const sortLabel = hasAnyPinned ? '고정 우선 · 최신 활동순' : '최신 활동순';
   const sortHeaderHtml = `
     <div class="sb-sort-meta-bar" aria-label="정렬 기준">
@@ -567,63 +452,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
     </div>
   `;
 
-  let containerIdx = 0;
-  const bodyHtml = unifiedBlocks.map((blk) => {
-    if (blk.type === 'flat') {
-      return renderRoomItemHtml(blk.room, blk.inlineTopicTitle, false);
-    }
-    const idx = containerIdx++;
-    const cKey = `flat__${activeFilter}__${blk.containerId}`;
-    const legacyKeyMatch = Object.keys(window._topicContainerCollapsedMap).find(k => k.endsWith(`__${blk.containerId}`));
-    const defaultCollapsed = idx >= 3; // 최신 3개 컨테이너 기본 펼침, 나머지는 기본 접힘
-    let isCollapsed = defaultCollapsed;
-    if (Object.prototype.hasOwnProperty.call(window._topicContainerCollapsedMap, cKey)) {
-      isCollapsed = Boolean(window._topicContainerCollapsedMap[cKey]);
-    } else if (legacyKeyMatch) {
-      isCollapsed = Boolean(window._topicContainerCollapsedMap[legacyKeyMatch]);
-    }
-
-    const safeKey = escapeHtml(cKey);
-    const safeCid = escapeHtml(blk.containerId);
-    const hasRunning = blk.rooms.some(isRoomRunning);
-    const unreadCount = blk.rooms.filter(isRoomUnread).length;
-    const latestRelTime = formatRelativeTime(blk.latestTs);
-    const latestFullTime = (typeof formatMessageFullDateTime === 'function')
-      ? formatMessageFullDateTime(blk.latestTs)
-      : '';
-    const isMergingCtr = Boolean(justMerged && justMerged.containerId === blk.containerId);
-    const topicTimeCls = isRecentLabel(latestRelTime) ? 'sb-topic-time is-recent' : 'sb-topic-time';
-    const stateLabel = isCollapsed ? '접힘' : '펼침';
-    const summaryText = `${blk.rooms.length}건 · ${stateLabel}`;
-
-    return `
-      <div class="sb-topic-container ${isCollapsed ? 'is-collapsed' : 'is-expanded'} ${hasRunning ? 'has-running' : ''} ${blk.hasPinned ? 'has-pinned' : ''} ${isMergingCtr ? 'is-merging-container' : ''}" data-container-id="${safeCid}">
-        <div class="sb-topic-header" onclick="toggleTopicContainerCollapsed('${safeKey}', ${defaultCollapsed})" title="${escapeHtml(blk.containerTitle)} (${blk.rooms.length}건${latestFullTime ? `, 최근 ${escapeHtml(latestFullTime)}` : ''})" role="button" aria-expanded="${!isCollapsed}">
-          <span class="sb-topic-chev" aria-hidden="true">${chevronSvg}</span>
-          <span class="sb-topic-icon" aria-hidden="true">${folderSvg}</span>
-          <div class="sb-topic-header-main">
-            <div class="sb-topic-row-top">
-              ${blk.hasPinned ? `<button type="button" class="sb-pin-indicator is-pinned" onclick="togglePinContainer(event, '${safeCid}')" title="고정된 대화 포함 (클릭 시 해제)" aria-label="고정된 대화 포함">${pinSvg}</button>` : ''}
-              <span class="sb-topic-title">${escapeHtml(blk.containerTitle)}</span>
-            </div>
-            <div class="sb-topic-meta">
-              <span class="sb-topic-count">${summaryText}</span>
-              ${hasRunning ? '<span class="sb-topic-state-running">실행 중</span>' : ''}
-            </div>
-          </div>
-          <span class="sb-topic-right">
-            ${hasRunning ? '<span class="sb-topic-running-dot" title="실행 중"></span>' : ''}
-            ${unreadCount > 0 ? `<span class="sb-topic-unread-badge">${unreadCount}</span>` : ''}
-            ${latestRelTime ? `<span class="${topicTimeCls}"${latestFullTime ? ` title="최근 활동: ${escapeHtml(latestFullTime)}"` : ''}>${escapeHtml(latestRelTime)}</span>` : ''}
-            <button type="button" class="sb-topic-pin-btn ${blk.hasPinned ? 'is-pinned' : ''}" onclick="togglePinContainer(event, '${safeCid}')" title="${blk.hasPinned ? '컨테이너 고정 해제' : '컨테이너 상단 고정'}" aria-label="${blk.hasPinned ? '컨테이너 고정 해제' : '컨테이너 상단 고정'}">${blk.hasPinned ? unpinSvg : pinSvg}</button>
-          </span>
-        </div>
-        <div class="sb-topic-items" style="${isCollapsed ? 'display:none;' : ''}">
-          ${blk.rooms.map(r => renderRoomItemHtml(r, '', true)).join('')}
-        </div>
-      </div>
-    `;
-  }).join('');
+  const bodyHtml = visibleRooms.map(r => renderRoomItemHtml(r)).join('');
 
   listEl.innerHTML = sortHeaderHtml + bodyHtml;
 
@@ -837,7 +666,7 @@ function bindRoomLongPressEvents() {
 
   const isIgnoredRoomTarget = (target) => (
     !target || !target.closest ||
-    Boolean(target.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn, .sb-pin-indicator, .sb-tree-pin-btn, .sb-topic-pin-btn'))
+    Boolean(target.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn, .sb-pin-indicator, .sb-tree-pin-btn'))
   );
 
   const startGesture = (itemEl, clientX, clientY, isMouse = false) => {
