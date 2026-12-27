@@ -18,6 +18,7 @@
 
 ## 1. 작업공간 & 프롬프트 위임 원칙
 - **코딩 저장소 (`AGENT_CODEDIR`)**: 격리 `git worktree`, 단위 테스트, `/simplify`, `main` merge, 재시작, `git push origin main` 필수. ACP 데몬(`acp_daemon.py`/`agy_acp.py`) 미수정 시 자가 종료 방지를 위해 `./scripts/restart.sh web`(필요 시 `cal`)만 실행.
+- **Android/앱 패치 OTA 자동 배포**: 앱 관련 패치 시 `versionCode`/`versionName` 상향 → 릴리즈 APK 빌드 → 배포 경로 배치 및 `latest.json` 갱신까지 자동 수행.
 - **정적 규칙 복사 금지**: 하위 세션은 작업공간의 `AGENTS.md`·`rules/`를 자동 로드한다. 위임 프롬프트에는 **과업 목표·핵심 요구사항·대상 파일/파라미터** 등 동적 컨텍스트만 전달한다.
 
 ## 2. 계층형 에이전트 귀속 맵

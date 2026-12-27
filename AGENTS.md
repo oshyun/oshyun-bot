@@ -34,6 +34,13 @@
 
 **Why:** 봇은 `main` 체크아웃에서 실행된다. `main` 을 항상 동작하는 깨끗한 상태로 유지해야 진행 중 변경이 실행 중인 봇을 깨뜨리지 않는다. 격리된 워크트리에서 작업하고 검증이 끝난 것만 merge → restart 한다.
 
+## 📱 Android/앱 패치 시 OTA 자동 배포 (필수)
+
+Android/앱 관련 패치를 수정·병합할 때는 **항상 OTA 배포까지 자동 수행**한다 (별도 요청 불필요):
+1. `versionCode` / `versionName` 상향
+2. 릴리즈 APK 빌드
+3. 배포 경로 배치 및 `latest.json` 갱신
+
 ## 무엇인가
 
 oshyun-bot = "Personal Intelligent Bot". 웹 UI(브라우저/모바일)에서 사용자 메시지를 받아 로컬 PC 의
