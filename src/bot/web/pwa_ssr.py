@@ -21,7 +21,7 @@ def _resolve_room_meta_for_pwa(room_id: str) -> dict[str, str]:
     """PWA 매니페스트 및 딥링크 SSR용 대화방 메타데이터 해석."""
     clean_id = str(room_id or "").strip()
     if not clean_id:
-        return {"id": "", "title": "second-bot", "short_title": "second-bot"}
+        return {"id": "", "title": "Second Bot", "short_title": "Second Bot"}
 
     special_titles = {
         CORE_ROOM_ID: "마스터",
@@ -111,8 +111,8 @@ def register_static_and_pwa_routes(
                 pass
         if not base_manifest:
             base_manifest = {
-                "name": "second-bot Hub",
-                "short_name": "second-bot",
+                "name": "Second Bot",
+                "short_name": "Second Bot",
                 "start_url": "/",
                 "id": "/",
                 "scope": "/",
@@ -126,7 +126,7 @@ def register_static_and_pwa_routes(
         manifest_data.setdefault("launch_handler", {"client_mode": "focus-existing"})
         if room_id:
             meta = _resolve_room_meta_for_pwa(room_id)
-            manifest_data["name"] = f"{meta['title']} - second-bot"
+            manifest_data["name"] = f"{meta['title']} - Second Bot"
             manifest_data["short_name"] = meta["short_title"]
             manifest_data["start_url"] = f"/?room={room_id}"
             manifest_data["id"] = f"/?room={room_id}"
@@ -162,7 +162,7 @@ def register_static_and_pwa_routes(
 
                 raw_html = re.sub(
                     r"<title>.*?</title>",
-                    f"<title>{title_esc} - second-bot</title>",
+                    f"<title>{title_esc} - Second Bot</title>",
                     raw_html,
                     count=1,
                     flags=re.IGNORECASE,

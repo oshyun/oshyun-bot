@@ -843,7 +843,7 @@ function updateTopbarTitle() {
       updatePwaManifestForRoom(currentRoomId);
     }
   } else {
-    const viewTitle = VIEW_TITLES[currentView] || 'second-bot';
+    const viewTitle = VIEW_TITLES[currentView] || 'Second Bot';
     titleEl.innerText = formatRoomTitleDisplay(viewTitle, 28);
     const titleBtn = document.getElementById('topbar-title-btn');
     if (titleBtn) {

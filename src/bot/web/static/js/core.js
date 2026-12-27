@@ -467,7 +467,7 @@ function updatePwaManifestForRoom(roomId) {
     }
 
     // 1. 브라우저 document.title 동적 갱신
-    document.title = `${title} - second-bot`;
+    document.title = `${title} - Second Bot`;
 
     // 2. iOS Safari 홈 화면 추가 시 타이틀 메타태그 갱신
     const appleTitleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');

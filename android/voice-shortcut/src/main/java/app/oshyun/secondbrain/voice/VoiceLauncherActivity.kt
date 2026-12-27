@@ -29,7 +29,7 @@ class VoiceLauncherActivity : Activity() {
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(
                 this,
-                "second-bot 앱이 설치되어 있지 않습니다.",
+                "Second Bot 앱이 설치되어 있지 않습니다.",
                 Toast.LENGTH_SHORT,
             ).show()
         }

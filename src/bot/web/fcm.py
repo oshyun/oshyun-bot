@@ -226,7 +226,7 @@ def build_fcm_message(token: str, notification: dict[str, Any]) -> dict[str, Any
     url = str(notification.get("url") or (f"/?room={quote(room_id)}" if room_id else "/"))
     data = {
         "eventType": str(notification.get("eventType") or "message"),
-        "title": str(notification.get("title") or "[second-bot] 알림"),
+        "title": str(notification.get("title") or "[Second Bot] 알림"),
         "body": str(notification.get("body") or "답변이 도착했습니다."),
         "roomId": room_id,
         "msgId": str(notification.get("msgId") or ""),
@@ -254,7 +254,7 @@ def build_fcm_message(token: str, notification: dict[str, Any]) -> dict[str, Any
 def _resolve_progress_room_info(room_id: str) -> tuple[str, bool]:
     """진행 중 알림용 (방 제목, 하위 에이전트 방 여부)를 반환한다."""
     if not room_id:
-        return "second-bot", False
+        return "Second Bot", False
     try:
         from bot.web.push import _extract_clean_agent_name, _is_master_room, _resolve_room_info
 
@@ -262,7 +262,7 @@ def _resolve_progress_room_info(room_id: str) -> tuple[str, bool]:
         if _is_master_room(room_id, title):
             return "마스터", is_child
         clean = _extract_clean_agent_name(title) or title
-        return clean or "second-bot", is_child
+        return clean or "Second Bot", is_child
     except Exception:
         return room_id, False
 
@@ -344,7 +344,7 @@ def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] |
         state["lastFeed"] = feed
         return {
             "eventType": "progress_update",
-            "title": str(state.get("title") or "second-bot"),
+            "title": str(state.get("title") or "Second Bot"),
             "body": feed,
             "roomId": room_id,
             "channel": CHANNEL_PROGRESS,
@@ -358,7 +358,7 @@ def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] |
             return None
         return {
             "eventType": "progress_cancel",
-            "title": "second-bot",
+            "title": "Second Bot",
             "body": "",
             "roomId": room_id,
             "channel": CHANNEL_PROGRESS,
@@ -407,7 +407,7 @@ def schedule_fcm_progress_done(room_id: str | None) -> None:
     room_key = clean_room_id or "__default__"
     _dispatch_fcm_task({
         "eventType": "progress_done",
-        "title": "second-bot",
+        "title": "Second Bot",
         "body": "",
         "roomId": clean_room_id,
         "channel": CHANNEL_PROGRESS,
@@ -554,7 +554,7 @@ def register_fcm_routes(web_app: web.Application) -> None:
         channel = str(data.get("channel") or CHANNEL_CHAT).strip()
         if channel not in VALID_CHANNELS:
             channel = CHANNEL_CHAT
-        title = str(data.get("title") or "[second-bot] FCM 테스트 알림").strip()
+        title = str(data.get("title") or "[Second Bot] FCM 테스트 알림").strip()
         body = str(data.get("body") or "안드로이드 네이티브 FCM 알림이 정상적으로 수신되었습니다.").strip()
         notif = {
             "title": title,

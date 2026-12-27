@@ -50,7 +50,7 @@ class AndroidJsBridge(
     fun shareText(title: String?, text: String?) {
         val body = text.orEmpty()
         if (body.isBlank()) return
-        onShareText(title.orEmpty().ifBlank { "second-bot 답변" }, body)
+        onShareText(title.orEmpty().ifBlank { "Second Bot 답변" }, body)
     }
 
     @JavascriptInterface
@@ -153,7 +153,7 @@ class AndroidJsBridge(
                 (cleanTurnId.isNotEmpty() && prev.turnId == cleanTurnId) ||
                     (cleanTurnId.isEmpty() && prev.turnId.isEmpty())
                 )
-            val resolvedTitle = title?.trim().orEmpty().ifEmpty { if (isSameTurn) prev?.title ?: "second-bot" else "second-bot" }
+            val resolvedTitle = title?.trim().orEmpty().ifEmpty { if (isSameTurn) prev?.title ?: "Second Bot" else "Second Bot" }
             val resolvedStatus = statusText?.trim().orEmpty().ifEmpty { "응답 생성 중…" }
             val fallbackStart = if (isSameTurn) prev!!.startedAtMs else now
             val resolvedStartedAtMs = AppState.normalizeStartedAtMs(
@@ -244,7 +244,7 @@ class AndroidJsBridge(
         }
         NotificationHelper.showMessageNotification(
             context = context,
-            title = title?.ifBlank { "second-bot 테스트 알림" } ?: "second-bot 테스트 알림",
+            title = title?.ifBlank { "Second Bot 테스트 알림" } ?: "Second Bot 테스트 알림",
             body = body?.ifBlank { "인라인 답장 및 채널 설정을 테스트할 수 있습니다." }
                 ?: "인라인 답장 및 채널 설정을 테스트할 수 있습니다.",
             roomId = roomId?.trim().orEmpty(),
@@ -258,7 +258,7 @@ class AndroidJsBridge(
         NotificationHelper.showProgressNotification(
             context = context,
             roomId = roomId?.trim().orEmpty(),
-            title = title?.trim().orEmpty().ifEmpty { "second-bot" },
+            title = title?.trim().orEmpty().ifEmpty { "Second Bot" },
             statusText = "응답 생성 중… (테스트 알림)",
             startedAtMs = System.currentTimeMillis(),
         )

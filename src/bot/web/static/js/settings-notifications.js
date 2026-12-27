@@ -232,7 +232,7 @@ function syncAndroidGenerationState(data, targetRoom) {
   if (targetRoom.isOrchestratorChild || targetRoom.parentAgentId) return;
 
   const roomId = String(targetRoom.id || '').trim();
-  const title = String(targetRoom.title || 'second-bot').trim() || 'second-bot';
+  const title = String(targetRoom.title || 'Second Bot').trim() || 'Second Bot';
   const evType = data.type;
   try {
     if (evType === 'started') {
