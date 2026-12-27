@@ -506,6 +506,9 @@ window.addEventListener('DOMContentLoaded', () => {
     if (typeof loadAgentConfigsFromServer === 'function') {
       loadAgentConfigsFromServer();
     }
+    if (typeof loadTimePromptSuggestions === 'function') {
+      loadTimePromptSuggestions();
+    }
     initUsagePolling();
     updatePwaUi();
     updateNotificationUi();

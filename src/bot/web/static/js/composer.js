@@ -328,6 +328,9 @@ function onChatInput() {
   }
   updateSendButtonState();
   updateSlashCommandMenu();
+  if (typeof updateTimePromptChipsVisibility === 'function') {
+    updateTimePromptChipsVisibility();
+  }
 }
 
 const SLASH_COMMANDS = [

@@ -396,3 +396,75 @@ body.app-ready #sb-initial-skeleton {
   flex-shrink: 0;
 }
 
+/* 시간대(KST)별 예상 프롬프트 칩 */
+.time-prompt-chips {
+  max-width: var(--thread-w);
+  margin: 0 auto 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.time-prompt-chips[hidden] {
+  display: none;
+}
+.time-prompt-badge {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft, #ECFDF5);
+  border: 1px solid var(--border);
+  color: var(--accent-text, var(--accent));
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.time-prompt-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0;
+}
+.time-prompt-scroll::-webkit-scrollbar {
+  display: none;
+}
+.time-prompt-chip {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.time-prompt-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft, #ECFDF5);
+  color: var(--accent-text, var(--accent));
+}
+.time-prompt-chip:active {
+  transform: scale(0.98);
+}
+@media (max-width: 640px) {
+  .time-prompt-chips {
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+  .time-prompt-chip {
+    padding: 5px 10px;
+    font-size: calc(11.5px * var(--ui-scale, 1));
+  }
+}
+

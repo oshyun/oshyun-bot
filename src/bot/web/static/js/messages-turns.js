@@ -254,6 +254,9 @@ function renderMessagesForCurrentRoom(forceScroll = false, options = {}) {
   if (typeof refreshUserNavRail === 'function') {
     refreshUserNavRail();
   }
+  if (typeof updateTimePromptChipsVisibility === 'function') {
+    updateTimePromptChipsVisibility();
+  }
 }
 
 
@@ -261,10 +264,18 @@ function _renderEmptyRoomView(container, room) {
   const isCore = room.id === CORE_ROOM_ID;
   const isVault = room.id === EXPERT_VAULT_ROOM_ID;
   const isCoding = room.id === EXPERT_CODING_ROOM_ID;
-  const items = isCore ? CORE_ORCHESTRATOR_SUGGESTIONS : DEFAULT_SUGGESTIONS.slice(0, 4);
+  const timeSuggestions = (!isCore && typeof getTimePromptSuggestions === 'function')
+    ? getTimePromptSuggestions()
+    : null;
+  const slotLabel = (!isCore && typeof getTimePromptSlotLabel === 'function')
+    ? getTimePromptSlotLabel()
+    : '';
+  const items = isCore
+    ? CORE_ORCHESTRATOR_SUGGESTIONS
+    : (timeSuggestions || DEFAULT_SUGGESTIONS.slice(0, 4));
   const cards = items.map((it, idx) => `
     <button class="suggestion" onclick="onSuggestionClick(${idx})">
-      <div class="s-tag">${escapeHtml(it.tag || '추천')}</div>
+      <div class="s-tag">${escapeHtml(it.tag || (slotLabel ? `${slotLabel} 추천` : '추천'))}</div>
       <div class="s-title">${escapeHtml(it.title)}</div>
     </button>
   `).join('');
@@ -296,6 +307,9 @@ function _renderEmptyRoomView(container, room) {
   updateScrollBottomButton();
   if (typeof refreshUserNavRail === 'function') {
     refreshUserNavRail();
+  }
+  if (typeof updateTimePromptChipsVisibility === 'function') {
+    updateTimePromptChipsVisibility();
   }
 }
 

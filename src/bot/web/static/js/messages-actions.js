@@ -353,9 +353,13 @@ function cancelAllQueuedMessages(roomId = currentRoomId) {
 }
 
 function onSuggestionClick(idx) {
-  const items = currentRoomId === CORE_ROOM_ID
+  const isCore = currentRoomId === CORE_ROOM_ID;
+  const timeSuggestions = (!isCore && typeof getTimePromptSuggestions === 'function')
+    ? getTimePromptSuggestions()
+    : null;
+  const items = isCore
     ? CORE_ORCHESTRATOR_SUGGESTIONS
-    : DEFAULT_SUGGESTIONS;
+    : (timeSuggestions || DEFAULT_SUGGESTIONS);
   const item = items[idx];
   if (item && item.prompt) sendUserMessage(item.prompt, false);
 }
