@@ -94,15 +94,65 @@ def _next_candidate_line_start(text: str, from_idx: int) -> int:
     return -1
 
 
+def _merge_js_string_concat(text: str) -> str:
+    """JSON 문자열 리터럴 사이의 JS식 `+` 연결(예: `"a" + "b"`)을 단일 문자열로 병합한다."""
+    out: list[str] = []
+    i = 0
+    length = len(text)
+    while i < length:
+        if text[i] == '"':
+            out.append('"')
+            i += 1
+            while i < length:
+                ch = text[i]
+                if ch == "\\" and i + 1 < length:
+                    out.append(ch)
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                if ch == '"':
+                    j = i + 1
+                    while j < length and text[j] in " \t\r\n":
+                        j += 1
+                    if j < length and text[j] == "+":
+                        j += 1
+                        while j < length and text[j] in " \t\r\n":
+                            j += 1
+                        if j < length and text[j] == '"':
+                            i = j + 1
+                            continue
+                    out.append('"')
+                    i += 1
+                    break
+                out.append(ch)
+                i += 1
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def _try_parse_json(raw: str) -> Any:
+    """표준 JSON 파싱을 우선 시도하고, 실패 시 JS식 문자열 연결(`+`) 복구 후 재시도한다."""
+    try:
+        return json.loads(raw)
+    except Exception:
+        if "+" in raw:
+            merged = _merge_js_string_concat(raw)
+            if merged != raw:
+                return json.loads(merged)
+        raise
+
+
 def parse_a2ui_nodes(raw_json: str | None) -> tuple[list[dict[str, Any]], list[str]]:
     """A2UI 펜스 본문을 `(정상 컴포넌트 dict 목록, 깨진/미완성 조각 목록)`으로 파싱한다."""
     trimmed = str(raw_json or "").strip()
     if not trimmed:
         return [], []
 
-    # 1) 표준 단일 JSON / 배열 / {"components": [...]} 빠른 경로
+    # 1) 표준 단일 JSON / 배열 / {"components": [...]} (+ JS식 문자열 연결 복구) 빠른 경로
     try:
-        parsed = json.loads(trimmed)
+        parsed = _try_parse_json(trimmed)
         nodes: list[dict[str, Any]] = []
         _append_parsed_value(parsed, nodes)
         if nodes or isinstance(parsed, (dict, list)):
@@ -110,7 +160,13 @@ def parse_a2ui_nodes(raw_json: str | None) -> tuple[list[dict[str, Any]], list[s
     except Exception:
         pass
 
-    # 2) 관대한 연속 JSON 스캔 (JSONL, 공백 구분 객체, 들여쓴 다중 줄 객체, 부분 손상 허용)
+    # 2) 최상위 배열이 부분 손상된 경우 껍데기를 벗겨 내부 정상 카드를 개별 복구
+    if trimmed.startswith("["):
+        inner = trimmed[1:-1].strip() if trimmed.endswith("]") else trimmed[1:].strip()
+        if inner.startswith("{"):
+            return parse_a2ui_nodes(inner)
+
+    # 3) 관대한 연속 JSON 스캔 (JSONL, 공백 구분 객체, 들여쓴 다중 줄 객체, 부분 손상 허용)
     nodes = []
     broken: list[str] = []
     length = len(trimmed)
@@ -127,7 +183,7 @@ def parse_a2ui_nodes(raw_json: str | None) -> tuple[list[dict[str, Any]], list[s
             if end_idx != -1:
                 fragment = trimmed[i : end_idx + 1]
                 try:
-                    parsed_frag = json.loads(fragment)
+                    parsed_frag = _try_parse_json(fragment)
                     before = len(nodes)
                     _append_parsed_value(parsed_frag, nodes)
                     if len(nodes) == before and not isinstance(parsed_frag, (dict, list)):

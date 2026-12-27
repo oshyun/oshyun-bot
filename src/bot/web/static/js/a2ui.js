@@ -317,13 +317,68 @@ function _nextA2uiLineStart(str, fromIdx) {
   return -1;
 }
 
+function _mergeJsStringConcat(str) {
+  let out = '';
+  let i = 0;
+  const len = str.length;
+  while (i < len) {
+    if (str[i] === '"') {
+      out += '"';
+      i++;
+      while (i < len) {
+        const ch = str[i];
+        if (ch === '\\' && i + 1 < len) {
+          out += ch + str[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === '"') {
+          let j = i + 1;
+          while (j < len && (str[j] === ' ' || str[j] === '\t' || str[j] === '\r' || str[j] === '\n')) j++;
+          if (j < len && str[j] === '+') {
+            j++;
+            while (j < len && (str[j] === ' ' || str[j] === '\t' || str[j] === '\r' || str[j] === '\n')) j++;
+            if (j < len && str[j] === '"') {
+              i = j + 1;
+              continue;
+            }
+          }
+          out += '"';
+          i++;
+          break;
+        }
+        out += ch;
+        i++;
+      }
+    } else {
+      out += str[i];
+      i++;
+    }
+  }
+  return out;
+}
+
+function _tryParseA2uiJson(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    if (raw.includes('+')) {
+      const merged = _mergeJsStringConcat(raw);
+      if (merged !== raw) {
+        return JSON.parse(merged);
+      }
+    }
+    throw new Error('invalid json');
+  }
+}
+
 function parseA2uiNodesAndFallbacks(rawJson) {
   const trimmed = String(rawJson || '').trim();
   if (!trimmed) return { nodes: [], fallbacks: [] };
 
-  // 1) 표준 단일 JSON / 배열 / {"components": [...]} 빠른 경로
+  // 1) 표준 단일 JSON / 배열 / {"components": [...]} (+ JS식 문자열 연결 복구) 빠른 경로
   try {
-    const parsed = JSON.parse(trimmed);
+    const parsed = _tryParseA2uiJson(trimmed);
     const nodes = [];
     _appendParsedA2uiValue(parsed, nodes);
     if (nodes.length > 0 || (parsed && typeof parsed === 'object')) {
@@ -331,7 +386,15 @@ function parseA2uiNodesAndFallbacks(rawJson) {
     }
   } catch (_) {}
 
-  // 2) 관대한 연속 JSON 스캔 (JSONL, 공백 구분 객체, 들여쓴 다중 줄 객체, 부분 손상 허용)
+  // 2) 최상위 배열이 부분 손상된 경우 껍데기를 벗겨 내부 정상 카드를 개별 복구
+  if (trimmed.startsWith('[')) {
+    const inner = trimmed.endsWith(']') ? trimmed.slice(1, -1).trim() : trimmed.slice(1).trim();
+    if (inner && inner.startsWith('{')) {
+      return parseA2uiNodesAndFallbacks(inner);
+    }
+  }
+
+  // 3) 관대한 연속 JSON 스캔 (JSONL, 공백 구분 객체, 들여쓴 다중 줄 객체, 부분 손상 허용)
   const nodes = [];
   const fallbacks = [];
   const len = trimmed.length;
@@ -347,7 +410,7 @@ function parseA2uiNodesAndFallbacks(rawJson) {
       if (endIdx !== -1) {
         const slice = trimmed.slice(i, endIdx + 1);
         try {
-          const parsedFrag = JSON.parse(slice);
+          const parsedFrag = _tryParseA2uiJson(slice);
           const before = nodes.length;
           _appendParsedA2uiValue(parsedFrag, nodes);
           if (nodes.length === before && !(parsedFrag && typeof parsedFrag === 'object')) {
