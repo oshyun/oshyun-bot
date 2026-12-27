@@ -18,6 +18,7 @@ class AndroidJsBridge(
     private val onStartNativeSpeechInput: () -> Unit,
     private val onSetKeepScreenOn: (enabled: Boolean) -> Unit,
     private val onPasteClipboardImage: () -> Unit,
+    private val onSetPullToRefreshEnabled: (enabled: Boolean) -> Unit,
 ) {
     @JavascriptInterface
     fun isNativeApp(): Boolean = true
@@ -61,6 +62,11 @@ class AndroidJsBridge(
     @JavascriptInterface
     fun setKeepScreenOn(enabled: Boolean) {
         onSetKeepScreenOn(enabled)
+    }
+
+    @JavascriptInterface
+    fun setPullToRefreshEnabled(enabled: Boolean) {
+        onSetPullToRefreshEnabled(enabled)
     }
 
     @JavascriptInterface

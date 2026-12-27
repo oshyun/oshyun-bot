@@ -44,6 +44,11 @@ body.android-native .ptr-indicator:not(.from-bottom) {
   top: 80px;
 }
 
+/* 네이티브 SwipeRefreshLayout 활성 시 웹 커스텀 PTR 인디케이터 숨김 */
+body.android-native.native-ptr-enabled .ptr-indicator {
+  display: none !important;
+}
+
 body.android-native .conn-banner {
   top: 78px;
 }

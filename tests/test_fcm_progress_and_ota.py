@@ -336,6 +336,30 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
             main_kt = fh.read()
         self.assertIn("WindowInsetsCompat.CONSUMED", main_kt)
         self.assertIn("wasNetworkLost", main_kt)
+        self.assertIn("SwipeRefreshLayout", main_kt)
+        self.assertIn("setOnChildScrollUpCallback", main_kt)
+        self.assertIn("onNativeRefresh", main_kt)
+
+        with open(os.path.join(android_dir, "AndroidJsBridge.kt"), "r", encoding="utf-8") as fh:
+            bridge_kt = fh.read()
+        self.assertIn("fun setPullToRefreshEnabled(", bridge_kt)
+
+        gradle_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "android", "app", "build.gradle.kts",
+        )
+        with open(gradle_path, "r", encoding="utf-8") as fh:
+            gradle_kts = fh.read()
+        self.assertIn("androidx.swiperefreshlayout:swiperefreshlayout", gradle_kts)
+
+        self.assertIn("native-ptr-enabled", css)
+        self.assertIn("onNativeRefresh", notif_js)
+
+        with open(os.path.join(static_dir, "js", "gestures.js"), "r", encoding="utf-8") as fh:
+            gestures_js = fh.read()
+        self.assertIn("setPullToRefreshEnabled", gestures_js)
+        self.assertIn("native-ptr-enabled", gestures_js)
+        self.assertIn("syncNativePullToRefresh", gestures_js)
 
         with open(os.path.join(static_dir, "css", "layout-topbar.css"), "r", encoding="utf-8") as fh:
             topbar_css = fh.read()

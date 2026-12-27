@@ -269,6 +269,83 @@ function initPullToRefresh() {
     }
   }
 
+  function isPtrBlockedByOverlay() {
+    const sidebar = document.getElementById('room-sidebar');
+    const masterSidebar = document.getElementById('master-sidebar');
+    const threadPanel = document.getElementById('thread-slide-panel');
+    const noteViewer = document.getElementById('note-viewer-panel');
+    return (
+      isAnyBlockingOverlayOpen() ||
+      Boolean(sidebar && (sidebar.classList.contains('open') || sidebar.classList.contains('select-mode'))) ||
+      Boolean(window.innerWidth <= 1024 && masterSidebar && masterSidebar.classList.contains('open')) ||
+      Boolean(threadPanel && threadPanel.classList.contains('open')) ||
+      Boolean(noteViewer && noteViewer.classList.contains('open'))
+    );
+  }
+
+  function isPtrInteractiveTarget(target) {
+    return Boolean(
+      target &&
+      target.closest &&
+      target.closest(
+        'textarea, input, select, button, a, pre, code, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
+      )
+    );
+  }
+
+  const hasNativePtr = (
+    typeof isAndroidNativeApp === 'function' &&
+    isAndroidNativeApp() &&
+    window.OshyunAndroid &&
+    typeof window.OshyunAndroid.setPullToRefreshEnabled === 'function'
+  );
+  if (hasNativePtr) {
+    if (document.body) {
+      document.body.classList.add('native-ptr-enabled');
+    }
+    let lastNativePtrEnabled = null;
+    const pushNativePtrState = (enabled) => {
+      const next = Boolean(enabled);
+      if (lastNativePtrEnabled === next) return;
+      lastNativePtrEnabled = next;
+      try {
+        window.OshyunAndroid.setPullToRefreshEnabled(next);
+      } catch (_) {}
+    };
+    const syncNativePtrState = (target) => {
+      if (isPtrBlockedByOverlay() || isPtrInteractiveTarget(target)) {
+        pushNativePtrState(false);
+        return;
+      }
+      const scroller = getActiveScrollable(target);
+      if (!scroller) {
+        pushNativePtrState(false);
+        return;
+      }
+      pushNativePtrState(getScrollTop(scroller) <= 1);
+    };
+    window.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) {
+        pushNativePtrState(false);
+        return;
+      }
+      syncNativePtrState(e.target);
+    }, { passive: true });
+    window.addEventListener('scroll', (e) => {
+      syncNativePtrState(e.target);
+    }, { passive: true, capture: true });
+    const scheduleNativePtrResync = () => {
+      requestAnimationFrame(() => syncNativePtrState(null));
+    };
+    window.addEventListener('touchend', scheduleNativePtrResync, { passive: true });
+    window.addEventListener('touchcancel', scheduleNativePtrResync, { passive: true });
+    window.addEventListener('resize', scheduleNativePtrResync, { passive: true });
+    document.addEventListener('visibilitychange', scheduleNativePtrResync);
+    window.syncNativePullToRefresh = () => syncNativePtrState(null);
+    syncNativePtrState(null);
+    return;
+  }
+
   window.addEventListener('touchstart', (e) => {
     // 단일 터치 제스처일 때 데스크톱/태블릿/모바일 크기와 무관하게 당겨서 새로고침(PTR) 상시 유지
     if (!e.touches || e.touches.length !== 1) {
@@ -282,30 +359,14 @@ function initPullToRefresh() {
     }
 
     // 모바일 사이드바·우측 슬라이드 패널·모달이 열려 있거나 다중 선택 모드이면 무시
-    const sidebar = document.getElementById('room-sidebar');
-    const masterSidebar = document.getElementById('master-sidebar');
-    const threadPanel = document.getElementById('thread-slide-panel');
-    const noteViewer = document.getElementById('note-viewer-panel');
-    if (
-      isAnyBlockingOverlayOpen() ||
-      (sidebar && (sidebar.classList.contains('open') || sidebar.classList.contains('select-mode'))) ||
-      (window.innerWidth <= 1024 && masterSidebar && masterSidebar.classList.contains('open')) ||
-      (threadPanel && threadPanel.classList.contains('open')) ||
-      (noteViewer && noteViewer.classList.contains('open'))
-    ) {
+    if (isPtrBlockedByOverlay()) {
       isEligible = false;
       return;
     }
 
     // 입력창, 컴포저, 모달, 버튼, 코드블록, 슬라이드 패널, 사이드바 등 인터랙티브 영역 터치 시 무시
     const target = e.target;
-    if (
-      target &&
-      target.closest &&
-      target.closest(
-        'textarea, input, select, button, a, pre, code, [contenteditable="true"], .composer-wrap, .topbar, .icon-btn, .btn, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, .image-lightbox, #room-sidebar, .sidebar, #master-sidebar, .master-sidebar, .master-drawer-backdrop, #thread-slide-panel, #note-viewer-panel, .thread-drawer-backdrop'
-      )
-    ) {
+    if (isPtrInteractiveTarget(target)) {
       isEligible = false;
       return;
     }

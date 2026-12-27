@@ -188,6 +188,17 @@ window.OshyunNativeBridge = {
     if (isOpen && typeof currentView !== 'undefined' && currentView === 'chat' && typeof scrollToBottomIfNear === 'function') {
       setTimeout(() => scrollToBottomIfNear(true), 60);
     }
+  },
+  onNativeRefresh() {
+    const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      (typeof socket !== 'undefined' && socket && socket.readyState !== WebSocket.OPEN);
+    if (isOffline) {
+      if (typeof connectWs === 'function') connectWs();
+      if (typeof syncRoomsWithServer === 'function') syncRoomsWithServer().catch(() => {});
+      if (typeof showToast === 'function') showToast('서버에 다시 연결하는 중입니다…');
+      return true;
+    }
+    return false;
   }
 };
 

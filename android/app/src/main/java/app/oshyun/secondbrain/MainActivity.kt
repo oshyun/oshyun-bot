@@ -52,6 +52,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,7 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: FrameLayout
+    private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private lateinit var webView: RichContentWebView
     private lateinit var splashOverlay: View
     private lateinit var offlineOverlay: View
@@ -80,6 +82,13 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoReloadMs = 0L
     private var lastImeVisible: Boolean? = null
     private var lastBackPressedMs = 0L
+    @Volatile
+    private var webCanPullToRefresh = true
+    private val resetRefreshSpinnerRunnable = Runnable {
+        if (::swipeRefreshLayout.isInitialized) {
+            swipeRefreshLayout.isRefreshing = false
+        }
+    }
 
     private var pendingSharedPayload: SharedPayload? = null
     private var pendingVoiceShortcut = false
@@ -190,11 +199,21 @@ class MainActivity : AppCompatActivity() {
                 handleOpenedImageStreams(openedStreams)
             }
         }
+        swipeRefreshLayout = SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
+            setProgressBackgroundColorSchemeColor(Color.WHITE)
+            setOnChildScrollUpCallback { _, _ -> !canNativeSwipeRefresh() }
+            setOnRefreshListener { handleNativeSwipeRefresh() }
+        }
         splashOverlay = buildSplashOverlay()
         offlineOverlay = buildOfflineOverlay()
 
-        rootContainer.addView(
+        swipeRefreshLayout.addView(
             webView,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        rootContainer.addView(
+            swipeRefreshLayout,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         rootContainer.addView(
@@ -253,6 +272,7 @@ class MainActivity : AppCompatActivity() {
             onStartNativeSpeechInput = { runOnUiThread { launchNativeSpeechInput() } },
             onSetKeepScreenOn = { enabled -> runOnUiThread { updateKeepScreenOn(enabled) } },
             onPasteClipboardImage = { runOnUiThread { pasteClipboardImagesAsync() } },
+            onSetPullToRefreshEnabled = { enabled -> webCanPullToRefresh = enabled },
         )
         webView.addJavascriptInterface(bridge, "OshyunAndroid")
 
@@ -301,6 +321,7 @@ class MainActivity : AppCompatActivity() {
                 val isLoginPage = loadedPath.startsWith("/login")
                 val isReady = !hasMainFrameError && !isErrorPage && !isLoginPage
                 pageLoadedOnce = isReady
+                stopNativeRefreshSpinner()
                 CookieManager.getInstance().flush()
                 if (!hasMainFrameError && !isErrorPage) {
                     hideSplashOverlay()
@@ -311,7 +332,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (!isReady) {
                     AppState.activeRoomId = ""
+                    webCanPullToRefresh = false
                 } else {
+                    webCanPullToRefresh = true
                     AppState.pruneStaleRunningRooms(applicationContext)
                     syncFcmTokenWithServer()
                     if (!checkedUpdateOnLaunch) {
@@ -343,6 +366,8 @@ class MainActivity : AppCompatActivity() {
                     hasMainFrameError = true
                     wasNetworkLost = true
                     pageLoadedOnce = false
+                    webCanPullToRefresh = false
+                    stopNativeRefreshSpinner()
                     AppState.activeRoomId = ""
                     splashOverlay.visibility = View.GONE
                     resetOfflineRetryButton()
@@ -528,6 +553,9 @@ class MainActivity : AppCompatActivity() {
         AppState.isForeground = false
         AppState.activeRoomId = ""
         unregisterNetworkCallback()
+        stopNativeRefreshSpinner()
+        swipeRefreshLayout.setOnRefreshListener(null)
+        swipeRefreshLayout.setOnChildScrollUpCallback(null)
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         webView.destroy()
@@ -615,6 +643,46 @@ class MainActivity : AppCompatActivity() {
         container.addView(desc)
         container.addView(retryBtn)
         return container
+    }
+
+    private fun canNativeSwipeRefresh(): Boolean {
+        return pageLoadedOnce &&
+            !hasMainFrameError &&
+            offlineOverlay.visibility != View.VISIBLE &&
+            splashOverlay.visibility != View.VISIBLE &&
+            webCanPullToRefresh &&
+            !webView.canScrollVertically(-1)
+    }
+
+    private fun handleNativeSwipeRefresh() {
+        performNativeHaptic("tick")
+        swipeRefreshLayout.removeCallbacks(resetRefreshSpinnerRunnable)
+        if (hasMainFrameError || offlineOverlay.visibility == View.VISIBLE) {
+            swipeRefreshLayout.isRefreshing = false
+            triggerOfflineRetry()
+            return
+        }
+        if (!pageLoadedOnce) {
+            swipeRefreshLayout.postDelayed(resetRefreshSpinnerRunnable, 5000L)
+            webView.reload()
+            return
+        }
+        webView.evaluateJavascript(
+            "Boolean(window.OshyunNativeBridge && window.OshyunNativeBridge.onNativeRefresh && window.OshyunNativeBridge.onNativeRefresh())"
+        ) { result ->
+            if (result == "true") {
+                swipeRefreshLayout.postDelayed(resetRefreshSpinnerRunnable, 450L)
+            } else {
+                swipeRefreshLayout.postDelayed(resetRefreshSpinnerRunnable, 8000L)
+                webView.reload()
+            }
+        }
+    }
+
+    private fun stopNativeRefreshSpinner() {
+        if (!::swipeRefreshLayout.isInitialized) return
+        swipeRefreshLayout.removeCallbacks(resetRefreshSpinnerRunnable)
+        swipeRefreshLayout.isRefreshing = false
     }
 
     private fun triggerOfflineRetry() {
