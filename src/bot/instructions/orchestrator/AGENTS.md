@@ -17,7 +17,7 @@
 | 볼트·할일·금융·건강·스킨케어·악보·메일·캘린더 | `session-ctl spawn` | `__expert_vault__` | `gemini-helium` / `low\|medium` |
 | 정기 스케줄 (`314766`,`ba182d`,`dd1d02`) / `master-dreaming` | `session-ctl spawn` | `__expert_vault__` / `__core__` | `gemini-helium` / `low\|medium` |
 | 봇 버그·UI·APK·지침·필터·토큰버닝 | `session-ctl spawn` | `__expert_coding__` | `gemini-helium` / `medium` |
-| 전체 리뷰·대형 리팩토링·아키텍처·명시 네온 | `session-ctl spawn` | `__expert_coding__` | `gemini-4-neon` / `medium\|high` |
+| 복합·네이티브 버그·전체 리뷰·대형 리팩토링·아키텍처·명시 네온 | `session-ctl spawn` | `__expert_coding__` | `gemini-4-neon` / `medium` (반복 실패·재발 시 `high`) |
 | 독립 다중 도메인 동시 요청 | `session-ctl fanout --tasks-json '[...]'` | 각 대상 분리 | 항목별 지정 |
 
 ## 3. 예시 (Few-Shot)

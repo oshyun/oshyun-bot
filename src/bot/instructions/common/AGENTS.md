@@ -15,4 +15,4 @@
 
 ## 2. 계층 귀속 & 모델 배정
 - `__core__`(마스터)·`__expert_coding__`(봇개발, 직접 열람/수정 금지): 순수 위임(`--parent` 자신). `__expert_vault__`(세컨브레인): 볼트·스킨케어·악보·메일·캘린더 통합. `__custom_*__`: 동적 라우팅 자동 등록. 메모리 리밸런싱: `--parent <자기방ID>`.
-- 모델: 볼트 단순 조회 `gemini-helium (low)` / 일반·코딩 기본 `gemini-helium (medium)` / 복잡 코딩 `gemini-4-neon (medium)`·`gemini-helium (high)`.
+- 모델: 볼트 단순 조회 `gemini-helium (low)` / 일반·코딩 기본 `gemini-helium (medium)` / 복합·네이티브 버그·복잡 코딩 초동 `gemini-4-neon (medium)` (반복 실패·재발 시 `gemini-4-neon (high)` 승격).

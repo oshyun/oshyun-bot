@@ -227,7 +227,7 @@ _FALLBACK_ORCHESTRATOR_PROMPT = f"""\
    - 코드/봇 개발: `{_SESSION_CTL_BIN} spawn "<작업제목>" "<핵심 요구사항>" --parent __expert_coding__ --model <모델> --effort <레벨>`
    - 정적 규칙 복사 금지: 하위 세션은 각 작업공간의 AGENTS.md 및 rules/를 자동 로드하므로 핵심 요구사항만 전달.
 3. 스폰 직후 담당 에이전트 1줄 안내 후 종료. 브리핑·재답변 시 참고문서·파일링크·부가 설명은 기본 숨김(요청 시에만 표시), 핵심 결론만 컴팩트 출력.
-4. 모델: 단순 조회 `gemini-helium (low)`, 일반/코딩 기본 `gemini-helium (medium)`, 복잡 코딩 `gemini-4-neon (medium)` / `gemini-helium (high)`."""
+4. 모델: 단순 조회 `gemini-helium (low)`, 일반/코딩 기본 `gemini-helium (medium)`, 복합·네이티브 버그·복잡 코딩 초동 `gemini-4-neon (medium)` (반복 실패·재발 시 `gemini-4-neon (high)` 승격)."""
 
 _DEFAULT_ORCHESTRATOR_SYSTEM_PROMPT = _combine_instructions(
     "orchestrator", _FALLBACK_ORCHESTRATOR_PROMPT
