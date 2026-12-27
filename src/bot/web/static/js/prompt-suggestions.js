@@ -16,8 +16,8 @@ function getTimePromptSlotLabel() {
 }
 
 function _isCurrentRoomEmptyForPrompts() {
-  if (typeof rooms === 'undefined' || !currentRoomId) return true;
-  const room = rooms.find(r => r && r.id === currentRoomId);
+  if (typeof chatRooms === 'undefined' || !Array.isArray(chatRooms) || !currentRoomId) return true;
+  const room = chatRooms.find(r => r && r.id === currentRoomId);
   if (!room) return true;
   const msgs = Array.isArray(room.messages) ? room.messages : [];
   const hasLazy = Array.isArray(room.lazyContainers) && room.lazyContainers.length > 0;
@@ -57,6 +57,7 @@ function renderTimePromptChips() {
     <button
       type="button"
       class="time-prompt-chip"
+      onpointerdown="event.preventDefault()"
       onclick="onTimePromptChipClick(${idx})"
       title="${escapeHtml(it.prompt || it.title || '')}"
     >${escapeHtml(it.title || it.tag || '추천')}</button>
@@ -104,9 +105,9 @@ async function loadTimePromptSuggestions(force = false) {
         _timePromptFetchedAt = Date.now();
         renderTimePromptChips();
         if (typeof _isCurrentRoomEmptyForPrompts === 'function' && _isCurrentRoomEmptyForPrompts()) {
-          const msgWrap = document.getElementById('messages');
-          if (msgWrap && msgWrap.querySelector('.empty-state') && typeof renderMessages === 'function') {
-            renderMessages();
+          const msgWrap = document.getElementById('messages-container');
+          if (msgWrap && msgWrap.querySelector('.empty-state') && typeof renderMessagesForCurrentRoom === 'function') {
+            renderMessagesForCurrentRoom();
           }
         }
       }
