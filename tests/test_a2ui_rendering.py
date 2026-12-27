@@ -463,6 +463,50 @@ if (sent[1] !== '오늘 루틴 완료') throw new Error('Simple action broken: '
         self.assertIn('aria-label="배포 완료 알림"', html)
         self.assertIn("엔벨로프 정상", html)
 
+    def test_js_string_concat_in_json_recovers_in_fe_and_be(self):
+        raw = (
+            '[\n'
+            '  {"c":"callout","d":{"t":"tip","title":"A2UI 갱신 완료","m":"완료"}},\n'
+            '  {"c":"kv","d":{"title":"핵심 변경","items":[\n'
+            '    {"k":"공통·웹 지침","v":"{" + "\\"c\\":\\"타입\\",\\"d\\":{...}" + "} 규칙만 남김","badge":"경량화"},\n'
+            '    {"k":"표기 보존","v":"1 + 2 = 3"}\n'
+            '  ]}}\n'
+            ']'
+        )
+        nodes, broken = parse_a2ui_nodes(raw)
+        self.assertEqual(len(broken), 0)
+        self.assertEqual(len(nodes), 2)
+        self.assertEqual(
+            nodes[1]["d"]["items"][0]["v"],
+            '{"c":"타입","d":{...}} 규칙만 남김',
+        )
+        self.assertEqual(nodes[1]["d"]["items"][1]["v"], "1 + 2 = 3")
+
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("a2ui-callout is-tip", html)
+        self.assertIn("a2ui-kv", html)
+        self.assertIn("규칙만 남김", html)
+        self.assertIn("1 + 2 = 3", html)
+        self.assertNotIn("<pre>", html)
+        self.assertNotIn("a2ui-fallback-raw", html)
+
+    def test_partial_broken_array_recovers_valid_items(self):
+        raw = (
+            '[\n'
+            '  {"c":"callout","d":{"t":"tip","title":"정상 카드","m":"유지됨"}},\n'
+            '  {"c":"kv","d":{"title":"깨짐" invalid <script>x</script>}}\n'
+            ']'
+        )
+        nodes, broken = parse_a2ui_nodes(raw)
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["d"]["title"], "정상 카드")
+        self.assertEqual(len(broken), 1)
+
+        html = self._render_markdown(f"```a2ui\n{raw}\n```")
+        self.assertIn("정상 카드", html)
+        self.assertIn("a2ui-fallback-raw", html)
+        self.assertNotIn("<script>", html)
+
 
 if __name__ == "__main__":
     unittest.main()

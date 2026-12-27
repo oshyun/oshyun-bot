@@ -9,6 +9,7 @@ description: oshyun-bot A2UI v1.0 선언적 카드 스키마 및 작성 가이�
 
 ## 기본 규칙
 - **항상 `{"c":"타입","d":{...}}` 래퍼**를 사용한다. 단일 객체, JSON 배열 `[...]`, JSONL(줄바꿈 연속 객체), `{"components":[...]}` 또는 A2UI v1.0 엔벨로프(`agent_to_renderer` / `createSurface` / `updateComponents`)를 지원한다.
+- **순수 JSON만 출력**: 문자열 값에 JS식 `+` 연결(`"a" + "b"`) 금지. 큰따옴표는 반드시 `\"`로만 이스케이프한다.
 - **`table` 컴포넌트 금지**: 비교·일정·요약은 `kv` 또는 `steps`를 사용한다.
 - **컴팩트 원칙**: 중복 요약 카드 및 사용자가 요청하지 않은 `accordion` 금지.
 - **복수 선택/수정**: 삭제·읽음 등 복수 선택 목록은 `steps`(`selectable:true`, `items[].id`, `actions`)를 사용하고, 복수 수정 제안 시 `[전부 다 수정]` 버튼을 포함한다.
