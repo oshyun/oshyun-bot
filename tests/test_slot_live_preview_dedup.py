@@ -1,4 +1,4 @@
-"""실시간 슬롯 미리보기(_buildSlotLivePreviewHtml)의 중복 명령 표시 방지 테스트."""
+"""실시간 슬롯 미리보기(_buildSlotLivePreviewHtml)가 도구 목록 없이 현재 실행 1줄 헤더와 충돌하지 않는지 검증."""
 
 import json
 import os
@@ -25,7 +25,7 @@ def _extract_fn(source: str, name: str) -> str:
 
 
 class TestSlotLivePreviewDedup(unittest.TestCase):
-    def test_deduplicates_identical_steps_and_excludes_active_feed(self):
+    def test_preview_omits_extra_tool_lines_leaving_single_header_line(self):
         with open(FLAT_RENDER_JS, encoding="utf-8") as f:
             src = f.read()
         fn_code = _extract_fn(src, "_buildSlotLivePreviewHtml")
@@ -38,11 +38,12 @@ const getRoomById = () => null;
 const roomLiveStates = {{
   'child-1': {{
     isRunning: true,
-    feed: 'run_command: cd /Users/user/repos/oshyun-bot-wt-fix-test',
-    streamText: '전체 단위 테스트 완료를 대기 중입니다.',
+    feed: 'read_file: check_ota_sync.sh',
+    streamText: '빌드·OTA 배포 완료를 대기 중입니다.',
     steps: [
-      {{ title: 'run_command: cd /Users/user/repos/oshyun-bot-wt-fix-test', status: 'running' }},
-      {{ title: 'run_command: cd /Users/user/repos/oshyun-bot-wt-fix-test', status: 'running' }},
+      {{ title: 'run_command: cd /Users/user/repos/oshyun-bot-wt-android-swipe-refresh &&', status: 'done' }},
+      {{ title: 'run_command: git -C /Users/user/repos/oshyun-bot-wt-android-swipe-refresh', status: 'done' }},
+      {{ title: 'read_file: check_ota_sync.sh', status: 'running' }},
     ],
   }},
   'child-2': {{
@@ -50,7 +51,6 @@ const roomLiveStates = {{
     feed: 'edit_file: foo.py',
     streamText: '',
     steps: [
-      {{ title: 'read_file: a.py', status: 'done' }},
       {{ title: 'read_file: a.py', status: 'done' }},
       {{ title: 'read_file: b.py', status: 'done' }},
       {{ title: 'edit_file: foo.py', status: 'running' }},
@@ -66,15 +66,14 @@ console.log(JSON.stringify({{
         proc = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
         out = json.loads(proc.stdout)
 
-        # case1: 헤더(liveFeed)와 동일한 run_command 2건은 미리보기에서 모두 제거되고 streamText만 남아야 함
+        # case1: 도구 줄 목록(.slot-live-steps-list)은 렌더링되지 않고 스트리밍 응답만 남아야 함
         self.assertNotIn("slot-live-steps-list", out["case1"])
-        self.assertNotIn("run_command: cd /Users/user/repos/oshyun-bot-wt-fix-test", out["case1"])
-        self.assertIn("전체 단위 테스트 완료를 대기 중입니다.", out["case1"])
+        self.assertNotIn("run_command:", out["case1"])
+        self.assertNotIn("read_file:", out["case1"])
+        self.assertIn("빌드·OTA 배포 완료를 대기 중입니다.", out["case1"])
 
-        # case2: 헤더(edit_file: foo.py)와 중복 항목(read_file: a.py)이 정리되어 고유한 이전 단계만 1회씩 표시
-        self.assertEqual(out["case2"].count("read_file: a.py"), 1)
-        self.assertEqual(out["case2"].count("read_file: b.py"), 1)
-        self.assertNotIn("edit_file: foo.py", out["case2"])
+        # case2: 스트리밍 응답이 없으면 미리보기 영역은 비어야 함 (상단 liveFeed 1줄만 표시)
+        self.assertEqual(out["case2"], "")
 
 
 if __name__ == "__main__":
