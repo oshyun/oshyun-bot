@@ -14,8 +14,10 @@ from aiohttp.test_utils import AioHTTPTestCase
 
 from bot.web.prompt_suggestions import (
     KST,
+    _extract_a2ui_context,
     _is_usable_user_prompt,
     extract_time_slot_suggestions,
+    generate_followup_suggestions,
     register_prompt_suggestions_routes,
     resolve_kst_time_slot,
 )
@@ -128,6 +130,111 @@ class PromptSuggestionsApiTests(AioHTTPTestCase):
         self.assertEqual(resp_hour.status, 400)
         resp_limit = await self.client.get("/api/prompts/suggestions?limit=abc")
         self.assertEqual(resp_limit.status, 400)
+
+    def test_extract_a2ui_context_strips_blocks_and_collects_hints(self) -> None:
+        raw = (
+            "핵심 요약입니다.\n"
+            "```a2ui\n"
+            '{"c":"steps","d":{"title":"미열람 메일","selectable":true,'
+            '"items":[{"k":"영수증 안내"}],"actions":[{"lbl":"선택 삭제"}]}}\n'
+            "```\n"
+            "진행할까요?"
+        )
+        ctx = _extract_a2ui_context(raw)
+        self.assertNotIn("```a2ui", ctx["plain_text"])
+        self.assertIn("핵심 요약입니다.", ctx["plain_text"])
+        self.assertTrue(ctx["has_selectable_steps"])
+        self.assertTrue(ctx["has_actions"])
+        self.assertIn("미열람 메일", ctx["titles"])
+        self.assertIn("영수증 안내", ctx["titles"])
+        self.assertIn("선택 삭제", ctx["action_labels"])
+
+    def test_generate_followup_suggestions_empty_and_domain_matching(self) -> None:
+        empty_res = generate_followup_suggestions([])
+        self.assertTrue(empty_res["ok"])
+        self.assertEqual(empty_res["mode"], "followup")
+        self.assertEqual(empty_res["suggestions"], [])
+
+        skincare_res = generate_followup_suggestions([
+            {"role": "user", "text": "오늘 저녁 PM 스킨케어 루틴 추천해줘"},
+            {"role": "assistant", "text": "약콩 토너 -> 바쿠치올 5% -> 에스트라 크림 순서입니다."},
+        ], limit=4)
+        self.assertTrue(skincare_res["ok"])
+        self.assertEqual(skincare_res["label"], "이어서")
+        self.assertGreaterEqual(len(skincare_res["suggestions"]), 2)
+        self.assertLessEqual(len(skincare_res["suggestions"]), 4)
+        self.assertEqual(skincare_res["suggestions"][0]["tag"], "스킨케어")
+
+    def test_generate_followup_suggestions_a2ui_and_error_signals(self) -> None:
+        a2ui_res = generate_followup_suggestions([
+            {"role": "user", "text": "안 읽은 메일 정리하자"},
+            {
+                "role": "assistant",
+                "text": '```a2ui\n{"c":"steps","d":{"title":"미열람 메일","selectable":true,"items":[{"k":"광고"}]}}\n```',
+            },
+        ], limit=3)
+        self.assertEqual(len(a2ui_res["suggestions"]), 3)
+        self.assertEqual(a2ui_res["suggestions"][0]["source"], "a2ui")
+
+        err_res = generate_followup_suggestions([
+            {"role": "user", "text": "테스트 실행해줘"},
+            {"role": "assistant", "text": "단위 테스트 중 AssertionError 오류가 발생했습니다."},
+        ], limit=4)
+        self.assertEqual(err_res["suggestions"][0]["tag"], "오류 대응")
+
+    async def test_api_followups_post_and_validation(self) -> None:
+        resp = await self.client.post(
+            "/api/prompts/followups",
+            json={
+                "roomId": "room-test",
+                "limit": 3,
+                "turns": [
+                    {"role": "user", "text": "카드 혜택 알려줘"},
+                    {"role": "assistant", "text": "이번 달 카드 실적은 80% 달성했습니다. 더 볼까요?"},
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["mode"], "followup")
+        self.assertEqual(len(data["suggestions"]), 3)
+
+        bad_resp = await self.client.post(
+            "/api/prompts/followups",
+            json={"limit": "bad", "turns": []},
+        )
+        self.assertEqual(bad_resp.status, 400)
+
+    async def test_api_followups_get_from_db(self) -> None:
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        db_path = Path(tmp.name)
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute(
+                "CREATE TABLE messages (room_id TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created_at REAL NOT NULL)"
+            )
+            conn.executemany(
+                "INSERT INTO messages (room_id, role, text, created_at) VALUES (?, ?, ?, ?)",
+                [
+                    ("room-1", "user", "오늘 운동 기록 보여줘", _kst_ts(20, days_ago=0)),
+                    ("room-1", "assistant", "푸시업 30개 기록 확인했습니다.", _kst_ts(20, days_ago=0) + 1),
+                ],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        try:
+            with patch("bot.web.prompt_suggestions.chat_db.CHAT_DB_FILE", db_path):
+                resp = await self.client.get("/api/prompts/followups?room_id=room-1&limit=3")
+        finally:
+            db_path.unlink(missing_ok=True)
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["suggestions"]), 3)
+        self.assertEqual(data["suggestions"][0]["tag"], "운동")
 
 
 if __name__ == "__main__":

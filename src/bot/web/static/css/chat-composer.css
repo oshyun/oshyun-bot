@@ -420,6 +420,11 @@ body.app-ready #sb-initial-skeleton {
   line-height: 1.2;
   white-space: nowrap;
 }
+.time-prompt-badge--followup {
+  border-color: var(--accent);
+  background: var(--accent-soft, #ECFDF5);
+  color: var(--accent-text, var(--accent));
+}
 .time-prompt-scroll {
   display: flex;
   align-items: center;
@@ -450,6 +455,16 @@ body.app-ready #sb-initial-skeleton {
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 .time-prompt-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft, #ECFDF5);
+  color: var(--accent-text, var(--accent));
+}
+.time-prompt-chip--followup {
+  background: var(--bg-subtle);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  color: var(--text-1, var(--text-2));
+}
+.time-prompt-chip--followup:hover {
   border-color: var(--accent);
   background: var(--accent-soft, #ECFDF5);
   color: var(--accent-text, var(--accent));
