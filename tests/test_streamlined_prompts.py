@@ -114,6 +114,7 @@ class TestStreamlinedInstructions(unittest.TestCase):
         self.assertIn("컴팩트", defaults[EXPERT_CODING_ROOM_ID]["childPromptTemplate"])
 
         self.assertTrue(_needs_stale_prompt_refresh("obsid.net 공유 링크와 함께"))
+        self.assertTrue(_needs_stale_prompt_refresh("채팅 보고 시에는 위키링크 `[[노트명]]`·`obsid.net` 공유 링크와 함께"))
         self.assertTrue(_needs_stale_prompt_refresh("gemini-4-hydrogen"))
         self.assertFalse(_needs_stale_prompt_refresh(vault_tpl))
 

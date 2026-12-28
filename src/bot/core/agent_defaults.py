@@ -43,6 +43,10 @@ _STALE_PROMPT_MARKERS: tuple[str, ...] = (
     "gemini-4-argon",
     "gemini-4-hydrogen",
     "obsid.net 공유 링크와 함께",
+    "obsid.net` 공유 링크",
+    "채팅 보고 시에는 위키링크",
+    "세컨브레인 하위 워커 동작 규칙",
+    "마스터 직속 하위 세션 동작 규칙",
     "참고하거나 수정한 볼트 노트는",
     "주입 메모리",
 )
@@ -103,8 +107,9 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("orchestrator"),
             "childPromptTemplate": (
-                "[마스터 직속 규칙] 참고·링크·출처 기본 숨김, 결론만 컴팩트 A2UI 우선 출력. "
-                "볼트는 `_bot/컨텍스트.md` 우선(웹 검색 최소화)."
+                "[마스터 직속 규칙] 사용자가 명시 요청('참고문서'/'출처'/'링크'/'파일명')하기 전에는 "
+                "`참고:`, `[[위키링크]]`, `obsid.net`, `file://`, 수정 파일 목록 출력 절대 금지(기본 숨김). "
+                "결론만 컴팩트 A2UI 우선 출력. 볼트는 `_bot/컨텍스트.md` 우선(웹 검색 최소화)."
             ),
             "injectChildTemplate": False,
             "delegationMode": "pure_orchestrator",
@@ -130,8 +135,10 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childEffort": "medium",
             "systemPrompt": _read_repo_instruction("expert_vault"),
             "childPromptTemplate": (
-                "[세컨브레인 워커] `_bot/컨텍스트.md` 우선 조회·5대 도메인 연동 동기화·표 위키링크 `\\|` 이스케이프. "
-                "채팅 보고는 참고·링크 기본 숨김, 컴팩트 A2UI 우선."
+                "[세컨브레인 워커] `_bot/컨텍스트.md` 우선 조회·5대 도메인 연동 동기화·볼트 `.md` 표 위키링크 `\\|` 이스케이프. "
+                "채팅 응답에서는 사용자가 명시 요청('참고문서'/'출처'/'링크'/'파일명')하기 전에는 "
+                "`참고:`, `[[위키링크]]`, `obsid.net`, `file://`, 수정 파일 목록 출력 절대 금지(기본 숨김). "
+                "결론·핵심 수치만 컴팩트 A2UI 우선 출력."
             ),
             "injectChildTemplate": True,
             "delegationMode": "hybrid",
@@ -159,7 +166,7 @@ def _builtin_defaults() -> dict[str, dict[str, Any]]:
             "childPromptTemplate": (
                 "[봇개발 워커] 고유 워크트리·테스트·`/simplify`·merge·재시작·push 필수. "
                 "`android/` 변경 시(steer 포함) `./scripts/publish_apk.sh`·`./scripts/check_ota_sync.sh` 필수. "
-                "결과만 컴팩트 A2UI 보고."
+                "명시 요청 전에는 참고·파일링크·출처 목록 출력 금지(기본 숨김), 결과만 컴팩트 A2UI 보고."
             ),
             "injectChildTemplate": True,
             "delegationMode": "pure_orchestrator",
