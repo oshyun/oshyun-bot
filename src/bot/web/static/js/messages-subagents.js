@@ -722,7 +722,7 @@ function buildSlotBodyDom(m, meta, isNested = false) {
       <div class="slot-placeholder-top">
         <span class="spinner sm"></span>
         <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
-        ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">이어하기</span>` : ''}
+        ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 방 이어받음</span>` : ''}
       </div>
       <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
     `;
