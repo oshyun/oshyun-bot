@@ -474,29 +474,6 @@
   border-radius: 12px;
 }
 
-.btn-live-abort {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--danger);
-  background: var(--danger-soft);
-  border: 1px solid rgba(229, 72, 77, 0.22);
-  border-radius: 999px;
-  cursor: pointer;
-}
-.btn-live-abort:hover {
-  background: rgba(229, 72, 77, 0.16);
-  border-color: rgba(229, 72, 77, 0.4);
-}
-.btn-live-abort svg.i {
-  width: 11px;
-  height: 11px;
-}
-
 .btn-thread-abort {
   display: inline-flex;
   align-items: center;
