@@ -287,12 +287,13 @@ function initPullToRefresh() {
   }
 
   function getBottomOffset() {
+    const navHeight = document.querySelector('.mobile-tabs')?.offsetHeight || 0;
     if (currentView === 'chat') {
       const comp = document.querySelector('.composer-wrap');
       const compH = comp ? comp.offsetHeight : 0;
-      return compH + 12;
+      return navHeight + compH + 12;
     }
-    return 16;
+    return navHeight + 16;
   }
 
   function calcDampedPullDist(effectiveDy) {
@@ -900,17 +901,28 @@ function initPinchZoomFontSize() {
 }
 
 function initVisualViewportHandler() {
+  // 키보드, 여러 줄 입력, 추천 목록으로 대화 영역 높이가 바뀔 때 하단 고정 상태만 유지한다.
+  const messages = document.getElementById('messages-container');
+  const keepChatPosition = () => {
+    if (currentView !== 'chat' || !messages || window.innerWidth > 1024) return;
+    if (messages.scrollHeight - messages.clientHeight - messages.scrollTop > 1) scrollToBottomIfNear();
+  };
+  if (messages && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(keepChatPosition).observe(messages);
+  }
+
   const updateViewportHeight = () => {
     if (window.visualViewport) {
       const h = window.visualViewport.height;
       document.documentElement.style.setProperty('--app-height', `${h}px`);
       const heightDrop = window.innerHeight - h;
-      const isKbOpen = (window.innerWidth <= 1024 || isTouchOrMobileDevice()) && h < window.innerHeight * 0.85 && heightDrop > 100;
+      // 네이티브에서 이미 키보드 높이를 뺀 경우에도 탭이 다시 나타나지 않게 한다.
+      const isKbOpen = window.OshyunNativeBridge?.imeOpen ??
+        ((window.innerWidth <= 1024 || isTouchOrMobileDevice()) && h < window.innerHeight * 0.85 && heightDrop > 100);
       const wasKbOpen = document.body.classList.contains('kb-open');
       document.body.classList.toggle('kb-open', isKbOpen);
-      if (isKbOpen && currentView === 'chat') {
-        scrollToBottomIfNear(true);
-      }
+      // 레이아웃까지 줄어드는 WebView에서는 스크롤 이벤트가 ResizeObserver보다 먼저 온다.
+      if (isKbOpen || document.activeElement?.id === 'chat-input') keepChatPosition();
       if (isKbOpen && !wasKbOpen) {
         const activeEl = document.activeElement;
         if (activeEl && activeEl.closest && activeEl.closest('.modal-card, .auto-modal, .prompts-center-modal-card') && typeof activeEl.scrollIntoView === 'function') {

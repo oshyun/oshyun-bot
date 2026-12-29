@@ -732,6 +732,12 @@ function cleanCurrentIfUnusedEmpty() {
 }
 
 // ─── 뷰 전환 ───
+// 활성 탭을 다시 눌러도 작성 중인 자동화 양식과 스크롤 위치를 유지한다.
+function selectMobileTab(tab) {
+  const name = tab.getAttribute('aria-controls').slice('view-'.length);
+  if (name !== currentView) switchView(name);
+}
+
 function switchView(viewName) {
   const options = (arguments.length > 1 && arguments[1]) ? arguments[1] : {};
   const prevView = currentView;
@@ -748,13 +754,15 @@ function switchView(viewName) {
   const targetTab = document.getElementById('tab-' + viewName);
   if (targetView) targetView.classList.add('active');
   if (targetTab) targetTab.classList.add('active');
+  document.querySelectorAll('.mobile-tabs button').forEach(tab => {
+    if (tab.getAttribute('aria-controls') === targetView?.id) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  });
 
   const topbar = document.getElementById('topbar');
-  const chatActions = document.getElementById('chat-actions');
   const editHint = document.getElementById('topbar-edit-hint');
   const topbarCustomizer = document.getElementById('topbar-customizer') || document.querySelector('.topbar-customizer');
   if (topbar) topbar.classList.toggle('bordered', viewName !== 'chat');
-  if (chatActions) chatActions.style.display = viewName === 'chat' ? 'flex' : 'none';
   if (editHint) editHint.style.display = viewName === 'chat' ? '' : 'none';
   if (topbarCustomizer) topbarCustomizer.style.display = viewName === 'chat' ? '' : 'none';
   if (viewName !== 'chat') {

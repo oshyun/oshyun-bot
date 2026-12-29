@@ -184,7 +184,7 @@
       const isAct = filterAgentId === a.id;
       return `<button type="button" class="auto-filter-chip ${isAct ? 'active' : ''}" onclick="setAutomationAgentFilter('${esc(a.id)}')">${esc(a.name || a.id)} (${cnt})</button>`;
     }).join('');
-    return `<div class="auto-agent-filter-bar" role="tablist" aria-label="에이전트별 스케줄 필터">${allBtn}${agentBtns}</div>`;
+    return `<div class="auto-agent-filter-bar" data-no-swipe role="tablist" aria-label="에이전트별 스케줄 필터">${allBtn}${agentBtns}</div>`;
   }
 
   function renderSchedules(items) {
@@ -196,9 +196,9 @@
       : items;
     body.innerHTML = `
       <div class="auto-header">
-        <span class="auto-title">등록된 스케줄 (${filtered.length}건${filterAgentId ? ` / 전체 ${items.length}건` : ''})</span>
+        <span class="auto-title">스케줄 (${filtered.length}건${filterAgentId ? ` / 전체 ${items.length}건` : ''})</span>
         <span style="flex:1"></span>
-        <button class="auto-btn" onclick="loadAutomationData()">새로고침</button>
+        <button class="auto-btn auto-refresh" onclick="loadAutomationData()" aria-label="스케줄 새로고침">${ICONS.refresh}<span>새로고침</span></button>
         <button class="auto-btn primary" onclick="toggleScheduleForm()">${showScheduleForm ? '닫기' : '+ 새 스케줄'}</button>
       </div>
       ${renderAgentFilterBar(items)}
@@ -207,17 +207,20 @@
         ? `<div class="auto-empty">${filterAgentId ? `${esc(getAgentLabel(filterAgentId))}에 연결된 스케줄이 없습니다.` : '등록된 스케줄이 없습니다.'}</div>`
         : filtered.map(item => `
           <div class="auto-card" style="margin-bottom: 10px;">
-            <div class="auto-row">
+            <div class="auto-row auto-info">
               <span class="auto-badge ${item.enabled ? 'on' : ''}">${esc(item.statusLabel)}</span>
-              <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? `마스터 → ${esc(item.targetAgentLabel || getAgentLabel(item.targetAgent))}` : '마스터 자율 위임'}</span>
-              <span class="auto-mono">${esc(item.cron)}</span>
-              ${item.model ? `<span class="auto-badge">${esc(item.model)}</span>` : ''}
-              ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}
-              <span style="flex:1"></span>
-              <button class="auto-btn" onclick="openEditScheduleModal('${esc(item.id)}')">수정</button>
-              <button class="auto-btn auto-toggle-btn" onclick="toggleScheduleEnabled('${esc(item.id)}', ${!item.enabled})">${item.enabled ? '일시중지' : '활성화'}</button>
-              <button class="auto-btn" onclick="runScheduleNow('${esc(item.id)}')">▶ 실행</button>
-              <button class="auto-btn danger" onclick="deleteScheduleItem('${esc(item.id)}')">삭제</button>
+              <div class="auto-meta">
+                <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? `마스터 → ${esc(item.targetAgentLabel || getAgentLabel(item.targetAgent))}` : '마스터 자율 위임'}</span>
+                <span class="auto-mono">${esc(item.cron)}</span>
+                ${item.model ? `<span class="auto-badge">${esc(item.model)}</span>` : ''}
+                ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}
+              </div>
+              <div class="auto-actions">
+                <button class="auto-btn" onclick="openEditScheduleModal('${esc(item.id)}')">수정</button>
+                <button class="auto-btn auto-toggle-btn" onclick="toggleScheduleEnabled('${esc(item.id)}', ${!item.enabled})">${item.enabled ? '일시중지' : '활성화'}</button>
+                <button class="auto-btn" onclick="runScheduleNow('${esc(item.id)}')">▶ 실행</button>
+                <button class="auto-btn danger" onclick="deleteScheduleItem('${esc(item.id)}')">삭제</button>
+              </div>
             </div>
             <div class="auto-title">${esc(item.description)}</div>
             <div class="auto-sub">${esc(item.prompt)}</div>
@@ -234,7 +237,7 @@
           <button class="auto-tab-btn ${scheduleNlMode ? 'active' : ''}" onclick="setScheduleNlMode(true)">자연어로 등록</button>
           <button class="auto-tab-btn ${!scheduleNlMode ? 'active' : ''}" onclick="setScheduleNlMode(false)">직접 Cron 입력</button>
           <span style="flex:1"></span>
-          <button type="button" class="auto-btn" onclick="addGmailSchedulePresetFromAuto()">📧 Gmail 정기 수신 추가</button>
+          <button type="button" class="auto-btn" onclick="addGmailSchedulePresetFromAuto()">Gmail 정기 수신 추가</button>
         </div>
         ${scheduleNlMode ? `
           <textarea id="auto-nl-input" class="auto-textarea" rows="3" placeholder="예: 매일 아침 8시에 오늘 캘린더 일정과 할 일 요약해줘"></textarea>
@@ -244,9 +247,9 @@
           <textarea id="auto-prompt-input" class="auto-textarea" rows="3" placeholder="에이전트 실행 프롬프트"></textarea>
         `}
         <div class="auto-field-group">
-          <label class="auto-field-label" for="auto-target-agent">권장 위임 에이전트 (마스터 경유)</label>
+          <label class="auto-field-label" for="auto-target-agent">추천 에이전트</label>
           <select id="auto-target-agent" class="auto-select">${buildAgentOptionsHtml(filterAgentId || '__core__')}</select>
-          <span class="auto-field-hint">모든 스케줄은 마스터(__core__)가 먼저 수신해 지정 에이전트에 위임하고 결과를 마스터 방에 보고합니다.</span>
+          <span class="auto-field-hint">마스터가 작업을 맡기고 결과를 마스터 대화에 알려드립니다.</span>
         </div>
         <div class="auto-row" style="justify-content: flex-end;">
           <button class="auto-btn primary" onclick="submitNewSchedule()">등록</button>
@@ -282,9 +285,9 @@
             <textarea id="edit-sched-prompt" class="auto-textarea" rows="4" placeholder="에이전트에게 시킬 작업 지시">${esc(item.prompt)}</textarea>
           </div>
           <div class="auto-field-group">
-            <label class="auto-field-label" for="edit-sched-target-agent">권장 위임 에이전트 (마스터 경유)</label>
+            <label class="auto-field-label" for="edit-sched-target-agent">추천 에이전트</label>
             <select id="edit-sched-target-agent" class="auto-select">${buildAgentOptionsHtml(item.targetAgent || '__core__')}</select>
-            <span class="auto-field-hint">모든 스케줄은 마스터(__core__)가 먼저 수신해 지정 에이전트에 위임하고 결과를 마스터 방에 보고합니다.</span>
+            <span class="auto-field-hint">마스터가 작업을 맡기고 결과를 마스터 대화에 알려드립니다.</span>
           </div>
           <div class="auto-grid-2">
             <div class="auto-field-group">
@@ -308,12 +311,6 @@
       </div>
     `;
   }
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && editingScheduleId) {
-      window.closeEditScheduleModal();
-    }
-  });
 
   window.openEditScheduleModal = async function (id) {
     await ensureModelsLoaded();

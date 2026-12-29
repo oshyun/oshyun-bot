@@ -15,6 +15,8 @@ const ICONS = {
   check: '<svg class="i" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>',
   edit: '<svg class="i" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
   search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  sunrise: '<svg class="i" viewBox="0 0 24 24"><path d="M3 17h18M7 21h10M6 17a6 6 0 0 1 12 0M12 3v4M4 7l2 2m14-2-2 2M2 13h1m18 0h1"/></svg>',
+  pulse: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>',
   terminal: '<svg class="i" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
   globe: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
   link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
@@ -102,10 +104,10 @@ function getSimpleLoadingFeed(rawFeed, isStreaming = false) {
   return '답변을 준비하고 있어요…';
 }
 const CORE_ORCHESTRATOR_SUGGESTIONS = [
-  { tag: '오늘 브리핑', title: '오늘 일정·할 일·메일 한눈에 정리', prompt: '오늘 캘린더 일정과 할 일, 최근 중요 메일을 확인해서 핵심만 간결히 브리핑해줘.' },
-  { tag: '볼트 · 메모', title: '세컨브레인 볼트 최근 노트 요약', prompt: '세컨브레인 볼트에서 최근 수정된 노트와 미정리 메모를 확인해서 요약해줘.' },
-  { tag: '세션 현황', title: '활성 에이전트 및 채팅방 진행 상황', prompt: '현재 열려 있는 모든 하위 에이전트와 채팅방(AGY 세션) 진행 상황을 조회해 브리핑해줘.' },
-  { tag: '봇 개발', title: '봇개발 에이전트에 코드 점검 위임', prompt: '봇개발 에이전트에 현재 리포지토리 상태와 테스트 점검 작업을 위임해줘.' }
+  { tag: '오늘 브리핑', title: '일정과 중요 메일 요약', icon: ICONS.sunrise, prompt: '오늘 캘린더 일정과 할 일, 최근 중요 메일을 확인해서 핵심만 간결히 브리핑해줘.' },
+  { tag: '노트 정리', title: '최근 메모 한눈에 보기', icon: ICONS.file, prompt: '세컨브레인 볼트에서 최근 수정된 노트와 미정리 메모를 확인해서 요약해줘.' },
+  { tag: '작업 현황', title: '에이전트 진행 상황', icon: ICONS.pulse, prompt: '현재 열려 있는 모든 하위 에이전트와 채팅방(AGY 세션) 진행 상황을 조회해 브리핑해줘.' },
+  { tag: '코드 점검', title: '저장소와 테스트 확인', icon: ICONS.terminal, prompt: '봇개발 에이전트에 현재 리포지토리 상태와 테스트 점검 작업을 위임해줘.' }
 ];
 const VIEW_TITLES = { chat: '', vault: '볼트', automation: '자동화', settings: '설정' };
 const DEFAULT_SUGGESTIONS = [

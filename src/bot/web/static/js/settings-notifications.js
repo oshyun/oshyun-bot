@@ -186,11 +186,10 @@ window.OshyunNativeBridge = {
     }, 150);
   },
   onImeChanged(isOpen) {
-    if (document.body) {
-      document.body.classList.toggle('kb-open', Boolean(isOpen));
-    }
+    this.imeOpen = Boolean(isOpen);
+    document.body?.classList.toggle('kb-open', this.imeOpen);
     if (isOpen && typeof currentView !== 'undefined' && currentView === 'chat' && typeof scrollToBottomIfNear === 'function') {
-      setTimeout(() => scrollToBottomIfNear(true), 60);
+      setTimeout(() => scrollToBottomIfNear(), 60);
     }
   },
   onNativeRefresh() {

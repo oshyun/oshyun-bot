@@ -292,6 +292,8 @@ const SETTINGS_VALID_TABS = ['general', 'agent', 'integrations', 'system'];
 
 function switchSettingsTab(tabName) {
   const target = SETTINGS_VALID_TABS.includes(tabName) ? tabName : 'general';
+  const scroller = document.querySelector('#view-settings .page-scroll');
+  if (scroller && window.innerWidth <= 1024) scroller.scrollTop = 0;
   document.querySelectorAll('#settings-tabs-bar .settings-tab-btn').forEach(btn => {
     const active = btn.getAttribute('data-settings-tab') === target;
     btn.classList.toggle('active', active);

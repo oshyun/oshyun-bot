@@ -247,3 +247,61 @@
   border-color: var(--selection-border);
   color: var(--accent-text);
 }
+
+.auto-meta { display: contents; }
+.auto-refresh svg.i { display: none; }
+.auto-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 1024px) {
+  #view-automation { background: var(--bg-subtle); }
+  .auto-wrap { width: 100%; padding: 16px 14px 32px; }
+  .auto-header { border: none; margin-bottom: 12px; padding: 0; }
+  .auto-header .auto-title { font-size: calc(16px * var(--ui-scale)); font-weight: 700; }
+  .auto-header .auto-btn, .auto-form .auto-btn { min-height: 42px; font-size: calc(13px * var(--ui-scale)); border-radius: 12px; }
+  .auto-btn.primary { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .auto-refresh { border: none; padding: 0; width: 42px; }
+  .auto-refresh svg.i { display: block; margin: auto; }
+  .auto-refresh span { display: none; }
+  .auto-agent-filter-bar { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 18px; scrollbar-width: none; }
+  .auto-filter-chip { flex: none; min-height: 38px; font-size: calc(13px * var(--ui-scale)); padding: 0 13px; }
+  .auto-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 16px 16px 8px;
+    border-radius: 18px;
+    box-shadow: var(--shadow-sm);
+    overflow-wrap: anywhere;
+  }
+  .auto-card .auto-title { grid-area: 1 / 1; font-size: calc(17px * var(--ui-scale)); font-weight: 700; }
+  .auto-card .auto-sub { grid-area: 2 / 1 / 3 / -1; font-size: var(--ui-font-size); line-height: 1.55; }
+  .auto-card .auto-info { display: contents; }
+  .auto-info > .auto-badge { grid-area: 1 / 2; align-self: start; }
+  .auto-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-block: 4px; }
+  .auto-meta :is(.auto-badge, .auto-mono) {
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: calc(12px * var(--ui-scale));
+    color: var(--text-3);
+  }
+  .auto-actions {
+    grid-column: 1 / -1;
+    width: 100%;
+    border-top: 1px solid var(--border);
+    justify-content: space-between;
+    gap: 4px;
+    padding-top: 6px;
+  }
+  .auto-actions .auto-btn {
+    min-height: 42px;
+    border: 0;
+    font-size: calc(13px * var(--ui-scale));
+    padding: 4px 6px;
+    background: transparent;
+  }
+  .auto-actions .auto-btn:active { background: var(--bg-subtle); }
+  .auto-modal-backdrop { align-items: flex-end; padding: 0; }
+  .auto-modal { border: none; border-radius: 22px 22px 0 0; padding-bottom: max(18px, var(--safe-bottom)); }
+  .auto-modal .auto-btn, .auto-preset-chip { min-height: 38px; }
+  .auto-textarea, .auto-input, .auto-select { min-width: 0; font-size: 16px; }
+}

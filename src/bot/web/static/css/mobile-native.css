@@ -16,14 +16,9 @@ body.android-native #pwa-install-card {
 
 /* 네이티브 컨테이너(rootContainer)가 이미 systemBars/displayCutout/IME 패딩을 적용하므로
    WebView 내부 env(safe-area-inset-*) 중복 여백을 차단한다. (v1.3.0 즉시 치유 포함) */
-body.android-native .topbar {
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
-  height: auto !important;
-  min-height: 74px !important;
-}
-body.android-native .topbar.bordered {
-  min-height: 52px !important;
+body.android-native {
+  --safe-top: 0px;
+  --safe-bottom: 0px;
 }
 
 body.android-native .sidebar {
@@ -41,7 +36,7 @@ body.android-native:not(.kb-open) .composer-wrap {
 }
 
 body.android-native .ptr-indicator:not(.from-bottom) {
-  top: 80px;
+  top: var(--mobile-header, 52px);
 }
 
 /* 네이티브 오버레이 PTR 활성 시 웹 커스텀 인디케이터 숨김 및 WebView 기본 오버스크롤 차단 */
@@ -54,11 +49,11 @@ body.android-native.native-ptr-enabled .ptr-indicator {
 }
 
 body.android-native .conn-banner {
-  top: 78px;
+  top: var(--mobile-header, 52px);
 }
 
 body.android-native .pinch-font-hud {
-  top: 84px !important;
+  top: calc(var(--mobile-header, 52px) + 6px);
 }
 
 body.android-native:not(.kb-open) #toast {
@@ -150,11 +145,17 @@ body.android-native .composer:focus-within {
     flex-shrink: 0;
   }
 
-  /* 컴포저 아이콘 터치 영역 최소 40×40px 확보 */
-  .composer .icon-btn {
-    min-width: 40px;
-    min-height: 40px;
-  }
+  /* 작은 화면에서도 메모리 계층 이름과 개수를 함께 표시 */
+  .master-sidebar-title { font-size: calc(17px * var(--ui-scale)); }
+  .msb-agent-tabs { overflow-x: auto; scrollbar-width: none; }
+  .msb-agent-tabs .tab { min-height: 40px; }
+  .msb-mem-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .msb-mem-arrow { display: none; }
+  .msb-mem-node { border-radius: 14px; padding: 10px 12px; }
+  .msb-mem-node.active { background: var(--accent-soft); box-shadow: none; }
+  .msb-mem-node-top, .msb-mem-card-text.md { font-size: calc(13px * var(--ui-scale)); }
+  .msb-mem-node-role { font-size: calc(12px * var(--ui-scale)); margin-bottom: 4px; }
+  .msb-mem-actions .btn.sm { min-height: 36px; }
 
   /* 메시지 액션 버튼 터치 여유 확보 & 좁은 화면 줄바꿈 안전화 */
   .msg-actions {
@@ -170,20 +171,5 @@ body.android-native .composer:focus-within {
   /* 모바일에서는 데스크톱 단축키 뱃지 숨김 */
   kbd {
     display: none;
-  }
-
-  /* 모바일 상단바 심플화: 부가 배지 간격·패딩을 줄여 방 제목 가독성 확보 */
-  .topbar {
-    gap: 4px;
-  }
-  .topbar-title-btn {
-    padding: 4px 5px;
-  }
-  .topbar-actions-scroll {
-    gap: 4px;
-  }
-  .thread.is-flat-timeline {
-    padding: 10px 8px 20px;
-    gap: 12px;
   }
 }

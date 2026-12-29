@@ -274,6 +274,7 @@ function _renderEmptyRoomView(container, room) {
     : (timeSuggestions || DEFAULT_SUGGESTIONS.slice(0, 4));
   const cards = items.map((it, idx) => `
     <button class="suggestion" onclick="onSuggestionClick(${idx})">
+      ${isCore ? `<span class="suggestion-symbol" aria-hidden="true">${it.icon}</span>` : ''}
       <div class="s-tag">${escapeHtml(it.tag || (slotLabel ? `${slotLabel} 추천` : '추천'))}</div>
       <div class="s-title">${escapeHtml(it.title)}</div>
     </button>
@@ -298,6 +299,7 @@ function _renderEmptyRoomView(container, room) {
     <div class="empty-state ${isCore ? 'is-master-empty' : ''}">
       <div class="empty-logo">${ICONS.spark}</div>
       ${isCore ? '<div class="empty-master-pill">통합 오케스트레이터 허브</div>' : ''}
+      ${isCore ? '<h2 class="mobile-greeting">무엇을 도와드릴까요?</h2>' : ''}
       <h2>${escapeHtml(emptyTitle)}</h2>
       <p>${escapeHtml(emptyDesc)}</p>
       <div class="suggestions">${cards}</div>

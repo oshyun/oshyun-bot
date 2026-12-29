@@ -23,6 +23,19 @@ class TestStaticHtmlAndThemeSsot(unittest.TestCase):
         dups = {k: v for k, v in Counter(ids).items() if v > 1}
         self.assertEqual(dups, {}, f"중복 DOM id 발견: {dups}")
 
+    def test_mobile_navigation_targets_existing_views(self):
+        """하단 탭은 실제 화면을 한 번씩 가리키고 대화 탭에서 시작한다."""
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        nav = html.split('<nav class="mobile-tabs"', 1)[1].split("</nav>", 1)[0]
+        buttons = re.findall(r"<button[^>]*>", nav)
+        targets = re.findall(r'aria-controls="([^"]+)"', nav)
+        self.assertEqual(targets, ["view-chat", "view-vault", "view-automation", "view-settings"])
+        self.assertCountEqual(targets, re.findall(r'<section id="(view-[^"]+)"', html))
+        self.assertEqual(nav.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', buttons[0])
+        for button in buttons:
+            self.assertIn('onclick="selectMobileTab(this)"', button)
+
     def test_theme_color_enforces_light_mode(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('<meta name="theme-color" content="#FFFFFF">', html)
@@ -76,6 +89,7 @@ const masterCode = fs.readFileSync(process.argv[1], 'utf8');
 const settingsCode = fs.readFileSync(process.argv[2], 'utf8');
 const roomsUiCode = fs.readFileSync(process.argv[3], 'utf8');
 
+const selectTab = masterCode.match(/function selectMobileTab\(tab\)\s*\{[\s\S]*?\n\}/);
 const m1 = masterCode.match(/function switchView\(viewName\)\s*\{[\s\S]*?\n\}/);
 assert(m1, 'switchView missing');
 const m2 = roomsUiCode.match(/const TOPBAR_ACTION_ITEMS = \[[\s\S]*?\];/);
@@ -88,10 +102,17 @@ const sandboxCode = `
 let currentView = 'chat';
 const window = { innerWidth: 390 };
 const document = {
-  querySelectorAll: () => [],
-  getElementById: () => ({ classList: { toggle() {}, add() {}, remove() {} }, style: {} }),
+  querySelectorAll: selector => selector === '.mobile-tabs button' ? tabs : [],
+  getElementById: id => ({ id, classList: { toggle() {}, add() {}, remove() {} }, style: {} }),
   querySelector: () => null,
 };
+const tabs = ['chat', 'vault', 'automation', 'settings'].map(name => ({
+  'aria-controls': 'view-' + name,
+  getAttribute(k) { return this[k]; },
+  setAttribute(k, v) { this[k] = v; },
+  removeAttribute(k) { delete this[k]; },
+}));
+function loadAutomationData() { calls.push('loadAutomationData'); }
 function closeFloatingPopoversAndMenus() { calls.push('closePopovers'); }
 function cleanCurrentIfUnusedEmpty() {}
 function toggleMasterSidebar() {}
@@ -107,13 +128,19 @@ function updateFontSizeUi() { calls.push('updateFontSizeUi'); }
 function updatePtrThresholdUi() { calls.push('updatePtrThresholdUi'); }
 function initSettingsTabs() { calls.push('initSettingsTabs'); }
 function renderTopbarSettingsManager() { calls.push('renderTopbarSettingsManager'); }
+${selectTab[0]}
 ${m1[0]}
 ${m2[0]}
 ${m3[0]}
+selectMobileTab(tabs[2]);
+selectMobileTab(tabs[2]);
 switchView('settings');
-return { calls, items: TOPBAR_ACTION_ITEMS.map(x => x.id), descKeys: Object.keys(TOPBAR_ITEM_DESCS) };
+const active = tabs.filter(t => t['aria-current'] === 'page').map(t => t['aria-controls']);
+return { calls, active, items: TOPBAR_ACTION_ITEMS.map(x => x.id), descKeys: Object.keys(TOPBAR_ITEM_DESCS) };
 `;
 const res = new Function('calls', sandboxCode)(calls);
+assert.deepStrictEqual(res.active, ['view-settings']);
+assert.strictEqual(res.calls.filter(c => c === 'loadAutomationData').length, 1);
 assert(res.calls.includes('closePopovers'));
 assert(res.calls.includes('loadStatusAndSettings'));
 assert(res.calls.includes('loadGoogleAuthStatus'));

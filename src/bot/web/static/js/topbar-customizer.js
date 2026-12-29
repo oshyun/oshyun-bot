@@ -314,6 +314,7 @@ function resetTopbarPreferences() {
 function openTopbarSettingsSection() {
   if (typeof switchView === 'function') {
     switchView('settings');
+    switchSettingsTab('general');
   }
   setTimeout(() => {
     const el = document.getElementById('setting-row-topbar-items');
