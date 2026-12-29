@@ -53,8 +53,18 @@ async function toggleArchiveRoom(roomId, forceState = null) {
   }
 }
 
+function goBackToMasterChat() {
+  if (typeof currentView !== 'undefined' && currentView !== 'chat') {
+    switchView('chat');
+  }
+  if (typeof selectRoom === 'function' && currentRoomId !== CORE_ROOM_ID) {
+    selectRoom(CORE_ROOM_ID);
+  }
+}
+
 function applyMasterModeElements() {
   const isMaster = (currentRoomId === CORE_ROOM_ID);
+  const isInNonChatView = (typeof currentView !== 'undefined' && currentView !== 'chat');
   const viewChat = document.getElementById('view-chat');
   const toggleBtn = document.getElementById('btn-toggle-master-sidebar');
   const memPillBtn = document.getElementById('btn-topbar-memory-pill');
@@ -62,7 +72,7 @@ function applyMasterModeElements() {
   if (viewChat) viewChat.classList.toggle('master-mode', isMaster);
   if (toggleBtn) toggleBtn.style.display = isMaster ? 'inline-flex' : 'none';
   if (memPillBtn) memPillBtn.style.display = 'inline-flex';
-  if (backMasterBtn) backMasterBtn.style.display = isMaster ? 'none' : 'inline-flex';
+  if (backMasterBtn) backMasterBtn.style.display = (!isMaster || isInNonChatView) ? 'inline-flex' : 'none';
   return isMaster;
 }
 
@@ -140,10 +150,142 @@ function getAppropriateMemoryAgentForCurrentContext() {
   return currentMsbAgent || 'master';
 }
 
+const STORAGE_KEY_MSB_PANEL_TAB = 'oshyun_msb_panel_tab_v1';
+let currentMsbPanelTab = 'workspace';
+try {
+  const savedPanelTab = localStorage.getItem(STORAGE_KEY_MSB_PANEL_TAB);
+  if (savedPanelTab && ['workspace', 'vault', 'memory'].includes(savedPanelTab)) {
+    currentMsbPanelTab = savedPanelTab;
+  }
+} catch (_) {}
+
+function switchMsbPanelTab(tab, options = {}) {
+  const normalized = ['workspace', 'vault', 'memory'].includes(tab) ? tab : 'workspace';
+  currentMsbPanelTab = normalized;
+  if (!options || options.persist !== false) {
+    try { localStorage.setItem(STORAGE_KEY_MSB_PANEL_TAB, normalized); } catch (_) {}
+  }
+
+  document.querySelectorAll('#msb-panel-tabs .msb-panel-tab').forEach(btn => {
+    const isActive = btn.dataset.panelTab === normalized;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+  document.querySelectorAll('.msb-panel-pane').forEach(pane => {
+    pane.classList.toggle('active', pane.dataset.panelPane === normalized);
+  });
+
+  const titleEl = document.getElementById('msb-panel-header-title');
+  const countEl = document.getElementById('msb-memory-total');
+  const titles = { workspace: '빠른 패널', vault: '빠른 볼트', memory: '메모리' };
+  if (titleEl) titleEl.textContent = titles[normalized] || '빠른 패널';
+  if (countEl) countEl.style.display = normalized === 'memory' ? '' : 'none';
+
+  if (normalized === 'workspace') {
+    renderMsbQuickTasks();
+  } else if (normalized === 'vault') {
+    loadMsbQuickVault(false);
+  } else if (normalized === 'memory') {
+    loadMasterMemoryFromServer();
+  }
+}
+
+function renderMsbQuickTasks() {
+  const listEl = document.getElementById('msb-quick-tasks-list');
+  if (!listEl) return;
+  const tasks = Array.isArray(latestMasterTasks) ? latestMasterTasks.slice(0, 10) : [];
+  if (tasks.length === 0) {
+    listEl.innerHTML = '<div class="msb-empty">진행 중이거나 최근 위임된 작업이 없습니다.</div>';
+    return;
+  }
+  const statusMap = {
+    running: { label: '실행 중', cls: 'running' },
+    queued: { label: '대기', cls: 'queued' },
+    done: { label: '완료', cls: 'done' },
+    failed: { label: '오류', cls: 'failed' },
+    stalled: { label: '지연', cls: 'stalled' },
+    cancelled: { label: '중단', cls: 'cancelled' },
+  };
+  listEl.innerHTML = tasks.map(t => {
+    const st = statusMap[t.status] || { label: t.status || '대기', cls: 'idle' };
+    const title = escapeHtml(t.title || t.roomId || '하위 작업');
+    const safeRoomIdJs = escapeHtml(JSON.stringify(t.roomId || ''));
+    const safeTitleJs = escapeHtml(JSON.stringify(t.title || t.roomId || '하위 작업'));
+    const subMeta = t.parentAgentId ? escapeHtml(t.parentAgentId.replace(/^__|__$/g, '')) : '';
+    return `
+      <button type="button" class="msb-quick-task-item" onclick="if (typeof openThreadPanel === 'function') openThreadPanel(null, ${safeRoomIdJs}, ${safeTitleJs}); else if (typeof selectRoom === 'function') selectRoom(${safeRoomIdJs});">
+        <span class="msb-task-dot is-${st.cls}"></span>
+        <span class="msb-task-body">
+          <span class="msb-task-title">${title}</span>
+          ${subMeta ? `<span class="msb-task-meta">${subMeta}</span>` : ''}
+        </span>
+        <span class="msb-task-badge is-${st.cls}">${st.label}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+async function loadMsbQuickVault(force = false) {
+  const listEl = document.getElementById('msb-quick-vault-list');
+  if (!listEl) return;
+  if (!force && typeof vaultTreeCache !== 'undefined' && Array.isArray(vaultTreeCache) && vaultTreeCache.length > 0) {
+    renderMsbQuickVault();
+    return;
+  }
+  listEl.innerHTML = '<div class="msb-empty">볼트 목록을 불러오는 중…</div>';
+  try {
+    const res = await fetch('/api/vault/tree');
+    const data = await res.json();
+    const items = data.items || data.tree;
+    if (Array.isArray(items)) {
+      if (typeof vaultTreeCache !== 'undefined') vaultTreeCache = items;
+      renderMsbQuickVault(items);
+    } else {
+      listEl.innerHTML = '<div class="msb-empty">볼트를 불러오지 못했습니다.</div>';
+    }
+  } catch (_) {
+    listEl.innerHTML = '<div class="msb-empty">볼트 로드 실패</div>';
+  }
+}
+
+function renderMsbQuickVault(treeOverride = null) {
+  const listEl = document.getElementById('msb-quick-vault-list');
+  if (!listEl) return;
+  const tree = treeOverride || (typeof vaultTreeCache !== 'undefined' ? vaultTreeCache : []);
+  const q = (document.getElementById('msb-vault-search-input')?.value || '').trim().toLowerCase();
+  const files = typeof flattenVaultFiles === 'function' ? flattenVaultFiles(tree) : [];
+  if (!files.length) {
+    listEl.innerHTML = '<div class="msb-empty">표시할 볼트 노트가 없습니다.</div>';
+    return;
+  }
+  const matched = q
+    ? files.filter(f => (f.name && f.name.toLowerCase().includes(q)) || (f.path && f.path.toLowerCase().includes(q))).slice(0, 40)
+    : files.slice(0, 30);
+  if (!matched.length) {
+    listEl.innerHTML = '<div class="msb-empty">일치하는 노트가 없습니다.</div>';
+    return;
+  }
+  listEl.innerHTML = matched.map(item => {
+    const folder = item.path && item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : '';
+    const safePathJs = escapeHtml(JSON.stringify(item.path || ''));
+    const safeName = escapeHtml(item.name || item.path || '노트');
+    return `
+      <button type="button" class="msb-quick-vault-item" onclick="if (typeof openNoteViewer === 'function') openNoteViewer(${safePathJs});">
+        <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span class="msb-vault-item-text">
+          <span class="msb-vault-item-name">${safeName}</span>
+          ${folder ? `<span class="msb-vault-item-folder">${escapeHtml(folder)}</span>` : ''}
+        </span>
+      </button>
+    `;
+  }).join('');
+}
+
 function openMasterMemoryInspector(targetAgent = null) {
   const agent = targetAgent || getAppropriateMemoryAgentForCurrentContext();
+  switchMsbPanelTab('memory', { persist: false });
   switchMsbMemoryAgent(agent);
-  toggleMasterSidebar(true);
+  toggleMasterSidebar(true, { keepPanelTab: true });
   setTimeout(() => {
     const sec = document.getElementById('msb-memory-section');
     if (sec && typeof sec.scrollIntoView === 'function') {
@@ -193,13 +335,18 @@ function toggleMasterSidebar(forceState = null, options = {}) {
         close: (opts) => toggleMasterSidebar(false, { ...(opts || {}), fromManager: true }),
       });
     }
+    if (!(options && options.keepPanelTab)) {
+      switchMsbPanelTab(currentMsbPanelTab, { persist: false });
+    }
     if (latestMasterGraph) {
       renderMasterSidebarContent(latestMasterGraph);
     } else {
       loadMasterGraphFromServer();
     }
     loadMasterTasksFromServer();
-    loadMasterMemoryFromServer();
+    if (currentMsbPanelTab === 'memory') {
+      loadMasterMemoryFromServer();
+    }
   } else if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
     OverlayHistoryManager.close('master-sidebar', options);
   }
@@ -236,6 +383,7 @@ async function loadMasterTasksFromServer() {
         });
       }
       updateMasterTopbarBadge();
+      renderMsbQuickTasks();
       renderRoomList();
     }
   } catch (err) {
@@ -754,10 +902,11 @@ function switchView(viewName) {
   const targetTab = document.getElementById('tab-' + viewName);
   if (targetView) targetView.classList.add('active');
   if (targetTab) targetTab.classList.add('active');
-  document.querySelectorAll('.mobile-tabs button').forEach(tab => {
+  document.querySelectorAll('.sb-nav .nav-item, .mobile-tabs button').forEach(tab => {
     if (tab.getAttribute('aria-controls') === targetView?.id) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   });
+  if (typeof applyMasterModeElements === 'function') applyMasterModeElements();
 
   const topbar = document.getElementById('topbar');
   const editHint = document.getElementById('topbar-edit-hint');

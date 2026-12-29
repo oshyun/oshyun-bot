@@ -127,28 +127,30 @@
 .drawer-close-btn:hover { background: var(--bg-hover); color: var(--text); }
 .drawer-close-btn svg.i { width: 18px; height: 18px; stroke-width: 2; }
 .sb-nav {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px;
   margin: 4px 0 8px; padding: 3px;
   background: var(--bg-hover); border: none;
   border-radius: 10px;
   flex-shrink: 0;
 }
 .nav-item {
-  display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 5px;
-  height: 31px; padding: 3px 8px;
+  display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 4px;
+  height: 32px; padding: 3px 4px;
   border-radius: 7px;
-  font-size: calc(12.5px * var(--ui-scale, 1)); font-weight: 500; color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1)); font-weight: 500; color: var(--text-2);
   text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   transition: background .12s, color .12s, box-shadow .12s;
 }
 .nav-item:hover { color: var(--text); }
-.nav-item.active {
-  background: var(--bg-elevated); color: var(--text); font-weight: 600;
+.nav-item.active,
+.nav-item[aria-current="page"] {
+  background: var(--bg-elevated); color: var(--accent-text); font-weight: 650;
   box-shadow: var(--shadow-sm);
 }
-.nav-item svg.i { width: 15px; height: 15px; }
+.nav-item svg.i { width: 14px; height: 14px; flex-shrink: 0; }
 
 /* ─── 사이드바 대화방 검색 & 다중 선택 툴바 ─── */
 .sb-rooms-toolbar {

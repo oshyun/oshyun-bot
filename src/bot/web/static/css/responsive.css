@@ -1,5 +1,5 @@
 /* ═══ 반응형 — 태블릿/모바일 (iPad 및 대화면 태블릿 세로 모드 포함) ═══ */
-.mobile-tabs, .mobile-greeting, .suggestion-symbol, .settings-tab-short { display: none; }
+.mobile-greeting, .suggestion-symbol, .settings-tab-short { display: none; }
 
 @media (max-width: 1024px) {
   body {
@@ -11,31 +11,30 @@
     --mobile-header: calc(62px + var(--safe-top));
   }
   .main { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
-  .mobile-tabs {
+
+  /* 좌측 사이드바 상단 4-뷰 주요 네비게이션 (하단 탭바 제거 후 좌측 드로어 1순위 진입) */
+  .sidebar .sb-nav {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    height: calc(62px + var(--safe-bottom));
-    padding: 0 max(10px, (100% - 560px) / 2) var(--safe-bottom);
-    flex: none;
-    background: var(--bg);
-    border-top: 1px solid var(--border-subtle);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin: 4px 0 12px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
   }
-  .mobile-tabs button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    font-size: calc(11.5px * var(--ui-scale));
-    font-weight: 550;
-    line-height: 1.2;
-    color: var(--text-3);
-    touch-action: manipulation;
+  .sidebar .sb-nav .nav-item {
+    min-height: 44px;
+    height: auto;
+    padding: 8px 10px;
+    gap: 7px;
+    border-radius: 10px;
+    font-size: calc(13.5px * var(--ui-scale));
   }
-  .mobile-tabs svg.i { width: 23px; height: 23px; }
-  .mobile-tabs button[aria-current], .mobile-tabs button:active { color: var(--accent-text); font-weight: 700; }
-  .mobile-tabs [aria-current] svg.i { stroke-width: 2; fill: var(--accent-glow); }
-  body.kb-open .mobile-tabs, .sidebar .sb-nav { display: none; }
+  .sidebar .sb-nav .nav-item svg.i {
+    width: 17px;
+    height: 17px;
+  }
 
   /* 탐색 메뉴와 메모리 패널 */
   .sidebar, .master-sidebar {
@@ -121,8 +120,7 @@
     grid-row: 1 / -1;
   }
   .menu-btn { grid-column: 1; }
-  .topbar-back-master-pill { grid-column: 2; background: transparent; }
-  .topbar.bordered .topbar-back-master-pill { display: none !important; }
+  .topbar-back-master-pill { grid-column: 2; background: transparent; color: var(--accent-text); }
   .topbar-back-master-pill span, #topbar-memory-pill-text, .topbar-title-btn .edit-hint { display: none; }
   .topbar-title {
     grid-area: 1 / 3;
@@ -248,8 +246,8 @@
   .msg-reply-quote { min-height: 34px; background: var(--bg-subtle); border: 0; border-left: 3px solid var(--accent); }
   .msg-user-footer { margin-top: 6px; padding-right: 2px; }
 
-  /* 첨부와 음성 입력을 텍스트 양쪽에 배치 */
-  .composer-wrap { padding: 4px 14px 12px; }
+  /* 첨부와 음성 입력을 텍스트 양쪽에 배치 (하단 탭바 제거로 본문·입력창 하단 여백 확보) */
+  .composer-wrap { padding: 4px 14px max(12px, var(--safe-bottom)); }
   .composer {
     padding: 6px;
     gap: 1px;
@@ -346,7 +344,7 @@
   .vault-layout.has-file .vault-editor { display: flex; }
   .back-btn { display: inline-flex; }
   .markdown-textarea { padding: 16px; font-size: max(16px, var(--ui-font-size)); }
-  #toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); max-width: min(94vw, 440px); }
+  #toast { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); max-width: min(94vw, 440px); }
   .msg.assistant > .md,
   .msg.assistant > .sub-agent-md,
   .msg.assistant > .live-bubble-shell,
@@ -379,10 +377,6 @@
 
 /* WebView가 레이아웃 자체를 줄이면 visualViewport와 높이 차이가 나지 않는다. */
 @media (max-width: 1024px) and (max-height: 540px) {
-  .mobile-tabs { height: calc(46px + var(--safe-bottom)); }
-  .mobile-tabs button { flex-direction: row; gap: 6px; }
-  .mobile-tabs svg.i { width: 19px; height: 19px; }
-  body:not(.android-native) .main:has(:is(input, textarea, [contenteditable="true"]):focus) .mobile-tabs { display: none; }
   .empty-state .empty-logo { display: none; }
   .time-prompt-chips { margin-bottom: 1px; }
   .composer-wrap { padding-block: 2px 6px; }

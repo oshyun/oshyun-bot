@@ -32,10 +32,10 @@ function onShowRawPromptChange() {
 }
 
 // ─── UI 전체 & 채팅방 본문 폰트 사이즈 설정 ───
-const UI_FONT_SIZE_MIN = 12;
+const UI_FONT_SIZE_MIN = 9;
 const UI_FONT_SIZE_MAX = 18;
 const UI_FONT_SIZE_DEFAULT = 14;
-const FONT_SIZE_MIN = 12;
+const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 22;
 const FONT_SIZE_DEFAULT = 15;
 const LEGACY_FONT_SIZE_MAP = {

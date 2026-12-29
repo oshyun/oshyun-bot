@@ -3947,7 +3947,7 @@ console.log(JSON.stringify(out));
         # 3. 좌측 사이드바 보관된 대화 (아카이브) 섹션 및 2개 단일 행 탭바(대화·볼트) 마크업
         self.assertIn('id="tab-chat"', content)
         self.assertIn('id="tab-vault"', content)
-        self.assertIn('grid-template-columns: repeat(3, 1fr)', content)
+        self.assertIn('grid-template-columns: repeat(4, minmax(0, 1fr))', content)
         self.assertIn('id="sb-archived-section"', content)
         self.assertIn('id="sb-archived-list"', content)
         self.assertIn('function toggleArchivedSection()', content)
@@ -4256,7 +4256,7 @@ if (!out8.includes('>스킨케어 루틴(아침).md<') || !out8.includes('>· �
 
         # UI 전체 크기 슬라이더 검증
         self.assertIn('id="range-ui-font-size"', content)
-        self.assertIn('min="12" max="18"', content)
+        self.assertIn('min="9" max="18"', content)
         self.assertIn('oninput="onUiFontSizeInput(this.value)"', content)
         self.assertIn('id="ui-font-size-value"', content)
         self.assertIn('id="btn-ui-font-size-reset"', content)
@@ -4264,7 +4264,7 @@ if (!out8.includes('>스킨케어 루틴(아침).md<') || !out8.includes('>· �
         # 채팅방 본문 폰트 슬라이더 및 실시간 미리보기 검증
         self.assertIn('id="range-font-size"', content)
         self.assertIn('type="range"', content)
-        self.assertIn('min="12"', content)
+        self.assertIn('min="9"', content)
         self.assertIn('max="22"', content)
         self.assertIn('step="0.5"', content)
         self.assertIn('oninput="onFontSizeInput(this.value)"', content)
@@ -4648,18 +4648,18 @@ assert.strictEqual(app.state().roomsRefreshCount, 1);
         footer_css = content.split("\n    .sb-footer {")[1].split("}")[0]
         self.assertIn("flex-shrink: 0", footer_css)
 
-        # 2. HTML 배치 순서: sb-nav -> sb-rooms-toolbar(검색창) -> sb-scroll-area(sb-core-section + room-list-pc) -> sb-footer
-        nav_pos = content.find('<nav class="sb-nav">')
-        toolbar_pos = content.find('<div class="sb-rooms-toolbar">')
+        # 2. HTML 배치 순서: sb-nav -> sb-scroll-area -> sb-core-section -> sb-rooms-toolbar(검색창) -> room-list-pc -> sb-footer
+        nav_pos = content.find('<nav class="sb-nav"')
         scroll_pos = content.find('<div class="sb-scroll-area" id="sb-scroll-area">')
         core_pos = content.find('<div class="sb-core-section" id="sb-core-section">')
+        toolbar_pos = content.find('<div class="sb-rooms-toolbar">')
         rooms_pos = content.find('<div class="sb-rooms" id="room-list-pc">')
         footer_pos = content.find('<div class="sb-footer">')
 
-        self.assertGreater(toolbar_pos, nav_pos)
-        self.assertGreater(scroll_pos, toolbar_pos)
+        self.assertGreater(scroll_pos, nav_pos)
         self.assertGreater(core_pos, scroll_pos)
-        self.assertGreater(rooms_pos, core_pos)
+        self.assertGreater(toolbar_pos, core_pos)
+        self.assertGreater(rooms_pos, toolbar_pos)
         self.assertGreater(footer_pos, rooms_pos)
 
         # 3. 본문 검색 API 연동 및 스니펫 렌더링 검증

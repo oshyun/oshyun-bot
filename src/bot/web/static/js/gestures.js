@@ -128,8 +128,8 @@ function initMobileSwipeGestures() {
           // 오른쪽 스와이프: 좌측 사이드바(대화방 목록 및 메뉴) 펼치기
           openRoomDrawer();
         } else if (dx < 0) {
-          // 우측 스와이프 (화면 오른쪽에서 안쪽으로 쓸어넘김): 전역 4계층 메모리 패널 열기 (모든 화면/뷰 공통)
-          openMasterMemoryInspector();
+          // 우측 스와이프 (화면 오른쪽에서 안쪽으로 쓸어넘김): 우측 빠른 패널(작업·볼트·메모리) 열기
+          toggleMasterSidebar(true);
         }
       }
     }
@@ -287,13 +287,12 @@ function initPullToRefresh() {
   }
 
   function getBottomOffset() {
-    const navHeight = document.querySelector('.mobile-tabs')?.offsetHeight || 0;
     if (currentView === 'chat') {
       const comp = document.querySelector('.composer-wrap');
       const compH = comp ? comp.offsetHeight : 0;
-      return navHeight + compH + 12;
+      return compH + 12;
     }
-    return navHeight + 16;
+    return 16;
   }
 
   function calcDampedPullDist(effectiveDy) {

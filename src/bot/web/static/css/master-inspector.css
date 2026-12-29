@@ -102,6 +102,228 @@
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
 }
+
+/* ═══ 우측 빠른 패널 상단 3-탭 (작업·도구 / 볼트 / 메모리) ═══ */
+.msb-panel-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  flex-shrink: 0;
+}
+.msb-panel-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 550;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s ease, color .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+.msb-panel-tab svg.i {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.msb-panel-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.msb-panel-tab.active {
+  background: var(--bg-elevated);
+  color: var(--accent-text);
+  border-color: var(--selection-border);
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+.msb-panel-pane {
+  display: none;
+  flex-direction: column;
+  gap: 14px;
+}
+.msb-panel-pane.active {
+  display: flex;
+}
+.msb-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.msb-section-title {
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+/* 빠른 이동 · 도구 그리드 */
+.msb-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.msb-quick-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s ease, border-color .14s ease, transform .1s ease;
+}
+.msb-quick-action-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.msb-quick-action-btn:active {
+  transform: scale(0.98);
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+}
+.msb-quick-action-btn svg.i {
+  width: 15px;
+  height: 15px;
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+/* 빠른 백그라운드 작업 아이템 */
+.msb-quick-task-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s ease, border-color .14s ease;
+}
+.msb-quick-task-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.msb-task-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex-shrink: 0;
+}
+.msb-task-dot.is-running { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.msb-task-dot.is-queued { background: #d97706; }
+.msb-task-dot.is-done { background: #10b981; }
+.msb-task-dot.is-failed, .msb-task-dot.is-stalled { background: var(--danger, #e5484d); }
+.msb-task-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.msb-task-title {
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msb-task-meta {
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  color: var(--text-3);
+}
+.msb-task-badge {
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.msb-task-badge.is-running { background: var(--accent-soft); color: var(--accent-text); }
+.msb-task-badge.is-failed, .msb-task-badge.is-stalled { background: var(--danger-soft, rgba(229,72,77,0.12)); color: var(--danger, #e5484d); }
+
+/* 빠른 볼트 탐색 */
+.msb-vault-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.msb-quick-vault-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .14s ease, border-color .14s ease;
+}
+.msb-quick-vault-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.msb-quick-vault-item svg.i {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+.msb-vault-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.msb-vault-item-name {
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msb-vault-item-folder {
+  font-size: calc(10.5px * var(--ui-scale, 1));
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msb-vault-full-btn {
+  width: 100%;
+  justify-content: center;
+  margin-top: 6px;
+}
 .msb-summary-text {
   font-size: calc(12px * var(--ui-scale, 1));
   color: var(--text-2);

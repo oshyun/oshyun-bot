@@ -28,8 +28,8 @@
           if (isNaN(parsed)) return def;
           return Math.min(max, Math.max(min, Math.round(parsed * 2) / 2));
         }
-        var uiSize = parseSize('oshyun_ui_font_size_v1', 12, 18, 14);
-        var chatSize = parseSize('oshyun_font_size_v1', 12, 22, 15);
+        var uiSize = parseSize('oshyun_ui_font_size_v1', 9, 18, 14);
+        var chatSize = parseSize('oshyun_font_size_v1', 9, 22, 15);
         document.documentElement.style.setProperty('--ui-font-size', uiSize + 'px');
         document.documentElement.style.setProperty('--ui-scale', String(uiSize / 14));
         document.documentElement.style.setProperty('--chat-font-size', chatSize + 'px');
@@ -81,7 +81,7 @@
   </script>
   <link rel="stylesheet" href="/css/automation.css?v=27">
   <link rel="stylesheet" href="/css/base.css?v=27">
-  <link rel="stylesheet" href="/css/layout.css?v=35">
+  <link rel="stylesheet" href="/css/layout.css?v=36">
   <link rel="stylesheet" href="/css/layout-master-tree.css?v=7">
   <link rel="stylesheet" href="/css/layout-topbar.css?v=4">
   <link rel="stylesheet" href="/css/chat.css?v=54">
@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="/css/chat-composer.css?v=8">
   <link rel="stylesheet" href="/css/chat-turns.css?v=11">
   <link rel="stylesheet" href="/css/views-modals.css?v=30">
-  <link rel="stylesheet" href="/css/responsive.css?v=30">
-  <link rel="stylesheet" href="/css/master-inspector.css?v=27">
+  <link rel="stylesheet" href="/css/responsive.css?v=31">
+  <link rel="stylesheet" href="/css/master-inspector.css?v=28">
   <link rel="stylesheet" href="/css/prompts-center.css?v=24">
   <link rel="stylesheet" href="/css/mobile-native.css?v=8">
   <link rel="stylesheet" href="/css/user-nav-rail.css?v=2">
@@ -111,41 +111,26 @@
         </button>
       </div>
 
-      <nav class="sb-nav">
-        <button class="nav-item active" id="tab-chat" onclick="switchView('chat')">
+      <nav class="sb-nav" aria-label="주요 메뉴">
+        <button type="button" class="nav-item active" id="tab-chat" aria-controls="view-chat" aria-current="page" onclick="switchView('chat')">
           <svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>대화</span>
         </button>
-        <button class="nav-item" id="tab-vault" onclick="switchView('vault')">
+        <button type="button" class="nav-item" id="tab-vault" aria-controls="view-vault" onclick="switchView('vault')">
           <svg class="i" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           <span>볼트</span>
         </button>
-        <button class="nav-item" id="tab-automation" onclick="switchView('automation')">
+        <button type="button" class="nav-item" id="tab-automation" aria-controls="view-automation" onclick="switchView('automation')">
           <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
           <span>자동화</span>
         </button>
+        <button type="button" class="nav-item" id="tab-settings" aria-controls="view-settings" onclick="switchView('settings')">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>설정</span>
+        </button>
       </nav>
 
-      <!-- 상단 고정: 대화 검색 & 다중 선택 툴바 -->
-      <div class="sb-rooms-toolbar">
-        <div class="sb-search-box">
-          <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="room-search-input" placeholder="대화 및 작업 검색" oninput="onRoomSearchInput()" autocomplete="off">
-          <button type="button" class="sb-search-clear" id="btn-clear-room-search" onclick="clearRoomSearch()" title="검색 지우기">✕</button>
-        </div>
-        <button type="button" class="sb-select-btn" id="btn-sync-rooms" onclick="syncRoomsWithServer()" title="서버와 대화 목록 새로고침 및 동기화">
-          <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-        </button>
-        <button type="button" class="sb-select-btn" id="btn-room-select-mode" onclick="toggleRoomSelectionMode()" title="대화방 다중 선택 (길게 눌러도 진입)">선택</button>
-      </div>
-
-      <div class="sb-select-bar" id="room-select-bar">
-        <button type="button" id="btn-select-all-rooms" onclick="toggleSelectAllRooms()">전체 선택</button>
-        <span id="room-selected-count">0개 선택됨</span>
-        <button type="button" onclick="exitRoomSelectionMode()">완료</button>
-      </div>
-
-      <!-- 중간 독립 스크롤 영역: 마스터 허브 + 전문가 프로필 + 접이식 백그라운드 작업 이력 -->
+      <!-- 중간 독립 스크롤 영역: 마스터 허브 + 전문가 프로필 + 대화 검색/백그라운드 작업 이력 -->
       <div class="sb-scroll-area" id="sb-scroll-area">
       <div class="sb-core-section" id="sb-core-section">
         <div class="sb-core-header">
@@ -180,6 +165,25 @@
           <span class="sb-profile-hub-label">전문가 프로필 관리</span>
           <span class="sb-profile-hub-meta">지침 · 메모리 · 정기작업</span>
         </button>
+
+        <!-- 대화 검색 & 다중 선택 툴바 (백그라운드 이력 상단 배치) -->
+        <div class="sb-rooms-toolbar">
+          <div class="sb-search-box">
+            <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="room-search-input" placeholder="대화 및 작업 검색" oninput="onRoomSearchInput()" autocomplete="off">
+            <button type="button" class="sb-search-clear" id="btn-clear-room-search" onclick="clearRoomSearch()" title="검색 지우기">✕</button>
+          </div>
+          <button type="button" class="sb-select-btn" id="btn-sync-rooms" onclick="syncRoomsWithServer()" title="서버와 대화 목록 새로고침 및 동기화">
+            <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          </button>
+          <button type="button" class="sb-select-btn" id="btn-room-select-mode" onclick="toggleRoomSelectionMode()" title="대화방 다중 선택 (길게 눌러도 진입)">선택</button>
+        </div>
+
+        <div class="sb-select-bar" id="room-select-bar">
+          <button type="button" id="btn-select-all-rooms" onclick="toggleSelectAllRooms()">전체 선택</button>
+          <span id="room-selected-count">0개 선택됨</span>
+          <button type="button" onclick="exitRoomSelectionMode()">완료</button>
+        </div>
 
         <!-- 백그라운드 작업 이력 보조 뷰 토글 바 (기본 접힘) -->
         <button type="button" class="sb-aux-history-toggle is-collapsed" id="sb-aux-history-toggle" onclick="toggleSidebarAuxHistory(event)" aria-expanded="false" title="백그라운드 작업 이력 및 전문가 필터 펼치기/접기">
@@ -247,9 +251,6 @@
           <span class="sb-snippet" id="avatar-status-snippet">대기 중</span>
         </div>
         <button type="button" class="avatar-usage-badge" id="avatar-usage-badge" style="display:none;" onclick="event.stopPropagation(); openAllUsageModal()" title="클릭하여 전체 모델 사용량 확인"></button>
-        <button type="button" class="sb-footer-settings nav-item" id="tab-settings" onclick="event.stopPropagation(); switchView('settings')" title="설정">
-          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
       </div>
     </aside>
 
@@ -265,7 +266,7 @@
           <button class="icon-btn menu-btn" onclick="openRoomDrawer()" title="대화방 목록 및 메뉴">
             <svg class="i" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
           </button>
-          <button type="button" class="topbar-back-master-pill" aria-label="마스터 대화로 돌아가기" id="btn-topbar-back-master" style="display:none;" onclick="selectRoom(CORE_ROOM_ID)" title="마스터 에이전트 대화방으로 돌아가기">
+          <button type="button" class="topbar-back-master-pill" aria-label="마스터 대화로 돌아가기" id="btn-topbar-back-master" style="display:none;" onclick="goBackToMasterChat()" title="마스터 에이전트 대화방으로 돌아가기">
             <svg class="i" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
             <span>마스터</span>
           </button>
@@ -290,9 +291,9 @@
                   <svg class="i pill-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
                 </button>
               </div>
-              <button class="master-ctrl-btn" id="btn-topbar-memory-pill" aria-label="메모리 열기 또는 닫기" data-action-id="memory" onclick="toggleMasterSidebar()" title="마스터 4계층 메모리(HOT→WARM→COLD→FREEZE) 패널 열기/닫기">
-                <svg class="i" viewBox="0 0 24 24"><polygon points="12 2 2 6 12 10 22 6 12 2"/><polyline points="2 10 12 14 22 10"/><polyline points="2 14 12 18 22 14"/><polyline points="2 18 12 22 22 18"/></svg>
-                <span id="topbar-memory-pill-text">메모리</span>
+              <button class="master-ctrl-btn" id="btn-topbar-memory-pill" aria-label="우측 빠른 패널 열기 또는 닫기" data-action-id="memory" onclick="toggleMasterSidebar()" title="우측 빠른 패널(작업·볼트·메모리) 열기/닫기">
+                <svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                <span id="topbar-memory-pill-text">패널</span>
               </button>
             </div>
           </div>
@@ -591,11 +592,11 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-label">UI 전체 크기 (폰트)</div>
-                    <div class="setting-desc">사이드바, 대화방 목록, 헤더, 버튼, 설정 화면 등 인터페이스 전반의 글자 크기를 조절합니다. (12px ~ 18px)</div>
+                    <div class="setting-desc">사이드바, 대화방 목록, 헤더, 버튼, 설정 화면 등 인터페이스 전반의 글자 크기를 조절합니다. (9px ~ 18px)</div>
                   </div>
                   <div class="ctrl font-size-ctrl">
-                    <span class="font-size-bound">12</span>
-                    <input type="range" id="range-ui-font-size" class="font-size-slider" min="12" max="18" step="0.5" value="14" oninput="onUiFontSizeInput(this.value)" onchange="onUiFontSizeChange(this.value)" aria-label="UI 전체 크기">
+                    <span class="font-size-bound">9</span>
+                    <input type="range" id="range-ui-font-size" class="font-size-slider" min="9" max="18" step="0.5" value="14" oninput="onUiFontSizeInput(this.value)" onchange="onUiFontSizeChange(this.value)" aria-label="UI 전체 크기">
                     <span class="font-size-bound">18</span>
                     <span id="ui-font-size-value" class="font-size-badge">14px</span>
                     <button type="button" class="btn sm ghost" id="btn-ui-font-size-reset" onclick="resetUiFontSize()" title="기본값(14px)으로 초기화">기본값</button>
@@ -604,11 +605,11 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-label">채팅방 본문 폰트</div>
-                    <div class="setting-desc">대화 타임라인, 말풍선, 마크다운 본문, 코드블록 및 입력창 글자 크기를 조절합니다. (12px ~ 22px · 모바일 두 손가락 핀치 제스처 지원)</div>
+                    <div class="setting-desc">대화 타임라인, 말풍선, 마크다운 본문, 코드블록 및 입력창 글자 크기를 조절합니다. (9px ~ 22px · 모바일 두 손가락 핀치 제스처 지원)</div>
                   </div>
                   <div class="ctrl font-size-ctrl">
-                    <span class="font-size-bound">12</span>
-                    <input type="range" id="range-font-size" class="font-size-slider" min="12" max="22" step="0.5" value="15" oninput="onFontSizeInput(this.value)" onchange="onFontSizeChange(this.value)" aria-label="채팅방 본문 폰트 크기">
+                    <span class="font-size-bound">9</span>
+                    <input type="range" id="range-font-size" class="font-size-slider" min="9" max="22" step="0.5" value="15" oninput="onFontSizeInput(this.value)" onchange="onFontSizeChange(this.value)" aria-label="채팅방 본문 폰트 크기">
                     <span class="font-size-bound">22</span>
                     <span id="font-size-value" class="font-size-badge">15px</span>
                     <button type="button" class="btn sm ghost" id="btn-font-size-reset" onclick="resetFontSize()" title="기본값(15px)으로 초기화">기본값</button>
@@ -1033,20 +1034,99 @@
         <div class="sidebar-resizer-bar"></div>
       </div>
 
-      <!-- 마스터 4계층 메모리 오른쪽 인스펙터 (온디맨드 전역 패널) -->
-      <aside class="master-sidebar" id="master-sidebar" aria-label="메모리 패널">
+      <!-- 우측 빠른 패널 (작업 · 볼트 · 메모리 온디맨드 전역 인스펙터) -->
+      <aside class="master-sidebar" id="master-sidebar" aria-label="우측 빠른 패널">
         <div class="master-sidebar-header">
           <div class="master-sidebar-title">
-            <span>메모리</span>
+            <span id="msb-panel-header-title">빠른 패널</span>
             <span id="msb-memory-total" style="font-size:11px;font-weight:500;color:var(--text-3);margin-left:6px;">0건</span>
           </div>
-          <button class="drawer-close-btn" onclick="toggleMasterSidebar(false)" title="메모리 패널 닫기" aria-label="닫기">
+          <button class="drawer-close-btn" onclick="toggleMasterSidebar(false)" title="빠른 패널 닫기" aria-label="닫기">
             <svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="msb-panel-tabs" id="msb-panel-tabs" role="tablist" aria-label="우측 패널 탭">
+          <button type="button" class="msb-panel-tab active" role="tab" aria-selected="true" data-panel-tab="workspace" onclick="switchMsbPanelTab('workspace')">
+            <svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>작업 · 도구</span>
+          </button>
+          <button type="button" class="msb-panel-tab" role="tab" aria-selected="false" data-panel-tab="vault" onclick="switchMsbPanelTab('vault')">
+            <svg class="i" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>볼트</span>
+          </button>
+          <button type="button" class="msb-panel-tab" role="tab" aria-selected="false" data-panel-tab="memory" onclick="switchMsbPanelTab('memory')">
+            <svg class="i" viewBox="0 0 24 24"><polygon points="12 2 2 6 12 10 22 6 12 2"/><polyline points="2 10 12 14 22 10"/><polyline points="2 14 12 18 22 14"/></svg>
+            <span>메모리</span>
           </button>
         </div>
 
         <div class="master-sidebar-scroll">
 
+          <!-- 우측 패널 탭 1: 빠른 도구 & 실시간 백그라운드 작업 -->
+          <div class="msb-panel-pane active" id="msb-panel-workspace" data-panel-pane="workspace">
+            <div class="msb-section">
+              <div class="msb-pane-head">
+                <span class="msb-section-title">빠른 이동 · 도구</span>
+              </div>
+              <div class="msb-quick-actions">
+                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('vault');">
+                  <svg class="i" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  <span>볼트</span>
+                </button>
+                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('automation');">
+                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                  <span>자동화</span>
+                </button>
+                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); if (typeof openPromptsCenterModal === 'function') openPromptsCenterModal();">
+                  <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                  <span>프롬프트</span>
+                </button>
+                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); if (typeof openExpertProfilesHub === 'function') openExpertProfilesHub();">
+                  <svg class="i" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                  <span>전문가 프로필</span>
+                </button>
+                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); if (typeof openAllUsageModal === 'function') openAllUsageModal();">
+                  <svg class="i" viewBox="0 0 24 24"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+                  <span>사용량</span>
+                </button>
+                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('settings');">
+                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span>설정 · 폰트</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="msb-section">
+              <div class="msb-pane-head">
+                <span class="msb-section-title">백그라운드 작업</span>
+                <button type="button" class="btn xs ghost" onclick="loadMasterTasksFromServer()" title="작업 목록 새로고침">새로고침</button>
+              </div>
+              <div id="msb-quick-tasks-list" class="msb-list">
+                <div class="msb-empty">진행 중이거나 최근 위임된 작업이 없습니다.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 우측 패널 탭 2: 빠른 볼트 탐색 (대화 유지하며 노트 미리보기) -->
+          <div class="msb-panel-pane" id="msb-panel-vault" data-panel-pane="vault">
+            <div class="msb-section">
+              <div class="msb-vault-toolbar">
+                <div class="sb-search-box" style="flex:1;">
+                  <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input type="text" id="msb-vault-search-input" placeholder="볼트 노트 빠른 검색" oninput="renderMsbQuickVault()" autocomplete="off">
+                </div>
+                <button type="button" class="btn sm ghost" onclick="loadMsbQuickVault(true)" title="볼트 목록 새로고침">↻</button>
+              </div>
+              <div id="msb-quick-vault-list" class="msb-list">
+                <div class="msb-empty">볼트 목록을 불러오는 중…</div>
+              </div>
+              <button type="button" class="btn sm ghost msb-vault-full-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('vault');">전체 볼트 화면에서 열기 →</button>
+            </div>
+          </div>
+
+          <!-- 우측 패널 탭 3: 에이전트 4계층 메모리 -->
+          <div class="msb-panel-pane" id="msb-panel-memory" data-panel-pane="memory">
           <div class="msb-section" id="msb-memory-section">
             <!-- 에이전트 메모리 스코프 탭 -->
             <div class="msb-agent-tabs" id="msb-agent-tabs" style="display:flex;gap:4px;margin-bottom:10px;background:var(--bg-card);padding:3px;border-radius:8px;border:1px solid var(--border);">
@@ -1105,6 +1185,7 @@
             <div id="msb-memory-list" class="msb-list">
               <div class="msb-empty">불러오는 중…</div>
             </div>
+          </div>
           </div>
 
 
@@ -1183,26 +1264,6 @@
       </aside>
       <div id="note-drawer-backdrop" class="thread-drawer-backdrop" onclick="closeNoteViewer()"></div>
     </div> <!-- end of #main-views-wrap -->
-
-      <!-- 모바일 기본 탐색은 입력창과 같은 흐름에 두어 본문을 가리지 않는다. -->
-      <nav class="mobile-tabs" aria-label="주요 메뉴" data-no-swipe>
-        <button type="button" aria-controls="view-chat" aria-current="page" onclick="selectMobileTab(this)">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5c0 4.7-4 8.5-9 8.5a10 10 0 0 1-4.4-1L3 20.5l1.3-4.4A8 8 0 0 1 3 11.5C3 6.8 7 3 12 3s9 3.8 9 8.5Z"/><path d="M8 11.5h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.5"/></svg>
-          대화
-        </button>
-        <button type="button" aria-controls="view-vault" onclick="selectMobileTab(this)">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 6A2.5 2.5 0 0 1 5 3.5h4L12 7h7A2.5 2.5 0 0 1 21.5 9.5v8A2.5 2.5 0 0 1 19 20H5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M3 10.5h18"/></svg>
-          볼트
-        </button>
-        <button type="button" aria-controls="view-automation" onclick="selectMobileTab(this)">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 2-11 12h8l-1 8 11-12h-8Z"/></svg>
-          자동화
-        </button>
-        <button type="button" aria-controls="view-settings" onclick="selectMobileTab(this)">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 4 .8-2h3.4l.8 2 2 .9 2.2-.8 2.4 2.4-.9 2.3.8 1.8 2 .8v3.2l-2 .8-.8 1.8.9 2.3-2.4 2.4-2.2-.8-2 .9-.8 2h-3.4l-.8-2-2-.9-2.2.8-2.4-2.4.9-2.3-.8-1.8-2-.8v-3.2l2-.8.8-1.8-.9-2.3 2.4-2.4 2.2.8Z" transform="translate(1.2 .3) scale(.9)"/><circle cx="12" cy="12" r="3.4"/></svg>
-          설정
-        </button>
-      </nav>
 
     </div>
   </div>
@@ -1783,14 +1844,14 @@
   <script src="/js/core-icons.js?v=2"></script>
   <script src="/js/core.js?v=36"></script>
   <script src="/js/long-press.js?v=1"></script>
-  <script src="/js/core-preferences.js?v=2"></script>
+  <script src="/js/core-preferences.js?v=3"></script>
   <script src="/js/rooms-sync.js?v=47"></script>
   <script src="/js/rooms-history.js?v=1"></script>
   <script src="/js/rooms-selection.js?v=1"></script>
   <script src="/js/usage-quota.js?v=1"></script>
   <script src="/js/toast-clipboard.js?v=1"></script>
   <script src="/js/agent-config-modal.js?v=3"></script>
-  <script src="/js/master-memory.js?v=41"></script>
+  <script src="/js/master-memory.js?v=42"></script>
   <script src="/js/master-memory-dnd.js?v=1"></script>
   <script src="/js/ws-chips.js?v=1"></script>
   <script src="/js/ws-live-state.js?v=1"></script>
@@ -1803,7 +1864,7 @@
   <script src="/js/prompt-suggestions.js?v=3"></script>
   <script src="/js/rooms-ui.js?v=42"></script>
   <script src="/js/room-config-bar.js?v=1"></script>
-  <script src="/js/topbar-customizer.js?v=2"></script>
+  <script src="/js/topbar-customizer.js?v=3"></script>
   <script src="/js/thread-panel.js?v=1"></script>
   <script src="/js/pwa-shortcut-modal.js?v=1"></script>
   <script src="/js/messages-subagent-parse.js?v=1"></script>
@@ -1816,12 +1877,12 @@
   <script src="/js/messages-flat-render.js?v=1"></script>
   <script src="/js/messages-turn-groups.js?v=1"></script>
   <script src="/js/messages-turns.js?v=10"></script>
-  <script src="/js/gestures.js?v=32"></script>
+  <script src="/js/gestures.js?v=33"></script>
   <script src="/js/voice.js?v=35"></script>
   <script src="/js/vault.js?v=27"></script>
   <script src="/js/settings-notifications.js?v=7"></script>
   <script src="/js/settings-google.js?v=1"></script>
-  <script src="/js/settings.js?v=33"></script>
+  <script src="/js/settings.js?v=34"></script>
   <script src="/js/prompts-center.js?v=28"></script>
   <script src="/js/init.js?v=34"></script>
   <script src="/js/automation.js?v=31"></script>

@@ -23,18 +23,38 @@ class TestStaticHtmlAndThemeSsot(unittest.TestCase):
         dups = {k: v for k, v in Counter(ids).items() if v > 1}
         self.assertEqual(dups, {}, f"중복 DOM id 발견: {dups}")
 
-    def test_mobile_navigation_targets_existing_views(self):
-        """하단 탭은 실제 화면을 한 번씩 가리키고 대화 탭에서 시작한다."""
+    def test_sidebar_navigation_targets_existing_views_without_bottom_tabs(self):
+        """하단 탭 의존도를 제거하고 좌측 사이드바(.sb-nav)가 모든 실제 화면을 가리킨다."""
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        nav = html.split('<nav class="mobile-tabs"', 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn('<nav class="mobile-tabs"', html)
+        nav = html.split('<nav class="sb-nav"', 1)[1].split("</nav>", 1)[0]
         buttons = re.findall(r"<button[^>]*>", nav)
         targets = re.findall(r'aria-controls="([^"]+)"', nav)
         self.assertEqual(targets, ["view-chat", "view-vault", "view-automation", "view-settings"])
         self.assertCountEqual(targets, re.findall(r'<section id="(view-[^"]+)"', html))
         self.assertEqual(nav.count('aria-current="page"'), 1)
         self.assertIn('aria-current="page"', buttons[0])
-        for button in buttons:
-            self.assertIn('onclick="selectMobileTab(this)"', button)
+
+    def test_right_sidebar_has_workspace_vault_memory_tabs(self):
+        """우측 사이드바는 작업·도구 / 볼트 / 메모리 3탭 구조이며 작업·도구 탭이 기본 활성이다."""
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        tabs_block = html.split('id="msb-panel-tabs"', 1)[1].split("</div>", 1)[0]
+        tabs = re.findall(r'data-panel-tab="([^"]+)"', tabs_block)
+        self.assertEqual(tabs, ["workspace", "vault", "memory"])
+        self.assertIn('id="msb-panel-workspace"', html)
+        self.assertIn('id="msb-panel-vault"', html)
+        self.assertIn('id="msb-panel-memory"', html)
+
+    def test_minimum_font_size_lowered_below_12px(self):
+        """UI 및 채팅방 본문 최소 폰트 사이즈가 12px 미만(9px)으로 설정 가능하다."""
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        prefs_js = (STATIC_DIR / "js" / "core-preferences.js").read_text(encoding="utf-8")
+        self.assertIn("const UI_FONT_SIZE_MIN = 9;", prefs_js)
+        self.assertIn("const FONT_SIZE_MIN = 9;", prefs_js)
+        self.assertIn("parseSize('oshyun_ui_font_size_v1', 9, 18, 14)", html)
+        self.assertIn("parseSize('oshyun_font_size_v1', 9, 22, 15)", html)
+        self.assertIn('id="range-ui-font-size" class="font-size-slider" min="9"', html)
+        self.assertIn('id="range-font-size" class="font-size-slider" min="9"', html)
 
     def test_theme_color_enforces_light_mode(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -102,7 +122,7 @@ const sandboxCode = `
 let currentView = 'chat';
 const window = { innerWidth: 390 };
 const document = {
-  querySelectorAll: selector => selector === '.mobile-tabs button' ? tabs : [],
+  querySelectorAll: selector => selector.includes('.sb-nav .nav-item') ? tabs : [],
   getElementById: id => ({ id, classList: { toggle() {}, add() {}, remove() {} }, style: {} }),
   querySelector: () => null,
 };
