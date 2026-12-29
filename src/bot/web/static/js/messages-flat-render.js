@@ -226,6 +226,9 @@ function _buildSubstantiveSectionDom(item, room) {
   const info = _resolveConsolidatedSectionMeta(item, room);
   if (!info) return null;
   const section = _createConsolidatedSectionEl(info);
+  if (item.entry && item.entry.idx !== undefined) {
+    section.setAttribute('data-msg-idx', String(item.entry.idx));
+  }
   const steerHtml = typeof tryBuildSteerNoticeHtml === 'function'
     ? tryBuildSteerNoticeHtml(item.cleanedText, item.entry && item.entry.m)
     : '';

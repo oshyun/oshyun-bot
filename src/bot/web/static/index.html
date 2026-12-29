@@ -85,6 +85,7 @@
   <link rel="stylesheet" href="/css/layout-master-tree.css?v=7">
   <link rel="stylesheet" href="/css/layout-topbar.css?v=4">
   <link rel="stylesheet" href="/css/chat.css?v=54">
+  <link rel="stylesheet" href="/css/chat-search.css?v=1">
   <link rel="stylesheet" href="/css/a2ui.css?v=5">
   <link rel="stylesheet" href="/css/chat-composer.css?v=8">
   <link rel="stylesheet" href="/css/chat-turns.css?v=11">
@@ -304,6 +305,10 @@
               <svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
             </button>
             <div class="topbar-overflow-popover" id="topbar-overflow-popover" role="menu" aria-label="대화방 추가 도구">
+              <button type="button" class="topbar-overflow-item" id="btn-topbar-chat-search" onclick="closeTopbarOverflowMenu(); openChatSearch()" title="현재 대화 내용 검색 (Ctrl/⌘+F)">
+                <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <span class="topbar-overflow-label">대화 내용 검색</span>
+              </button>
               <button type="button" class="topbar-overflow-item avatar-usage-badge topbar-usage-badge" id="topbar-usage-badge" data-action-id="usage" style="display:none;" onclick="event.stopPropagation(); closeTopbarOverflowMenu(); openAllUsageModal()" title="클릭하여 전체 모델 사용량 확인"></button>
               <button type="button" class="topbar-overflow-item topbar-workdir-pill" id="btn-topbar-workdir" data-action-id="workdir" onclick="closeTopbarOverflowMenu(); copyCurrentRoomWorkdir()" title="대화방 작업 디렉토리 (클릭하여 경로 복사)">
                 <svg class="i pill-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -444,6 +449,28 @@
         <!-- 뷰: 대화 -->
         <section id="view-chat" class="view active">
           <div class="chat-main-area" id="chat-main-area">
+            <div class="chat-search-bar" id="chat-search-bar" aria-hidden="true" role="search" aria-label="대화 내용 검색">
+              <div class="chat-search-row">
+                <div class="chat-search-input-wrap">
+                  <svg class="i chat-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input type="text" id="chat-search-input" class="chat-search-input" placeholder="대화 내용 검색..." autocomplete="off" spellcheck="false" enterkeyhint="search" oninput="onChatSearchInput(this.value)" onkeydown="onChatSearchKeyDown(event)">
+                  <button type="button" class="chat-search-clear-btn" id="btn-chat-search-clear" onclick="clearChatSearch()" title="검색어 지우기" aria-label="검색어 지우기">✕</button>
+                </div>
+                <span class="chat-search-count is-empty" id="chat-search-count"></span>
+                <button type="button" class="chat-search-nav-btn" id="btn-chat-search-prev" onclick="navigateChatSearchResult(-1)" title="이전 결과 (Shift+Enter)" aria-label="이전 결과" disabled>
+                  <svg class="i" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </button>
+                <button type="button" class="chat-search-nav-btn" id="btn-chat-search-next" onclick="navigateChatSearchResult(1)" title="다음 결과 (Enter)" aria-label="다음 결과" disabled>
+                  <svg class="i" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <button type="button" class="chat-search-close-btn" id="btn-chat-search-close" onclick="closeChatSearch()" title="검색 닫기 (Esc)" aria-label="검색 닫기">
+                  <svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+              <div class="chat-search-results" id="chat-search-results">
+                <div class="chat-search-results-inner" id="chat-search-results-inner"></div>
+              </div>
+            </div>
             <div class="messages-scroll" id="messages-container" onscroll="onMessagesScroll()">
               <div class="thread chat-skeleton-thread" id="chat-loading-skeleton" aria-hidden="true">
                 <div class="msg assistant skeleton-msg">
@@ -1877,6 +1904,7 @@
   <script src="/js/messages-flat-render.js?v=1"></script>
   <script src="/js/messages-turn-groups.js?v=1"></script>
   <script src="/js/messages-turns.js?v=10"></script>
+  <script src="/js/chat-search.js?v=1"></script>
   <script src="/js/gestures.js?v=33"></script>
   <script src="/js/voice.js?v=35"></script>
   <script src="/js/vault.js?v=27"></script>

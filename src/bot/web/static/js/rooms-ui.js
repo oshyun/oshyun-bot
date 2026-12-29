@@ -187,6 +187,9 @@ function createNewChat(force = false, options = {}) {
 async function selectRoom(roomId, options = {}) {
   const { keepDrawerOpen = false, historyMode = 'push', suppressFocus = false } = (options || {});
   const prevRoomId = currentRoomId;
+  if (prevRoomId !== roomId && typeof isChatSearchOpen === 'function' && isChatSearchOpen() && typeof closeChatSearch === 'function') {
+    closeChatSearch({ skipHistoryBack: true });
+  }
   closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
   const closedLightboxDuringNav = (typeof dismissImageLightboxForNavigation === 'function')

@@ -151,7 +151,8 @@ function buildReplyQuoteBarDom(replyTarget) {
 
 function jumpToMessageByIndex(targetIdx) {
   const performScroll = () => {
-    const targetEl = document.getElementById(`msg-row-${targetIdx}`);
+    const targetEl = document.getElementById(`msg-row-${targetIdx}`)
+      || document.querySelector(`#messages-container [data-msg-idx="${targetIdx}"]`);
     if (!targetEl) return false;
     isAutoScrollPinned = false;
     targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });

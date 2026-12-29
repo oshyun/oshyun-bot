@@ -54,6 +54,10 @@ window.addEventListener('keydown', (e) => {
       closeImageLightbox();
       return;
     }
+    if (typeof isChatSearchOpen === 'function' && isChatSearchOpen()) {
+      closeChatSearch();
+      return;
+    }
     if (isRoomSelectionMode && !(typeof OverlayHistoryManager !== 'undefined' && OverlayHistoryManager.getStack().some(id => id !== 'room-drawer'))) {
       exitRoomSelectionMode();
       return;
@@ -99,6 +103,10 @@ window.addEventListener('keydown', (e) => {
       closeRoomDrawer();
       return;
     }
+  }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && currentView === 'chat') {
+    e.preventDefault();
+    if (typeof openChatSearch === 'function') openChatSearch();
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && currentView === 'vault' && currentEditingPath) {
     e.preventDefault();
