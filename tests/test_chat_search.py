@@ -100,10 +100,10 @@ class TestChatSearch(unittest.TestCase):
         # 직관적 버튼 툴팁 및 캐시 버스팅
         self.assertIn('title="이전(위) 메시지 (Enter / ↑)"', self.html)
         self.assertIn('title="다음(아래) 메시지 (Shift+Enter / ↓)"', self.html)
-        self.assertIn('/js/chat-search.js?v=3', self.html)
-        # DOM 수직 순서 정렬 및 경계 비활성화로 역방향 점프 원천 차단
+        self.assertIn('/js/chat-search.js?v=4', self.html)
+        # DOM 수직 순서 정렬 및 처음↔끝 순환(wrap-around) 지원
         self.assertIn("compareDocumentPosition", self.js)
-        self.assertIn("active >= total - 1", self.js)
+        self.assertIn("(current + delta + total) % total", self.js)
 
 
 if __name__ == "__main__":

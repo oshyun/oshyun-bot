@@ -176,9 +176,8 @@ function _updateChatSearchNavUi() {
       countEl.classList.remove('is-empty');
     }
   }
-  const active = _chatSearchState.activeIdx;
-  if (prevBtn) prevBtn.disabled = total <= 1 || active <= 0;
-  if (nextBtn) nextBtn.disabled = total <= 1 || active < 0 || active >= total - 1;
+  if (prevBtn) prevBtn.disabled = total <= 1;
+  if (nextBtn) nextBtn.disabled = total <= 1;
 }
 
 function _renderChatSearchResults() {
@@ -357,8 +356,9 @@ function selectChatSearchResult(pos, options = {}) {
 function navigateChatSearchResult(delta) {
   const total = _chatSearchState.matches.length;
   if (total <= 1) return;
-  const nextIdx = _chatSearchState.activeIdx + delta;
-  if (nextIdx < 0 || nextIdx >= total) return;
+  const current = _chatSearchState.activeIdx >= 0 ? _chatSearchState.activeIdx : (delta < 0 ? 0 : total - 1);
+  // 처음(1/N)↔끝(N/N) 순환(wrap-around) 이동
+  const nextIdx = (current + delta + total) % total;
   selectChatSearchResult(nextIdx, { keepResultsOpen: true });
 }
 
