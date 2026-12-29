@@ -368,32 +368,35 @@ function renderThreadPanelBody() {
 
     // 3. [상식적 순서 3단계] 하위 에이전트 답변 및 후속 대화 (첫 번째 프롬프트를 제외한 나머지 메시지)
     const remainingMsgs = firstUserMsg ? msgs.slice(firstUserIdx + 1) : msgs;
+    const hasLiveStream = Boolean(live && live.streamText);
 
-    if (remainingMsgs.length === 0 && (!live || !live.streamText)) {
+    const renderCompactPendingHtml = () => {
+      if (isDevThread) {
+        if (steps.length > 0) return '';
+        return `
+          <div class="thread-non-dev-loading">
+            <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;flex-shrink:0;"></span>
+            <span>작업 수행 중…</span>
+          </div>
+        `;
+      }
+      const simpleThreadFeed = typeof getSimpleLoadingFeed === 'function'
+        ? getSimpleLoadingFeed(live && live.feed, false)
+        : '답변을 준비하고 있어요…';
+      return `
+        <div class="thread-non-dev-loading">
+          <span class="non-dev-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span>${escapeHtml(simpleThreadFeed)}</span>
+        </div>
+      `;
+    };
+
+    if (remainingMsgs.length === 0 && !hasLiveStream) {
       if (!firstUserMsg && steps.length === 0 && !isRunning) {
         html.push('<div class="thread-empty">아직 하위 세션 메시지가 없습니다. 아래 입력창으로 추가 지시를 보낼 수 있습니다.</div>');
       } else if (isRunning) {
-        if (isDevThread) {
-          html.push(`
-            <div class="thread-msg-item assistant streaming">
-              <div class="thread-msg-header">
-                <span class="thread-msg-role">하위 전문가 (작업 수행 중…)</span>
-                <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;vertical-align:middle;margin-left:4px;"></span>
-              </div>
-              <div class="thread-msg-bubble md md-compact" style="color:var(--text-2);">지시 프롬프트에 따른 작업을 진행하고 있습니다…</div>
-            </div>
-          `);
-        } else {
-          const simpleThreadFeed = typeof getSimpleLoadingFeed === 'function'
-            ? getSimpleLoadingFeed(live && live.feed, false)
-            : '답변을 준비하고 있어요…';
-          html.push(`
-            <div class="thread-non-dev-loading">
-              <span class="non-dev-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-              <span>${escapeHtml(simpleThreadFeed)}</span>
-            </div>
-          `);
-        }
+        const pendingHtml = renderCompactPendingHtml();
+        if (pendingHtml) html.push(pendingHtml);
       }
     } else {
       html.push('<div class="thread-messages-list">');
@@ -419,21 +422,20 @@ function renderThreadPanelBody() {
 
       // 실시간 스트리밍 중인 텍스트 또는 대기 인디케이터 표시 (동시 노출 방지)
       if (isRunning) {
-        const hasLiveStream = Boolean(live && live.streamText);
-        const roleLabel = hasLiveStream ? '하위 전문가 (작성 중…)' : '하위 전문가 (작업 수행 중…)';
-        const bubbleHtml = hasLiveStream
-          ? _safeRenderMarkdown(live.streamText)
-          : '지시 프롬프트에 따른 작업을 진행하고 있습니다…';
-        const bubbleStyle = hasLiveStream ? '' : ' style="color:var(--text-2);"';
-        html.push(`
-          <div class="thread-msg-item assistant streaming">
-            <div class="thread-msg-header">
-              <span class="thread-msg-role">${roleLabel}</span>
-              <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;vertical-align:middle;margin-left:4px;"></span>
+        if (hasLiveStream) {
+          html.push(`
+            <div class="thread-msg-item assistant streaming">
+              <div class="thread-msg-header">
+                <span class="thread-msg-role">하위 전문가 (작성 중…)</span>
+                <span class="run-spinner" style="width:11px;height:11px;border-width:1.5px;display:inline-block;vertical-align:middle;margin-left:4px;"></span>
+              </div>
+              <div class="thread-msg-bubble md md-compact">${_safeRenderMarkdown(live.streamText)}</div>
             </div>
-            <div class="thread-msg-bubble md md-compact"${bubbleStyle}>${bubbleHtml}</div>
-          </div>
-        `);
+          `);
+        } else {
+          const pendingHtml = renderCompactPendingHtml();
+          if (pendingHtml) html.push(pendingHtml);
+        }
       }
 
       html.push('</div>');
