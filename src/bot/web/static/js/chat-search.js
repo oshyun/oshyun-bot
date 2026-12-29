@@ -168,16 +168,16 @@ function _updateChatSearchNavUi() {
       countEl.textContent = '';
       countEl.classList.add('is-empty');
     } else if (total === 0) {
-      countEl.textContent = '0 / 0';
+      countEl.textContent = '0/0';
       countEl.classList.add('is-empty');
     } else {
       const displayPos = _chatSearchState.activeIdx >= 0 ? _chatSearchState.activeIdx + 1 : 0;
-      countEl.textContent = `${displayPos} / ${total}`;
+      countEl.textContent = `${displayPos}/${total}`;
       countEl.classList.remove('is-empty');
     }
   }
-  if (prevBtn) prevBtn.disabled = total === 0;
-  if (nextBtn) nextBtn.disabled = total === 0;
+  if (prevBtn) prevBtn.disabled = total <= 1;
+  if (nextBtn) nextBtn.disabled = total <= 1;
 }
 
 function _renderChatSearchResults() {
@@ -270,12 +270,12 @@ function runChatSearch(options = {}) {
     });
   }
 
-  // 최신 메시지가 위에 오도록 역순 정렬
-  found.reverse();
+  // 채팅 타임라인과 동일한 시간순(위: 오래된 1/N → 아래: 최신 N/N) 유지
   _chatSearchState.matches = found;
   if (found.length > 0) {
     const keepPos = prevActiveMsgIdx >= 0 ? found.findIndex(x => x.msgIdx === prevActiveMsgIdx) : -1;
-    _chatSearchState.activeIdx = keepPos >= 0 ? keepPos : 0;
+    // 최초 검색 시 가장 최근(하단 N/N) 결과에 포커스하여 ▲로 과거 대화 탐색
+    _chatSearchState.activeIdx = keepPos >= 0 ? keepPos : found.length - 1;
   }
 
   _updateChatSearchNavUi();
@@ -366,6 +366,16 @@ function onChatSearchKeyDown(e) {
     closeChatSearch();
     return;
   }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (_chatSearchState.matches.length > 1) navigateChatSearchResult(-1);
+    return;
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (_chatSearchState.matches.length > 1) navigateChatSearchResult(1);
+    return;
+  }
   if (e.key === 'Enter') {
     e.preventDefault();
     if (_chatSearchState.debounceTimer) {
@@ -375,9 +385,10 @@ function onChatSearchKeyDown(e) {
     }
     if (_chatSearchState.matches.length > 0) {
       if (_chatSearchState.activeIdx < 0) {
-        selectChatSearchResult(0, { keepResultsOpen: true });
+        selectChatSearchResult(_chatSearchState.matches.length - 1, { keepResultsOpen: true });
       } else {
-        navigateChatSearchResult(e.shiftKey ? -1 : 1);
+        // 채팅 위쪽(이전 대화)으로 탐색: Enter = ▲(-1), Shift+Enter = ▼(+1)
+        navigateChatSearchResult(e.shiftKey ? 1 : -1);
       }
     }
   }

@@ -457,10 +457,10 @@
                   <button type="button" class="chat-search-clear-btn" id="btn-chat-search-clear" onclick="clearChatSearch()" title="검색어 지우기" aria-label="검색어 지우기">✕</button>
                 </div>
                 <span class="chat-search-count is-empty" id="chat-search-count"></span>
-                <button type="button" class="chat-search-nav-btn" id="btn-chat-search-prev" onclick="navigateChatSearchResult(-1)" title="이전 결과 (Shift+Enter)" aria-label="이전 결과" disabled>
+                <button type="button" class="chat-search-nav-btn" id="btn-chat-search-prev" onclick="navigateChatSearchResult(-1)" title="이전(위) 메시지 (Enter / ↑)" aria-label="이전 메시지로 이동" disabled>
                   <svg class="i" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
                 </button>
-                <button type="button" class="chat-search-nav-btn" id="btn-chat-search-next" onclick="navigateChatSearchResult(1)" title="다음 결과 (Enter)" aria-label="다음 결과" disabled>
+                <button type="button" class="chat-search-nav-btn" id="btn-chat-search-next" onclick="navigateChatSearchResult(1)" title="다음(아래) 메시지 (Shift+Enter / ↓)" aria-label="다음 메시지로 이동" disabled>
                   <svg class="i" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
                 </button>
                 <button type="button" class="chat-search-close-btn" id="btn-chat-search-close" onclick="closeChatSearch()" title="검색 닫기 (Esc)" aria-label="검색 닫기">
@@ -1904,7 +1904,7 @@
   <script src="/js/messages-flat-render.js?v=1"></script>
   <script src="/js/messages-turn-groups.js?v=1"></script>
   <script src="/js/messages-turns.js?v=10"></script>
-  <script src="/js/chat-search.js?v=1"></script>
+  <script src="/js/chat-search.js?v=2"></script>
   <script src="/js/gestures.js?v=33"></script>
   <script src="/js/voice.js?v=35"></script>
   <script src="/js/vault.js?v=27"></script>

@@ -86,6 +86,22 @@ class TestChatSearch(unittest.TestCase):
         self.assertIn("section.setAttribute('data-msg-idx', String(item.entry.idx));", self.flat_render_js)
         self.assertIn('[data-msg-idx="${targetIdx}"]', self.flat_timeline_js)
 
+    def test_chronological_direction_and_compact_counter(self):
+        # 채팅 시간순(위: 1/N → 아래: N/N) 유지로 ▲/▼ 방향과 번호 일치
+        self.assertNotIn("found.reverse()", self.js)
+        self.assertIn("found.length - 1", self.js)
+        # 간결한 현재/전체 카운터
+        self.assertIn("`${displayPos}/${total}`", self.js)
+        self.assertIn("'0/0'", self.js)
+        # 단일 결과 이하일 때 화살표 비활성화 및 ↑/↓ 키보드 탐색
+        self.assertIn("total <= 1", self.js)
+        self.assertIn("e.key === 'ArrowUp'", self.js)
+        self.assertIn("e.key === 'ArrowDown'", self.js)
+        # 직관적 버튼 툴팁 및 캐시 버스팅
+        self.assertIn('title="이전(위) 메시지 (Enter / ↑)"', self.html)
+        self.assertIn('title="다음(아래) 메시지 (Shift+Enter / ↓)"', self.html)
+        self.assertIn('/js/chat-search.js?v=2', self.html)
+
 
 if __name__ == "__main__":
     unittest.main()
