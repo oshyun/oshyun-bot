@@ -131,17 +131,17 @@ function getSidebarAgentFilter() {
   return window._sidebarAgentFilter;
 }
 
-const SIDEBAR_AUX_HISTORY_OPEN_KEY = 'oshyun_sidebar_aux_history_open';
+const SIDEBAR_AUX_HISTORY_OPEN_KEY = 'oshyun_sidebar_recent_open_v2';
 
 function isSidebarAuxHistoryOpen() {
   try {
-    return localStorage.getItem(SIDEBAR_AUX_HISTORY_OPEN_KEY) === 'true';
+    return localStorage.getItem(SIDEBAR_AUX_HISTORY_OPEN_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 }
 
-function applySidebarAuxHistoryUi(runningCount = 0, totalCount = 0) {
+function applySidebarAuxHistoryUi(runningCount = 0, recentCount = 0) {
   const isOpen = isSidebarAuxHistoryOpen();
   const bodyEl = document.getElementById('sb-aux-history-body');
   const toggleEl = document.getElementById('sb-aux-history-toggle');
@@ -154,11 +154,12 @@ function applySidebarAuxHistoryUi(runningCount = 0, totalCount = 0) {
   }
   if (chevEl) chevEl.textContent = isOpen ? '▾' : '▸';
   if (countEl) {
-    if (runningCount > 0) {
+    const hasRunningTray = Boolean(document.getElementById('sb-running-peek-list'));
+    if (!hasRunningTray && runningCount > 0) {
       countEl.textContent = `${runningCount} 실행 중`;
       countEl.classList.add('has-running');
     } else {
-      countEl.textContent = `${totalCount}건`;
+      countEl.textContent = `${recentCount}건`;
       countEl.classList.remove('has-running');
     }
   }
@@ -282,29 +283,30 @@ function updateCoreAgentSlotUi() {
             ${getAgentSlotIconHtml(pinnedAgent.id)}
           </div>
           <div class="core-agent-body">
-            <div class="core-agent-top">
+            <div class="core-agent-text">
               <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
+              <span class="core-agent-role">메인 대화</span>
             </div>
-            <div class="core-agent-sub" id="core-agent-sub"${meta.title ? ` title="${escapeHtml(meta.title)}"` : ''}>${escapeHtml(meta.text)}</div>
+            <div class="core-agent-sub ${isRunning ? 'is-live' : ''}" id="core-agent-sub"${meta.title ? ` title="${escapeHtml(meta.title)}"` : ''}>${escapeHtml(meta.text)}</div>
           </div>
         </div>
-        <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 대화 및 세션 초기화">
+        <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 대화 및 세션 초기화" aria-label="마스터 대화 초기화">
           <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
       `;
     } else {
-      const subText = isRunning ? '작업 중' : '전문가 프로필 · 지침/메모리/정기작업';
-      const colorStyle = `background:${escapeHtml(pinnedAgent.color || '#10b981')}26;color:${escapeHtml(pinnedAgent.color || '#10b981')};border-color:transparent;`;
+      const subText = isRunning ? '작업 중' : '전문가 프로필';
+      const colorStyle = `background:${escapeHtml(pinnedAgent.color || '#10b981')}20;color:${escapeHtml(pinnedAgent.color || '#10b981')};border-color:transparent;`;
       pinnedWrap.innerHTML = `
         <div class="core-agent-slot master-root-slot expert-profile-slot ${isActive ? 'active' : ''} ${isRunning ? 'running' : ''}" id="core-agent-slot" onclick="openExpertProfileModal(event, '${safeId}')" title="${escapeHtml(pinnedAgent.name || pinnedAgent.id)} 전문가 설정 프로필 열기">
           <div class="core-agent-icon" id="core-agent-icon" style="${colorStyle}">
             ${getAgentSlotIconHtml(pinnedAgent.id)}
           </div>
           <div class="core-agent-body">
-            <div class="core-agent-top">
+            <div class="core-agent-text">
               <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
+              <span class="core-agent-role" id="core-agent-sub">${escapeHtml(subText)}</span>
             </div>
-            <div class="core-agent-sub" id="core-agent-sub">${escapeHtml(subText)}</div>
           </div>
         </div>
         <div class="expert-profile-quick-actions">

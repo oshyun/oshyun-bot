@@ -11,17 +11,8 @@ function isAnyBlockingOverlayOpen() {
   return false;
 }
 
-function toggleDrawerManagement() {
-  const sidebar = document.getElementById('room-sidebar');
-  const expanded = sidebar.classList.toggle('managing-rooms');
-  document.getElementById('drawer-manage').setAttribute('aria-expanded', String(expanded));
-}
-
 function openRoomDrawer() {
   const sidebar = document.getElementById('room-sidebar');
-  if (sidebar?.classList.contains('managing-rooms') && !sidebar.classList.contains('select-mode')) {
-    toggleDrawerManagement();
-  }
   cleanCurrentIfUnusedEmpty();
   if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeSwipedRoom === 'function') closeSwipedRoom();

@@ -164,15 +164,15 @@
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 6px;
   height: 32px; padding: 0 9px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--bg-subtle);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   color: var(--text-3);
   transition: border-color .15s, background .15s;
 }
 .sb-search-box:focus-within {
   background: var(--bg-elevated);
-  border-color: var(--border-strong);
+  border-color: var(--selection-border);
   color: var(--text-2);
 }
 .sb-search-box svg.i { width: 14px; height: 14px; flex-shrink: 0; }
@@ -354,11 +354,13 @@
 }
 .room-check svg.i { width: 13px; height: 13px; stroke-width: 3; opacity: 0; transform: scale(0.6); transition: opacity .12s, transform .14s; }
 .sidebar.select-mode .room-check { display: inline-flex; }
-.room-item.selected .room-check {
+.room-item.selected .room-check,
+.sb-tree-item.selected .room-check {
   background: var(--accent);
   border-color: var(--accent);
 }
-.room-item.selected .room-check svg.i {
+.room-item.selected .room-check svg.i,
+.sb-tree-item.selected .room-check svg.i {
   opacity: 1;
   transform: scale(1);
 }

@@ -362,11 +362,6 @@ function renderMasterSubtaskTree(masterChildRooms) {
     ? masterChildRooms
     : masterChildRooms.filter(r => resolveOwnerId(r) === activeFilter);
 
-  if (!filteredRooms || filteredRooms.length === 0) {
-    listEl.innerHTML = `<div class="sb-empty">대화가 없습니다.</div>`;
-    return;
-  }
-
   const isRoomRunning = (r) => Boolean(r && roomLiveStates[r.id] && roomLiveStates[r.id].isRunning);
   const isRoomUnread = (r) => {
     if (!r || r.id === currentRoomId) return false;
@@ -376,8 +371,10 @@ function renderMasterSubtaskTree(masterChildRooms) {
 
   const isRecentLabel = (label) => label === '방금' || /^\d분 전$/.test(label);
   const { pinSvg, unpinSvg } = _getSidebarPinIcons();
+  const checkSvg = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
-  const renderRoomItemHtml = (r) => {
+  const renderRoomItemHtml = (r, opts = {}) => {
+    const inRunningTray = Boolean(opts && opts.inRunningTray);
     const safeId = escapeHtml(r.id);
     const isRunning = isRoomRunning(r);
     const isUnread = isRoomUnread(r);
@@ -389,6 +386,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
     const cls = [
       'sb-tree-item',
       'is-flat-item',
+      inRunningTray ? 'is-live-card' : '',
       r.id === currentRoomId ? 'active' : '',
       isRunning ? 'running' : '',
       isUnread ? 'unread' : '',
@@ -397,7 +395,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
     ].filter(Boolean).join(' ');
     const wrapCls = 'room-item-wrap sb-tree-item-wrap';
     const owner = agentMap.get(resolveOwnerId(r));
-    const showOwnerTag = activeFilter === '__all__' && owner && owner.id !== CORE_ROOM_ID;
+    const showOwnerTag = (inRunningTray || activeFilter === '__all__') && owner && owner.id !== CORE_ROOM_ID;
     const ownerLabel = showOwnerTag ? (owner.shortName || owner.name || '') : '';
     const metaRow = ownerLabel
       ? `<div class="sb-tree-meta"><span class="sb-inline-agent-tag" style="color:${escapeHtml(owner.color || 'var(--text-2)')};">${escapeHtml(ownerLabel)}</span></div>`
@@ -414,6 +412,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
           </button>
         </div>
         <div class="${cls}" data-room-id="${safeId}" onclick="onRoomItemClick(event, '${safeId}')" title="${escapeHtml(r.title || '대화')}${fullTime ? ` (${escapeHtml(fullTime)})` : ''}">
+          <span class="room-check" aria-hidden="true">${checkSvg}</span>
           <div class="sb-tree-main">
             <div class="sb-tree-row-top">
               ${isPinned ? `<button type="button" class="sb-pin-indicator is-pinned" onclick="togglePinRoom(event, '${safeId}')" title="고정됨 (클릭 시 해제)" aria-label="고정됨">${pinSvg}</button>` : ''}
@@ -432,7 +431,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
     `;
   };
 
-  // 컨테이너 그룹 제거: 모든 방을 고정(핀) 우선 + 최신 활동순 Flat 목록으로 단순화
+  // 고정(핀) 우선 + 최신 활동순 Flat 목록
   const getRoomTs = (r) => (
     typeof getRoomTimestamp === 'function'
       ? getRoomTimestamp(r)
@@ -445,7 +444,50 @@ function renderMasterSubtaskTree(masterChildRooms) {
     return getRoomTs(b) - getRoomTs(a);
   };
 
-  const visibleRooms = [...filteredRooms].sort(compareRooms).slice(0, 80);
+  const runningRooms = Array.isArray(masterChildRooms)
+    ? masterChildRooms.filter(isRoomRunning).sort(compareRooms)
+    : [];
+  const peekEl = document.getElementById('sb-running-peek-list');
+
+  // 실행 중 트레이가 DOM에 있으면 실행 중인 대화는 최상단 '실행 중' 영역에 즉시 노출하고 최근 목록과 중복 제거
+  const listSourceRooms = peekEl
+    ? filteredRooms.filter(r => !isRoomRunning(r))
+    : filteredRooms;
+
+  if (peekEl) {
+    if (runningRooms.length > 0) {
+      peekEl.innerHTML = `
+        <div class="sb-running-header">
+          <span class="sb-running-title"><span class="sb-live-pulse-dot" aria-hidden="true"></span>실행 중</span>
+          <span class="sb-running-count">${runningRooms.length}</span>
+        </div>
+        <div class="sb-running-items">
+          ${runningRooms.map(r => renderRoomItemHtml(r, { inRunningTray: true })).join('')}
+        </div>
+      `;
+      peekEl.style.display = 'flex';
+    } else {
+      peekEl.innerHTML = '';
+      peekEl.style.display = 'none';
+    }
+  }
+
+  const visibleRooms = [...listSourceRooms].sort(compareRooms).slice(0, 80);
+  if (typeof applySidebarAuxHistoryUi === 'function') {
+    applySidebarAuxHistoryUi(runningRooms.length, listSourceRooms.length);
+  }
+
+  if (visibleRooms.length === 0) {
+    const hasRunningInScope = Boolean(
+      peekEl && runningRooms.length > 0 &&
+      (activeFilter === '__all__' || runningRooms.some(r => resolveOwnerId(r) === activeFilter))
+    );
+    listEl.innerHTML = hasRunningInScope
+      ? '<div class="sb-empty sb-empty-subtle">다른 최근 대화가 없습니다.</div>'
+      : '<div class="sb-empty">대화가 없습니다.</div>';
+    return;
+  }
+
   const hasAnyPinned = visibleRooms.some(r => Boolean(r && r.pinned));
   const sortLabel = hasAnyPinned ? '고정 우선 · 최신 활동순' : '최신 활동순';
   const sortHeaderHtml = `
@@ -455,26 +497,7 @@ function renderMasterSubtaskTree(masterChildRooms) {
     </div>
   `;
 
-  const bodyHtml = visibleRooms.map(r => renderRoomItemHtml(r)).join('');
-
-  listEl.innerHTML = sortHeaderHtml + bodyHtml;
-
-  const runningRooms = Array.isArray(masterChildRooms) ? masterChildRooms.filter(isRoomRunning) : [];
-  const totalCount = Array.isArray(masterChildRooms) ? masterChildRooms.length : 0;
-  if (typeof applySidebarAuxHistoryUi === 'function') {
-    applySidebarAuxHistoryUi(runningRooms.length, totalCount);
-  }
-  const peekEl = document.getElementById('sb-running-peek-list');
-  if (peekEl) {
-    const auxOpen = typeof isSidebarAuxHistoryOpen === 'function' ? isSidebarAuxHistoryOpen() : false;
-    if (!auxOpen && runningRooms.length > 0) {
-      peekEl.innerHTML = runningRooms.slice(0, 5).map(r => renderRoomItemHtml(r, '')).join('');
-      peekEl.style.display = 'flex';
-    } else {
-      peekEl.innerHTML = '';
-      peekEl.style.display = 'none';
-    }
-  }
+  listEl.innerHTML = sortHeaderHtml + visibleRooms.map(r => renderRoomItemHtml(r)).join('');
 }
 
 function renderRoomList() {
@@ -488,12 +511,10 @@ function renderRoomList() {
 
   const isSearching = Boolean(roomSearchQuery.trim());
   const pinnedWrapEl = document.getElementById('sb-pinned-agent-wrap');
-  const profileHubEl = document.getElementById('btn-sidebar-expert-profiles');
   const auxToggleEl = document.getElementById('sb-aux-history-toggle');
   const auxBodyEl = document.getElementById('sb-aux-history-body');
   const peekEl = document.getElementById('sb-running-peek-list');
   if (pinnedWrapEl) pinnedWrapEl.style.display = isSearching ? 'none' : 'flex';
-  if (profileHubEl) profileHubEl.style.display = isSearching ? 'none' : 'flex';
   if (auxToggleEl) auxToggleEl.style.display = isSearching ? 'none' : 'flex';
   if (auxBodyEl) auxBodyEl.style.display = isSearching ? 'none' : '';
   if (peekEl && isSearching) peekEl.style.display = 'none';

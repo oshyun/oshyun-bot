@@ -21,17 +21,32 @@ from bot.web import turn_context
 
 
 class TestMasterSingleHubStaticAndCss(unittest.TestCase):
-    def test_html_contains_master_hub_profiles_and_collapsed_aux_history(self) -> None:
+    def test_html_contains_master_hub_profiles_and_expanded_active_sidebar(self) -> None:
         html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        responsive_css = (_STATIC_DIR / "css" / "responsive.css").read_text(encoding="utf-8")
+        gestures_js = (_STATIC_DIR / "js" / "gestures.js").read_text(encoding="utf-8")
+
+        # 어색한 '대화방 관리' 접힘 장벽 제거 확인
+        self.assertNotIn("대화방 관리", html)
+        self.assertNotIn('id="drawer-manage"', html)
+        self.assertNotIn(".managing-rooms", responsive_css)
+        self.assertNotIn("toggleDrawerManagement", gestures_js)
+
+        # 실행 중 대화 즉시 노출 & 최근 대화 기본 펼침 구조
+        self.assertIn('id="sb-running-peek-list"', html)
+        self.assertIn('class="sb-aux-history-toggle" id="sb-aux-history-toggle"', html)
+        self.assertIn('aria-expanded="true"', html)
+        self.assertIn("최근 대화", html)
+        self.assertIn('class="sb-aux-history-body" id="sb-aux-history-body"', html)
+        self.assertIn('id="sb-manage-row"', html)
         self.assertIn('id="btn-sidebar-expert-profiles"', html)
         self.assertIn('onclick="openExpertProfilesHub()"', html)
-        self.assertIn('class="sb-aux-history-toggle is-collapsed" id="sb-aux-history-toggle"', html)
-        self.assertIn('class="sb-aux-history-body is-collapsed" id="sb-aux-history-body"', html)
-        self.assertIn('id="sb-running-peek-list"', html)
         self.assertIn('id="settings-group-expert-profiles"', html)
         self.assertIn('id="settings-expert-profiles-grid"', html)
         self.assertIn('id="agent-cfg-profile-bar"', html)
         self.assertIn('id="btn-agent-cfg-open-room"', html)
+        # 실행 중 영역이 검색창·최근 대화보다 상단에 배치
+        self.assertLess(html.find('id="sb-running-peek-list"'), html.find('class="sb-rooms-toolbar"'))
         # 기존 세그먼트 플랫 리스트 및 프롬프트 센터 배너 유지
         self.assertIn('id="sb-agent-chip-bar"', html)
         self.assertIn('id="sb-pinned-agent-wrap"', html)
@@ -54,7 +69,9 @@ class TestMasterSingleHubStaticAndCss(unittest.TestCase):
             "@media (prefers-color-scheme: dark)",
         )
         for name in (
+            "layout.css",
             "layout-master-tree.css",
+            "responsive.css",
             "chat-turns.css",
             "views-modals.css",
             "automation.css",
@@ -65,7 +82,11 @@ class TestMasterSingleHubStaticAndCss(unittest.TestCase):
             for token in forbidden:
                 self.assertNotIn(token, low, f"{name} contains forbidden dark token: {token}")
 
-        self.assertIn(".sb-aux-history-body.is-collapsed", (_STATIC_DIR / "css" / "layout-master-tree.css").read_text(encoding="utf-8"))
+        tree_css = (_STATIC_DIR / "css" / "layout-master-tree.css").read_text(encoding="utf-8")
+        self.assertIn(".sb-aux-history-body.is-collapsed", tree_css)
+        self.assertIn(".sb-running-header", tree_css)
+        self.assertIn(".sb-tree-item.is-live-card", tree_css)
+        self.assertIn(".sb-manage-row", tree_css)
         self.assertIn(".thread-card-action-bar", (_STATIC_DIR / "css" / "chat-turns.css").read_text(encoding="utf-8"))
         self.assertIn(".expert-profiles-grid", (_STATIC_DIR / "css" / "views-modals.css").read_text(encoding="utf-8"))
         self.assertIn(".auto-agent-filter-bar", (_STATIC_DIR / "css" / "automation.css").read_text(encoding="utf-8"))
@@ -81,6 +102,7 @@ class TestMasterSingleHubFrontendVm(unittest.TestCase):
     def test_js_syntax_check_modified_files(self) -> None:
         node_bin = self._node()
         files = (
+            "js/gestures.js",
             "js/rooms-sync.js",
             "js/rooms-ui.js",
             "js/agent-config-modal.js",
@@ -138,8 +160,8 @@ function mkEl(id, cls = []) {
   ['sb-agent-chip-bar', []],
   ['sb-pinned-agent-wrap', []],
   ['sb-flat-room-list', []],
-  ['sb-aux-history-body', ['is-collapsed']],
-  ['sb-aux-history-toggle', ['is-collapsed']],
+  ['sb-aux-history-body', []],
+  ['sb-aux-history-toggle', []],
   ['sb-aux-history-chev', []],
   ['sb-aux-history-count', []],
   ['sb-running-peek-list', []],
@@ -223,19 +245,28 @@ sandbox.selectRoom = (rid) => calls.selectRoom.push(rid);
 sandbox.openThreadPanel = (tid, rid, title) => calls.openThread.push({ tid, rid, title });
 sandbox.closeThreadPanel = () => calls.closeThread.push(true);
 
-// 1. 기본 접힘 상태에서 실행 중인 방만 #sb-running-peek-list에 자동 노출
+// 1. 기본 펼침 상태: 실행 중인 방은 최상단 #sb-running-peek-list에 즉시 노출되고, 최근 대화 목록(#sb-flat-room-list)도 접힘 없이 바로 보이며 중복 없음
 sandbox.renderRoomList();
+assert.strictEqual(els.get('sb-aux-history-body').classList.contains('is-collapsed'), false);
+assert.strictEqual(els.get('sb-running-peek-list').style.display, 'flex');
+assert(els.get('sb-running-peek-list').innerHTML.includes('실행 중'));
+assert(els.get('sb-running-peek-list').innerHTML.includes('room-sub-run'));
+assert(!els.get('sb-running-peek-list').innerHTML.includes('room-sub-done'));
+assert(!els.get('sb-flat-room-list').innerHTML.includes('room-sub-run'));
+assert(els.get('sb-flat-room-list').innerHTML.includes('room-sub-done'));
+assert.strictEqual(els.get('sb-aux-history-count').textContent, '1건');
+
+// 2. 최근 대화 접기 시 localStorage 영속화, 그러나 실행 중인 대화(#sb-running-peek-list)는 여전히 항상 노출
+sandbox.toggleSidebarAuxHistory(null);
+assert.strictEqual(storage.get('oshyun_sidebar_recent_open_v2'), 'false');
 assert.strictEqual(els.get('sb-aux-history-body').classList.contains('is-collapsed'), true);
 assert.strictEqual(els.get('sb-running-peek-list').style.display, 'flex');
 assert(els.get('sb-running-peek-list').innerHTML.includes('room-sub-run'));
-assert(!els.get('sb-running-peek-list').innerHTML.includes('room-sub-done'));
-assert.strictEqual(els.get('sb-aux-history-count').textContent, '1 실행 중');
 
-// 2. 토글 펼침 시 localStorage 영속화 & peek 숨김
+// 다시 펼침 시 복원
 sandbox.toggleSidebarAuxHistory(null);
-assert.strictEqual(storage.get('oshyun_sidebar_aux_history_open'), 'true');
+assert.strictEqual(storage.get('oshyun_sidebar_recent_open_v2'), 'true');
 assert.strictEqual(els.get('sb-aux-history-body').classList.contains('is-collapsed'), false);
-assert.strictEqual(els.get('sb-running-peek-list').style.display, 'none');
 
 // 3. 전문가 필터 선택 시 핀 고정 카드가 selectRoom이 아닌 openExpertProfileModal을 호출
 sandbox.setSidebarAgentFilter('__expert_vault__');

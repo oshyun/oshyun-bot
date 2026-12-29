@@ -1,5 +1,5 @@
 /* ═══ 반응형 — 태블릿/모바일 (iPad 및 대화면 태블릿 세로 모드 포함) ═══ */
-.drawer-master-name, .drawer-manage, .mobile-greeting, .suggestion-symbol, .settings-tab-short { display: none; }
+.mobile-greeting, .suggestion-symbol, .settings-tab-short { display: none; }
 
 @media (max-width: 1024px) {
   body {
@@ -13,62 +13,56 @@
   .main { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 
   .main .view:not(#view-chat) { padding-bottom: var(--safe-bottom); }
-  /* 왼쪽은 마스터 중심의 메뉴로 열고, 대화방 관리 화면은 필요할 때만 펼친다. */
-  .drawer-master-name { display: inline; }
-  .sidebar.managing-rooms .sb-nav, .sidebar.select-mode .drawer-manage,
-  .sidebar:not(.managing-rooms) :is(.sb-scroll-area, .sb-archived-section) { display: none !important; }
+  /* 모바일 드로어 상단 4-뷰 세그먼트 네비게이션 (항상 노출, 접힘 없이 활성·최근 대화 직행) */
   .sidebar .sb-nav {
-    flex-shrink: 1;
-    background: transparent;
-    margin: 0;
-    border-radius: 0;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    margin: 2px 0 10px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+  }
+  .sidebar .sb-nav .nav-item {
     display: flex;
     flex-direction: column;
-    overflow: auto;
-    overscroll-behavior: contain;
-    gap: 4px;
-    padding: 8px 0 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .sb-nav button, .drawer-manage {
-    justify-content: flex-start;
-    box-shadow: none;
-    display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 0 16px;
-    min-height: 52px;
-    border: 0;
-    border-radius: 15px;
+    justify-content: center;
+    gap: 3px;
+    height: auto;
+    min-height: 50px;
+    padding: 6px 4px;
+    border: 1px solid transparent;
+    border-radius: 10px;
     background: transparent;
-    color: var(--text);
-    font-size: calc(16px * var(--ui-scale));
-    font-weight: 580;
+    color: var(--text-2);
+    font-size: calc(11.5px * var(--ui-scale));
+    font-weight: 600;
+    box-shadow: none;
   }
-  .sb-nav button:first-child { min-height: 60px; margin-bottom: 5px; font-weight: 700; }
-  .sb-nav .nav-item .i, .drawer-manage .i { width: 22px; height: 22px; color: var(--text-2); }
-  .sb-nav [aria-current], .sb-nav button:active, .drawer-manage:active {
+  .sidebar .sb-nav .nav-item .i {
+    width: 18px;
+    height: 18px;
+    color: var(--text-2);
+  }
+  .sidebar .sb-nav .nav-item[aria-current="page"],
+  .sidebar .sb-nav .nav-item.active {
+    background: var(--bg-elevated);
+    border-color: var(--selection-border);
+    color: var(--accent-text);
+    font-weight: 700;
+    box-shadow: var(--shadow-sm);
+  }
+  .sidebar .sb-nav .nav-item[aria-current="page"] .i,
+  .sidebar .sb-nav .nav-item.active .i {
+    color: var(--accent-strong);
+  }
+  .sidebar .sb-nav .nav-item:active {
     background: var(--accent-soft);
     color: var(--accent-text);
   }
-  .sb-nav .nav-item[aria-current] .i { color: var(--accent-strong); fill: var(--accent-glow); }
-  .sb-nav [aria-current]::after {
-    content: '';
-    width: 7px;
-    height: 7px;
-    margin-left: auto;
-    border-radius: 50%;
-    background: var(--accent);
-  }
-  .drawer-manage {
-    margin-top: 10px;
-    color: var(--text-2);
-    font-size: var(--ui-font-size);
-  }
-  .drawer-manage .i:first-child { fill: var(--bg-card); }
-  .drawer-manage .i:last-child { width: 17px; margin-left: auto; }
-  .drawer-manage[aria-expanded=true] .i:last-child { transform: rotate(90deg); }
-  .sidebar:not(.managing-rooms) .sb-footer { margin-top: auto; }
 
   .sidebar, .master-sidebar {
     position: fixed;
@@ -107,25 +101,39 @@
   .drawer-close-btn.sb-close { display: inline-flex; }
   .drawer-backdrop { display: block; position: fixed; inset: 0; background: var(--drawer-scrim); backdrop-filter: none !important; -webkit-backdrop-filter: none !important; z-index: 40; opacity: 0; pointer-events: none; transition: opacity .2s; }
   .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
-  .sb-top { padding-inline: 4px; }
-  .sb-rooms-toolbar { padding: 6px 0 12px; }
-  .sb-search-box, .sb-select-btn { min-height: 42px; border-radius: 12px; }
+  .sb-top { padding: 2px 4px 10px; }
+  .sb-rooms-toolbar { padding: 2px 0 8px; }
+  .sb-search-box, .sb-select-btn { min-height: 40px; border-radius: 11px; }
   .sb-select-btn { min-width: 40px; justify-content: center; }
-  .sb-core-header-title, .new-agent-inline-btn { font-size: calc(13px * var(--ui-scale)); }
-  .new-agent-inline-btn { min-height: 40px; color: var(--accent-text); }
-  .core-agent-slot.master-root-slot { min-height: 54px; gap: 10px; border-radius: 14px; }
-  .core-agent-icon { width: 32px; height: 32px; border-radius: 10px; }
-  .core-agent-icon svg.i, .sb-profile-hub-btn svg.i { width: 18px; height: 18px; }
+  .core-agent-slot.master-root-slot { min-height: 54px; padding: 8px 12px; gap: 11px; border-radius: 14px; }
+  .core-agent-icon { width: 34px; height: 34px; border-radius: 10px; }
+  .core-agent-icon svg.i { width: 18px; height: 18px; }
   .core-agent-title, .sb-tree-title { font-size: var(--ui-font-size); }
-  .sb-profile-hub-btn, .sb-aux-history-toggle {
-    min-height: 46px;
-    color: var(--text-2);
-    font-size: var(--ui-font-size);
-    gap: 10px;
-    margin: 0;
+  .sb-manage-row { padding: 6px 0; }
+  .sb-profile-hub-btn {
+    min-height: 40px;
+    padding: 6px 10px;
+    font-size: calc(13px * var(--ui-scale));
+    gap: 8px;
   }
-  .sb-aux-history-chev { width: 18px; font-size: 14px; }
-  .sb-footer-settings, .core-agent-reset-btn { width: 40px; height: 40px; }
+  .sb-profile-hub-btn svg.i { width: 16px; height: 16px; }
+  .new-agent-inline-btn {
+    min-height: 40px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    font-size: calc(12.5px * var(--ui-scale));
+  }
+  .sb-aux-history-toggle {
+    min-height: 36px;
+    padding: 4px 6px;
+    color: var(--text-2);
+    font-size: calc(13px * var(--ui-scale));
+    gap: 8px;
+    margin: 2px 0 4px;
+  }
+  .sb-aux-history-chev { width: 14px; font-size: 13px; }
+  .sb-running-peek-list { padding: 9px; border-radius: 14px; }
+  .sb-footer-settings, .core-agent-reset-btn { width: 38px; height: 38px; }
   .sb-footer-settings svg.i { width: 20px; height: 20px; }
 
   /* 제목과 모델이 한 열을 공유하므로 긴 방 이름도 양쪽 버튼을 밀지 않는다. */
