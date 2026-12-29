@@ -176,8 +176,9 @@ function _updateChatSearchNavUi() {
       countEl.classList.remove('is-empty');
     }
   }
-  if (prevBtn) prevBtn.disabled = total <= 1;
-  if (nextBtn) nextBtn.disabled = total <= 1;
+  const active = _chatSearchState.activeIdx;
+  if (prevBtn) prevBtn.disabled = total <= 1 || active <= 0;
+  if (nextBtn) nextBtn.disabled = total <= 1 || active < 0 || active >= total - 1;
 }
 
 function _renderChatSearchResults() {
@@ -270,7 +271,21 @@ function runChatSearch(options = {}) {
     });
   }
 
-  // 채팅 타임라인과 동일한 시간순(위: 오래된 1/N → 아래: 최신 N/N) 유지
+  // 화면 DOM 수직 순서(위: 오래된 1/N → 아래: 최신 N/N)로 정렬해 스크롤 방향·화살표·번호를 100% 일치시킴
+  found.sort((a, b) => {
+    const elA = _findChatMessageElement(a.msgIdx);
+    const elB = _findChatMessageElement(b.msgIdx);
+    if (elA && elB && elA !== elB && typeof elA.compareDocumentPosition === 'function') {
+      const pos = elA.compareDocumentPosition(elB);
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+    } else if (elA && !elB) {
+      return 1; // 렌더링된 최신 메시지가 미렌더링 과거 메시지보다 아래(뒤)
+    } else if (!elA && elB) {
+      return -1;
+    }
+    return a.msgIdx - b.msgIdx;
+  });
   _chatSearchState.matches = found;
   if (found.length > 0) {
     const keepPos = prevActiveMsgIdx >= 0 ? found.findIndex(x => x.msgIdx === prevActiveMsgIdx) : -1;
@@ -341,8 +356,9 @@ function selectChatSearchResult(pos, options = {}) {
 
 function navigateChatSearchResult(delta) {
   const total = _chatSearchState.matches.length;
-  if (total === 0) return;
-  const nextIdx = (_chatSearchState.activeIdx + delta + total) % total;
+  if (total <= 1) return;
+  const nextIdx = _chatSearchState.activeIdx + delta;
+  if (nextIdx < 0 || nextIdx >= total) return;
   selectChatSearchResult(nextIdx, { keepResultsOpen: true });
 }
 
