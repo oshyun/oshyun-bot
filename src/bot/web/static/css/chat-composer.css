@@ -461,10 +461,16 @@ body.app-ready #sb-initial-skeleton {
 }
 .time-prompt-chip--followup {
   background: var(--bg-subtle);
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
   color: var(--text-1, var(--text-2));
 }
-.time-prompt-chip--followup:hover {
+.time-prompt-chip--action {
+  background: var(--accent-soft, #ECFDF5);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  color: var(--accent-text, var(--accent));
+}
+.time-prompt-chip--followup:hover,
+.time-prompt-chip--action:hover {
   border-color: var(--accent);
   background: var(--accent-soft, #ECFDF5);
   color: var(--accent-text, var(--accent));

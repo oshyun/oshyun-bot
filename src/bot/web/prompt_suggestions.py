@@ -809,7 +809,7 @@ def generate_followup_suggestions(
         return {
             "ok": True,
             "mode": "followup",
-            "label": "이어서",
+            "label": "",
             "matchCount": 0,
             "suggestions": [],
         }
@@ -834,7 +834,7 @@ def generate_followup_suggestions(
         return {
             "ok": True,
             "mode": "followup",
-            "label": "이어서",
+            "label": "",
             "matchCount": 0,
             "suggestions": [],
         }
@@ -863,55 +863,89 @@ def generate_followup_suggestions(
         seen_titles.add(t_key)
         seen_prompts.add(p_key)
 
-    # 1순위: 응답 내 오류·선택형 A2UI·질문 맥락 기반 즉각 액션
+    # 후보 풀 분리 후 깔끔하게 인터리빙(섞기)하여 반환
+    urgent_candidates: list[tuple[str, str, str, str]] = []
+    context_candidates: list[tuple[str, str, str, str]] = []
+    domain_candidates: list[tuple[str, str, str, str]] = []
+
+    # 1순위: 오류 · 선택형 A2UI 긴급 시그널
     if any(kw in last_assistant_plain.lower() for kw in _ERROR_KEYWORDS):
-        _add("원인 분석·바로 수정", "방금 발생한 오류의 원인을 분석하고 바로 수정해줘.", "오류 대응", "context")
+        urgent_candidates.append(
+            ("원인 분석·바로 수정", "방금 발생한 오류의 원인을 분석하고 바로 수정해줘.", "오류 대응", "context")
+        )
     elif a2ui_ctx["has_selectable_steps"]:
-        _add("추천 항목 일괄 처리", "방금 목록에서 우선 처리할 항목부터 정리해줘.", "후속 실행", "a2ui")
+        urgent_candidates.append(
+            ("추천 항목 일괄 처리", "방금 목록에서 우선 처리할 항목부터 정리해줘.", "후속 실행", "a2ui")
+        )
 
+    # 직전 응답 A2UI 액션 버튼 라벨 활용 (템플릿 변수 포함 항목 제외)
+    for raw_lbl in a2ui_ctx["action_labels"]:
+        lbl = str(raw_lbl).strip()
+        if not lbl or len(lbl) > 20 or "{{" in lbl:
+            continue
+        context_candidates.append((lbl, f"방금 제안한 '{lbl}' 작업을 진행해줘.", "추천 액션", "a2ui"))
+        if len(context_candidates) >= 2:
+            break
+
+    # 질문·비교·장문 맥락 기반 추천 액션
     if any(kw in last_assistant_plain[-200:] for kw in _QUESTION_KEYWORDS) and last_assistant_plain:
-        _add("응, 그대로 진행해줘", "응, 제안한 대로 그대로 진행해줘.", "이어서", "context")
+        context_candidates.append(("응, 그대로 진행해줘", "응, 제안한 대로 그대로 진행해줘.", "추천 액션", "context"))
 
-    # 2순위: 도메인 매칭 점수 상위 1~2개 도메인의 후속 추천
+    if (
+        any(kw in last_assistant_plain for kw in _OPTIONS_KEYWORDS)
+        or last_assistant_plain.count("- ") >= 2
+    ):
+        context_candidates.append(("가장 추천하는 1개만", "방금 내용 중 가장 추천하는 선택지 1개만 골라줘.", "압축 선택", "context"))
+
+    if len(last_assistant_plain) > 320:
+        context_candidates.append(("핵심 3줄로 요약", "방금 답변을 핵심 3줄로만 압축해줘.", "요약", "context"))
+
+    # 2순위: 도메인 매칭 점수 상위 1~2개 도메인 (라운드 로빈으로 편중 방지)
     scored_domains: list[tuple[int, dict[str, Any]]] = []
+    user_low = last_user_text.lower()
     for rule in _FOLLOWUP_DOMAIN_RULES:
         score = sum(1 for kw in rule["keywords"] if kw in combined_recent)
-        # 최신 사용자 질문 매칭에 가중치 부여
-        user_low = last_user_text.lower()
         score += sum(1 for kw in rule["keywords"] if kw in user_low)
         if score > 0:
             scored_domains.append((score, rule))
     scored_domains.sort(key=lambda pair: pair[0], reverse=True)
 
     match_count = len(scored_domains)
-    for _, rule in scored_domains[:2]:
-        for title, prompt in rule["items"]:
-            _add(title, prompt, str(rule["tag"]), "followup")
-            if len(suggestions) >= clamped_limit:
-                break
+    top_rules = [rule for _, rule in scored_domains[:2]]
+    max_items = max((len(rule["items"]) for rule in top_rules), default=0)
+    for idx in range(max_items):
+        for rule in top_rules:
+            items = rule["items"]
+            if idx < len(items):
+                title, prompt = items[idx]
+                domain_candidates.append((title, prompt, str(rule["tag"]), "followup"))
+
+    # 배치: 긴급 시그널 → 대표 도메인(없으면 맥락) 1개 → 맥락 액션·도메인 추천 교차 혼합 → 범용 폴백
+    if urgent_candidates:
+        _add(*urgent_candidates[0])
+    elif domain_candidates:
+        _add(*domain_candidates.pop(0))
+
+    max_mix = max(len(context_candidates), len(domain_candidates))
+    for idx in range(max_mix):
         if len(suggestions) >= clamped_limit:
             break
+        if idx < len(context_candidates):
+            _add(*context_candidates[idx])
+        if len(suggestions) >= clamped_limit:
+            break
+        if idx < len(domain_candidates):
+            _add(*domain_candidates[idx])
 
-    # 3순위: 응답 구조 기반 보완 (비교·장문)
-    if len(suggestions) < clamped_limit and (
-        any(kw in last_assistant_plain for kw in _OPTIONS_KEYWORDS)
-        or last_assistant_plain.count("- ") >= 2
-    ):
-        _add("가장 추천하는 1개만", "방금 내용 중 가장 추천하는 선택지 1개만 골라줘.", "압축 선택", "context")
-
-    if len(suggestions) < clamped_limit and len(last_assistant_plain) > 320:
-        _add("핵심 3줄로 요약", "방금 답변을 핵심 3줄로만 압축해줘.", "요약", "context")
-
-    # 4순위: 범용 안전한 후속 폴백 (최소 2개~limit까지 채움)
     for title, prompt in _GENERIC_FOLLOWUPS:
         if len(suggestions) >= clamped_limit:
             break
-        _add(title, prompt, "이어서", "fallback")
+        _add(title, prompt, "추천", "fallback")
 
     return {
         "ok": True,
         "mode": "followup",
-        "label": "이어서",
+        "label": "",
         "matchCount": match_count,
         "suggestions": suggestions,
     }

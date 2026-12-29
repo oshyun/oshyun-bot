@@ -88,7 +88,7 @@ function _getActivePromptChipData() {
       if (cached && Array.isArray(cached.suggestions) && cached.suggestions.length) {
         return {
           mode: 'followup',
-          label: cached.label || '이어서',
+          label: '',
           items: cached.suggestions,
         };
       }
@@ -128,23 +128,22 @@ function renderTimePromptChips() {
     wrap.hidden = true;
     return;
   }
-  const renderSig = `${active.mode}:${active.label}:${active.items.map(it => it.id || it.title || '').join('|')}`;
+  const renderSig = `${active.mode}:${active.label}:${active.items.map(it => `${it.id || it.title || ''}:${it.source || ''}`).join('|')}`;
   if (renderSig === _renderedPromptChipSig) {
     wrap.hidden = !_shouldShowTimePromptChips();
     return;
   }
   _renderedPromptChipSig = renderSig;
   const isFollowup = active.mode === 'followup';
-  const badgeClass = isFollowup
-    ? 'time-prompt-badge time-prompt-badge--followup'
-    : 'time-prompt-badge';
-  const chipClass = isFollowup
-    ? 'time-prompt-chip time-prompt-chip--followup'
-    : 'time-prompt-chip';
-  const badgeHtml = active.label
-    ? `<span class="${badgeClass}" aria-hidden="true">${escapeHtml(active.label)}</span>`
+  const badgeHtml = (!isFollowup && active.label)
+    ? `<span class="time-prompt-badge" aria-hidden="true">${escapeHtml(active.label)}</span>`
     : '';
-  const chipsHtml = active.items.map((it, idx) => `
+  const chipsHtml = active.items.map((it, idx) => {
+    const isAction = isFollowup && (it.source === 'a2ui' || it.source === 'context');
+    const chipClass = isFollowup
+      ? (isAction ? 'time-prompt-chip time-prompt-chip--followup time-prompt-chip--action' : 'time-prompt-chip time-prompt-chip--followup')
+      : 'time-prompt-chip';
+    return `
     <button
       type="button"
       class="${chipClass}"
@@ -152,9 +151,10 @@ function renderTimePromptChips() {
       onclick="onTimePromptChipClick(${idx})"
       title="${escapeHtml(it.prompt || it.title || '')}"
     >${escapeHtml(it.title || it.tag || '추천')}</button>
-  `).join('');
+  `;
+  }).join('');
   wrap.innerHTML = `${badgeHtml}<div class="time-prompt-scroll" role="list">${chipsHtml}</div>`;
-  wrap.setAttribute('aria-label', isFollowup ? '직전 대화 기반 후속 추천' : '시간대별 추천 프롬프트');
+  wrap.setAttribute('aria-label', isFollowup ? '직전 대화 기반 추천 액션' : '시간대별 추천 프롬프트');
   wrap.hidden = !_shouldShowTimePromptChips();
 }
 
@@ -180,7 +180,7 @@ function loadFollowupPromptSuggestions(room = null) {
     .then(data => {
       if (data && data.ok && Array.isArray(data.suggestions)) {
         _setFollowupCacheEntry(key, {
-          label: data.label || '이어서',
+          label: '',
           suggestions: data.suggestions,
         });
         const curRoom = _getCurrentRoomForPrompts();

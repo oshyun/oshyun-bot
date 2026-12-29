@@ -160,10 +160,50 @@ class PromptSuggestionsApiTests(AioHTTPTestCase):
             {"role": "assistant", "text": "약콩 토너 -> 바쿠치올 5% -> 에스트라 크림 순서입니다."},
         ], limit=4)
         self.assertTrue(skincare_res["ok"])
-        self.assertEqual(skincare_res["label"], "이어서")
+        self.assertEqual(skincare_res["label"], "")
         self.assertGreaterEqual(len(skincare_res["suggestions"]), 2)
         self.assertLessEqual(len(skincare_res["suggestions"]), 4)
         self.assertEqual(skincare_res["suggestions"][0]["tag"], "스킨케어")
+
+    def test_generate_followup_suggestions_interleaves_context_actions(self) -> None:
+        res = generate_followup_suggestions([
+            {"role": "user", "text": "이번 달 카드 혜택이랑 지출 정리해줘"},
+            {
+                "role": "assistant",
+                "text": (
+                    "실적 대비 혜택 비교 결과입니다.\n"
+                    "- A카드: 실적 충족\n"
+                    "- B카드: 5만원 부족\n"
+                    "추가로 중복 항목도 점검할까요?"
+                ),
+            },
+        ], limit=4)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["label"], "")
+        self.assertEqual(len(res["suggestions"]), 4)
+        sources = [s["source"] for s in res["suggestions"]]
+        self.assertIn("followup", sources)
+        self.assertIn("context", sources)
+        # 도메인 1순위와 맥락 추천 액션이 교차 배치됨
+        self.assertEqual(sources[0], "followup")
+        self.assertEqual(sources[1], "context")
+
+        # A2UI 액션 버튼 라벨도 맥락 액션으로 섞임
+        a2ui_action_res = generate_followup_suggestions([
+            {"role": "user", "text": "카드 내역 정리해줘"},
+            {
+                "role": "assistant",
+                "text": (
+                    "정리 완료.\n"
+                    "```a2ui\n"
+                    '{"c":"actions","d":{"btns":[{"lbl":"고정지출 요약"},{"lbl":"중복 결제 확인"}]}}\n'
+                    "```"
+                ),
+            },
+        ], limit=4)
+        self.assertEqual(a2ui_action_res["label"], "")
+        titles = [s["title"] for s in a2ui_action_res["suggestions"]]
+        self.assertIn("고정지출 요약", titles)
 
     def test_generate_followup_suggestions_a2ui_and_error_signals(self) -> None:
         a2ui_res = generate_followup_suggestions([
