@@ -366,15 +366,22 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
       const lineCount = msgText ? msgText.split('\n').length : 0;
       const isLongBubble = msgText.length > 260 || lineCount > 6;
       const b = document.createElement('div');
+      const setBubbleText = (el, text) => {
+        if (typeof linkifyUserBubbleText === 'function') {
+          el.innerHTML = linkifyUserBubbleText(text);
+        } else {
+          el.textContent = text;
+        }
+      };
       if (!isLongBubble) {
         b.className = 'bubble';
-        b.textContent = msgText;
+        setBubbleText(b, msgText);
       } else {
         const expanded = Boolean(m._expanded);
         b.className = `bubble is-collapsible ${expanded ? 'is-expanded' : 'is-collapsed'}`;
         const bodyEl = document.createElement('div');
         bodyEl.className = 'bubble-text-body';
-        bodyEl.textContent = msgText;
+        setBubbleText(bodyEl, msgText);
         const summaryLabel = `전체 보기 (${msgText.length.toLocaleString()}자 · ${lineCount.toLocaleString()}줄) ▾`;
 
         const topToggleBtn = document.createElement('button');
@@ -400,7 +407,8 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
         };
         topToggleBtn.addEventListener('click', onToggleClick);
         bottomToggleBtn.addEventListener('click', onToggleClick);
-        b.addEventListener('click', () => {
+        b.addEventListener('click', (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('a')) return;
           if (!m._expanded) {
             setBubbleExpanded(true);
           }

@@ -28,6 +28,16 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+.msg.user .bubble a.bubble-link {
+  color: var(--accent-hover, #059669);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.msg.user .bubble a.bubble-link:hover,
+.msg.user .bubble a.bubble-link:active {
+  color: var(--accent, #10b981);
+}
 .msg.user .bubble.is-collapsed .bubble-text-body {
   max-height: 132px;
   overflow: hidden;

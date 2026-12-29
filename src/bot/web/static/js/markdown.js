@@ -476,6 +476,58 @@ function sanitizeSpanOpenTag(attrStr) {
   return attrs.length ? `<span ${attrs.join(' ')}>` : '<span>';
 }
 
+function splitBareUrlTrailing(match) {
+  let url = String(match || '');
+  let trailing = '';
+  while (url.length > 0) {
+    const punctMatch = url.match(/[.,;:!?'"]+$/);
+    if (punctMatch) {
+      trailing = punctMatch[0] + trailing;
+      url = url.slice(0, -punctMatch[0].length);
+      continue;
+    }
+    const unbalancedPair = [['(', ')'], ['[', ']']].find(([openCh, closeCh]) => {
+      if (!url.endsWith(closeCh)) return false;
+      const opens = url.split(openCh).length - 1;
+      const closes = url.split(closeCh).length - 1;
+      return closes > opens;
+    });
+    if (unbalancedPair) {
+      trailing = unbalancedPair[1] + trailing;
+      url = url.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return { url, trailing };
+}
+
+function linkifyUserBubbleText(text) {
+  const src = String(text || '');
+  if (!src) return '';
+  const urlRe = /https?:\/\/[^\s<>"]+/gi;
+  let out = '';
+  let lastIdx = 0;
+  let match;
+  while ((match = urlRe.exec(src)) !== null) {
+    if (match.index > lastIdx) {
+      out += escapeHtml(src.slice(lastIdx, match.index));
+    }
+    const { url, trailing } = splitBareUrlTrailing(match[0]);
+    if (/^https?:\/\/[^/\s]+/i.test(url)) {
+      const escapedUrl = escapeHtml(url);
+      out += `<a class="bubble-link" href="${escapedUrl}" target="_blank" rel="noopener noreferrer">${escapedUrl}</a>${escapeHtml(trailing)}`;
+    } else {
+      out += escapeHtml(match[0]);
+    }
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < src.length) {
+    out += escapeHtml(src.slice(lastIdx));
+  }
+  return out;
+}
+
 function renderInline(str) {
   if (!str) return '';
   const tokens = [];
@@ -555,28 +607,7 @@ function renderInline(str) {
 
   // 5. 평문 Bare URL (https://..., file:///...) 자동 추출 및 프리티 링크 칩 변환
   s = s.replace(/(?<![\w/])((?:https?|file):\/\/[^\s<>"]+)/g, match => {
-    let url = match;
-    let trailing = '';
-    while (url.length > 0) {
-      const punctMatch = url.match(/[.,;:!?'"]+$/);
-      if (punctMatch) {
-        trailing = punctMatch[0] + trailing;
-        url = url.slice(0, -punctMatch[0].length);
-        continue;
-      }
-      const unbalancedPair = [['(', ')'], ['[', ']']].find(([openCh, closeCh]) => {
-        if (!url.endsWith(closeCh)) return false;
-        const opens = url.split(openCh).length - 1;
-        const closes = url.split(closeCh).length - 1;
-        return closes > opens;
-      });
-      if (unbalancedPair) {
-        trailing = unbalancedPair[1] + trailing;
-        url = url.slice(0, -1);
-        continue;
-      }
-      break;
-    }
+    const { url, trailing } = splitBareUrlTrailing(match);
     if (!/^(?:https?:\/\/[^/\s]+|file:\/\/\/[^\s]+)/i.test(url)) {
       return match;
     }

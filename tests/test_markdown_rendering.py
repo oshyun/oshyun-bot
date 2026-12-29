@@ -91,6 +91,68 @@ class TestMarkdownRendering(unittest.TestCase):
         self.assertIn("앱 APK 설치/다운로드", html)
         self.assertNotIn("<code>https://oshyun.duckdns.org:58392/api/app/download</code>", html)
 
+    def _run_js_fn(self, fn_name: str, text: str) -> str:
+        if not self.node_bin:
+            self.skipTest("node binary not found")
+        script = (
+            "const fs = require('fs');\n"
+            "const vm = require('vm');\n"
+            "const code = fs.readFileSync(process.argv[1], 'utf8');\n"
+            "const sandbox = {\n"
+            "  escapeHtml: s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'),\n"
+            "  ICONS: { link: '', file: '', globe: '', externalLink: '' },\n"
+            "  findChatRoom: () => null,\n"
+            "  buildChatRoomChipHtml: () => '',\n"
+            "  decodeSafeUrlPart: s => s,\n"
+            "  vaultTreeCache: [],\n"
+            "  URL,\n"
+            "};\n"
+            "vm.createContext(sandbox);\n"
+            "vm.runInContext(code, sandbox);\n"
+            "const fnName = process.argv[2];\n"
+            "const input = JSON.parse(process.argv[3]);\n"
+            "process.stdout.write(sandbox[fnName](input));\n"
+        )
+        res = subprocess.run(
+            [self.node_bin, "-e", script, self.markdown_js, fn_name, json.dumps(text)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return res.stdout
+
+    def test_linkify_user_bubble_text_and_safety(self):
+        url = (
+            "https://fest.kakaopay.com/card-brokerage/card/group/"
+            "6b04faf9a76ddd4bfe55c71d?t_src=social&t_ch=cardportal_event_share_link"
+            "&t_obj=service&f_recommenderCode=RC3637016093699453221"
+        )
+        msg = f"{url}\n\n여기서 무빙 올데이 신청중이야 마이데이터 약관도 동의해야해?"
+        html = self._run_js_fn("linkifyUserBubbleText", msg)
+        escaped_url = url.replace("&", "&amp;")
+        self.assertIn(
+            f'<a class="bubble-link" href="{escaped_url}" target="_blank" rel="noopener noreferrer">{escaped_url}</a>',
+            html,
+        )
+        self.assertIn("\n\n여기서 무빙 올데이 신청중이야", html)
+
+        # 후행 문장부호/괄호 분리 및 XSS 방어
+        html2 = self._run_js_fn("linkifyUserBubbleText", "참고 (https://example.com/a?x=1). <script>alert(1)</script>")
+        self.assertIn('<a class="bubble-link" href="https://example.com/a?x=1" target="_blank" rel="noopener noreferrer">https://example.com/a?x=1</a>).', html2)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html2)
+        self.assertNotIn("<script>", html2)
+
+    def test_user_bubble_link_css_and_messages_wiring(self):
+        messages_js = os.path.join(self.repo_root, "src", "bot", "web", "static", "js", "messages.js")
+        with open(messages_js, "r", encoding="utf-8") as f:
+            msg_code = f.read()
+        self.assertIn("linkifyUserBubbleText", msg_code)
+        self.assertIn("ev.target.closest('a')", msg_code)
+
+        with open(self.chat_css, "r", encoding="utf-8") as f:
+            css = f.read()
+        self.assertIn(".msg.user .bubble a.bubble-link", css)
+
     def test_css_nested_list_and_code_wrap_rules(self):
         with open(self.chat_css, "r", encoding="utf-8") as f:
             css = f.read()
