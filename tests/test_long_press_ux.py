@@ -177,3 +177,340 @@ console.log('OK');
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_bubble_long_press_opens_text_select_sheet(self):
+        node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const lpSrc = fs.readFileSync(process.argv[1], 'utf8');
+const ctxSrc = fs.readFileSync(process.argv[2], 'utf8');
+
+class FakeClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  _syncFromString(str) {
+    this.set = new Set(String(str || '').split(/\s+/).filter(Boolean));
+  }
+  add(...names) { names.forEach(n => n && this.set.add(n)); }
+  remove(...names) { names.forEach(n => this.set.delete(n)); }
+  contains(n) { return this.set.has(n); }
+  toString() { return Array.from(this.set).join(' '); }
+}
+
+class FakeElement {
+  constructor(tagName) {
+    this.nodeType = 1;
+    this.tagName = String(tagName || 'DIV').toUpperCase();
+    this.children = [];
+    this.childNodes = [];
+    this.parentElement = null;
+    this.attrs = {};
+    this.style = {};
+    this.listeners = new Map();
+    this.classList = new FakeClassList(this);
+    this.disabled = false;
+    this._text = '';
+  }
+  get title() { return this.attrs.title || ''; }
+  set title(v) { this.attrs.title = String(v ?? ''); }
+  get className() { return this.classList.toString(); }
+  set className(v) { this.classList._syncFromString(v); }
+  get textContent() {
+    if (this.childNodes.length) {
+      return this.childNodes.map(n => n.nodeType === 3 ? n.nodeValue : n.textContent).join('');
+    }
+    return this._text;
+  }
+  set textContent(v) {
+    this._text = String(v ?? '');
+    this.childNodes = this._text ? [{ nodeType: 3, nodeValue: this._text, parentElement: this }] : [];
+    this.children = [];
+  }
+  set innerHTML(v) { this._innerHTML = String(v ?? ''); }
+  get innerHTML() { return this._innerHTML || ''; }
+  insertAdjacentHTML(_pos, html) { this._innerHTML = (this._innerHTML || '') + html; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  appendChild(child) {
+    child.parentElement = this;
+    this.childNodes.push(child);
+    if (child.nodeType === 1) this.children.push(child);
+    return child;
+  }
+  remove() {
+    if (!this.parentElement) return;
+    this.parentElement.children = this.parentElement.children.filter(c => c !== this);
+    this.parentElement.childNodes = this.parentElement.childNodes.filter(c => c !== this);
+    this.parentElement = null;
+  }
+  contains(node) {
+    if (!node) return false;
+    if (node === this) return true;
+    for (const c of this.childNodes) {
+      if (c === node) return true;
+      if (c.nodeType === 1 && c.contains(node)) return true;
+    }
+    return false;
+  }
+  matches(selector) {
+    return selector.split(',').map(s => s.trim()).some(part => {
+      if (!part) return false;
+      if (part.startsWith('.')) {
+        return part.slice(1).split('.').every(cls => this.classList.contains(cls));
+      }
+      return this.tagName === part.toUpperCase();
+    });
+  }
+  closest(selector) {
+    let cur = this;
+    while (cur) {
+      if (cur.nodeType === 1 && cur.matches(selector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const walk = (el) => {
+      for (const c of el.children) {
+        if (c.matches(selector)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatch(type, evt = {}) {
+    const eventObj = {
+      target: this,
+      defaultPrevented: false,
+      propagationStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      ...evt,
+    };
+    for (const fn of (this.listeners.get(type) || [])) fn(eventObj);
+    return eventObj;
+  }
+  click() { return this.dispatch('click'); }
+  getBoundingClientRect() { return { width: 200, height: 120, left: 0, top: 0 }; }
+  cloneNode() { return new FakeElement(this.tagName); }
+}
+
+let now = 1000;
+let nextId = 1;
+const timers = new Map();
+const docListeners = new Map();
+const winListeners = new Map();
+const copiedTexts = [];
+const overlayEvents = [];
+let currentSelection = { rangeCount: 0, isCollapsed: true, anchorNode: null, focusNode: null, text: '' };
+
+const bodyEl = new FakeElement('BODY');
+const documentTarget = {
+  hidden: false,
+  body: bodyEl,
+  createElement: tag => new FakeElement(tag),
+  createRange: () => ({
+    node: null,
+    selectNodeContents(el) { this.node = el; },
+  }),
+  querySelectorAll: sel => bodyEl.querySelectorAll(sel),
+  querySelector: sel => bodyEl.querySelector(sel),
+  addEventListener(type, fn, opts) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push({ fn, opts });
+  },
+  removeEventListener(type, fn) {
+    if (!docListeners.has(type)) return;
+    docListeners.set(type, docListeners.get(type).filter(e => e.fn !== fn));
+  },
+  dispatch(type, evt = {}) {
+    const eventObj = {
+      defaultPrevented: false,
+      propagationStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      ...evt,
+    };
+    for (const entry of (docListeners.get(type) || [])) entry.fn(eventObj);
+    return eventObj;
+  },
+};
+
+const windowTarget = {
+  innerWidth: 390,
+  innerHeight: 844,
+  addEventListener(type, fn, opts) {
+    if (!winListeners.has(type)) winListeners.set(type, []);
+    winListeners.get(type).push({ fn, opts });
+  },
+  getSelection() {
+    return {
+      get rangeCount() { return currentSelection.rangeCount; },
+      get isCollapsed() { return currentSelection.isCollapsed; },
+      get anchorNode() { return currentSelection.anchorNode; },
+      get focusNode() { return currentSelection.focusNode; },
+      toString() { return currentSelection.text; },
+      removeAllRanges() {
+        currentSelection = { rangeCount: 0, isCollapsed: true, anchorNode: null, focusNode: null, text: '' };
+      },
+      addRange(range) {
+        currentSelection = {
+          rangeCount: 1,
+          isCollapsed: false,
+          anchorNode: range.node,
+          focusNode: range.node,
+          text: range.node ? range.node.textContent : '',
+        };
+      },
+    };
+  },
+};
+
+function advance(ms) {
+  now += ms;
+  while (true) {
+    const due = [...timers.entries()].filter(([, t]) => t.at <= now).sort((a, b) => a[1].at - b[1].at);
+    if (!due.length) break;
+    const [id, task] = due[0];
+    timers.delete(id);
+    task.fn();
+  }
+}
+
+const sandbox = {
+  window: windowTarget,
+  document: documentTarget,
+  navigator: { userAgent: 'iPhone', vibrate() {} },
+  Date: { now: () => now },
+  Math,
+  Array,
+  Set,
+  Number,
+  String,
+  Boolean,
+  requestAnimationFrame: fn => fn(),
+  setTimeout: (fn, ms) => {
+    const id = nextId++;
+    timers.set(id, { fn, at: now + ms });
+    return id;
+  },
+  clearTimeout: id => timers.delete(id),
+  copyMessageText: txt => copiedTexts.push(txt),
+  getCurrentRoom: () => ({
+    messages: [
+      { role: 'user', text: '첫 줄 질문입니다.\n둘째 줄 핵심 키워드' },
+      { role: 'assistant', text: '어시스턴트 응답 원문' },
+    ],
+  }),
+  OverlayHistoryManager: {
+    open(id, cfg) { overlayEvents.push(`open:${id}`); this._last = cfg; },
+    close(id) { overlayEvents.push(`close:${id}`); },
+  },
+};
+sandbox.globalThis = sandbox;
+
+vm.runInNewContext(lpSrc, sandbox);
+vm.runInNewContext(ctxSrc, sandbox);
+sandbox.bindMessageLongPressEvents();
+
+// 테스트용 사용자 말풍선 구성
+const userMsg = new FakeElement('DIV');
+userMsg.className = 'msg user';
+userMsg.setAttribute('data-msg-idx', '0');
+const bubble = new FakeElement('DIV');
+bubble.className = 'bubble';
+bubble.textContent = '접힌 미리보기';
+userMsg.appendChild(bubble);
+
+const actions = new FakeElement('DIV');
+actions.className = 'msg-actions';
+const copyBtn = new FakeElement('BUTTON');
+copyBtn.title = '복사';
+const replyBtn = new FakeElement('BUTTON');
+replyBtn.title = '답장';
+let replyClicked = 0;
+replyBtn.addEventListener('click', () => { replyClicked++; });
+actions.appendChild(copyBtn);
+actions.appendChild(replyBtn);
+userMsg.appendChild(actions);
+bodyEl.appendChild(userMsg);
+
+// 1. 말풍선 롱프레스 시 텍스트 선택 시트가 즉시 열리고 원문 전체가 표시됨
+documentTarget.dispatch('touchstart', {
+  touches: [{ clientX: 120, clientY: 240 }],
+  target: bubble,
+});
+advance(500);
+documentTarget.dispatch('touchend', {});
+const overlay = bodyEl.querySelector('.msg-select-overlay');
+assert(overlay, 'long-press should open .msg-select-overlay');
+const selectBody = overlay.querySelector('.msg-select-body');
+assert.strictEqual(selectBody.textContent, '첫 줄 질문입니다.\n둘째 줄 핵심 키워드');
+assert(overlayEvents.includes('open:msg-select-sheet'));
+
+// 2. 시트 내부에서는 selectstart / contextmenu / click이 차단되지 않음
+const selEvt = documentTarget.dispatch('selectstart', { target: selectBody });
+assert.strictEqual(selEvt.defaultPrevented, false, 'selectstart inside sheet must not be prevented');
+const ctxEvt = documentTarget.dispatch('contextmenu', { target: selectBody });
+assert.strictEqual(ctxEvt.defaultPrevented, false, 'contextmenu inside sheet must not be prevented');
+
+// 3. 부분 텍스트 선택 시 선택 복사 버튼 활성화 및 부분 텍스트만 복사
+currentSelection = {
+  rangeCount: 1,
+  isCollapsed: false,
+  anchorNode: selectBody,
+  focusNode: selectBody,
+  text: '핵심 키워드',
+};
+documentTarget.dispatch('selectionchange');
+const copySelBtn = overlay.querySelector('.msg-select-copy-sel-btn');
+assert.strictEqual(copySelBtn.disabled, false);
+assert.strictEqual(copySelBtn.textContent, '선택 복사 (6자)');
+copySelBtn.click();
+assert.deepStrictEqual(copiedTexts, ['핵심 키워드']);
+assert.strictEqual(bodyEl.querySelector('.msg-select-overlay'), null, 'sheet should close after copying selection');
+
+// 4. 다시 열어 전체 선택 + 보조 액션(답장) 동작 확인 (중복 복사 버튼은 스트립에서 제외)
+sandbox.openMessageSelectSheet(userMsg);
+const overlay2 = bodyEl.querySelector('.msg-select-overlay');
+const chips = overlay2.querySelectorAll('.msg-select-action-chip');
+assert.strictEqual(chips.length, 1, 'copy button should be deduplicated from secondary strip');
+const selectAllBtn = overlay2.querySelector('.msg-select-all-btn');
+selectAllBtn.click();
+assert.strictEqual(overlay2.querySelector('.msg-select-copy-sel-btn').disabled, false);
+chips[0].click();
+assert.strictEqual(replyClicked, 1);
+assert.strictEqual(bodyEl.querySelector('.msg-select-overlay'), null);
+
+// 5. 데스크톱 우클릭 메뉴에 '텍스트 선택' 항목 포함 및 클릭 시 시트 오픈
+advance(2000);
+documentTarget.dispatch('contextmenu', { target: bubble, clientX: 100, clientY: 100 });
+const menu = bodyEl.querySelector('.msg-context-menu');
+assert(menu, 'right-click should open context menu');
+const selectMenuItem = menu.querySelector('.msg-context-item.is-select-text');
+assert(selectMenuItem, 'context menu should include 텍스트 선택 item');
+selectMenuItem.click();
+assert(bodyEl.querySelector('.msg-select-overlay'), 'clicking 텍스트 선택 should open select sheet');
+
+// 6. Escape 키로 선택 시트 닫기 및 selectionchange 리스너 정리
+documentTarget.dispatch('keydown', { key: 'Escape' });
+assert.strictEqual(bodyEl.querySelector('.msg-select-overlay'), null);
+assert.strictEqual((docListeners.get('selectionchange') || []).length, 0);
+
+console.log('OK');
+"""
+        proc = subprocess.run(
+            ["node", "-e", node_script, str(JS_DIR / "long-press.js"), str(JS_DIR / "messages-context-menu.js")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
