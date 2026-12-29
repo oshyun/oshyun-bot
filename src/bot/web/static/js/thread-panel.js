@@ -189,6 +189,15 @@ function _syncThreadPanelHeaderStatus(isRunning, room, live) {
   if (abortBtn) {
     abortBtn.style.display = isRunning ? 'inline-flex' : 'none';
   }
+  const hasRoom = Boolean(currentThreadRoomId);
+  const openRoomBtn = document.getElementById('btn-thread-open-room');
+  if (openRoomBtn) {
+    openRoomBtn.style.display = hasRoom ? 'inline-flex' : 'none';
+  }
+  const followupBtn = document.getElementById('btn-thread-followup');
+  if (followupBtn) {
+    followupBtn.style.display = hasRoom ? 'inline-flex' : 'none';
+  }
 
   const modelPillEl = document.getElementById('thread-panel-model-pill');
   const modelNameEl = document.getElementById('thread-panel-model');
@@ -437,22 +446,6 @@ function renderThreadPanelBody() {
       }
 
       html.push('</div>');
-    }
-
-    // 마스터 후속 지시 & 심화 작업 전용 원본 방 열기 버튼
-    if (currentThreadRoomId) {
-      html.push(`
-        <div class="thread-fullscreen-row">
-          <button type="button" class="btn sm accent" onclick="followupCurrentThreadInMaster()" title="마스터 입력창에 이 스레드 맥락을 연결해 후속 지시">
-            <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
-            <span>마스터에서 후속 지시</span>
-          </button>
-          <button type="button" class="btn sm ghost" onclick="expandThreadToFullRoom()" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">
-            <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-            <span>원본 방 열기</span>
-          </button>
-        </div>
-      `);
     }
 
     const prevScrollHeight = bodyEl.scrollHeight;
