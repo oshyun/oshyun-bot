@@ -19,11 +19,23 @@ function getStepIconSvg(s) {
   return ICONS.tool;
 }
 
+function formatThinkingPreview(text, maxLen = 90) {
+  const cleaned = String(text || '')
+    .replace(/^\s{0,3}(?:#{1,6}|[-*+])\s+/gm, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen).trim()}…` : cleaned;
+}
+
 function buildStepItemHtml(s, isCompletedMsg = false) {
   const isThinking = (s && s.kind === 'thinking');
   let titleHtml = '';
   if (isThinking) {
-    titleHtml = `<span class="step-action">thinking</span>`;
+    const rawThink = String((s && (s.detail || s.thought || s.text || s.summary)) || '').trim();
+    const preview = rawThink ? formatThinkingPreview(rawThink, 80) : '';
+    titleHtml = `<span class="step-action">thinking</span>${preview ? `<span class="step-thinking-preview">${escapeHtml(preview)}</span>` : ''}`;
   } else {
     const rawTitle = String((s && (s.title || s.tool)) || 'tool');
     let toolName = (s && s.tool) ? String(s.tool).trim() : '';

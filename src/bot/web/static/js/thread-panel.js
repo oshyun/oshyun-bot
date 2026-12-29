@@ -312,12 +312,49 @@ function renderThreadPanelBody() {
     const steps = isDevThread ? ((typeof filterToolSteps === 'function') ? filterToolSteps(rawSteps) : rawSteps) : [];
 
     if (steps.length > 0) {
+      const openThinkingKeys = new Set();
+      bodyEl.querySelectorAll('details.thread-step-thinking[open]').forEach(el => {
+        const key = el.getAttribute('data-step-key');
+        if (key) openThinkingKeys.add(key);
+      });
       html.push('<div class="thread-steps-section"><div class="thread-sec-title">실행 단계 (Live Steps)</div>');
-      steps.forEach(s => {
+      steps.forEach((s, idx) => {
         if (!s) return;
+        const isThinking = Boolean(s.kind === 'thinking' || s.title === 'thinking');
+        const isStepDone = Boolean(s.done || s.status === 'done');
+        if (isThinking) {
+          const rawThink = String(s.detail || s.thought || s.text || s.summary || '').trim();
+          const preview = rawThink
+            ? (typeof formatThinkingPreview === 'function'
+                ? formatThinkingPreview(rawThink, 120)
+                : rawThink.replace(/\s+/g, ' ').slice(0, 120))
+            : '';
+          if (rawThink) {
+            const stepKey = `think-${idx}`;
+            const isOpen = openThinkingKeys.has(stepKey);
+            html.push(`
+              <details class="thread-step-item thread-step-thinking ${isStepDone ? 'done' : 'active'}" data-step-key="${stepKey}"${isOpen ? ' open' : ''}>
+                <summary class="thread-step-thinking-summary">
+                  <span class="thread-step-dot"></span>
+                  <span class="thread-step-name">thinking</span>
+                  <span class="thread-step-summary thread-step-thinking-preview">${escapeHtml(preview)}</span>
+                </summary>
+                <pre class="thread-step-thinking-detail">${escapeHtml(rawThink)}</pre>
+              </details>
+            `);
+          } else {
+            html.push(`
+              <div class="thread-step-item thread-step-thinking ${isStepDone ? 'done' : 'active'}">
+                <span class="thread-step-dot"></span>
+                <span class="thread-step-name">thinking</span>
+                ${!isStepDone ? '<span class="thread-step-summary">추론 중…</span>' : ''}
+              </div>
+            `);
+          }
+          return;
+        }
         const stepName = escapeHtml(s.title || s.name || s.tool || '도구 실행');
         const stepSummary = escapeHtml(s.summary || s.argPreview || s.outputSummary || '');
-        const isStepDone = Boolean(s.done || s.status === 'done');
         html.push(`
           <div class="thread-step-item ${isStepDone ? 'done' : 'active'}">
             <span class="thread-step-dot"></span>

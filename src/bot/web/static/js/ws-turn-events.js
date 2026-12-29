@@ -274,7 +274,12 @@ function _handleWsTurnStreamProgress(data, targetRoom, liveState, isCurrentRoom,
     syncLiveElapsedTimer();
     if (isDevTask) liveState.steps.push(stepObj);
     const isThinking = (stepObj.kind === 'thinking');
-    const rawFeed = stepObj.title || (isThinking ? '생각하는 중…' : (stepObj.tool || '도구 실행 중…'));
+    const thinkPreview = isThinking && typeof formatThinkingPreview === 'function'
+      ? formatThinkingPreview(stepObj.detail || stepObj.thought || stepObj.text || '', 60)
+      : '';
+    const rawFeed = isThinking
+      ? (thinkPreview ? `thinking: ${thinkPreview}` : (stepObj.title || '생각하는 중…'))
+      : (stepObj.title || stepObj.tool || '도구 실행 중…');
     liveState.feed = toDisplayFeed(rawFeed, Boolean(liveState.streamText));
     setAgentAvatarStatus(isThinking ? 'thinking' : 'working', liveState.feed);
     if (typeof updateSubAgentChipsStatus === 'function') {
@@ -292,10 +297,18 @@ function _handleWsTurnStreamProgress(data, targetRoom, liveState, isCurrentRoom,
     const stepObj = data.step || {};
     const sIdx = typeof data.stepIndex === 'number' ? data.stepIndex : (liveState.steps.length - 1);
     if (isDevTask && sIdx >= 0 && sIdx < liveState.steps.length) liveState.steps[sIdx] = stepObj;
+    const isThinkingUpdate = (stepObj.kind === 'thinking');
     if (!liveState.streamText) {
-      liveState.feed = isDevTask ? '내용 분석 및 답변 정리 중…' : '답변을 정리하고 있어요…';
+      if (isDevTask && isThinkingUpdate) {
+        const updPreview = typeof formatThinkingPreview === 'function'
+          ? formatThinkingPreview(stepObj.detail || stepObj.thought || stepObj.text || '', 60)
+          : '';
+        liveState.feed = updPreview ? `thinking: ${updPreview}` : '생각하는 중…';
+      } else {
+        liveState.feed = isDevTask ? '내용 분석 및 답변 정리 중…' : '답변을 정리하고 있어요…';
+      }
     }
-    setAgentAvatarStatus('working', liveState.feed);
+    setAgentAvatarStatus(isThinkingUpdate ? 'thinking' : 'working', liveState.feed);
     if (typeof updateSubAgentChipsStatus === 'function') {
       updateSubAgentChipsStatus(targetRoom.id, 'running', liveState.feed, targetRoom.title, activeTaskId);
     }
