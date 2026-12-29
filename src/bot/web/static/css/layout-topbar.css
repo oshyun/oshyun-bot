@@ -646,15 +646,19 @@
   flex-shrink: 0;
 }
 .pill-effort-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: calc(10px * var(--ui-scale, 1));
-  font-weight: 650;
-  padding: 1px 5px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 5px;
   border-radius: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   color: var(--text-2);
   text-transform: uppercase;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.3px;
   flex-shrink: 0;
 }
 .topbar-model-pill.customized .pill-effort-tag {

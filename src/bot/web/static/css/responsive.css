@@ -149,12 +149,27 @@
     gap: 5px;
     color: var(--text-3);
   }
+  .topbar-model-pill.customized {
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
   .topbar-model-pill .pill-effort-tag {
     background: transparent;
     color: inherit;
     padding: 0;
     border: 0;
     font-size: calc(11px * var(--ui-scale));
+  }
+  .topbar-model-pill.customized .pill-effort-tag {
+    background: var(--accent);
+    color: #fff;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 5px;
+    font-size: calc(10px * var(--ui-scale));
+    line-height: 1.2;
   }
   .topbar-model-pill .pill-chevron { width: 14px; height: 14px; }
   #btn-topbar-memory-pill { grid-column: 4; }
