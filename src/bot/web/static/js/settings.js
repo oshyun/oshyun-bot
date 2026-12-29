@@ -140,7 +140,7 @@ function renderTopbarSettingsManager() {
     'agent-config': '에이전트 프롬프트·모델 상세 설정',
     shortcut: '홈 화면 바로가기 링크 생성',
     cli: '현재 방 세션 CLI 실행 명령 복사',
-    memory: '우측 빠른 패널(작업·볼트·메모리) 열기',
+    memory: '작업·볼트·메모리 열기 · 모바일에서는 대화 탐색과 본문 크기 조절',
   };
 
   config.forEach((item, index) => {

@@ -1,5 +1,5 @@
 /* ═══ 반응형 — 태블릿/모바일 (iPad 및 대화면 태블릿 세로 모드 포함) ═══ */
-.mobile-greeting, .suggestion-symbol, .settings-tab-short { display: none; }
+.drawer-master-name, .drawer-manage, .mobile-greeting, .suggestion-symbol, .settings-tab-short { display: none; }
 
 @media (max-width: 1024px) {
   body {
@@ -12,31 +12,64 @@
   }
   .main { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 
-  /* 좌측 사이드바 상단 4-뷰 주요 네비게이션 (하단 탭바 제거 후 좌측 드로어 1순위 진입) */
+  .main .view:not(#view-chat) { padding-bottom: var(--safe-bottom); }
+  /* 왼쪽은 마스터 중심의 메뉴로 열고, 대화방 관리 화면은 필요할 때만 펼친다. */
+  .drawer-master-name { display: inline; }
+  .sidebar.managing-rooms .sb-nav, .sidebar.select-mode .drawer-manage,
+  .sidebar:not(.managing-rooms) :is(.sb-scroll-area, .sb-archived-section) { display: none !important; }
   .sidebar .sb-nav {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-    margin: 4px 0 12px;
-    padding: 4px;
-    border-radius: 14px;
-    background: var(--bg-subtle);
-    border: 1px solid var(--border);
+    flex-shrink: 1;
+    background: transparent;
+    margin: 0;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+    gap: 4px;
+    padding: 8px 0 14px;
+    border-bottom: 1px solid var(--border);
   }
-  .sidebar .sb-nav .nav-item {
-    min-height: 44px;
-    height: auto;
-    padding: 8px 10px;
-    gap: 7px;
-    border-radius: 10px;
-    font-size: calc(13.5px * var(--ui-scale));
+  .sb-nav button, .drawer-manage {
+    justify-content: flex-start;
+    box-shadow: none;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 16px;
+    min-height: 52px;
+    border: 0;
+    border-radius: 15px;
+    background: transparent;
+    color: var(--text);
+    font-size: calc(16px * var(--ui-scale));
+    font-weight: 580;
   }
-  .sidebar .sb-nav .nav-item svg.i {
-    width: 17px;
-    height: 17px;
+  .sb-nav button:first-child { min-height: 60px; margin-bottom: 5px; font-weight: 700; }
+  .sb-nav .nav-item .i, .drawer-manage .i { width: 22px; height: 22px; color: var(--text-2); }
+  .sb-nav [aria-current], .sb-nav button:active, .drawer-manage:active {
+    background: var(--accent-soft);
+    color: var(--accent-text);
   }
+  .sb-nav .nav-item[aria-current] .i { color: var(--accent-strong); fill: var(--accent-glow); }
+  .sb-nav [aria-current]::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .drawer-manage {
+    margin-top: 10px;
+    color: var(--text-2);
+    font-size: var(--ui-font-size);
+  }
+  .drawer-manage .i:first-child { fill: var(--bg-card); }
+  .drawer-manage .i:last-child { width: 17px; margin-left: auto; }
+  .drawer-manage[aria-expanded=true] .i:last-child { transform: rotate(90deg); }
+  .sidebar:not(.managing-rooms) .sb-footer { margin-top: auto; }
 
-  /* 탐색 메뉴와 메모리 패널 */
   .sidebar, .master-sidebar {
     position: fixed;
     top: 0;
@@ -121,6 +154,15 @@
   }
   .menu-btn { grid-column: 1; }
   .topbar-back-master-pill { grid-column: 2; background: transparent; color: var(--accent-text); }
+  .topbar.bordered .topbar-back-master-pill {
+    grid-column: 4 / -1;
+    width: auto;
+    gap: 4px;
+    padding-inline: 12px;
+    color: var(--accent-text);
+    font-size: var(--ui-font-size);
+  }
+  .topbar.bordered .topbar-back-master-pill span { display: inline; }
   .topbar-back-master-pill span, #topbar-memory-pill-text, .topbar-title-btn .edit-hint { display: none; }
   .topbar-title {
     grid-area: 1 / 3;
@@ -274,11 +316,15 @@
   #btn-mic { order: 1; }
   .composer .send-btn { order: 2; }
   .composer .chat-input {
-    font-size: max(16px, var(--chat-font-size)) !important;
+    font-size: var(--chat-font-size) !important;
     line-height: 1.4;
     padding: 10px 4px;
     min-height: 42px;
     max-height: min(160px, var(--app-height) * .34);
+  }
+  /* iOS에서는 입력에 포커스할 때 자동 확대를 방지한다. */
+  @supports (-webkit-touch-callout: none) {
+    .composer .chat-input:focus { font-size: max(16px, var(--chat-font-size)) !important; }
   }
   .composer .icon-btn, .composer .send-btn { width: 42px; height: 42px; flex-shrink: 0; }
   .composer .icon-btn svg.i, .composer .send-btn svg.i { width: 21px; height: 21px; }
@@ -327,6 +373,8 @@
   .font-size-slider { min-width: 0; }
   .font-size-badge { min-width: 0; }
   .font-size-preview { background: var(--accent-soft); }
+  .font-size-preview-head, .font-size-preview-ui { word-break: keep-all; }
+  .font-size-preview .preview-chip { flex-shrink: 0; }
   .setting-row .ctrl .select, #tts-voice-group .ctrl .select { flex: 1; max-width: none; min-width: 0; }
   .setting-row.topbar-items-setting-row { align-items: stretch; }
   .setting-label-row { gap: 6px; flex-wrap: wrap; }
@@ -394,7 +442,7 @@
 @media (max-width: 1024px) and (max-height: 540px) {
   .empty-state .empty-logo { display: none; }
   .time-prompt-chips { margin-bottom: 1px; }
-  .composer-wrap { padding-block: 2px 6px; }
+  .composer-wrap { padding-block: 2px max(6px, var(--safe-bottom)); }
   .editor-bar { gap: 4px; padding-bottom: 4px; }
 }
 

@@ -54,12 +54,9 @@ async function toggleArchiveRoom(roomId, forceState = null) {
 }
 
 function goBackToMasterChat() {
-  if (typeof currentView !== 'undefined' && currentView !== 'chat') {
-    switchView('chat');
-  }
-  if (typeof selectRoom === 'function' && currentRoomId !== CORE_ROOM_ID) {
-    selectRoom(CORE_ROOM_ID);
-  }
+  if (currentRoomId !== CORE_ROOM_ID) return selectRoom(CORE_ROOM_ID);
+  if (currentView !== 'chat') return switchView('chat');
+  closeRoomDrawer();
 }
 
 function applyMasterModeElements() {
@@ -69,6 +66,13 @@ function applyMasterModeElements() {
   const toggleBtn = document.getElementById('btn-toggle-master-sidebar');
   const memPillBtn = document.getElementById('btn-topbar-memory-pill');
   const backMasterBtn = document.getElementById('btn-topbar-back-master');
+  const chatTab = document.getElementById('tab-chat');
+  if (chatTab && !isInNonChatView) {
+    const active = isMaster || window.innerWidth > 1024;
+    chatTab.classList.toggle('active', active);
+    if (active) chatTab.setAttribute('aria-current', 'page');
+    else chatTab.removeAttribute('aria-current');
+  }
   if (viewChat) viewChat.classList.toggle('master-mode', isMaster);
   if (toggleBtn) toggleBtn.style.display = isMaster ? 'inline-flex' : 'none';
   if (memPillBtn) memPillBtn.style.display = 'inline-flex';
@@ -151,18 +155,19 @@ function getAppropriateMemoryAgentForCurrentContext() {
 }
 
 const STORAGE_KEY_MSB_PANEL_TAB = 'oshyun_msb_panel_tab_v1';
-let currentMsbPanelTab = 'workspace';
+const MSB_PANEL_TITLES = { chat: '대화 탐색', workspace: '빠른 패널', vault: '빠른 볼트', memory: '메모리' };
+let preferredMsbPanelTab = 'workspace';
 try {
   const savedPanelTab = localStorage.getItem(STORAGE_KEY_MSB_PANEL_TAB);
-  if (savedPanelTab && ['workspace', 'vault', 'memory'].includes(savedPanelTab)) {
-    currentMsbPanelTab = savedPanelTab;
+  if (savedPanelTab !== 'chat' && Object.hasOwn(MSB_PANEL_TITLES, savedPanelTab)) {
+    preferredMsbPanelTab = savedPanelTab;
   }
 } catch (_) {}
 
 function switchMsbPanelTab(tab, options = {}) {
-  const normalized = ['workspace', 'vault', 'memory'].includes(tab) ? tab : 'workspace';
-  currentMsbPanelTab = normalized;
-  if (!options || options.persist !== false) {
+  const normalized = Object.hasOwn(MSB_PANEL_TITLES, tab) ? tab : 'workspace';
+  if (normalized !== 'chat' && options.persist !== false) {
+    preferredMsbPanelTab = normalized;
     try { localStorage.setItem(STORAGE_KEY_MSB_PANEL_TAB, normalized); } catch (_) {}
   }
 
@@ -177,16 +182,20 @@ function switchMsbPanelTab(tab, options = {}) {
 
   const titleEl = document.getElementById('msb-panel-header-title');
   const countEl = document.getElementById('msb-memory-total');
-  const titles = { workspace: '빠른 패널', vault: '빠른 볼트', memory: '메모리' };
-  if (titleEl) titleEl.textContent = titles[normalized] || '빠른 패널';
+  if (titleEl) titleEl.textContent = MSB_PANEL_TITLES[normalized];
   if (countEl) countEl.style.display = normalized === 'memory' ? '' : 'none';
 
-  if (normalized === 'workspace') {
+  if (normalized !== 'memory' && typeof cleanupMsbMemoryDrag === 'function') cleanupMsbMemoryDrag();
+  if (normalized === 'chat') {
+    document.getElementById('drawer-questions').scrollTop = 0;
+    renderDrawerQuestions(getActiveUserNavIndex(document.getElementById('messages-container')));
+  } else if (normalized === 'workspace') {
     renderMsbQuickTasks();
+    loadMasterTasksFromServer();
   } else if (normalized === 'vault') {
     loadMsbQuickVault(false);
   } else if (normalized === 'memory') {
-    loadMasterMemoryFromServer();
+    switchMsbMemoryAgent(options.memoryAgent || getAppropriateMemoryAgentForCurrentContext());
   }
 }
 
@@ -283,9 +292,7 @@ function renderMsbQuickVault(treeOverride = null) {
 
 function openMasterMemoryInspector(targetAgent = null) {
   const agent = targetAgent || getAppropriateMemoryAgentForCurrentContext();
-  switchMsbPanelTab('memory', { persist: false });
-  switchMsbMemoryAgent(agent);
-  toggleMasterSidebar(true, { keepPanelTab: true });
+  toggleMasterSidebar(true, { memoryAgent: agent });
   setTimeout(() => {
     const sec = document.getElementById('msb-memory-section');
     if (sec && typeof sec.scrollIntoView === 'function') {
@@ -307,14 +314,11 @@ function toggleMasterSidebar(forceState = null, options = {}) {
     if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
     if (typeof closeThreadPanel === 'function') closeThreadPanel({ skipHistoryBack: true });
     if (typeof closeNoteViewer === 'function') closeNoteViewer({ skipHistoryBack: true });
-    const targetAgent = getAppropriateMemoryAgentForCurrentContext();
-    if (targetAgent && targetAgent !== currentMsbAgent) {
-      switchMsbMemoryAgent(targetAgent);
-    }
   }
 
-  if (!willOpen && typeof cleanupMsbMemoryDrag === 'function') {
-    cleanupMsbMemoryDrag();
+  if (!willOpen) {
+    if (typeof cleanupMsbMemoryDrag === 'function') cleanupMsbMemoryDrag();
+    document.getElementById('drawer-questions').replaceChildren();
   }
 
   sidebar.classList.toggle('open', willOpen);
@@ -327,6 +331,7 @@ function toggleMasterSidebar(forceState = null, options = {}) {
   }
   if (memPillBtn) {
     memPillBtn.classList.toggle('active', willOpen);
+    memPillBtn.setAttribute('aria-expanded', String(willOpen));
   }
 
   if (willOpen) {
@@ -335,18 +340,11 @@ function toggleMasterSidebar(forceState = null, options = {}) {
         close: (opts) => toggleMasterSidebar(false, { ...(opts || {}), fromManager: true }),
       });
     }
-    if (!(options && options.keepPanelTab)) {
-      switchMsbPanelTab(currentMsbPanelTab, { persist: false });
-    }
-    if (latestMasterGraph) {
-      renderMasterSidebarContent(latestMasterGraph);
-    } else {
-      loadMasterGraphFromServer();
-    }
-    loadMasterTasksFromServer();
-    if (currentMsbPanelTab === 'memory') {
-      loadMasterMemoryFromServer();
-    }
+    // 모바일 대화방에서는 저장된 탭과 별개로 현재 대화의 도구를 먼저 연다.
+    const chatTools = window.innerWidth <= 1024 && currentView === 'chat';
+    sidebar.classList.toggle('has-chat-tools', chatTools);
+    const tab = options.memoryAgent ? 'memory' : (chatTools ? 'chat' : preferredMsbPanelTab);
+    switchMsbPanelTab(tab, { persist: false, memoryAgent: options.memoryAgent });
   } else if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
     OverlayHistoryManager.close('master-sidebar', options);
   }
@@ -883,7 +881,9 @@ function cleanCurrentIfUnusedEmpty() {
 // 활성 탭을 다시 눌러도 작성 중인 자동화 양식과 스크롤 위치를 유지한다.
 function selectMobileTab(tab) {
   const name = tab.getAttribute('aria-controls').slice('view-'.length);
-  if (name !== currentView) switchView(name);
+  if (window.innerWidth <= 1024 && name === 'chat') return goBackToMasterChat();
+  if (name === currentView) return closeRoomDrawer();
+  switchView(name);
 }
 
 function switchView(viewName) {
@@ -902,7 +902,7 @@ function switchView(viewName) {
   const targetTab = document.getElementById('tab-' + viewName);
   if (targetView) targetView.classList.add('active');
   if (targetTab) targetTab.classList.add('active');
-  document.querySelectorAll('.sb-nav .nav-item, .mobile-tabs button').forEach(tab => {
+  document.querySelectorAll('.sb-nav .nav-item').forEach(tab => {
     if (tab.getAttribute('aria-controls') === targetView?.id) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   });

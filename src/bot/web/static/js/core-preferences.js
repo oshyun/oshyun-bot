@@ -171,6 +171,12 @@ function updateFontSizeUi(size) {
   if (valueEl) valueEl.textContent = formatFontSize(current);
   const resetEl = document.getElementById('btn-font-size-reset');
   if (resetEl) resetEl.disabled = (current === FONT_SIZE_DEFAULT);
+  const drawerValue = document.getElementById('drawer-font-value');
+  if (drawerValue) {
+    drawerValue.textContent = formatFontSize(current);
+    document.getElementById('drawer-font-down').disabled = current <= FONT_SIZE_MIN;
+    document.getElementById('drawer-font-up').disabled = current >= FONT_SIZE_MAX;
+  }
   updateFontResetAllBtnState(undefined, current);
 }
 

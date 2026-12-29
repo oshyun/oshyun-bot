@@ -34,16 +34,23 @@ class TestStaticHtmlAndThemeSsot(unittest.TestCase):
         self.assertCountEqual(targets, re.findall(r'<section id="(view-[^"]+)"', html))
         self.assertEqual(nav.count('aria-current="page"'), 1)
         self.assertIn('aria-current="page"', buttons[0])
+        self.assertIn('마스터', nav.split("</button>", 1)[0])
+        self.assertEqual(nav.count('onclick="selectMobileTab(this)"'), len(targets))
+        self.assertIn('id="drawer-manage" aria-expanded="false"', html)
 
-    def test_right_sidebar_has_workspace_vault_memory_tabs(self):
-        """우측 사이드바는 작업·도구 / 볼트 / 메모리 3탭 구조이며 작업·도구 탭이 기본 활성이다."""
+    def test_right_sidebar_has_chat_tools_and_existing_tabs(self):
+        """대화 탐색 탭과 기존 작업, 볼트, 메모리 탭은 각각 자신의 패널을 연다."""
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         tabs_block = html.split('id="msb-panel-tabs"', 1)[1].split("</div>", 1)[0]
         tabs = re.findall(r'data-panel-tab="([^"]+)"', tabs_block)
-        self.assertEqual(tabs, ["workspace", "vault", "memory"])
-        self.assertIn('id="msb-panel-workspace"', html)
-        self.assertIn('id="msb-panel-vault"', html)
-        self.assertIn('id="msb-panel-memory"', html)
+        self.assertEqual(tabs, ["chat", "workspace", "vault", "memory"])
+        for tab in tabs:
+            self.assertIn(f'aria-controls="msb-panel-{tab}"', tabs_block)
+            self.assertIn(f'id="msb-panel-{tab}"', html)
+        chat = html.split('id="msb-panel-chat"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("openChatSearch()", chat)
+        self.assertIn('id="drawer-questions"', chat)
+        self.assertIn('id="drawer-font-value"', chat)
 
     def test_minimum_font_size_lowered_below_12px(self):
         """UI 및 채팅방 본문 최소 폰트 사이즈가 12px 미만(9px)으로 설정 가능하다."""
@@ -110,6 +117,7 @@ const settingsCode = fs.readFileSync(process.argv[2], 'utf8');
 const roomsUiCode = fs.readFileSync(process.argv[3], 'utf8');
 
 const selectTab = masterCode.match(/function selectMobileTab\(tab\)\s*\{[\s\S]*?\n\}/);
+const goMaster = masterCode.match(/function goBackToMasterChat\(\)\s*\{[\s\S]*?\n\}/);
 const m1 = masterCode.match(/function switchView\(viewName\)\s*\{[\s\S]*?\n\}/);
 assert(m1, 'switchView missing');
 const m2 = roomsUiCode.match(/const TOPBAR_ACTION_ITEMS = \[[\s\S]*?\];/);
@@ -120,6 +128,9 @@ assert(m3, 'TOPBAR_ITEM_DESCS missing');
 let calls = [];
 const sandboxCode = `
 let currentView = 'chat';
+const CORE_ROOM_ID = '__core__';
+let currentRoomId = 'other';
+function selectRoom(id) { calls.push(id); currentRoomId = id; }
 const window = { innerWidth: 390 };
 const document = {
   querySelectorAll: selector => selector.includes('.sb-nav .nav-item') ? tabs : [],
@@ -137,7 +148,7 @@ function closeFloatingPopoversAndMenus() { calls.push('closePopovers'); }
 function cleanCurrentIfUnusedEmpty() {}
 function toggleMasterSidebar() {}
 function updateTopbarTitle() {}
-function closeRoomDrawer() {}
+function closeRoomDrawer() { calls.push('closeDrawer'); }
 function loadStatusAndSettings() { calls.push('loadStatusAndSettings'); }
 function loadGoogleAuthStatus() { calls.push('loadGoogleAuthStatus'); }
 function updatePwaUi() { calls.push('updatePwaUi'); }
@@ -148,10 +159,13 @@ function updateFontSizeUi() { calls.push('updateFontSizeUi'); }
 function updatePtrThresholdUi() { calls.push('updatePtrThresholdUi'); }
 function initSettingsTabs() { calls.push('initSettingsTabs'); }
 function renderTopbarSettingsManager() { calls.push('renderTopbarSettingsManager'); }
+${goMaster[0]}
 ${selectTab[0]}
 ${m1[0]}
 ${m2[0]}
 ${m3[0]}
+selectMobileTab(tabs[0]);
+selectMobileTab(tabs[0]);
 selectMobileTab(tabs[2]);
 selectMobileTab(tabs[2]);
 switchView('settings');
@@ -160,6 +174,7 @@ return { calls, active, items: TOPBAR_ACTION_ITEMS.map(x => x.id), descKeys: Obj
 `;
 const res = new Function('calls', sandboxCode)(calls);
 assert.deepStrictEqual(res.active, ['view-settings']);
+assert.deepStrictEqual(res.calls.slice(0, 2), ['__core__', 'closeDrawer']);
 assert.strictEqual(res.calls.filter(c => c === 'loadAutomationData').length, 1);
 assert(res.calls.includes('closePopovers'));
 assert(res.calls.includes('loadStatusAndSettings'));
@@ -176,6 +191,49 @@ console.log('OK');
             capture_output=True,
             text=True,
             check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_mobile_chat_drawer_prefers_questions_and_defers_memory(self):
+        """저장한 메모리 탭은 보존하되 모바일 대화방은 질문 목록부터 열어야 한다."""
+        script = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const calls = [];
+const sidebar = { classList: { toggle() {} } };
+const list = { replaceChildren() {} };
+const env = {
+  window: { innerWidth: 390 },
+  currentView: 'chat', currentRoomId: 'master', CORE_ROOM_ID: 'master',
+  EXPERT_VAULT_ROOM_ID: 'vault', EXPERT_CODING_ROOM_ID: 'coding',
+  localStorage: { getItem: () => 'memory' },
+  document: {
+    getElementById: id => ({ 'master-sidebar': sidebar, 'drawer-questions': list })[id],
+    querySelectorAll: () => [],
+  },
+  getActiveUserNavIndex: () => 2,
+  renderDrawerQuestions: index => calls.push(['questions', index]),
+  setTimeout() {},
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), env);
+env.loadMasterMemoryFromServer = () => calls.push(['memory', vm.runInNewContext('currentMsbAgent', env)]);
+env.toggleMasterSidebar(true);
+assert.deepEqual(calls, [['questions', 2]]);
+env.switchMsbPanelTab('memory');
+assert.deepEqual(calls.pop(), ['memory', 'master']);
+env.toggleMasterSidebar(false);
+env.openMasterMemoryInspector('bot_dev');
+assert.deepEqual(calls.pop(), ['memory', 'bot_dev']);
+env.toggleMasterSidebar(false);
+env.window.innerWidth = 1280;
+env.toggleMasterSidebar(true);
+assert.deepEqual(calls, [['questions', 2], ['memory', 'master']]);
+"""
+        proc = subprocess.run(
+            ["node", "-e", script, str(STATIC_DIR / "js" / "master-memory.js")],
+            capture_output=True,
+            text=True,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
 

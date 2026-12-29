@@ -103,7 +103,7 @@
   touch-action: pan-y;
 }
 
-/* ═══ 우측 빠른 패널 상단 3-탭 (작업·도구 / 볼트 / 메모리) ═══ */
+/* ═══ 우측 빠른 패널 상단 탭 ═══ */
 .msb-panel-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -154,6 +154,94 @@
 .msb-panel-pane.active {
   display: flex;
 }
+/* 모바일 대화방에서는 상단 한 줄을 탐색 탭과 닫기 버튼이 공유한다. */
+.msb-panel-tab[data-panel-tab="chat"], #msb-panel-chat.active + .master-sidebar-scroll { display: none; }
+.has-chat-tools .msb-panel-tab[data-panel-tab="chat"] { display: inline-flex; }
+.has-chat-tools .msb-panel-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1024px) {
+  .master-sidebar.has-chat-tools {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto;
+    padding-top: max(10px, var(--safe-top));
+  }
+  .has-chat-tools .master-sidebar-header { grid-area: 1 / 2; border: 0; padding: 0 10px 0 6px; }
+  .has-chat-tools .master-sidebar-title, .has-chat-tools .msb-tools-label,
+  .has-chat-tools .msb-panel-tab svg.i { display: none; }
+  .has-chat-tools .msb-panel-tabs {
+    grid-area: 1 / 1;
+    padding: 3px;
+    gap: 2px;
+    margin-left: 14px;
+    border: 0;
+    border-radius: 14px;
+  }
+  .has-chat-tools .msb-panel-tab {
+    min-height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 11px;
+    font-size: clamp(12px, var(--ui-font-size), 4.2vw);
+    white-space: nowrap;
+  }
+  .has-chat-tools .msb-panel-tab.active { background: var(--bg-card); }
+  .has-chat-tools .master-sidebar-scroll, #msb-panel-chat { grid-column: 1 / -1; }
+}
+#msb-panel-chat {
+  flex: 1;
+  min-height: 0;
+  gap: 0;
+  padding: 16px 16px 0;
+}
+.drawer-questions-head, .drawer-font, .drawer-font div,
+#msb-panel-chat button { display: flex; align-items: center; }
+#msb-panel-chat button {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 600;
+}
+#msb-panel-chat .drawer-search, .drawer-font div {
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+}
+#msb-panel-chat .drawer-search {
+  height: 46px;
+  gap: 10px;
+  padding: 0 14px;
+  font-weight: 500;
+  font-size: calc(15px * var(--ui-scale));
+}
+#msb-panel-chat .drawer-search:active { background: var(--accent-soft); }
+.drawer-search .i { width: 19px; height: 19px; }
+.drawer-questions-head, .drawer-font { justify-content: space-between; padding: 8px 3px 0; }
+.drawer-questions-head strong { font-size: var(--ui-font-size); }
+#drawer-count { color: var(--accent-text); margin-left: 3px; }
+#msb-panel-chat .drawer-questions-head button { color: var(--accent-text); min-height: 44px; gap: 4px; padding: 0; font-size: calc(13px * var(--ui-scale)); }
+.drawer-questions-head .i { width: 16px; height: 16px; }
+#drawer-questions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 8px; }
+#drawer-questions p { margin: 32px 8px; text-align: center; color: var(--text-3); word-break: keep-all; }
+#drawer-questions button {
+  width: 100%;
+  min-height: 58px;
+  text-align: left;
+  padding: 13px 12px;
+  gap: 12px;
+  border-radius: 13px;
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.55;
+  font-size: calc(15px * var(--ui-scale));
+}
+#drawer-questions :is([aria-current], button:active) { color: var(--accent-text); background: var(--accent-soft); font-weight: 650; }
+#drawer-questions span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#drawer-questions small { margin-left: auto; color: var(--text-3); flex-shrink: 0; max-width: 5.8em; text-align: right; word-break: keep-all; font-size: calc(12px * var(--ui-scale)); font-variant-numeric: tabular-nums; }
+.drawer-font { font-weight: 600; border-top: 1px solid var(--border); padding-top: 14px; }
+#msb-panel-chat .drawer-font button { width: 44px; height: 44px; justify-content: center; font-size: 20px; }
+#msb-panel-chat .drawer-font button:disabled { opacity: .4; }
+.drawer-font output { min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
+
 .msb-pane-head {
   display: flex;
   align-items: center;

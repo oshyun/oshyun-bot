@@ -13,7 +13,7 @@ class TestUserNavRailStaticAndTokens(unittest.TestCase):
     def test_index_html_mounts_user_nav_rail_and_assets(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="/css/user-nav-rail.css?v=2"', html)
-        self.assertIn('src="/js/user-nav-rail.js?v=2"', html)
+        self.assertIn('src="/js/user-nav-rail.js?v=3"', html)
         self.assertIn('id="user-nav-rail"', html)
         self.assertIn('id="user-nav-tooltip"', html)
         self.assertIn('id="user-nav-track"', html)

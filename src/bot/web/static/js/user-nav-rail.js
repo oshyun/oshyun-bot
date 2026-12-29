@@ -27,8 +27,8 @@ const _userNavState = {
 
 function _extractUserNavPreview(el, fallbackIdx) {
   if (!el) return `질문 ${fallbackIdx + 1}`;
-  const bubble = el.querySelector ? el.querySelector('.bubble') : null;
-  const raw = (bubble ? bubble.textContent : el.textContent) || '';
+  const bubble = el.querySelector('.bubble-text-body') || el.querySelector('.bubble');
+  const raw = bubble?.textContent || (el.querySelector('.msg-attachment-item') ? '첨부파일' : '');
   const cleaned = String(raw).replace(/\s+/g, ' ').trim();
   if (!cleaned) return `질문 ${fallbackIdx + 1}`;
   return cleaned.length > USER_NAV_MAX_PREVIEW_LEN
@@ -248,6 +248,44 @@ function scrollToUserNavIndex(idx, options = {}) {
   return true;
 }
 
+// 이동 막대와 같은 질문 순서를 사용하고, 전체 대화 검색은 기존 검색창에 맡긴다.
+function renderDrawerQuestions(activeIdx) {
+  const list = document.getElementById('drawer-questions');
+  const items = _userNavState.items;
+  const messages = getCurrentRoom()?.messages;
+  const fragment = document.createDocumentFragment();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const { el, preview } = items[i];
+    const target = el.id.match(/^msg-row-(\d+)$/);
+    const messageIndex = target ? Number(target[1]) : null;
+    const message = target && messages?.[messageIndex];
+    const row = document.createElement('button');
+    row.type = 'button';
+    if (i === activeIdx) row.setAttribute('aria-current', 'location');
+    const label = document.createElement('span');
+    label.textContent = message?.text?.trim().slice(0, 100) || preview;
+    const time = document.createElement('small');
+    time.textContent = formatTurnActivityTime(message?.createdAt) || el.querySelector('.msg-time')?.textContent || '';
+    row.append(label, time);
+    row.onclick = () => {
+      toggleMasterSidebar(false);
+      if (messageIndex !== null && el.closest('.is-flat-timeline')) {
+        jumpToMessageByIndex(messageIndex);
+      } else {
+        scrollToUserNavIndex(i, { smooth: true });
+      }
+    };
+    fragment.appendChild(row);
+  }
+  document.getElementById('drawer-count').textContent = items.length;
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.textContent = '대화를 시작하면 여기에 질문이 표시됩니다.';
+    fragment.appendChild(empty);
+  }
+  list.replaceChildren(fragment);
+}
+
 function refreshUserNavRail() {
   initUserNavRailListeners();
   const rail = document.getElementById('user-nav-rail');
@@ -257,6 +295,11 @@ function refreshUserNavRail() {
 
   const items = collectUserNavItems(container);
   _userNavState.items = items;
+  const activeIdx = getActiveUserNavIndex(container, items);
+  if (document.getElementById('master-sidebar')?.classList.contains('open')
+      && document.getElementById('msb-panel-chat')?.classList.contains('active')) {
+    renderDrawerQuestions(activeIdx);
+  }
 
   if (items.length < USER_NAV_MIN_ITEMS) {
     rail.hidden = true;
@@ -283,7 +326,6 @@ function refreshUserNavRail() {
   track.innerHTML = '';
   track.appendChild(frag);
 
-  const activeIdx = getActiveUserNavIndex(container, items);
   _userNavState.activeIdx = activeIdx >= 0 ? activeIdx : items.length - 1;
   _applyUserNavTickDistances(_userNavState.activeIdx);
   _syncUserNavInputFocusState(_isComposerInputElement(document.activeElement));

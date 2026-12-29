@@ -11,11 +11,21 @@ function isAnyBlockingOverlayOpen() {
   return false;
 }
 
+function toggleDrawerManagement() {
+  const sidebar = document.getElementById('room-sidebar');
+  const expanded = sidebar.classList.toggle('managing-rooms');
+  document.getElementById('drawer-manage').setAttribute('aria-expanded', String(expanded));
+}
+
 function openRoomDrawer() {
+  const sidebar = document.getElementById('room-sidebar');
+  if (sidebar?.classList.contains('managing-rooms') && !sidebar.classList.contains('select-mode')) {
+    toggleDrawerManagement();
+  }
   cleanCurrentIfUnusedEmpty();
   if (typeof closeFloatingPopoversAndMenus === 'function') closeFloatingPopoversAndMenus({ skipHistoryBack: true });
   if (typeof closeSwipedRoom === 'function') closeSwipedRoom();
-  document.getElementById('room-sidebar')?.classList.add('open');
+  sidebar?.classList.add('open');
   document.getElementById('drawer-backdrop')?.classList.add('open');
   if (typeof OverlayHistoryManager !== 'undefined') {
     OverlayHistoryManager.open('room-drawer', {
@@ -52,7 +62,7 @@ function initMobileSwipeGestures() {
 
     const target = e.target;
     // 텍스트 입력창, 슬라이더, 코드 블록, 가로 테이블/칩, 모달, 대화방 스와이프 삭제 영역 및 상단 헤더 영역에서는 드로어 스와이프 배제
-    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
+    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .user-nav-rail, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
       isEligible = false;
       return;
     }
@@ -128,7 +138,7 @@ function initMobileSwipeGestures() {
           // 오른쪽 스와이프: 좌측 사이드바(대화방 목록 및 메뉴) 펼치기
           openRoomDrawer();
         } else if (dx < 0) {
-          // 우측 스와이프 (화면 오른쪽에서 안쪽으로 쓸어넘김): 우측 빠른 패널(작업·볼트·메모리) 열기
+          // 왼쪽으로 쓸어 오른쪽 빠른 패널 열기
           toggleMasterSidebar(true);
         }
       }
