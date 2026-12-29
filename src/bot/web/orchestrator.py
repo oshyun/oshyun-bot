@@ -89,9 +89,7 @@ from bot.web.orchestrator_delegation import (  # noqa: F401
 )
 from bot.web.orchestrator_dispatch import (  # noqa: F401
     _bind_existing_room_for_dispatch,
-    _collect_parent_spawn_candidates,
     _merge_room_titles,
-    _resolve_spawn_room_and_container,
     handle_orchestrator_dispatch,
     handle_orchestrator_fanout,
 )

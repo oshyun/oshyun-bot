@@ -18,7 +18,8 @@ WEB_AUTH_REQUIRED = os.getenv("WEB_AUTH_REQUIRED", os.getenv("VOICE_WEB_AUTH_REQ
 WEB_TOKEN = os.getenv("WEB_TOKEN", os.getenv("VOICE_WEB_TOKEN", "")).strip()
 if not WEB_TOKEN:
     WEB_TOKEN = secrets.token_urlsafe(24)
-    logger.warning("⚠️ [보안 게이트웨이] WEB_TOKEN이 지정되지 않아 임시 보안 토큰이 발급되었습니다: %s", WEB_TOKEN)
+    if WEB_AUTH_REQUIRED:
+        logger.warning("[보안 게이트웨이] 임시 토큰을 발급했습니다. 로그인하려면 .env에 WEB__TOKEN을 설정하고 웹 서버를 재시작하세요.")
 
 AUTH_SESSION_SECRET = (
     os.getenv("WEB_SESSION_SECRET", os.getenv("VOICE_WEB_SESSION_SECRET", "")).strip()

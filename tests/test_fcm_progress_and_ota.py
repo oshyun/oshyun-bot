@@ -141,6 +141,7 @@ class TestAppUpdateRoutes(AioHTTPTestCase):
         return app
 
     async def tearDownAsync(self) -> None:
+        await super().tearDownAsync()
         self._p_notified.stop()
         self._p_latest.stop()
         self._p_dir.stop()

@@ -135,6 +135,7 @@ class TestFcmAndQuickReplyRoutes(AioHTTPTestCase):
         return app
 
     async def tearDownAsync(self) -> None:
+        await super().tearDownAsync()
         self._p_tokens.stop()
         self._tmpdir.cleanup()
 

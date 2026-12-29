@@ -98,7 +98,6 @@ _master_supervisor_task: Any = None
 _scheduler_task: Any = None
 _burn_recover_task: Any = None
 _zombie_reaper_task: Any = None
-_container_reconcile_task: Any = None
 _agy_models_refresh_task: Any = None
 _agy_quota_refresh_task: Any = None
 _idle_compact_task: Any = None

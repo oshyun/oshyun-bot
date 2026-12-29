@@ -23,7 +23,7 @@ _owner_locks: dict[str, asyncio.Lock] = {}
 
 
 def make_container_id(title: str) -> str:
-    """컨테이너 제목으로부터 안정적인 결정론적 컨테이너 ID(`ctr-<hash>`)를 생성한다."""
+    """정규화한 제목의 해시로 ID를 만들고, 제목이 비어 있으면 임의 ID를 발급한다."""
     norm = re.sub(r"\s+", " ", str(title or "").strip()).lower()
     if not norm:
         return f"ctr-{uuid.uuid4().hex[:8]}"

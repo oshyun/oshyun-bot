@@ -1,4 +1,4 @@
-"""사이드바 2-Level 세그먼트 플랫 리스트 및 토픽 컨테이너 상태 영속화 단위 테스트."""
+"""사이드바 에이전트 필터와 대화방 목록 정렬·고정 단위 테스트."""
 import os
 import shutil
 import subprocess
@@ -28,13 +28,14 @@ class TestSidebarSegmentedFlat(unittest.TestCase):
         self.assertIn('id="sb-flat-room-list"', html)
         self.assertIn('id="btn-topbar-back-master"', html)
 
-        # 2. CSS 스타일: 칩 바, 핀 고정 영역, 토픽 컨테이너 카드, 모바일 44px 터치 타겟
+        # 2. CSS 스타일: 칩 바, 핀 고정 영역, 모바일 44px 터치 타겟
         self.assertIn(".sb-agent-chip-bar", css)
         self.assertIn(".sb-agent-chip.active", css)
         self.assertIn(".sb-pinned-agent-wrap", css)
         self.assertIn(".sb-flat-room-list", css)
-        self.assertIn(".sb-topic-container", css)
-        self.assertIn(".sb-tree-item, .sb-topic-header { min-height: 44px;", css)
+        self.assertNotIn(".sb-topic-", css)
+        self.assertNotIn(".sb-inline-topic-tag", css)
+        self.assertIn(".sb-tree-item { min-height: 44px;", css)
 
         # 3. JS 로직: 세그먼트 필터 + 컨테이너 그룹 UI 제거 확인
         self.assertIn("function setSidebarAgentFilter(", rooms_sync)
@@ -329,7 +330,7 @@ console.log('OK');
         self.assertIn("OK", res.stdout)
 
     def test_sidebar_pin_badge_and_unpin_controls(self):
-        """고정된 방/컨테이너의 핀 아이콘 배지, 고정 해제 버튼, 다중선택 고정 해제 라벨 전환 검증."""
+        """고정된 방의 핀 아이콘 배지, 고정 해제 버튼, 다중선택 고정 해제 라벨 전환 검증."""
         node_bin = shutil.which("node")
         if not node_bin:
             self.skipTest("node is not installed")
@@ -342,9 +343,7 @@ console.log('OK');
         self.assertIn(".sb-pin-indicator svg.i", tree_css)
         self.assertIn(".sb-tree-item.is-pinned", tree_css)
         self.assertIn(".sb-tree-item.selected", tree_css)
-        self.assertIn(".sb-topic-container.has-pinned > .sb-topic-header", tree_css)
         self.assertIn(".sb-tree-pin-btn.is-pinned", tree_css)
-        self.assertIn(".sb-topic-pin-btn.is-pinned", tree_css)
         self.assertIn(".sb-bulk-btn.is-unpin", layout_css)
 
         script = r"""

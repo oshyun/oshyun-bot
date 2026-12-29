@@ -243,7 +243,6 @@ def _is_test_runner_env() -> bool:
 def _get_active_state(
     *, allow_refresh: bool = True, cache_file: str | None = None
 ) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
-    global _cached_state
     target_file = _resolve_cache_file(cache_file)
 
     state = _cached_state

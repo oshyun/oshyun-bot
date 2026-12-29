@@ -399,14 +399,13 @@ def _find_similar_orchestrator_room(
         if r.get("isArchived"):
             continue
 
-        # 대화 메시지가 0건인 빈 방(껍데기/취소 잔여물)은 맥락이 없으므로 '기존 맥락 이어하기' 재사용 후보에서 제외
+        # 요약이 없으면 메시지 수를 우선하고, 수가 누락된 경우에만 빈 목록을 확인한다.
         if require_messages and not room_summaries_map.get(rid):
             msg_count = r.get("messageCount")
             if msg_count is not None and int(msg_count) <= 0:
                 continue
-            if Array_or_list_msgs := r.get("messages"):
-                if len(Array_or_list_msgs) == 0 and msg_count is None:
-                    continue
+            if msg_count is None and r.get("messages") == []:
+                continue
 
         room_parent = str(r.get("parentAgentId") or r.get("parent_agent_id") or "").strip()
         if parent_agent_id and parent_agent_id != CORE_ORCHESTRATOR_ROOM_ID:

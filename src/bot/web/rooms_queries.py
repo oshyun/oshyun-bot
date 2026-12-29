@@ -1,4 +1,4 @@
-"""web_rooms_queries — 대화방 목록·검색·히스토리 조회·설정/컨테이너 변경 REST API 모듈."""
+"""web_rooms_queries — 대화방 목록·검색·히스토리 조회 및 설정 변경 REST API 모듈."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from bot.web.rooms_storage import (
     ORCHESTRATOR_ROOM_IDS,
     SLOW_API_THRESHOLD_SECONDS,
     _attach_delegated_subagents,
-    _is_orchestrator_room_id,
     _load_chat_rooms_index,
     _load_hidden_rooms,
     _load_room_messages,

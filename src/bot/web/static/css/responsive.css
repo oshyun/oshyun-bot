@@ -99,7 +99,7 @@
     max-width: 100%;
   }
   .room-item { min-height: 42px; padding: 7px 10px; }
-  .sb-tree-item, .sb-topic-header { min-height: 44px; padding: 8px 10px; }
+  .sb-tree-item { min-height: 44px; padding: 8px 10px; }
   .sb-agent-chip { height: 36px; padding: 0 12px; }
   .core-agent-reset-btn { opacity: 0.25; }
 

@@ -89,10 +89,11 @@ def vault_log(kind: str, text: str) -> None:
     """볼트 bot-log.md 에 한 줄 기록 (fire-and-forget, 실패 무시)."""
     if not WORKDIR:
         return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # 동기 호출에서는 예약할 수 없는 코루틴을 만들지 않는다.
+        return
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     entry = f"{stamp} | {kind} | {text.replace(chr(10), ' ')}"
-    try:
-        asyncio.create_task(_run_vault_log(entry))
-    except RuntimeError:
-        # 이벤트 루프가 아직 돌지 않는 환경(동기/테스트 등) 대비
-        pass
+    loop.create_task(_run_vault_log(entry))

@@ -7,10 +7,9 @@ import json
 import os
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from aiohttp.test_utils import AioHTTPTestCase
 
@@ -129,8 +128,6 @@ class TestMultiSubagentBackendPipeline(unittest.TestCase):
                 "is_orchestrator_target": False,
                 "effective_message": "알림 정리 작업",
                 "user_msg_id": 1,
-                "assigned_cid": None,
-                "assigned_ctitle": None,
                 "matched_similarity": None,
             }
             ctx = orchestrator_dispatch._create_dispatch_slot_and_task(opts, tgt, chat_db, "orch-test-1")

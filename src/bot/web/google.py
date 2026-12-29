@@ -10,7 +10,6 @@ import logging
 
 from aiohttp import web
 
-from bot.core.bot_logger import logger
 from bot.google.gmail_manager import default_gmail_manager
 from bot.google.google_auth import default_google_auth
 from bot.core.schedules import ensure_default_gmail_schedule

@@ -1,17 +1,13 @@
-"""container_room — 전문가 하위 채팅방 주제 컨테이너 분류·폴백 및 주기적 자동 복구 모듈."""
+"""container_room — 기존 채팅방 분류 도구와 하위 호환용 진입점. 자동 배정과 복구는 비활성화되어 있다."""
 
 from __future__ import annotations
 
-import asyncio
 import re
-import time
 from typing import Any, Awaitable, Callable
 
 from bot.web.container_llm import (
     _call_gemini_flash_json,
-    _get_owner_lock,
     _safe_confidence,
-    logger,
     make_container_id,
 )
 from bot.web.turn_title import _clean_title, resolve_gemini_api_key
@@ -146,8 +142,8 @@ def classify_room_container_sync(
         f"[새 요청 본문] {clean_msg[:400]}\n"
         f"[기존 방 재사용 허용] {'예' if allow_room_reuse else '아니오(반드시 새 방)'}\n\n"
         f"{parent_ctx_block}"
-        f"[기존 주제 컨테이너 목록]\n" + ("\n".join(ctr_lines) if ctr_lines else "(없음)") + "\n\n"
-        f"[기존 하위 채팅방 목록]\n" + ("\n".join(room_lines) if room_lines else "(없음)")
+        "[기존 주제 컨테이너 목록]\n" + ("\n".join(ctr_lines) if ctr_lines else "(없음)") + "\n\n"
+        "[기존 하위 채팅방 목록]\n" + ("\n".join(room_lines) if room_lines else "(없음)")
     )
 
     parsed = _call_gemini_flash_json(_ROOM_SYSTEM_PROMPT, user_prompt, api_key=api_key, timeout=timeout)
@@ -229,90 +225,6 @@ def classify_room_container_sync(
     return fallback_room_container(
         clean_title, clean_msg, existing_containers or [], allow_new_fallback=True
     )
-
-
-_reconcile_lock: asyncio.Lock | None = None
-_reconcile_failures: dict[str, tuple[int, float]] = {}
-_RECONCILE_MAX_FAILURES = 3
-_RECONCILE_FAILURE_COOLDOWN_SEC = 300.0
-
-
-def _get_reconcile_lock() -> asyncio.Lock:
-    global _reconcile_lock
-    if _reconcile_lock is None:
-        _reconcile_lock = asyncio.Lock()
-    return _reconcile_lock
-
-
-def _parse_msg_ts(raw_ts: Any) -> float:
-    if isinstance(raw_ts, (int, float)):
-        return float(raw_ts)
-    if isinstance(raw_ts, str) and raw_ts.strip():
-        try:
-            from bot.core.chat_db import parse_iso_to_unix
-            return parse_iso_to_unix(raw_ts)
-        except Exception:
-            return 0.0
-    return 0.0
-
-
-def _build_parent_question_context(
-    chat_db_mod: Any,
-    parent_agent_id: str | None,
-) -> tuple[str, str | None, bool]:
-    """상위 에이전트 방의 최근 2개 사용자 질문과 턴 병합 여부를 요약 반환한다."""
-    if not parent_agent_id or not chat_db_mod or not hasattr(chat_db_mod, "get_messages"):
-        return "", None, False
-    try:
-        msgs = chat_db_mod.get_messages(parent_agent_id) or []
-    except Exception:
-        return "", None, False
-
-    now = time.time()
-    recent_users: list[dict[str, Any]] = []
-    for m in reversed(msgs):
-        if (m.get("role") or m.get("sender")) != "user":
-            continue
-        txt = str(m.get("text") or "").strip()
-        if not txt or txt.startswith("[정기 스케줄 실행 요청]") or txt.startswith("[System Event]"):
-            continue
-        ts = _parse_msg_ts(m.get("createdAt"))
-        if ts > 0 and (now - ts) > 7200.0:
-            break
-        recent_users.append(m)
-        if len(recent_users) >= 2:
-            break
-
-    if not recent_users:
-        return "", None, False
-    recent_users.reverse()
-
-    lines: list[str] = []
-    gids: list[str] = []
-    shared_title: str | None = None
-    for idx, m in enumerate(recent_users, 1):
-        gid = str(m.get("containerId") or m.get("groupId") or m.get("group_id") or "").strip()
-        if gid:
-            gids.append(gid)
-        t_title = str(m.get("turnTitle") or m.get("containerTitle") or "").strip()
-        if t_title:
-            shared_title = t_title
-        snippet = re.sub(r"\s+", " ", str(m.get("text") or "")).strip()[:160]
-        lines.append(f"- 질문 {idx}: {snippet}")
-
-    is_merged = len(recent_users) >= 2 and len(gids) == 2 and gids[0] == gids[1]
-    if is_merged:
-        if not shared_title and hasattr(chat_db_mod, "list_turn_groups"):
-            try:
-                for tg in chat_db_mod.list_turn_groups(parent_agent_id, limit=10) or []:
-                    if tg.get("groupId") == gids[0]:
-                        shared_title = str(tg.get("turnTitle") or tg.get("title") or "").strip() or None
-                        break
-            except Exception:
-                pass
-        title_note = f" (통합 제목: {shared_title})" if shared_title else ""
-        lines.append(f"※ 위 두 질문은 상위 대화창에서 동일 턴 컨테이너({gids[0]})로 이미 병합됨{title_note}")
-    return "\n".join(lines), shared_title, is_merged
 
 
 async def classify_and_assign_room_container(

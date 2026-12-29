@@ -19,6 +19,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any
 
 
 def _load_env() -> None:
@@ -517,7 +518,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
                     for n_attempt in range(5):
                         n_res = _api_request("POST", "/api/orchestrator/notify", payload=notify_payload, timeout=30)
                         if n_res.get("ok"):
-                            print(f"📢 마스터 에이전트(__core__)에게 완료 보고를 전달하여 후속 턴을 트리거했습니다.")
+                            print("📢 마스터 에이전트(__core__)에게 완료 보고를 전달하여 후속 턴을 트리거했습니다.")
                             break
                         if n_attempt < 4:
                             time.sleep(2.0)

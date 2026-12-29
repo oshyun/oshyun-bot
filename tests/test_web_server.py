@@ -28,7 +28,6 @@ import bot.core.bot_logger as bot_logger
 import bot.core.chat_db as chat_db
 import bot.engine.engine_settings as engine_settings
 import bot.master.master_tasks as master_tasks
-import bot.engine.stream_parser as stream_parser
 import bot.web.execution as web_execution
 import bot.web.server as web_server
 import bot.web.auth as web_auth
@@ -827,7 +826,6 @@ class TestAuthGateway(AioHTTPTestCase):
 
     async def test_brute_force_lockout_after_max_failures(self):
         """동일 IP에서 5회 실패 시 429 Too Many Requests 로 차단."""
-        client_ip = "127.0.0.1"
         for i in range(web_server.AUTH_MAX_FAILURES):
             res = await self.client.request("POST", "/login", json={"token": f"bad-try-{i}"})
             self.assertEqual(res.status, 401)
@@ -1181,12 +1179,12 @@ class TestHubApi(AioHTTPTestCase):
         rooms_after = [r.get("id") for r in check_data2.get("rooms", [])]
         self.assertNotIn("room-test-sync-1", rooms_after)
 
-    async def test_room_stream_jsonl_storage_and_history_api(self):
-        """data/chats/<roomId>.jsonl 실시간 스트림 영속화 및 히스토리 조회, 방 삭제 검증."""
+    async def test_room_message_storage_and_history_api(self):
+        """SQLite에 저장한 대화가 목록과 히스토리에 나타나고 방 삭제 후 사라지는지 검증한다."""
         headers = {"Authorization": "Bearer super-secret-password-999"}
-        from bot.web.server import _append_room_message, _update_room_metadata, _load_room_messages
+        from bot.web.server import _append_room_message, _update_room_metadata
 
-        room_id = "room-stream-jsonl-test"
+        room_id = "room-history-test"
 
         # 1. 턴 메시지 추가 (유저 + 어시스턴트)
         _append_room_message(room_id, {
@@ -1230,7 +1228,7 @@ class TestHubApi(AioHTTPTestCase):
         self.assertEqual(messages[1]["text"], "오늘은 맑고 쾌청합니다.")
         self.assertEqual(len(messages[1]["steps"]), 1)
 
-        # 4. 방 삭제 시 chats/<roomId>.jsonl 파일 및 인덱스에서 완전 제거되는지 확인
+        # 4. 방 삭제 후 목록과 히스토리에서 노출되지 않는지 확인
         del_res = await self.client.request(
             "POST",
             "/api/session/delete",
@@ -1301,6 +1299,22 @@ class TestWebServerStandalone(unittest.TestCase):
         paths_in_handlers = [getattr(h, "log_path", "") for h in logger.handlers]
         self.assertIn(WEB_LOG_FILE, paths_in_handlers)
 
+    def test_temporary_web_token_is_not_logged(self):
+        import runpy
+
+        with patch.dict(os.environ, WEB_AUTH_REQUIRED="1", WEB_TOKEN=""), \
+             patch("secrets.token_urlsafe", return_value="fake-temporary-token"), \
+             self.assertLogs(bot_logger.logger, level="WARNING") as logs:
+            settings = runpy.run_path(web_auth.__file__)
+        self.assertEqual(settings["WEB_TOKEN"], "fake-temporary-token")
+        self.assertNotIn(settings["WEB_TOKEN"], "\n".join(logs.output))
+
+    def test_vault_log_skips_coroutine_without_event_loop(self):
+        with patch.object(bot_logger, "WORKDIR", "/tmp"), \
+             patch.object(bot_logger, "_run_vault_log", new_callable=MagicMock) as run:
+            bot_logger.vault_log("테스트", "동기 호출")
+            run.assert_not_called()
+
     def test_instance_lock(self):
         import bot.web.server as web_server
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1319,7 +1333,6 @@ class TestWebServerStandalone(unittest.TestCase):
 
     def test_static_index_html_empty_room_selection_renders_messages(self):
         """메시지가 없는 새 대화방 선택 시 기존 대화가 노출되지 않도록 renderMessagesForCurrentRoom 호출을 보장하는지 검증."""
-        import os
         from bot.web.server import INTERNAL_STATIC_DIR
 
         content = _read_static_bundle(INTERNAL_STATIC_DIR)
@@ -1337,7 +1350,6 @@ class TestWebServerStandalone(unittest.TestCase):
 
     def test_static_index_html_voice_input_clears_prompt_and_has_no_overlay(self):
         """음성 바로가기 오버레이가 제거되고, 음성 입력 전송 시 프롬프트창이 초기화되며, voice 주소 접속 시 원래 페이지에서 음성 입력이 활성화되는지 검증."""
-        import os
         from bot.web.server import INTERNAL_STATIC_DIR
 
         content = _read_static_bundle(INTERNAL_STATIC_DIR)
@@ -1359,7 +1371,6 @@ class TestWebServerStandalone(unittest.TestCase):
 
     def test_static_index_html_retry_skips_input_focus(self):
         """다시 실행(retryMessageByIndex) 시 입력창 focus()가 호출되지 않고 blur 처리되는지 검증."""
-        import os
         from bot.web.server import INTERNAL_STATIC_DIR
 
         content = _read_static_bundle(INTERNAL_STATIC_DIR)
@@ -1370,7 +1381,6 @@ class TestWebServerStandalone(unittest.TestCase):
 
     def test_static_index_html_abort_preserves_chat_input(self):
         """답변 생성 중단 버튼 클릭 시 작성 중이던 입력창 텍스트가 지워지지 않고 보존되는지 검증."""
-        import os
         from bot.web.server import INTERNAL_STATIC_DIR
 
         content = _read_static_bundle(INTERNAL_STATIC_DIR)
@@ -1384,7 +1394,6 @@ class TestWebServerStandalone(unittest.TestCase):
 
     def test_image_attach_icon_and_direct_open_in_index_html(self):
         """index.html 에 이미지 첨부 전용 아이콘 및 파일 선택기 원클릭 직접 실행, 클립보드 Paste 호환성이 올바르게 구현되어 있는지 검증."""
-        import os
         from bot.web.server import INTERNAL_STATIC_DIR
 
         html = _read_static_bundle(INTERNAL_STATIC_DIR)
@@ -1475,7 +1484,6 @@ class TestVoiceRouteServing(AioHTTPTestCase):
 
     def test_static_index_html_chat_turn_queue(self):
         """index.html 의 대기열(Queue) UI 동작 로직이 올바르게 구현되어 있는지 검증."""
-        import os
         from bot.web.server import INTERNAL_STATIC_DIR
 
         content = _read_static_bundle(INTERNAL_STATIC_DIR)
@@ -3033,12 +3041,12 @@ class TestCoreOrchestratorAgent(AioHTTPTestCase):
         ):
             # 1. 배경 점검 턴 적재 (channel="master_patrol")
             patrol_fut = asyncio.get_running_loop().create_future()
-            is_run = (await web_server.enqueue_room_turn(
+            await web_server.enqueue_room_turn(
                 room_id="__core__",
                 user_text="[정기 점검] 하위 세션 감시",
                 channel="master_patrol",
                 result_future=patrol_fut,
-            ))["already_running"]
+            )
             await asyncio.sleep(0.05)
 
             # 2. 사용자 요청 도착 (channel="web")

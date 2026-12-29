@@ -7,11 +7,10 @@ from unittest.mock import patch
 
 import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
-import bot.master.master_memory as master_memory
 from bot.web.orchestrator import (
     CORE_ORCHESTRATOR_ROOM_ID,
     _find_similar_orchestrator_room,
-    _collect_orchestrator_candidate_rooms,
+    _SIMILAR_ROOM_THRESHOLD,
 )
 
 
@@ -190,8 +189,8 @@ class TestSpawnSimilarityIsolation(unittest.IsolatedAsyncioTestCase):
                     conn.execute("DELETE FROM rooms WHERE id = ?;", (created_rid,))
                     conn.commit()
 
-    def test_relaxed_reuse_matches_idle_and_skips_running(self):
-        """완화된 재활용 기준(0.42)으로 유휴 동일 주제 방은 재사용하고, 병렬 실행 중인 방은 건너뛰어 새 방을 생성하도록 한다."""
+    def test_reuse_matches_idle_and_skips_running(self):
+        """유사도가 기준을 넘은 유휴 방을 재사용하고 실행 중인 방은 건너뛴다."""
         idle_room = {
             "id": "room-idle-1",
             "title": "스킨케어 저녁 루틴",
@@ -209,7 +208,7 @@ class TestSpawnSimilarityIsolation(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(matched_idle)
         self.assertEqual(matched_idle["id"], "room-idle-1")
-        self.assertGreaterEqual(score_idle, 0.42)
+        self.assertGreaterEqual(score_idle, _SIMILAR_ROOM_THRESHOLD)
 
         # 병렬 실행 중인 방은 완전 일치여도 건너뛰어 임시 새 방을 생성
         with patch("bot.web.orchestrator_similarity._is_room_currently_running", return_value=(True, 0, "")):

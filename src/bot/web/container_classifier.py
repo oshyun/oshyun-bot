@@ -5,7 +5,7 @@
 하위호환을 보장하는 얇은 Facade 역할을 한다:
 - `bot.web.container_llm`: Gemini Flash JSON 클라이언트, ID 생성, 락 유틸
 - `bot.web.container_turn`: 타임라인 턴 컨테이너(`group_id`) 분류 및 지연 병합
-- `bot.web.container_room`: 전문가 하위 채팅방 컨테이너 분류·폴백·주기적 복구 루프
+- `bot.web.container_room`: 기존 방 분류 도구 및 비활성화된 자동 배정·복구 API
 """
 
 from __future__ import annotations
@@ -33,16 +33,9 @@ from bot.web.container_turn import (  # noqa: F401
     should_skip_turn_classification,
 )
 from bot.web.container_room import (  # noqa: F401
-    _RECONCILE_FAILURE_COOLDOWN_SEC,
-    _RECONCILE_MAX_FAILURES,
     _ROOM_CONTAINER_CONFIDENCE_MIN,
     _ROOM_REUSE_CONFIDENCE_MIN,
     _ROOM_SYSTEM_PROMPT,
-    _build_parent_question_context,
-    _get_reconcile_lock,
-    _parse_msg_ts,
-    _reconcile_failures,
-    _reconcile_lock,
     classify_and_assign_room_container,
     classify_room_container_sync,
     fallback_room_container,

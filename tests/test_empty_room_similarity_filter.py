@@ -17,6 +17,21 @@ class TestEmptyRoomSimilarityFilter(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
+    def test_missing_count_distinguishes_empty_and_unknown_history(self):
+        """메시지 수가 누락된 경우 명시적으로 빈 목록만 제외한다."""
+        title = "화장품 전문가 하위 채팅 미생성 버그 분석"
+        room = {"id": "room-missing-count", "title": title}
+        cases = (
+            ({"messages": []}, False),
+            ({"messages": [{"id": 1}]}, True),
+            ({}, True),
+            ({"messages": [], "messageCount": 2}, True),
+        )
+        for extra, eligible in cases:
+            with self.subTest(extra=extra):
+                matched, _ = _find_similar_orchestrator_room(title, rooms=[{**room, **extra}])
+                self.assertEqual(matched is not None, eligible)
+
     def test_empty_room_excluded_from_similarity_matching(self):
         """메시지 수가 0건인 방은 유사도가 1.0(완전 일치)이어도 재사용 후보에서 제외되어야 함."""
         # 1. 메시지 0건인 빈 방 생성

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 import bot.core.chat_db as chat_db
 from bot.core.bot_logger import logger

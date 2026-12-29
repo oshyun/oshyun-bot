@@ -379,7 +379,7 @@ class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fb_new["source"], "fallback_new")
         self.assertTrue(fb_new["containerId"].startswith("ctr-"))
 
-    async def test_reconcile_unclassified_rooms_once_excludes_orchestrators(self):
+    async def test_disabled_reconcile_leaves_rooms_unchanged(self):
         """주제 컨테이너 기능 제거 후 reconcile_unclassified_rooms_once 는 no-op([])을 반환한다."""
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "chat.db")
@@ -401,7 +401,7 @@ class TestContainerClassifier(unittest.IsolatedAsyncioTestCase):
 
 
 class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestCase):
-    async def test_spawn_assigns_ai_container_and_manual_update_api(self):
+    async def test_spawn_without_room_container_and_disabled_apis(self):
         """주제 컨테이너 기능 제거 후 스폰은 containerId=None, 컨테이너 API는 410을 반환한다."""
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "chat.db")
@@ -431,13 +431,19 @@ class TestOrchestratorAndRoomsContainerIntegration(unittest.IsolatedAsyncioTestC
                     return payload
                 req.json = _json
 
-                resp = await orchestrator.handle_orchestrator_dispatch(req)
+                with mock.patch("bot.web.orchestrator._collect_orchestrator_candidate_rooms", return_value=[]) as collect:
+                    resp = await orchestrator.handle_orchestrator_dispatch(req)
+                    collect.assert_called_once()
+                    collect.reset_mock()
+                    payload["forceNew"] = True
+                    forced = await orchestrator.handle_orchestrator_dispatch(req)
+                    self.assertEqual(forced.status, 200)
+                    collect.assert_not_called()
                 self.assertEqual(resp.status, 200)
                 body = json.loads(resp.text)
                 self.assertTrue(body["ok"])
                 self.assertIsNone(body["containerId"])
-
-                await asyncio.sleep(0.05)
+                self.assertIsNone(body["containerTitle"])
                 db_room = chat_db.get_room(body["roomId"], db_path=db_path)
                 self.assertIsNone(db_room["containerId"])
                 self.assertIsNone(db_room["containerTitle"])
@@ -483,10 +489,9 @@ class TestFrontendContainerRendering(unittest.TestCase):
         self.assertIn("is-merging-msg", messages_js)
         self.assertIn(".turn-ai-badge", chat_css)
 
-        topic_css = layout_css[layout_css.find("/* AI 주제 컨테이너 그룹"):]
-        ai_badge_css = chat_css[chat_css.find(".turn-ai-badge"):]
+        ai_badge_css = chat_css[chat_css.index(".turn-ai-badge"):]
         for dark in ("#18181b", "#09090b", "#121215", "#161B26"):
-            self.assertNotIn(dark.lower(), topic_css.lower())
+            self.assertNotIn(dark.lower(), layout_css.lower())
             self.assertNotIn(dark.lower(), ai_badge_css.lower())
 
         composer_js = (static_dir / "js" / "composer.js").read_text(encoding="utf-8")
@@ -771,7 +776,7 @@ class TestAdjacentTurnMergeAndComprehensiveTitle(unittest.IsolatedAsyncioTestCas
         self.assertIn("두 번째 질문: 봇개발 경로에도 AGENTS.md 있는데 스폰 잘하잖아", transcript)
         self.assertIn("최종 비교 답변", transcript)
 
-    async def test_room_container_merge_updates_sibling_titles_with_parent_context(self):
+    async def test_disabled_room_classification_returns_none(self):
         """주제 컨테이너 기능 제거 후 classify_and_assign_room_container 는 None(no-op)을 반환한다."""
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = os.path.join(tmpdir, "chat.db")

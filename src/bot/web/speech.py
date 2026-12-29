@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import os
 import re
 import sys
-from typing import Sequence
+from typing import Any, Sequence
 from aiohttp import web
 import edge_tts
 
@@ -38,7 +38,7 @@ if _current_tts_mode not in VALID_TTS_MODES:
 VOICE_MODE_PROMPT_SUFFIX = ""
 
 
-def _get_mod_val(attr_name: str, fallback: any) -> any:
+def _get_mod_val(attr_name: str, fallback: Any) -> Any:
     """심볼 값을 소유 모듈(자기 자신) 우선으로 조회한다.
 
     런타임 갱신(web_server 가 web_speech 전역에 쓰는 TTS 보이스/모드)은

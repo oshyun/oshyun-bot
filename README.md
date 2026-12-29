@@ -10,7 +10,7 @@
 ## 🌟 주요 기능 (Key Features)
 
 ### 1. 🎙️ 실시간 음성 비서 & 반응형 웹 채팅 UI (`src/bot/web/static/`)
-* **웹 오디오 기반 실시간 음성 상호작용**: Voice Orb 스테이지를 통한 음성 입력(STT) 및 Microsoft Edge TTS(고품질 신경망 한국어 음성) 자동 낭독 지원.
+* **웹 오디오 기반 실시간 음성 상호작용**: 메시지 입력창에서 커서 위치에 음성 인식 결과 삽입(STT) 및 Microsoft Edge TTS(고품질 신경망 한국어 음성) 자동 낭독 지원.
 * **실시간 Thinking & 도구 실행 스트리밍**: 에이전트의 내부 추론(Thinking) 과정과 도구 호출 단계(`read_file`, `grep`, `write_file` 등 `activeSteps`)를 실시간 카드 UI로 시각화.
 * **ChatGPT 스타일 멀티 대화방 & 세션 격리**: 좌측 사이드바에서 대화방 생성·전환·삭제 지원 및 신규 룸 생성 시 독립 세션 보장.
 * **PWA (Progressive Web App) 지원**: 모바일(iOS/Android) 홈 화면에 설치하여 앱처럼 독립 전체 화면으로 사용 가능.
@@ -90,28 +90,29 @@ cp .env.defaults .env
 `.env` 주요 설정 항목:
 ```bash
 # [필수] 에이전트가 작업할 Obsidian 볼트의 절대 경로
-AGENT_WORKDIR=/path/to/your/obsidian/vault
+AGENT__WORKDIR=/path/to/your/obsidian/vault
 
 # [선택] 구글 캘린더 비공개 iCal 주소 (설정 시 캘린더 동기화 활성화)
-GOOGLE_ICAL_URL=https://calendar.google.com/calendar/ical/.../basic.ics
+CALENDAR__ICAL_URL=https://calendar.google.com/calendar/ical/.../basic.ics
 
 # [웹 서버 설정]
-WEB_ENABLED=1
-WEB_HOST=127.0.0.1
-WEB_PORT=8765
-WEB_AUTH_REQUIRED=1
-WEB_TOKEN=your-custom-secret-token   # 미지정 시 24자리 난수 자동 생성
+WEB__ENABLED=1
+WEB__HOST=127.0.0.1
+WEB__PORT=8765
+WEB__AUTH_REQUIRED=1
+# 로그인에 사용할 비밀 토큰을 직접 설정하세요. 임시 토큰은 로그에 표시되지 않습니다.
+WEB__TOKEN=
 ```
 
 ### 4. 서비스 기동
 운영 스크립트를 통해 서비스를 백그라운드로 실행합니다:
 
 ```bash
-./scripts/start.sh     # 전체 서비스 기동 (웹 서버 + 캘린더 사이드카)
+./scripts/start.sh     # 전체 서비스 기동 (ACP 사이드카 + 웹 서버 + 캘린더 사이드카)
 ./scripts/status.sh    # 가동 상태 및 PID 확인
 ```
 
-브라우저에서 **`http://127.0.0.1:8765/`** 로 접속하면 웹 음성 비서와 볼트 매니저를 바로 사용할 수 있습니다.
+위 설정에서 TLS 인증서가 없으면 `http://127.0.0.1:8765/`에 접속해 설정한 토큰으로 로그인합니다. TLS가 활성화된 경우에는 `https://`를 사용합니다.
 
 ---
 
@@ -121,7 +122,7 @@ WEB_TOKEN=your-custom-secret-token   # 미지정 시 24자리 난수 자동 생�
 
 ```bash
 # 전체 서비스 제어
-./scripts/start.sh              # 전체 기동 (web, cal)
+./scripts/start.sh              # 전체 기동 (acp, web, cal)
 ./scripts/status.sh             # 서비스 상태, PID, 포트, 로그 경로 확인
 ./scripts/restart.sh            # 전체 재시작
 ./scripts/stop.sh               # 전체 종료
@@ -151,19 +152,18 @@ oshyun-bot/
 │   └── session-ctl             # 세션 제어 및 에이전트 오케스트레이션 CLI
 ├── src/
 │   ├── bot/                    # 통합 웹 백엔드 & 에이전트 시스템
-│   │   ├── web_server.py       # Aiohttp 기반 REST API & WebSocket 오케스트레이터
-│   │   ├── agent_engine.py     # LLM CLI 실행기 (샌드박스 격리 래핑)
-│   │   ├── chat_db.py          # SQLite 대화 세션/메시지 SSOT 데이터베이스
-│   │   ├── sandbox.sb          # macOS Seatbelt 샌드박스 프로파일
-│   │   ├── scheduler.py        # Cron 정기작업 루프
-│   │   ├── burn_runner.py      # 토큰 버닝 자동화 실행기
-│   │   └── static/             # 순수 HTML/CSS/JS 다크 테마 웹앱 프론트엔드
-│   │       ├── index.html      # 음성 비서 & 세컨브레인 단일 페이지 웹앱
-│   │       ├── manifest.json   # PWA 설정
-│   │       └── sw.js           # PWA Service Worker
+│   │   ├── core/              # 공통 설정과 SQLite 대화 저장소
+│   │   ├── engine/            # agy 실행기, ACP 사이드카, 샌드박스 프로파일
+│   │   ├── google/            # Google 계정과 Gmail·캘린더 연동
+│   │   ├── master/            # 작업 관리와 메모리
+│   │   ├── scheduler/         # 정기 작업과 토큰 버닝
+│   │   └── web/
+│   │       ├── server.py      # aiohttp 서버 진입점
+│   │       ├── routes.py      # REST API 및 WebSocket 라우팅
+│   │       └── static/        # 화이트·에메랄드 테마 웹앱과 PWA 리소스
 │   └── cal-sync/               # 캘린더 사이드카 (순수 Python)
 │       └── calendar_sync.py    # Google Calendar iCal → Obsidian 마크다운 동기화
-├── tests/                      # 270+ 단위 테스트 스위트
+├── tests/                      # 단위 및 통합 테스트
 ├── .env.defaults               # 기본 환경변수 템플릿
 └── requirements.txt            # 파이썬 의존성 패키지 목록
 ```
@@ -173,7 +173,7 @@ oshyun-bot/
 ## 🧪 테스트 실행 (Testing)
 
 ```bash
-PYTHONPATH=src:src/cal-sync .venv/bin/python3 -m unittest discover -s tests
+PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 ```
 
 ---

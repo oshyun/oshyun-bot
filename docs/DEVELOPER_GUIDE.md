@@ -26,7 +26,7 @@
 ```bash
 git clone https://github.com/oshyun/oshyun-bot.git
 cd oshyun-bot
-cp .env.defaults .env   # AGENT_WORKDIR(Obsidian 볼트 절대 경로) 등 필수 키 설정
+cp .env.defaults .env   # AGENT__WORKDIR(볼트 절대 경로), WEB__TOKEN(로그인용 비밀 토큰) 설정
 
 python3 -m venv .venv
 source .venv/bin/activate
@@ -40,11 +40,11 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 
 ## 실시간 음성 비서 & 세컨브레인 웹 앱 아키텍처
 
-- **대화방 목록 & 세션 격리**: 좌측 사이드바 대화방 목록/신규 세션/삭제, 데스크톱 3-Pane(`대화방 250px` + `Orb 340px` + `타임라인`), `➕ 새 대화` 시 `newSession: true`로 세션 강제 초기화.
+- **대화방 목록 & 세션 격리**: 왼쪽 사이드바에서 에이전트별로 방을 필터링하고 대화방을 고정할 수 있다. 새 방의 첫 메시지는 `newSession: true`로 전송한다. 오른쪽 패널에서 메모리와 하위 작업 스레드를 확인한다.
 - **실시간 Thinking/도구 스트리밍 (`/ws`)**: `started`, `agent_step`, `progress`, `result`, `cancelled`.
-- **세컨브레인 볼트 매니저 (`/api/vault/*`)**: `GET /api/vault/tree`, `GET /api/vault/file?path=...`, `POST /api/vault/save`, `POST /api/vault/create`, `GET /api/vault/recent`.
+- **세컨브레인 볼트 매니저 (`/api/vault/*`)**: `GET /api/vault/tree`, `GET /api/vault/file?path=...`, `POST /api/vault/file`, `POST /api/vault/create`, `GET /api/vault/recent`.
 - **엔진/모델 정책**: `agy` 단일 엔진 체계(기본 `gemini-helium`, Medium effort).
-- **분리 실행/재부착**: 사용자 메시지는 `start_new_session`으로 분리 실행해 `data/jobs/<id>.jsonl`에 기록하고 `data/state/web_jobs.json`에 job 레코드를 남긴다. 재시작 후 `_reattach_jobs`로 재부착하며 취소/timeout 외에는 프로세스를 죽이지 않는다.
+- **분리 실행/재부착**: 분리 실행한 작업의 출력은 `data/jobs/<id>.jsonl`에, 작업 정보는 `data/state/web_jobs.json`에 기록한다. 웹 서버가 재시작하면 `job_recovery._recover_web_jobs()`가 실행 중인 작업에 다시 연결하고 대기열을 복원한다.
 - **정기 작업(다이제스트)**: `data/state/schedules.json`을 매분 읽어 실행하며 추가/삭제 시 재시작 불필요.
 
 ## 주요 .env 키 (`도메인__키=값`, 레거시 키 호환)
@@ -58,6 +58,6 @@ PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests
 ## 운영 데이터(`data/`, gitignore)
 
 - `logs/`: `web-server.log`/`.pid`/`.err.log`, `cal-sync.log`/`.pid`/`.err.log`, `session_log.jsonl`
-- `state/`: `chat.db`, `bot_settings.json`, `schedules.json`, `restart_notice.json`, `jobs.json`, `burn_todo.json`, `burn_state.json`, `agent_configs.json`, `agent_instructions/`
+- `state/`: `chat.db`, `bot_settings.json`, `schedules.json`, `web_jobs.json`, `web_pending_turns.json`, `burn_todo.json`, `burn_state.json`, `agent_configs.json`, `agent_instructions/`
 - `jobs/`: 분리 실행 `agy` stream-json `<id>.jsonl`
 - `attached_files/`: 웹 첨부 파일

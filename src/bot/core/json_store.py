@@ -1,7 +1,6 @@
 """json_store — 상태 파일용 JSON 읽기·원자적 저장 공용 헬퍼.
 
-jobs·schedules·restart_notice·bot_settings 이 같은 패턴(tmp 쓰기 → os.replace)으로
-저장하던 것을 한 곳에 둔다 — 크래시 도중 반쯤 쓰인 파일이 생기지 않게 한다.
+임시 파일에 쓰기를 마친 뒤 os.replace로 교체해 저장 중단 시에도 기존 파일을 보존한다.
 """
 
 from __future__ import annotations
