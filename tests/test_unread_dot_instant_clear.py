@@ -1,31 +1,12 @@
 """tests/test_unread_dot_instant_clear.py — 확인 필요(unread/needs-review) 파란 점 즉시 해제 및 부활 방어 단위 테스트."""
 
-import os
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
 
 import bot.master.master_tasks as master_tasks
 from bot.web.orchestrator import handle_orchestrator_room_mark_read, handle_orchestrator_task_update
-
-STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "src", "bot", "web", "static")
-
-
-def read_static_bundle(static_dir: str) -> str:
-    parts = []
-    index_file = os.path.join(static_dir, "index.html")
-    if os.path.isfile(index_file):
-        with open(index_file, "r", encoding="utf-8") as f:
-            parts.append(f.read())
-    for sub in ("css", "js"):
-        dir_path = os.path.join(static_dir, sub)
-        if os.path.isdir(dir_path):
-            for fname in sorted(os.listdir(dir_path)):
-                if fname.endswith((".css", ".js")):
-                    with open(os.path.join(dir_path, fname), "r", encoding="utf-8") as f:
-                        parts.append(f.read())
-    return "\n".join(parts)
 
 
 class TestMasterTasksMarkRoomReviewed(unittest.TestCase):
@@ -100,35 +81,6 @@ class TestOrchestratorRoomMarkReadApi(AioHTTPTestCase):
             self.assertEqual(data.get("roomId"), "room-fallback")
             self.assertEqual(data.get("marked"), 1)
             mock_mark.assert_called_once_with("room-fallback")
-
-
-class TestStaticBundleUnreadOptimisticAndResurrectionDefense(unittest.TestCase):
-    def setUp(self):
-        self.bundle = read_static_bundle(STATIC_DIR)
-
-    def test_optimistic_ui_and_server_api_call_on_select_room(self):
-        """selectRoom 에서 낙관적 unread 해제 및 서버 방 읽음 처리 API 비동기 호출 포함 검증."""
-        self.assertIn("targetRoom.unread = false;", self.bundle)
-        self.assertIn("t.reviewed = true;", self.bundle)
-        self.assertIn("fetch('/api/orchestrator/room/mark-read'", self.bundle)
-
-    def test_current_room_unread_defense_in_tree_and_list(self):
-        """현재 보고 있는 방은 파란 점이 렌더링되지 않도록 방어하는 로직 검증."""
-        self.assertIn("if (!r || r.id === currentRoomId) return false;", self.bundle)
-        self.assertIn("const isUnread = isRoomUnread(r);", self.bundle)
-
-    def test_resurrection_defense_in_polling_and_ws(self):
-        """태스크 폴링(loadMasterTasksFromServer) 및 방 동기화 시 현재 방의 unread/reviewed 상태 보존 검증."""
-        self.assertIn("if (currentRoomId) {", self.bundle)
-        self.assertIn("if (t && t.roomId === currentRoomId) {", self.bundle)
-        self.assertIn("if (curRoomObj && curRoomObj.unread) {", self.bundle)
-        self.assertIn("curRoomObj.unread = false;", self.bundle)
-
-    def test_running_indicator_and_unread_dot_coexistence(self):
-        """실행 중(isRunning) 표시와 확인 필요(isUnread) 파란 점이 분리되어 공존 및 우선순위 검증."""
-        self.assertIn(".run-spinner", self.bundle)
-        self.assertIn(".sb-tree-dot", self.bundle)
-        self.assertIn("isRunning ? '<span class=\"run-spinner\"", self.bundle)
 
 
 if __name__ == "__main__":

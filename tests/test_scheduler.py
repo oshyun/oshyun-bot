@@ -315,5 +315,39 @@ class TestScheduler(unittest.IsolatedAsyncioTestCase):
             self.assertIn("폴백 위임하세요", p3)
 
 
+class TestSchedulesState(unittest.TestCase):
+    def test_schedules_crud_and_target_agent(self):
+        import tempfile
+        import bot.core.schedules as schedules
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sched_file = os.path.join(tmp, "schedules.json")
+            with patch.object(schedules, "SCHEDULES_FILE", sched_file):
+                self.assertEqual(schedules.list_all(), [])
+
+                entry = schedules.add(
+                    chat_id=12345,
+                    cron="0 8 * * *",
+                    prompt="오늘 일정 요약해줘",
+                    description="아침 다이제스트",
+                    model="sonnet",
+                    target_agent="__expert_vault__",
+                )
+                self.assertIn("id", entry)
+                self.assertEqual(entry["chat_id"], 12345)
+                self.assertEqual(entry["model"], "sonnet")
+                self.assertTrue(entry["enabled"])
+                self.assertEqual(entry.get("target_agent"), "__expert_vault__")
+
+                updated = schedules.update_schedule(entry["id"], target_agent="__expert_coding__")
+                self.assertIsNotNone(updated)
+                self.assertEqual(updated.get("target_agent"), "__expert_coding__")
+                self.assertEqual(schedules.list_all()[0].get("target_agent"), "__expert_coding__")
+
+                self.assertFalse(schedules.remove("non-existent-id"))
+                self.assertTrue(schedules.remove(entry["id"]))
+                self.assertEqual(schedules.list_all(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

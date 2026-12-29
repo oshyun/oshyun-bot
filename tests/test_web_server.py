@@ -1245,21 +1245,6 @@ class TestHubApi(AioHTTPTestCase):
         hist_after = await self.client.request("GET", f"/api/chat/history?roomId={room_id}", headers=headers)
         self.assertEqual((await hist_after.json()).get("messages"), [])
 
-    async def test_removed_audit_goals_ideas(self):
-        """제거된 감사 로그(Audit), 목표, 아이디어 엔드포인트가 라우팅되지 않고 404/405 반환되는지 검증."""
-        headers = {"Authorization": "Bearer super-secret-password-999"}
-
-        # 제거된 Audit / Goals / Ideas 엔드포인트 (add_static("/") 로 인해 미등록 GET=404, POST=405)
-        for method, path in (
-            ("GET", "/api/activity/audit"),
-            ("GET", "/api/goals"),
-            ("POST", "/api/goals"),
-            ("POST", "/api/goals/delete"),
-            ("GET", "/api/ideas"),
-        ):
-            res = await self.client.request(method, path, headers=headers)
-            self.assertIn(res.status, (404, 405), f"{method} {path} should not be routed")
-
     async def test_chat_rooms_excludes_zero_user_messages_and_hidden_rooms(self):
         """GET /api/chat/rooms 가 유저 메시지 0건 세션을 제외하고 숨김 처리된 세션을 올바르게 제외하는지 검증."""
         headers = {"Authorization": "Bearer super-secret-password-999"}

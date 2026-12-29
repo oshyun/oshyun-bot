@@ -634,5 +634,42 @@ console.log('ALL_ANDROID_PTR_SCENARIOS_PASSED');
         self.assertIn("ALL_ANDROID_PTR_SCENARIOS_PASSED", proc.stdout)
 
 
+class TestCheckOtaSyncScript(unittest.TestCase):
+    def test_check_ota_sync_ok_and_mismatch(self) -> None:
+        import json as _json
+        import pathlib as _pathlib
+        import subprocess as _subprocess
+        import time as _time
+
+        check_script = _pathlib.Path(__file__).resolve().parent.parent / "scripts" / "check_ota_sync.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = _pathlib.Path(td)
+            releases = root / "releases"
+            releases.mkdir(parents=True)
+            vfile = root / "version.properties"
+            vfile.write_text("VERSION_CODE=16\nVERSION_NAME=1.7.1\n", encoding="utf-8")
+            apk = releases / "second-bot-v1.7.1-c16.apk"
+            apk.write_bytes(b"PK\x03\x04dummy-apk")
+            latest = releases / "latest.json"
+            latest.write_text(
+                _json.dumps({
+                    "versionCode": 16,
+                    "versionName": "1.7.1",
+                    "filename": apk.name,
+                    "publishedAt": _time.time(),
+                }),
+                encoding="utf-8",
+            )
+            env = {**os.environ, "DATA_DIR": str(root), "OTA_VERSION_FILE": str(vfile)}
+            ok = _subprocess.run(["bash", str(check_script), "--no-git"], env=env, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("OK: v1.7.1 (c16)", ok.stdout)
+
+            vfile.write_text("VERSION_CODE=17\nVERSION_NAME=1.7.2\n", encoding="utf-8")
+            bad = _subprocess.run(["bash", str(check_script), "--no-git"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("버전 불일치", bad.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

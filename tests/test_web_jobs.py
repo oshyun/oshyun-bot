@@ -1,5 +1,6 @@
 """test_web_jobs — web_jobs 스레드 안전 영속화, 고아 파일 정리, 단계 추출 단위 테스트."""
 
+import asyncio
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 _SRC_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"
@@ -98,6 +100,51 @@ class TestWebJobs(unittest.TestCase):
         rem = web_jobs.compute_remaining_timeout(time.time() - 10, 100)
         self.assertTrue(88 <= rem <= 91)
         self.assertEqual(web_jobs.compute_remaining_timeout(time.time() - 200, 100), 1)
+
+
+class TestJobRecoveryPendingTurns(unittest.TestCase):
+    def test_persist_and_restore_preserves_extra_turn_fields(self):
+        from bot.web import job_recovery, runtime_state
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as tmp:
+                jobs_file = os.path.join(tmp, "web_jobs.json")
+                q = asyncio.Queue()
+                q.put_nowait({
+                    "room_id": "__core__",
+                    "user_text": "/npay 테스트",
+                    "channel": "web",
+                    "raw_prompt": True,
+                    "slash_commands": True,
+                    "orchestrator": True,
+                    "group_id": "g-1",
+                    "reply_to_group_id": "g-0",
+                    "client_msg_id": "c-123",
+                })
+                captured = []
+
+                async def fake_enqueue(**kwargs):
+                    captured.append(kwargs)
+                    return {}
+
+                with (
+                    patch.object(runtime_state, "WEB_JOBS_FILE", jobs_file),
+                    patch.object(job_recovery, "WEB_JOBS_FILE", jobs_file),
+                    patch.dict(runtime_state._room_queues, {"__core__": q}, clear=True),
+                    patch.object(job_recovery, "enqueue_room_turn", side_effect=fake_enqueue),
+                ):
+                    saved = job_recovery.persist_pending_room_turns()
+                    self.assertEqual(saved, 1)
+                    await job_recovery._restore_pending_room_turns()
+
+                self.assertEqual(len(captured), 1)
+                self.assertTrue(captured[0]["raw_prompt"])
+                self.assertTrue(captured[0]["slash_commands"])
+                self.assertTrue(captured[0]["orchestrator"])
+                self.assertEqual(captured[0]["group_id"], "g-1")
+                self.assertEqual(captured[0]["reply_to_group_id"], "g-0")
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

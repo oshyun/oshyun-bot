@@ -668,6 +668,81 @@ class TestSessionContinuityAndSync(unittest.TestCase):
         self.assertTrue(len(msgs) > 0)
         self.assertIsNone(msgs[-1].get("sessionId"))
 
+    def test_chat_db_stores_and_returns_raw_prompt(self):
+        """raw_prompt 컬럼 저장·조회·갱신 검증."""
+        user_prompt = "안녕하세요 볼트 확인 부탁해요"
+        assembled_raw = "[시스템 프롬프트]\n너는 비서다.\n\n[주입된 프롬프트]\n" + user_prompt
+
+        msg_id = chat_db.add_message(
+            room_id="room-raw-1",
+            role="user",
+            text=user_prompt,
+            raw_prompt=assembled_raw,
+            db_path=self.db_path,
+        )
+        self.assertGreater(msg_id, 0)
+        rec = chat_db.get_message(msg_id, db_path=self.db_path)
+        self.assertEqual(rec["rawPrompt"], assembled_raw)
+        msgs = chat_db.get_messages("room-raw-1", db_path=self.db_path)
+        self.assertEqual(msgs[0]["rawPrompt"], assembled_raw)
+
+        updated_raw = assembled_raw + "\n[추가 메타데이터]"
+        self.assertTrue(chat_db.update_message(msg_id, raw_prompt=updated_raw, db_path=self.db_path))
+        self.assertEqual(chat_db.get_message(msg_id, db_path=self.db_path)["rawPrompt"], updated_raw)
+
+    def test_get_full_raw_prompt_assembly(self):
+        """get_full_raw_prompt가 정적 시스템 프롬프트 헤더를 배제하고 동적 메타데이터와 질의를 반환하는지 검증."""
+        from bot.engine.agent_engine import get_full_raw_prompt
+
+        effective_prompt = "[런타임 작업 메타데이터]\n• 작업 ID: t-123\n\n실제 질의 내용입니다."
+        full_raw = get_full_raw_prompt(effective_prompt, expert_coding=True)
+        self.assertIn("실제 질의 내용입니다.", full_raw)
+        self.assertIn("[런타임 작업 메타데이터]", full_raw)
+        self.assertNotIn("[시스템 프롬프트 (System Prompt)]", full_raw)
+
+    def test_set_and_load_turn_title_and_summarize_mocked(self):
+        """턴 제목 DB 저장·조회 및 요약 API 파싱 검증."""
+        from unittest import mock
+        from bot.web import turn_title
+
+        chat_db.get_or_create_room("room-t1", title="테스트 방", db_path=self.db_path)
+        chat_db.add_message("room-t1", "user", "질문입니다", group_id="grp-abc123", db_path=self.db_path)
+        chat_db.set_turn_title("grp-abc123", "room-t1", "테스트 주제 요약", db_path=self.db_path)
+        msgs = chat_db.get_messages("room-t1", db_path=self.db_path)
+        self.assertEqual(msgs[0].get("turnTitle"), "테스트 주제 요약")
+
+        self.assertEqual(turn_title._clean_title('  "Gmail 권한 설정 및 재인증."  '), "Gmail 권한 설정 및 재인증")
+        fake_resp = mock.MagicMock()
+        fake_resp.read.return_value = b'{"candidates":[{"content":{"parts":[{"text":"Gmail \\uad8c\\ud55c \\ucd94\\uac00 \\ubc0f \\uc7ac\\uc778\\uc99d"}]}}]}'
+        fake_resp.__enter__.return_value = fake_resp
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp) as mock_open:
+            title = turn_title.summarize_turn_title_sync(
+                [{"role": "user", "text": "메일 삭제 권한 추가해줘"}],
+                api_key="AIzaFakeTestKey12345678901234567890123",
+            )
+        self.assertEqual(title, "Gmail 권한 추가 및 재인증")
+        self.assertIn("gemini-3.8-flash:generateContent", mock_open.call_args[0][0].full_url)
+
+    def test_build_reply_group_context_by_group_id_and_legacy_turn_id(self):
+        """group_id 및 레거시 turn_u_id 기반 이어서 답장 맥락 구성 검증."""
+        from bot.web.turn_execution import _build_reply_group_context
+
+        chat_db.get_or_create_room("room-r1", title="테스트", db_path=self.db_path)
+        chat_db.add_message("room-r1", "user", "그러면 지금 수정권한 요청하는 스코프 띄우면되잖아", group_id="grp-gmail1", db_path=self.db_path)
+        chat_db.add_message("room-r1", "assistant", "네, gmail.modify 스코프를 추가하고 재인증 링크를 준비하겠습니다.", group_id="grp-gmail1", db_path=self.db_path)
+        db_proxy = type("DB", (), {"get_messages": staticmethod(lambda rid: chat_db.get_messages(rid, db_path=self.db_path))})
+
+        ctx = _build_reply_group_context(db_proxy, "room-r1", "grp-gmail1")
+        self.assertIn("[이어서 답장 맥락]", ctx)
+        self.assertIn("수정권한 요청하는 스코프", ctx)
+        self.assertIn("gmail.modify 스코프", ctx)
+
+        legacy_uid = chat_db.add_message("room-r1", "user", "레거시 질문", db_path=self.db_path)
+        chat_db.add_message("room-r1", "assistant", "레거시 답변", db_path=self.db_path)
+        legacy_ctx = _build_reply_group_context(db_proxy, "room-r1", f"turn_u_{legacy_uid}")
+        self.assertIn("레거시 질문", legacy_ctx)
+        self.assertIn("레거시 답변", legacy_ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

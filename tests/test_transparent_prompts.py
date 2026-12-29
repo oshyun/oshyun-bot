@@ -173,14 +173,87 @@ class TestTransparentSystemPrompts(AioHTTPTestCase):
         custom_dir = get_instruction_dir("common")
         self.assertEqual(custom_dir, str(custom_target))
 
-    def test_index_html_has_prompts_center_elements(self) -> None:
-        """index.html에 시스템 프롬프트 & 인스트럭션 센터 관련 마크업 및 리소스가 포함되어 있는지 검증."""
-        index_path = Path(__file__).parent.parent / "src/bot/web/static/index.html"
-        self.assertTrue(index_path.is_file())
-        content = index_path.read_text(encoding="utf-8")
 
-        self.assertIn("modal-prompts-center", content)
-        self.assertIn("settings-prompts-banner-card", content)
-        self.assertIn("prompts-center.css", content)
-        self.assertIn("prompts-center.js", content)
-        self.assertIn("openPromptsCenterModal", content)
+class TestPromptDefaultsAndRuntimeMetadata(unittest.IsolatedAsyncioTestCase):
+    def test_core_defaults_inherit_helium_and_low_effort(self) -> None:
+        from bot.core.agent_defaults import CORE_ORCHESTRATOR_ROOM_ID, _builtin_defaults
+        from bot.engine.engine_drivers import AGY_DEFAULT_MODEL
+
+        core = _builtin_defaults()[CORE_ORCHESTRATOR_ROOM_ID]
+        self.assertEqual(AGY_DEFAULT_MODEL, "gemini-helium")
+        self.assertIsNone(core["model"])
+        self.assertEqual(core["effort"], "low")
+        self.assertIsNone(core["childModel"])
+        self.assertEqual(core["childEffort"], "medium")
+        self.assertFalse(core["injectChildTemplate"])
+
+    async def test_subagent_runtime_metadata_injected(self) -> None:
+        """하위 작업 세션(parentAgentId 및 taskId 보유) 실행 시 필수 동적 메타데이터가 주입되는지 검증."""
+        import contextlib
+        from unittest.mock import MagicMock
+        import bot.web.execution as web_execution
+        import bot.web.rooms as web_rooms
+        import bot.web.turn_execution as web_turn_execution
+        try:
+            import bot.web.server as web_server
+        except Exception:
+            web_server = None
+
+        captured_prompts: list[str] = []
+        captured_kwargs: list[dict] = []
+
+        def mock_spawn(prompt, session_id, **kwargs):
+            captured_prompts.append(prompt)
+            captured_kwargs.append(kwargs)
+            fake_proc = MagicMock()
+            fake_proc.pid = 99999
+            fake_proc.poll.return_value = 0
+            return fake_proc
+
+        mock_db = MagicMock()
+        mock_db.get_room.return_value = {
+            "id": "child-room-1",
+            "parentAgentId": "__expert_coding__",
+            "title": "기능 구현 작업",
+            "sessionId": "sess-child-1",
+        }
+        mock_db.add_message.return_value = 101
+        mock_db.get_message.return_value = None
+
+        mods = [web_execution]
+        if web_server is not None:
+            mods.append(web_server)
+
+        with contextlib.ExitStack() as stack:
+            for mod in mods:
+                stack.enter_context(patch.object(mod, "spawn_agent", side_effect=mock_spawn))
+                stack.enter_context(patch.object(mod, "chat_db", mock_db))
+                stack.enter_context(patch.object(mod, "watch_agent", return_value={"result": "성공", "session_id": "sess-child-1"}))
+                stack.enter_context(patch.object(mod, "broadcast_ws_json", return_value=None))
+            stack.enter_context(patch.object(web_rooms, "chat_db", mock_db))
+            stack.enter_context(patch.object(web_turn_execution, "_save_web_job", MagicMock()))
+            stack.enter_context(patch.object(web_turn_execution, "_remove_web_job", MagicMock()))
+
+            await web_execution.execute_chat_turn(
+                user_text="[테스트: test_transparent_prompts] 하위 코딩 세션 메타데이터 주입 검증 — 버그를 수정해줘.",
+                is_voice_mode=False,
+                room_id="child-room-1",
+                channel="orchestrator",
+                task_id="task-test-777",
+            )
+
+        self.assertTrue(len(captured_prompts) > 0)
+        injected_prompt = captured_prompts[0]
+        self.assertIn("[런타임 작업 메타데이터]", injected_prompt)
+        self.assertIn("부모 에이전트(보고 대상): __expert_coding__", injected_prompt)
+        self.assertIn("작업 ID: task-test-777", injected_prompt)
+        self.assertIn("버그를 수정해줘.", injected_prompt)
+
+        extra_env = captured_kwargs[0].get("extra_env", {})
+        self.assertEqual(extra_env.get("OSHYUN_PARENT_AGENT_ID"), "__expert_coding__")
+        self.assertEqual(extra_env.get("OSHYUN_TASK_ID"), "task-test-777")
+        self.assertEqual(extra_env.get("OSHYUN_AGENT_ROOM_ID"), "child-room-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

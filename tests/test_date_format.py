@@ -66,68 +66,74 @@ class TestBackendDateFormat(unittest.TestCase):
 
 
 class TestFrontendDateFormat(unittest.TestCase):
-    """프론트엔드 JS 날짜 헬퍼(formatDate, formatRelativeTime, formatAgyResetTooltip) 검증."""
+    """프론트엔드 JS 날짜 헬퍼(7일 이내 N일 전, 7일 이후 MM.DD 점 구분) 검증."""
 
-    @unittest.skipUnless(shutil.which("node"), "node 실행 파일이 없어 JS 검증을 건너뜁니다.")
-    def test_js_date_helpers_use_dot_format(self):
-        core_js_path = os.path.join(_SRC_DIR, "bot", "web", "static", "js", "core.js")
-        rooms_sync_path = os.path.join(_SRC_DIR, "bot", "web", "static", "js", "rooms-sync.js")
-
-        with open(core_js_path, "r", encoding="utf-8") as f:
-            core_src = f.read()
-        with open(rooms_sync_path, "r", encoding="utf-8") as f:
-            rooms_sync_src = f.read()
-        usage_quota_path = os.path.join(os.path.dirname(rooms_sync_path), "usage-quota.js")
-        if os.path.isfile(usage_quota_path):
-            with open(usage_quota_path, "r", encoding="utf-8") as f:
-                rooms_sync_src += "\n" + f.read()
-
-        # 필요한 헬퍼 함수 블록만 추출해 Node VM에서 실행
-        script = f"""
+    def _run_node(self, fixed_now_expr: str, files: list, body_js: str) -> dict:
+        files_json = json.dumps(files)
+        js_script = f"""
 const fs = require('fs');
 const vm = require('vm');
-const coreSrc = {json.dumps(core_src)};
-const roomsSyncSrc = {json.dumps(rooms_sync_src)};
-
-function extractFn(src, name) {{
-  const idx = src.indexOf('function ' + name + '(');
-  if (idx < 0) throw new Error('missing ' + name);
-  let depth = 0, started = false, end = idx;
-  for (let i = idx; i < src.length; i++) {{
-    if (src[i] === '{{') {{ depth++; started = true; }}
-    else if (src[i] === '}}') {{ depth--; if (started && depth === 0) {{ end = i + 1; break; }} }}
-  }}
-  return src.slice(idx, end);
-}}
-
-const ctx = vm.createContext({{ Date, String, Number, Math }});
-vm.runInContext(extractFn(coreSrc, 'parseTimestampMs'), ctx);
-vm.runInContext(extractFn(coreSrc, 'formatMonthDay'), ctx);
-vm.runInContext(extractFn(coreSrc, 'formatDate'), ctx);
-vm.runInContext(extractFn(coreSrc, 'formatRelativeTime'), ctx);
-vm.runInContext(extractFn(roomsSyncSrc, 'formatAgyResetTooltip'), ctx);
-
-const sampleIso = '2026-03-05T09:05:00';
-const sampleMs = new Date(sampleIso).getTime();
-const out = {{
-  formatDate: ctx.formatDate(sampleMs),
-  formatRelativeTime: ctx.formatRelativeTime(sampleMs),
-  formatAgyResetTooltip: ctx.formatAgyResetTooltip(sampleIso),
+const fixedNow = {fixed_now_expr};
+const sandbox = {{
+  Date: class extends Date {{
+    constructor(...args) {{ if (args.length === 0) super(fixedNow); else super(...args); }}
+    static now() {{ return fixedNow; }}
+  }},
+  window: {{ location: {{ search: '', pathname: '/', hash: '' }}, addEventListener: () => {{}} }},
+  document: {{ addEventListener: () => {{}}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] }},
+  localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+  navigator: {{}}, URLSearchParams, console, Math, Number, String, Boolean, Array, Object, JSON, Set, Map, RegExp, Error,
+  parseInt, parseFloat, isNaN, isFinite,
+  setTimeout: () => 0, clearTimeout: () => {{}}, setInterval: () => 0, clearInterval: () => {{}},
 }};
-console.log(JSON.stringify(out));
+sandbox.globalThis = sandbox;
+for (const filePath of {files_json}) vm.runInNewContext(fs.readFileSync(filePath, 'utf8'), sandbox);
+{body_js}
 """
-        proc = subprocess.run(
-            ["node", "-e", script],
-            capture_output=True,
-            text=True,
-            check=True,
+        proc = subprocess.run(["node", "-e", js_script], capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            self.fail(f"Node execution failed ({proc.returncode}):\n{proc.stderr}\n{proc.stdout}")
+        return json.loads(proc.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "node 실행 파일이 없어 JS 검증을 건너뜁니다.")
+    def test_js_date_helpers_within_and_beyond_7_days_and_dot_format(self):
+        static_js = os.path.join(_SRC_DIR, "bot", "web", "static", "js")
+        files = [
+            os.path.join(static_js, "core-icons.js"),
+            os.path.join(static_js, "core.js"),
+            os.path.join(static_js, "usage-quota.js"),
+        ]
+        res = self._run_node(
+            "new Date(2026, 11, 15, 12, 0, 0).getTime()",
+            files,
+            """
+const dayMs = 86400 * 1000;
+const sampleMs = new Date(2026, 0, 5, 8, 7, 0).getTime();
+const futureIso = new Date(2026, 0, 5, 14, 30, 0).toISOString();
+process.stdout.write(JSON.stringify({
+  justNow: sandbox.formatRelativeTime(fixedNow - 10 * 1000),
+  day7: sandbox.formatRelativeTime(fixedNow - 7 * dayMs),
+  day8: sandbox.formatRelativeTime(fixedNow - 8 * dayMs),
+  paddedJan: sandbox.formatRelativeTime(sampleMs),
+  empty: sandbox.formatRelativeTime(0),
+  formatDateMs: sandbox.formatDate(sampleMs),
+  formatDateSec: sandbox.formatDate(Math.floor(sampleMs / 1000)),
+  turnActivitySameYear: sandbox.formatTurnActivityTime(sampleMs),
+  agyReset: sandbox.formatAgyResetTooltip(futureIso),
+}));
+""",
         )
-        res = json.loads(proc.stdout.strip())
-        self.assertEqual(res["formatDate"], "03.05 09:05")
-        self.assertEqual(res["formatRelativeTime"], "03.05")
-        self.assertTrue(res["formatAgyResetTooltip"].startswith("03.05 09:05 ("))
+        self.assertEqual(res["justNow"], "방금")
+        self.assertEqual(res["day7"], "7일 전")
+        self.assertEqual(res["day8"], "12.07")
+        self.assertEqual(res["paddedJan"], "01.05")
+        self.assertEqual(res["empty"], "")
+        self.assertEqual(res["formatDateMs"], "01.05 08:07")
+        self.assertEqual(res["formatDateSec"], "01.05 08:07")
+        self.assertEqual(res["turnActivitySameYear"], "01.05 08:07")
+        self.assertTrue(res["agyReset"].startswith("01.05 14:30 ("), res["agyReset"])
         for key, val in res.items():
-            self.assertNotRegex(val, re.compile(r"\d/\d"), f"{key}에 슬래시 날짜가 남아 있습니다: {val}")
+            self.assertNotRegex(val, re.compile(r"\d/\d"), f"{key}에 슬래시 날짜 잔존: {val}")
 
 
 if __name__ == "__main__":

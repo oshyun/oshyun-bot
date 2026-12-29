@@ -311,6 +311,47 @@ class TestSpawnSimilarityIsolation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(matched_fresh["id"], "room-fresh-1")
         self.assertGreaterEqual(score_fresh, 0.55)
 
+    def test_empty_room_excluded_from_similarity_matching(self):
+        """메시지 수가 0건인 빈 방은 유사도가 완전 일치여도 재사용 후보에서 제외되어야 함."""
+        title = "화장품 전문가 하위 채팅 미생성 버그 분석"
+        for extra, eligible in (
+            ({"messages": []}, False),
+            ({"messages": [{"id": 1}]}, True),
+            ({}, True),
+            ({"messages": [], "messageCount": 2}, True),
+        ):
+            with self.subTest(extra=extra):
+                matched, _ = _find_similar_orchestrator_room(title, rooms=[{"id": "r-mc", "title": title, **extra}])
+                self.assertEqual(matched is not None, eligible)
+
+        empty_room = {
+            "id": "room-empty-1",
+            "title": "화장품 전문가 하위 채팅 미생성 버그 분석 및 수정",
+            "preview": "화장품 전문가 에이전트의 하위 세션 스폰 버그 원인 분석 및 수정",
+            "messageCount": 0,
+            "messages": [],
+            "parentAgentId": "__expert_coding__",
+            "isArchived": False,
+        }
+        valid_room = {
+            **empty_room,
+            "id": "room-valid-1",
+            "messageCount": 2,
+            "messages": [{"id": 1, "text": "시작"}, {"id": 2, "text": "완료"}],
+        }
+        matched_empty, score_empty = _find_similar_orchestrator_room(
+            empty_room["title"], empty_room["preview"], rooms=[empty_room], parent_agent_id="__expert_coding__"
+        )
+        self.assertIsNone(matched_empty)
+        self.assertEqual(score_empty, 0.0)
+
+        matched_valid, score_valid = _find_similar_orchestrator_room(
+            empty_room["title"], empty_room["preview"], rooms=[empty_room, valid_room], parent_agent_id="__expert_coding__"
+        )
+        self.assertIsNotNone(matched_valid)
+        self.assertEqual(matched_valid["id"], "room-valid-1")
+        self.assertGreater(score_valid, 0.7)
+
 
 if __name__ == "__main__":
     unittest.main()

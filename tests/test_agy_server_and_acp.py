@@ -242,5 +242,23 @@ class TestAGYACPEngineAndFallback(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result_ev["result"]["response"], "최종 답변입니다.")
 
 
+class TestAgentEngineWorkdirFallback(unittest.TestCase):
+    def test_build_invocation_workdir_fallback(self):
+        """존재하지 않는 workdir 로 호출 시 ROOT_DIR 또는 WORKDIR 로 자동 폴백되는지 검증."""
+        from bot.core.paths import ROOT_DIR, WORKDIR
+        import bot.engine.agent_engine as agent_engine
+
+        fake_engine = MagicMock()
+        fake_engine.build_cmd.return_value = {"cmd": ["echo"], "workdir": "dummy", "env": {}}
+
+        with patch("bot.engine.agent_engine.get_engine_instance", return_value=fake_engine):
+            agent_engine._build_invocation("test", None, workdir="/nonexistent/path/xyz", model="test-model")
+            self.assertEqual(fake_engine.build_cmd.call_args[1]["workdir"], os.path.realpath(WORKDIR))
+
+            fake_engine.reset_mock()
+            agent_engine._build_invocation("test", None, workdir="/nonexistent/path/xyz", model="test-model", expert_coding=True)
+            self.assertEqual(fake_engine.build_cmd.call_args[1]["workdir"], os.path.realpath(ROOT_DIR))
+
+
 if __name__ == "__main__":
     unittest.main()
