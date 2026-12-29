@@ -1269,7 +1269,7 @@
                 <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
                 <span>중단</span>
               </button>
-              <button type="button" class="icon-btn" onclick="expandThreadToFullRoom()" title="원본 방 열기 (심화 작업)" aria-label="원본 방 열기 (심화 작업)" style="width:32px;height:32px;">
+              <button type="button" class="icon-btn" id="btn-thread-open-room" onclick="expandThreadToFullRoom()" title="원본 방 열기 (심화 작업)" aria-label="원본 방 열기 (심화 작업)" style="width:32px;height:32px;display:none;">
                 <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
               </button>
               <button class="drawer-close-btn" onclick="closeThreadPanel()" title="스레드 닫기" aria-label="닫기">
@@ -1283,6 +1283,10 @@
               <span class="thread-model-name" id="thread-panel-model"></span>
               <span class="thread-model-effort" id="thread-panel-effort" style="display:none;"></span>
             </span>
+            <button type="button" class="btn sm accent btn-thread-followup" id="btn-thread-followup" onclick="followupCurrentThreadInMaster()" title="마스터 입력창에 이 스레드 맥락을 연결해 후속 지시" style="display:none;">
+              <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+              <span>후속 지시</span>
+            </button>
           </div>
         </div>
         <div class="thread-sidebar-body" id="thread-panel-body">

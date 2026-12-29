@@ -900,6 +900,14 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.btn-thread-followup {
+  margin-left: auto;
+  padding: 3px 9px;
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .thread-sidebar-title {
   display: flex;
   align-items: center;
@@ -1156,15 +1164,6 @@ details.thread-step-thinking > summary.thread-step-thinking-summary:hover {
 .thread-msg-item.assistant.streaming {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-soft);
-}
-.thread-fullscreen-row {
-  margin-top: auto;
-  padding-top: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .thread-empty {
   padding: 24px 12px;
