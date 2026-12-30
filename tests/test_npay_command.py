@@ -60,6 +60,50 @@ class TestNpayCommandParsing(unittest.TestCase):
         self.assertEqual(instr3, "식비만 요약")
         self.assertIn("비바리퍼블리카", body3)
 
+    def test_extract_auto_prefix_variants(self) -> None:
+        for prefix in (
+            "네이버페이수입지출뒤로가기",
+            "네이버페이수입지출",
+            "네이버페이 수입지출",
+            "네이버페이 수입 지출",
+            "  \n네이버페이  수입  지출 뒤로가기",
+        ):
+            raw = f"{prefix}\n{SAMPLE_TEXT}"
+            extracted = npay_command.extract_npay_command(raw)
+            self.assertIsNotNone(extracted, f"미감지: {prefix!r}")
+            cmd, instr, body = extracted
+            self.assertEqual(cmd, "/npay")
+            self.assertEqual(instr, "")
+            self.assertIn("비바리퍼블리카", body)
+
+        # 본문 중간에만 등장하는 경우는 자동 감지하지 않음
+        self.assertIsNone(
+            npay_command.extract_npay_command("오늘 네이버페이수입지출 정리 방법 알려줘")
+        )
+
+    def test_prepare_auto_prefix_direct_and_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                tempfile.TemporaryDirectory() as vault_dir:
+            res = npay_command.prepare_npay_turn(
+                f"네이버페이 수입 지출\n{SAMPLE_TEXT}",
+                output_dir=tmpdir,
+                vault_dir=vault_dir,
+            )
+            self.assertIsNotNone(res)
+            self.assertEqual(res.mode, "direct")
+            self.assertEqual(res.command, "/npay")
+            self.assertEqual(res.month, 11)
+            self.assertEqual(res.total_transactions, 2)
+            self.assertEqual(res.effective_transactions, 1)
+
+            # 파싱 가능한 내역이 없는 일반 질문은 None으로 일반 턴에 폴백
+            fallback_res = npay_command.prepare_npay_turn(
+                "네이버페이 수입 지출 어떻게 확인해?",
+                output_dir=tmpdir,
+                vault_dir=vault_dir,
+            )
+            self.assertIsNone(fallback_res)
+
     def test_prepare_direct_mode_and_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, \
                 tempfile.TemporaryDirectory() as vault_dir:
@@ -203,6 +247,49 @@ class TestTurnExecutionNpayHook(unittest.TestCase):
             types = [b.get("type") for b in broadcasts]
             self.assertIn("started", types)
             self.assertIn("result", types)
+            result_evt = next(b for b in broadcasts if b.get("type") == "result")
+            self.assertEqual(result_evt["model"], "naverpay-parser")
+            self.assertEqual(result_evt["cost"], 0.0)
+
+    def test_auto_prefix_skips_spawn_agent(self) -> None:
+        broadcasts: list[dict] = []
+
+        async def fake_broadcast(payload: dict) -> None:
+            broadcasts.append(payload)
+
+        fake_db = mock.MagicMock()
+        fake_db.get_room.return_value = {"id": "room-test", "title": "테스트"}
+        fake_db.get_messages.return_value = []
+        fake_db.is_valid_session_id.return_value = False
+        fake_db.add_message.return_value = 102
+
+        with tempfile.TemporaryDirectory() as tmpdir, \
+            tempfile.TemporaryDirectory() as vault_dir, \
+            mock.patch.object(npay_command, "NPAY_PARSED_DIR", tmpdir), \
+            mock.patch.object(npay_command, "WORKDIR", vault_dir), \
+            mock.patch.object(turn_execution, "chat_db", fake_db), \
+            mock.patch.object(turn_execution, "broadcast_ws_json", fake_broadcast), \
+            mock.patch.object(turn_execution, "spawn_agent") as mock_spawn, \
+            mock.patch.object(
+                turn_execution,
+                "_get_mod_attr",
+                side_effect=lambda name, fallback=None: {
+                    "chat_db": fake_db,
+                    "broadcast_ws_json": fake_broadcast,
+                    "spawn_agent": mock_spawn,
+                }.get(name, fallback),
+            ):
+            res = asyncio.run(
+                turn_execution.execute_chat_turn(
+                    f"네이버페이수입지출뒤로가기\n{SAMPLE_TEXT}",
+                    is_voice_mode=False,
+                    room_id="room-test",
+                    channel="web",
+                )
+            )
+            mock_spawn.assert_not_called()
+            self.assertTrue(res["ok"])
+            self.assertIn("AGY 미호출", res["reply"])
             result_evt = next(b for b in broadcasts if b.get("type") == "result")
             self.assertEqual(result_evt["model"], "naverpay-parser")
             self.assertEqual(result_evt["cost"], 0.0)

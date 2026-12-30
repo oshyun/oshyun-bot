@@ -34,8 +34,9 @@ NPAY_AUTO_START = "<!-- NPAY_AUTO_START -->"
 NPAY_AUTO_END = "<!-- NPAY_AUTO_END -->"
 
 _CMD_LINE_RE = re.compile(r"^\s*(/npay|/네이버페이)(?:(?:\s+)(.*))?$", re.IGNORECASE)
+_NPAY_AUTO_PREFIX_RE = re.compile(r"^\s*네이버페이\s*수입\s*지출")
 _NPAY_BODY_START_RE = re.compile(
-    r"^(?:네이버페이수입지출|목록형 월 수입·지출 요약|일별 수입지출 상세내역|\d{1,2}월$|\d{1,2}일 \((?:월|화|수|목|금|토|일)\)총 사용금액)"
+    r"^(?:네이버페이\s*수입\s*지출|목록형 월 수입·지출 요약|일별 수입지출 상세내역|\d{1,2}월$|\d{1,2}일 \((?:월|화|수|목|금|토|일)\)총 사용금액)"
 )
 
 
@@ -74,10 +75,11 @@ def _load_parser_module(parser_path: str = DEFAULT_NPAY_PARSER_PATH) -> Any:
     return mod
 
 
-def extract_npay_command(user_text: str) -> tuple[str, str, str] | None:
-    """사용자 입력에서 (/npay|/네이버페이, 지시어, 네이버페이 본문)을 추출한다.
+def _extract_npay_command_with_source(user_text: str) -> tuple[str, str, str, bool] | None:
+    """사용자 입력에서 (커맨드, 지시어, 네이버페이 본문, 자동감지여부)를 추출한다.
 
-    프론트엔드 long-paste 조합으로 인해 '/npay'가 첫 줄 또는 마지막 줄에 위치할 수 있어 둘 다 지원한다.
+    - '/npay' 또는 '/네이버페이'가 첫 줄/마지막 줄에 있으면 명시적 커맨드로 처리한다.
+    - 커맨드 없이 '네이버페이수입지출'(공백 허용)로 시작하면 '/npay'로 자동 감지한다.
     """
     if not user_text or not isinstance(user_text, str):
         return None
@@ -98,12 +100,12 @@ def extract_npay_command(user_text: str) -> tuple[str, str, str] | None:
             if not body:
                 # 한 줄에 '/npay <본문>' 또는 '/npay <지시어>'만 들어온 경우
                 if _NPAY_BODY_START_RE.match(inline_rest) or "사용금액" in inline_rest:
-                    return cmd, "", inline_rest
-                return cmd, inline_rest, ""
+                    return cmd, "", inline_rest, False
+                return cmd, inline_rest, "", False
             if _NPAY_BODY_START_RE.match(inline_rest):
-                return cmd, "", f"{inline_rest}\n{body}"
-            return cmd, inline_rest, body
-        return cmd, "", body
+                return cmd, "", f"{inline_rest}\n{body}", False
+            return cmd, inline_rest, body, False
+        return cmd, "", body, False
 
     # long-paste가 앞에 붙고 사용자가 뒤에 '/npay [지시어]'를 입력한 경우 폴백
     last_non_empty_idx = -1
@@ -118,9 +120,25 @@ def extract_npay_command(user_text: str) -> tuple[str, str, str] | None:
             instr = (last_match.group(2) or "").strip()
             body = "\n".join(lines[:last_non_empty_idx]).strip()
             if body:
-                return cmd, instr, body
+                return cmd, instr, body, False
+
+    if _NPAY_AUTO_PREFIX_RE.match(user_text):
+        return "/npay", "", stripped, True
 
     return None
+
+
+def extract_npay_command(user_text: str) -> tuple[str, str, str] | None:
+    """사용자 입력에서 (/npay|/네이버페이, 지시어, 네이버페이 본문)을 추출한다.
+
+    프론트엔드 long-paste 조합으로 인해 '/npay'가 첫 줄 또는 마지막 줄에 위치할 수 있으며,
+    커맨드 없이 '네이버페이수입지출'(공백 허용)로 시작하는 경우에도 자동 감지한다.
+    """
+    extracted = _extract_npay_command_with_source(user_text)
+    if extracted is None:
+        return None
+    cmd, instr, body, _auto = extracted
+    return cmd, instr, body
 
 
 def _build_usage_help(command: str) -> str:
@@ -456,11 +474,11 @@ def prepare_npay_turn(
     vault_dir: str | None = None,
 ) -> NpayPreparseResult | None:
     """'/npay' 또는 '/네이버페이' 커맨드를 감지하고 선파싱 결과를 반환한다."""
-    extracted = extract_npay_command(user_text)
+    extracted = _extract_npay_command_with_source(user_text)
     if extracted is None:
         return None
 
-    cmd, instruction, body = extracted
+    cmd, instruction, body, auto_detected = extracted
 
     # 본문이 비어있고 첨부된 텍스트 파일이 있으면 본문으로 읽기 시도
     if not body and attached_files:
@@ -487,6 +505,9 @@ def prepare_npay_turn(
         stmt = np_mod.parse_naverpay_text(body)
         rec = np_mod.reconcile_statement(stmt)
     except Exception as exc:
+        if auto_detected:
+            logger.warning("[npay_command] 자동 감지 파싱 오류 (일반 턴 폴백): %s", exc)
+            return None
         logger.error("[npay_command] 파싱 오류: %s", exc, exc_info=True)
         return NpayPreparseResult(
             mode="error_help",
@@ -496,6 +517,8 @@ def prepare_npay_turn(
         )
 
     if rec["days_total"] == 0 and rec["total_transactions"] == 0:
+        if auto_detected:
+            return None
         return NpayPreparseResult(
             mode="error_help",
             command=cmd,
