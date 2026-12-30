@@ -505,6 +505,38 @@ documentTarget.dispatch('keydown', { key: 'Escape' });
 assert.strictEqual(bodyEl.querySelector('.msg-select-overlay'), null);
 assert.strictEqual((docListeners.get('selectionchange') || []).length, 0);
 
+// 7. Text 노드(nodeType=3) 타겟 터치 롱프레스도 텍스트 선택 시트를 정상 오픈
+const bubbleTextNode = bubble.childNodes[0];
+assert(bubbleTextNode && bubbleTextNode.nodeType === 3);
+documentTarget.dispatch('touchstart', {
+  touches: [{ clientX: 120, clientY: 240 }],
+  target: bubbleTextNode,
+});
+advance(500);
+documentTarget.dispatch('touchend', {});
+assert(bodyEl.querySelector('.msg-select-overlay'), 'Text node touchstart long-press should open select sheet');
+documentTarget.dispatch('keydown', { key: 'Escape' });
+assert.strictEqual(bodyEl.querySelector('.msg-select-overlay'), null);
+
+// 8. Android 시스템 contextmenu가 450ms 이전(380ms)에 먼저 발화해도 텍스트 선택 시트를 오픈 (구 컨텍스트 메뉴 미노출)
+advance(2000);
+documentTarget.dispatch('touchstart', {
+  touches: [{ clientX: 130, clientY: 250 }],
+  target: bubbleTextNode,
+});
+advance(380);
+const earlyCtxEvt = documentTarget.dispatch('contextmenu', {
+  target: bubbleTextNode,
+  clientX: 130,
+  clientY: 250,
+});
+assert.strictEqual(earlyCtxEvt.defaultPrevented, true, 'early touch contextmenu must be prevented');
+assert(bodyEl.querySelector('.msg-select-overlay'), 'early Android touch contextmenu must open select sheet');
+assert.strictEqual(bodyEl.querySelector('.msg-context-menu'), null, 'old context menu must not open on touch long-press');
+advance(200);
+documentTarget.dispatch('touchend', {});
+documentTarget.dispatch('keydown', { key: 'Escape' });
+
 console.log('OK');
 """
         proc = subprocess.run(
@@ -514,3 +546,11 @@ console.log('OK');
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_android_native_css_and_back_press_support_long_press_sheet(self):
+        mobile_css = (REPO_ROOT / "src" / "bot" / "web" / "static" / "css" / "mobile-native.css").read_text(encoding="utf-8")
+        notif_js = (JS_DIR / "settings-notifications.js").read_text(encoding="utf-8")
+        self.assertIn("body.android-native .msg .bubble", mobile_css)
+        self.assertIn("body.android-native .msg-select-body", mobile_css)
+        self.assertIn("-webkit-touch-callout: none;", mobile_css)
+        self.assertIn("closeMessageSelectSheet", notif_js)

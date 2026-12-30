@@ -7,6 +7,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.ConnectivityManager
@@ -186,6 +187,8 @@ class MainActivity : AppCompatActivity() {
         }
         webView = RichContentWebView(this).apply {
             overScrollMode = View.OVER_SCROLL_NEVER
+            isLongClickable = true
+            isHapticFeedbackEnabled = true
             onImageStreamsReceived = { openedStreams ->
                 handleOpenedImageStreams(openedStreams)
             }
@@ -314,6 +317,13 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                     true
                 }.getOrDefault(false)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (url?.startsWith("chrome-error://") != true) {
+                    hasMainFrameError = false
+                }
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
