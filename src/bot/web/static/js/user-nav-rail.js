@@ -229,10 +229,14 @@ function scrollToUserNavIndex(idx, options = {}) {
   _applyUserNavTickDistances(idx);
   _updateUserNavTooltip(idx, true);
 
-  if (typeof isAutoScrollPinned !== 'undefined') isAutoScrollPinned = false;
-  if (typeof isProgrammaticScroll !== 'undefined') isProgrammaticScroll = true;
-
   const smooth = Boolean(options.smooth);
+  if (typeof beginProgrammaticScrollJump === 'function') {
+    beginProgrammaticScrollJump(smooth ? 800 : 120);
+  } else {
+    if (typeof isAutoScrollPinned !== 'undefined') isAutoScrollPinned = false;
+    if (typeof isProgrammaticScroll !== 'undefined') isProgrammaticScroll = true;
+  }
+
   const cRect = container.getBoundingClientRect ? container.getBoundingClientRect() : null;
   const eRect = item.el.getBoundingClientRect ? item.el.getBoundingClientRect() : null;
   if (cRect && eRect && typeof container.scrollTo === 'function') {

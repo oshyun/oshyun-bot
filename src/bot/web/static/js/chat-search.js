@@ -327,7 +327,11 @@ function selectChatSearchResult(pos, options = {}) {
     const contentEl = targetEl.querySelector('.bubble, .md, .consolidated-section-body') || targetEl;
     _highlightTextInElement(contentEl, query, true);
 
-    if (typeof isAutoScrollPinned !== 'undefined') isAutoScrollPinned = false;
+    if (typeof beginProgrammaticScrollJump === 'function') {
+      beginProgrammaticScrollJump(800);
+    } else if (typeof isAutoScrollPinned !== 'undefined') {
+      isAutoScrollPinned = false;
+    }
     targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     targetEl.classList.add('is-search-focus');
     targetEl.classList.remove('is-search-jump-highlight');

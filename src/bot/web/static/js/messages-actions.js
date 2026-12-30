@@ -3,11 +3,40 @@ let isAutoScrollPinned = true;       // 바닥 고정(스트리밍 중 자동 �
 let isProgrammaticScroll = false;     // 코드에 의한 스크롤 이벤트 플래그
 let _lastScrollTop = 0;              // 스크롤 방향(위/아래) 감지용 직전 위치
 let _scrollRetryTimeout = null;       // 폰트/이미지 렌더링 지연 보정용 타이머
+let _programmaticJumpUntil = 0;       // smooth 점프 진행 중 재고정(auto-attach) 방지 만료 시각
+let _programmaticJumpTimer = null;    // smooth 점프 가드 해제 타이머
 
 // 스크롤 임계값 상수
 const SCROLL_DETACH_THRESHOLD = 80;   // 바닥에서 80px 이상 벗어나면 auto-scroll 해제 (자유 탐색 모드)
 const SCROLL_REATTACH_THRESHOLD = 35; // 바닥 35px 이내로 스크롤하면 auto-scroll 재활성화
 const SCROLL_BUTTON_THRESHOLD = 120;  // 맨 아래로 버튼 표시 거리
+const PROGRAMMATIC_JUMP_GUARD_MS = 800;
+
+function clearProgrammaticScrollJump() {
+  _programmaticJumpUntil = 0;
+  if (_programmaticJumpTimer) {
+    clearTimeout(_programmaticJumpTimer);
+    _programmaticJumpTimer = null;
+  }
+}
+
+function beginProgrammaticScrollJump(durationMs = PROGRAMMATIC_JUMP_GUARD_MS) {
+  if (_scrollRetryTimeout) {
+    clearTimeout(_scrollRetryTimeout);
+    _scrollRetryTimeout = null;
+  }
+  clearProgrammaticScrollJump();
+  isAutoScrollPinned = false;
+  isProgrammaticScroll = true;
+  if (durationMs > 0) {
+    _programmaticJumpUntil = Date.now() + durationMs;
+    _programmaticJumpTimer = setTimeout(() => {
+      _programmaticJumpTimer = null;
+      _programmaticJumpUntil = 0;
+      isProgrammaticScroll = false;
+    }, durationMs);
+  }
+}
 
 function updateScrollBottomButton() {
   const container = document.getElementById('messages-container');
@@ -22,8 +51,13 @@ function onMessagesScroll() {
   const container = document.getElementById('messages-container');
   if (!container) return;
 
-  if (isProgrammaticScroll) {
-    isProgrammaticScroll = false;
+  const inProgrammaticJump = _programmaticJumpUntil > Date.now();
+  if (isProgrammaticScroll || inProgrammaticJump) {
+    if (!inProgrammaticJump) {
+      isProgrammaticScroll = false;
+    } else {
+      isAutoScrollPinned = false;
+    }
     _lastScrollTop = container.scrollTop;
     updateScrollBottomButton();
     return;
@@ -69,6 +103,7 @@ function scrollToBottom(smooth = false, retry = false) {
   const container = document.getElementById('messages-container');
   if (!container) return;
 
+  clearProgrammaticScrollJump();
   if (_scrollRetryTimeout) {
     clearTimeout(_scrollRetryTimeout);
     _scrollRetryTimeout = null;
@@ -122,6 +157,8 @@ function initMessagesScrollListeners() {
 
   // 1. 마우스/트랙패드 휠: 위로 올리는 휠 입력 시 즉시 auto-scroll 해제
   container.addEventListener('wheel', (e) => {
+    clearProgrammaticScrollJump();
+    isProgrammaticScroll = false;
     if (e.deltaY < -1) {
       isAutoScrollPinned = false;
       updateScrollBottomButton();
@@ -139,6 +176,10 @@ function initMessagesScrollListeners() {
   container.addEventListener('touchmove', (e) => {
     if (e.touches && e.touches.length > 0) {
       const currentY = e.touches[0].clientY;
+      if (Math.abs(currentY - touchStartY) > 4) {
+        clearProgrammaticScrollJump();
+        isProgrammaticScroll = false;
+      }
       if (currentY - touchStartY > 4) {
         isAutoScrollPinned = false;
         updateScrollBottomButton();

@@ -13,7 +13,7 @@ class TestUserNavRailStaticAndTokens(unittest.TestCase):
     def test_index_html_mounts_user_nav_rail_and_assets(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="/css/user-nav-rail.css?v=2"', html)
-        self.assertIn('src="/js/user-nav-rail.js?v=3"', html)
+        self.assertIn('src="/js/user-nav-rail.js?v=4"', html)
         self.assertIn('id="user-nav-rail"', html)
         self.assertIn('id="user-nav-tooltip"', html)
         self.assertIn('id="user-nav-track"', html)
@@ -254,6 +254,87 @@ assert.strictEqual(sandbox.getActiveUserNavIndex(container), 2);
 """
         res = subprocess.run(
             ["node", "-e", node_script, str(js_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"node test failed:\n{res.stdout}\n{res.stderr}")
+
+    def test_programmatic_jump_prevents_scroll_rollback(self):
+        actions_path = STATIC_DIR / "js" / "messages-actions.js"
+        node_script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const container = {
+  scrollHeight: 1000,
+  clientHeight: 400,
+  scrollTop: 600,
+  _listeners: {},
+  addEventListener(type, fn) { this._listeners[type] = fn; },
+  scrollTo(opts) { if (opts && typeof opts.top === 'number') this.scrollTop = opts.top; },
+};
+const btn = { classList: { toggle() {} } };
+let nowMs = 1000;
+const timers = new Map();
+let timerId = 1;
+
+const sandbox = {
+  console,
+  Math,
+  Number,
+  String,
+  Boolean,
+  Array,
+  Object,
+  Date: { now: () => nowMs },
+  setTimeout: (fn) => { const id = timerId++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => { timers.delete(id); },
+  document: {
+    getElementById(id) {
+      if (id === 'messages-container') return container;
+      if (id === 'btn-scroll-bottom') return btn;
+      return null;
+    },
+  },
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+
+// 1) 바닥 고정 상태에서 지연 보정 타이머 예약 후 점프 시작 -> 재고정 방지 및 타이머 취소
+sandbox.scrollToBottom(false, true);
+assert.strictEqual(timers.size, 1);
+sandbox.beginProgrammaticScrollJump(800);
+assert.strictEqual(timers.size, 1); // 이전 retry 타이머 취소되고 점프 가드 타이머 1개만 유지
+assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
+assert.strictEqual(vm.runInContext('isProgrammaticScroll', sandbox), true);
+
+// 2) smooth scroll 초반 바닥 35px 이내에서 1~2px씩 연속 스크롤되어도 isAutoScrollPinned가 true로 돌아가지 않음
+container.scrollTop = 599;
+sandbox.onMessagesScroll();
+container.scrollTop = 598;
+sandbox.onMessagesScroll();
+container.scrollTop = 590;
+sandbox.onMessagesScroll();
+assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
+
+// 3) ResizeObserver/스트리밍 등에서 scrollToBottomIfNear() 호출해도 바닥으로 롤백되지 않음
+sandbox.scrollToBottomIfNear(false, false);
+assert.strictEqual(container.scrollTop, 590);
+
+// 4) 가드 만료 후 바닥 근처 스크롤이면 정상 재고정
+nowMs += 900;
+for (const fn of Array.from(timers.values())) fn();
+timers.clear();
+container.scrollTop = 598;
+sandbox.onMessagesScroll();
+assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), true);
+"""
+        res = subprocess.run(
+            ["node", "-e", node_script, str(actions_path)],
             capture_output=True,
             text=True,
             check=False,

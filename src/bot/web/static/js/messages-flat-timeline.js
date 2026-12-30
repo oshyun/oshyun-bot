@@ -150,11 +150,19 @@ function buildReplyQuoteBarDom(replyTarget) {
 }
 
 function jumpToMessageByIndex(targetIdx) {
+  const beginJump = () => {
+    if (typeof beginProgrammaticScrollJump === 'function') {
+      beginProgrammaticScrollJump(800);
+    } else {
+      isAutoScrollPinned = false;
+      if (typeof isProgrammaticScroll !== 'undefined') isProgrammaticScroll = true;
+    }
+  };
   const performScroll = () => {
     const targetEl = document.getElementById(`msg-row-${targetIdx}`)
       || document.querySelector(`#messages-container [data-msg-idx="${targetIdx}"]`);
     if (!targetEl) return false;
-    isAutoScrollPinned = false;
+    beginJump();
     targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     targetEl.classList.remove('is-jump-highlight');
     // 강제 리플로우로 연속 탭 시에도 애니메이션 재실행
@@ -166,6 +174,7 @@ function jumpToMessageByIndex(targetIdx) {
   if (performScroll()) return;
   const room = getCurrentRoom();
   if (!room) return;
+  beginJump();
   const total = Array.isArray(room.messages) ? room.messages.length : 0;
   window._roomFlatVisibleCountMap[room.id] = Math.max(total, FLAT_TIMELINE_PAGE_SIZE);
   renderMessagesForCurrentRoom(false);
