@@ -47,7 +47,7 @@ TIME_SLOT_DEFAULTS: dict[str, list[dict[str, str]]] = {
         {
             "tag": "스킨케어",
             "title": "오전 AM 스킨케어 루틴",
-            "prompt": "오늘 오전 AM 스킨케어 루틴 추천해줘.",
+            "prompt": "전일(어제 AM/PM) 실제 완료 이력을 먼저 조회·대조·표시하고 오늘 오전 AM 스킨케어 루틴 추천해줘.",
         },
         {
             "tag": "메일",
@@ -79,7 +79,7 @@ TIME_SLOT_DEFAULTS: dict[str, list[dict[str, str]]] = {
         {
             "tag": "스킨케어",
             "title": "오늘 스킨케어 체크",
-            "prompt": "오늘 피부 컨디션 기준 스킨케어 루틴 확인해줘.",
+            "prompt": "전일(어제 AM/PM) 실제 완료 이력을 먼저 조회·대조·표시하고 오늘 피부 컨디션 기준 스킨케어 루틴 확인해줘.",
         },
     ],
     "afternoon": [
@@ -113,7 +113,7 @@ TIME_SLOT_DEFAULTS: dict[str, list[dict[str, str]]] = {
         {
             "tag": "스킨케어",
             "title": "저녁 PM 스킨케어 루틴",
-            "prompt": "오늘 저녁 PM 스킨케어 루틴 추천해줘.",
+            "prompt": "전일(어제 AM/PM) 실제 완료 이력을 먼저 조회·대조·표시하고 오늘 저녁 PM 스킨케어 루틴 추천해줘.",
         },
         {
             "tag": "운동",
@@ -130,7 +130,7 @@ TIME_SLOT_DEFAULTS: dict[str, list[dict[str, str]]] = {
         {
             "tag": "스킨케어",
             "title": "저녁 스킨케어 루틴",
-            "prompt": "오늘 저녁 PM 스킨케어 루틴 추천해줘.",
+            "prompt": "전일(어제 AM/PM) 실제 완료 이력을 먼저 조회·대조·표시하고 오늘 저녁 PM 스킨케어 루틴 추천해줘.",
         },
         {
             "tag": "볼트",
@@ -156,7 +156,7 @@ _TOPIC_PATTERNS: tuple[dict[str, Any], ...] = (
         "id": "skincare_pm",
         "tag": "스킨케어",
         "title": "저녁 스킨케어 루틴",
-        "prompt": "오늘 저녁 PM 스킨케어 루틴 추천해줘.",
+        "prompt": "전일(어제 AM/PM) 실제 완료 이력을 먼저 조회·대조·표시하고 오늘 저녁 PM 스킨케어 루틴 추천해줘.",
         "keywords": ("저녁루틴", "저녁 루틴", "pm 루틴", "스킨케어", "바쿠치올", "레티날", "리들샷"),
         "slots": ("evening", "night"),
     },
@@ -164,7 +164,7 @@ _TOPIC_PATTERNS: tuple[dict[str, Any], ...] = (
         "id": "skincare_am",
         "tag": "스킨케어",
         "title": "오전 스킨케어 루틴",
-        "prompt": "오늘 오전 AM 스킨케어 루틴 추천해줘.",
+        "prompt": "전일(어제 AM/PM) 실제 완료 이력을 먼저 조회·대조·표시하고 오늘 오전 AM 스킨케어 루틴 추천해줘.",
         "keywords": ("아침루틴", "오전루틴", "am 루틴", "선크림", "스킨케어"),
         "slots": ("morning", "lunch"),
     },
