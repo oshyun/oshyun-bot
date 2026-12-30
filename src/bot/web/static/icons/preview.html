@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+  <title>Second Bot 앱 아이콘 신규 시안 12종 프리뷰</title>
+  <style>
+    :root {
+      --bg: #F4F6F8;
+      --surface: #FFFFFF;
+      --border: #E5E7EB;
+      --text: #111827;
+      --muted: #6B7280;
+      --accent: #10B981;
+      --accent-strong: #059669;
+      --accent-soft: #ECFDF5;
+      --canvas-bg: #F3F4F6;
+    }
+    body.theme-dark {
+      --canvas-bg: #111827;
+      --surface: #1F2937;
+      --border: #374151;
+      --text: #F9FAFB;
+      --muted: #9CA3AF;
+    }
+    body.theme-grid {
+      --canvas-bg: #F8FAFC;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--canvas-bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI", sans-serif;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    body.theme-grid {
+      background-image:
+        linear-gradient(to right, rgba(16,185,129,0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(16,185,129,0.08) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255,255,255,0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid #E5E7EB;
+      padding: 14px 16px;
+      color: #111827;
+    }
+    .header-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: #6B7280;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .pill-btn {
+      border: 1px solid #D1D5DB;
+      background: #FFFFFF;
+      color: #374151;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 18px 14px 48px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (min-width: 680px) {
+      .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    }
+    @media (min-width: 980px) {
+      .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+      box-shadow: 0 10px 24px rgba(16, 185, 129, 0.12);
+    }
+    .icon-frame {
+      width: 100%;
+      max-width: 176px;
+      aspect-ratio: 1 / 1;
+      border-radius: 23%;
+      overflow: hidden;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.13), 0 1px 3px rgba(15, 23, 42, 0.08);
+      transition: border-radius 0.2s ease;
+    }
+    body.mask-circle .icon-frame { border-radius: 50%; }
+    body.mask-square .icon-frame { border-radius: 10%; }
+    .icon-frame svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .card-meta {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .num-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-desc {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    /* Full-screen Zoom Lightbox */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow-y: auto;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-panel {
+      width: 100%;
+      max-width: 520px;
+      background: #FFFFFF;
+      color: #111827;
+      border-radius: 24px;
+      padding: 18px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .modal-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .modal-title {
+      font-size: 17px;
+      font-weight: 800;
+    }
+    .close-btn {
+      border: 1px solid #E5E7EB;
+      background: #F9FAFB;
+      color: #111827;
+      border-radius: 10px;
+      width: 34px;
+      height: 34px;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    .stage {
+      width: 100%;
+      min-height: 290px;
+      border-radius: 18px;
+      background: #F3F4F6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      padding: 20px;
+      transition: background 0.2s ease;
+    }
+    .stage.dark { background: #0F172A; }
+    .stage-icon {
+      width: 240px;
+      height: 240px;
+      border-radius: 23%;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.22);
+      flex-shrink: 0;
+      transition: width 0.12s ease, height 0.12s ease, border-radius 0.15s ease;
+    }
+    .stage-icon svg { display: block; width: 100%; height: 100%; }
+    .zoom-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: #4B5563;
+    }
+    .zoom-row input[type="range"] {
+      flex: 1;
+      accent-color: #10B981;
+    }
+    .mini-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      background: #F9FAFB;
+      border: 1px solid #ECEEF2;
+      border-radius: 14px;
+      padding: 10px 8px;
+      gap: 8px;
+    }
+    .mini-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      font-size: 10px;
+      color: #6B7280;
+      font-weight: 600;
+    }
+    .mini-box {
+      overflow: hidden;
+      box-shadow: 0 3px 10px rgba(15,23,42,0.14);
+    }
+    .mini-box svg { display: block; width: 100%; height: 100%; }
+    .modal-nav {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .nav-btn {
+      flex: 1;
+      border: 1px solid #D1D5DB;
+      background: #FFFFFF;
+      color: #111827;
+      border-radius: 12px;
+      padding: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .nav-btn.primary {
+      background: #10B981;
+      border-color: #10B981;
+      color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div>
+        <h1>Second Bot 신규 아이콘 시안 12종</h1>
+        <p class="subtitle">핀치 확대/축소 가능 · 카드를 누르면 크게 보기 &amp; 크기/배경별 비교</p>
+      </div>
+      <div class="controls">
+        <button class="pill-btn active" data-theme="light">라이트 배경</button>
+        <button class="pill-btn" data-theme="dark">다크 배경</button>
+        <button class="pill-btn" data-mask="squircle">스퀘어클</button>
+        <button class="pill-btn" data-mask="circle">원형</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid" id="iconGrid"></div>
+  </main>
+
+  <div class="modal-backdrop" id="modal">
+    <div class="modal-panel" onclick="event.stopPropagation()">
+      <div class="modal-top">
+        <div class="modal-title-wrap">
+          <span class="num-badge" id="mNum">01</span>
+          <span class="modal-title" id="mTitle">시안 제목</span>
+        </div>
+        <button class="close-btn" id="mClose" aria-label="닫기">×</button>
+      </div>
+      <div class="card-desc" id="mDesc" style="color:#4B5563;font-size:12px;"></div>
+      <div class="stage" id="mStage">
+        <div class="stage-icon" id="mIcon"></div>
+      </div>
+      <div class="zoom-row">
+        <span>크기</span>
+        <input type="range" id="mZoom" min="120" max="420" value="240">
+        <span id="mZoomVal">240px</span>
+        <button class="pill-btn" id="mStageBg" style="padding:4px 10px;">다크 전환</button>
+      </div>
+      <div class="mini-row" id="mMinis"></div>
+      <div class="modal-nav">
+        <button class="nav-btn" id="mPrev">← 이전 시안</button>
+        <button class="nav-btn primary" id="mNext">다음 시안 →</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DESIGNS = [
+      {
+        num: "01",
+        title: "에메랄드 글래스 바이저",
+        desc: "펄 화이트 로봇 쉘 + 다크 에메랄드 글래스 바이저 + 발광 민트 캡슐 눈",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i01_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E6FAF1"/>
+            </linearGradient>
+            <linearGradient id="i01_shell" x1="256" y1="140" x2="256" y2="395" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E2F5ED"/>
+            </linearGradient>
+            <linearGradient id="i01_visor" x1="150" y1="200" x2="362" y2="345" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#064E3B"/><stop offset="100%" stop-color="#022C22"/>
+            </linearGradient>
+            <linearGradient id="i01_mint" x1="230" y1="86" x2="282" y2="146" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6EE7B7"/><stop offset="100%" stop-color="#059669"/>
+            </linearGradient>
+            <filter id="i01_sh" x="80" y="70" width="352" height="380" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#059669" flood-opacity="0.18"/>
+            </filter>
+          </defs>
+          <rect width="512" height="512" fill="url(#i01_bg)"/>
+          <circle cx="256" cy="240" r="190" fill="#10B981" fill-opacity="0.08"/>
+          <g filter="url(#i01_sh)">
+            <rect x="245" y="128" width="22" height="44" rx="11" fill="#10B981"/>
+            <circle cx="256" cy="112" r="24" fill="url(#i01_mint)"/>
+            <circle cx="248" cy="104" r="6" fill="#FFFFFF" fill-opacity="0.7"/>
+            <rect x="98" y="232" width="28" height="72" rx="14" fill="#10B981"/>
+            <rect x="386" y="232" width="28" height="72" rx="14" fill="#10B981"/>
+            <rect x="116" y="162" width="280" height="222" rx="82" fill="url(#i01_shell)" stroke="#A7F3D0" stroke-width="6"/>
+            <rect x="148" y="200" width="216" height="146" rx="56" fill="url(#i01_visor)"/>
+            <path d="M174 222 C192 208 232 208 260 210" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round"/>
+            <rect x="196" y="246" width="28" height="52" rx="14" fill="#34D399"/>
+            <rect x="288" y="246" width="28" height="52" rx="14" fill="#34D399"/>
+            <circle cx="205" cy="259" r="5" fill="#FFFFFF" fill-opacity="0.85"/>
+            <circle cx="297" cy="259" r="5" fill="#FFFFFF" fill-opacity="0.85"/>
+          </g>
+        </svg>`
+      },
+      {
+        num: "02",
+        title: "리퀴드 에메랄드 하드웨어",
+        desc: "선명한 에메랄드 그라데이션 배경 위 입체 화이트 로봇 + 딥그린 바이저",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i02_bg" x1="40" y1="20" x2="472" y2="492" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#34D399"/><stop offset="48%" stop-color="#10B981"/><stop offset="100%" stop-color="#047857"/>
+            </linearGradient>
+            <linearGradient id="i02_head" x1="256" y1="154" x2="256" y2="394" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#DCFCE7"/>
+            </linearGradient>
+            <filter id="i02_sh" x="80" y="70" width="352" height="380" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#022C22" flood-opacity="0.28"/>
+            </filter>
+          </defs>
+          <rect width="512" height="512" fill="url(#i02_bg)"/>
+          <circle cx="150" cy="110" r="190" fill="#FFFFFF" fill-opacity="0.14"/>
+          <g filter="url(#i02_sh)">
+            <rect x="246" y="128" width="20" height="44" rx="10" fill="#FFFFFF"/>
+            <circle cx="256" cy="110" r="24" fill="#FFFFFF"/>
+            <circle cx="256" cy="110" r="12" fill="#34D399"/>
+            <rect x="116" y="164" width="280" height="220" rx="84" fill="url(#i02_head)"/>
+            <rect x="150" y="202" width="212" height="144" rx="54" fill="#064E3B"/>
+            <rect x="196" y="246" width="28" height="48" rx="14" fill="#FFFFFF"/>
+            <rect x="288" y="246" width="28" height="48" rx="14" fill="#FFFFFF"/>
+            <path d="M238 308 Q256 322 274 308" stroke="#6EE7B7" stroke-width="9" stroke-linecap="round"/>
+          </g>
+        </svg>`
+      },
+      {
+        num: "03",
+        title: "노션 스타일 모노·민트",
+        desc: "화이트 배경 위 정제된 차콜 라인 로봇 + 에메랄드 안테나 원포인트",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i03_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#F8FAFC"/>
+            </linearGradient>
+            <linearGradient id="i03_gem" x1="230" y1="84" x2="282" y2="140" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#059669"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" fill="url(#i03_bg)"/>
+          <circle cx="256" cy="112" r="44" fill="#10B981" fill-opacity="0.14"/>
+          <line x1="256" y1="138" x2="256" y2="176" stroke="#18181B" stroke-width="18" stroke-linecap="round"/>
+          <circle cx="256" cy="112" r="24" fill="url(#i03_gem)"/>
+          <rect x="122" y="176" width="268" height="202" rx="68" fill="#FFFFFF" stroke="#18181B" stroke-width="20"/>
+          <rect x="92" y="246" width="22" height="62" rx="11" fill="#18181B"/>
+          <rect x="398" y="246" width="22" height="62" rx="11" fill="#18181B"/>
+          <rect x="192" y="244" width="26" height="48" rx="13" fill="#18181B"/>
+          <rect x="294" y="244" width="26" height="48" rx="13" fill="#18181B"/>
+          <path d="M236 314 Q256 330 276 314" stroke="#10B981" stroke-width="12" stroke-linecap="round"/>
+        </svg>`
+      },
+      {
+        num: "04",
+        title: "컴패니언 틸트 캡슐",
+        desc: "살짝 기울어진 친근한 세라믹 화이트 봇 + 민트 스크린 + 스파클 포인트",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i04_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#ECFDF5"/>
+            </linearGradient>
+            <linearGradient id="i04_mint" x1="120" y1="140" x2="390" y2="390" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6EE7B7"/><stop offset="50%" stop-color="#10B981"/><stop offset="100%" stop-color="#047857"/>
+            </linearGradient>
+            <linearGradient id="i04_shell" x1="256" y1="150" x2="256" y2="380" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E6FAF1"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" fill="url(#i04_bg)"/>
+          <ellipse cx="256" cy="414" rx="116" ry="20" fill="#059669" fill-opacity="0.16"/>
+          <g transform="rotate(-7 256 268)">
+            <line x1="256" y1="158" x2="256" y2="112" stroke="#059669" stroke-width="18" stroke-linecap="round"/>
+            <circle cx="256" cy="100" r="24" fill="url(#i04_mint)"/>
+            <circle cx="249" cy="92" r="6" fill="#FFFFFF" fill-opacity="0.7"/>
+            <rect x="92" y="218" width="328" height="96" rx="40" fill="url(#i04_mint)"/>
+            <rect x="118" y="160" width="276" height="206" rx="86" fill="url(#i04_shell)" stroke="#86EFAC" stroke-width="5"/>
+            <rect x="148" y="192" width="216" height="142" rx="60" fill="url(#i04_mint)"/>
+            <path d="M174 232 Q188 206 226 206 L296 206" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="8" stroke-linecap="round"/>
+            <line x1="210" y1="244" x2="210" y2="274" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round"/>
+            <line x1="302" y1="244" x2="302" y2="274" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round"/>
+            <path d="M238 290 Q256 308 274 290" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+          </g>
+          <path d="M402 106 Q405 132 430 135 Q405 138 402 164 Q399 138 374 135 Q399 132 402 106 Z" fill="#10B981"/>
+          <circle cx="104" cy="148" r="10" fill="#FBBF24"/>
+        </svg>`
+      },
+      {
+        num: "05",
+        title: "옵시디언 프로 글로우",
+        desc: "딥 옵시디언 배경 + 에메랄드 림라이트 다크 글래스 로봇 (프로 툴 무드)",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i05_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#111827"/><stop offset="100%" stop-color="#05080F"/>
+            </linearGradient>
+            <radialGradient id="i05_glow" cx="256" cy="240" r="210" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#10B981" stop-opacity="0.32"/><stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="i05_rim" x1="120" y1="150" x2="392" y2="390" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6EE7B7"/><stop offset="50%" stop-color="#10B981"/><stop offset="100%" stop-color="#065F46"/>
+            </linearGradient>
+            <linearGradient id="i05_body" x1="256" y1="164" x2="256" y2="386" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1E293B"/><stop offset="100%" stop-color="#0F172A"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" fill="url(#i05_bg)"/>
+          <circle cx="256" cy="240" r="210" fill="url(#i05_glow)"/>
+          <circle cx="256" cy="110" r="42" fill="#34D399" fill-opacity="0.22"/>
+          <line x1="256" y1="130" x2="256" y2="168" stroke="url(#i05_rim)" stroke-width="16" stroke-linecap="round"/>
+          <circle cx="256" cy="110" r="20" fill="#34D399"/>
+          <rect x="116" y="168" width="280" height="214" rx="76" fill="url(#i05_body)" stroke="url(#i05_rim)" stroke-width="10"/>
+          <rect x="150" y="206" width="212" height="138" rx="48" fill="#020617"/>
+          <rect x="194" y="248" width="30" height="52" rx="15" fill="#34D399"/>
+          <rect x="288" y="248" width="30" height="52" rx="15" fill="#34D399"/>
+          <circle cx="204" cy="260" r="6" fill="#ECFDF5"/>
+          <circle cx="298" cy="260" r="6" fill="#ECFDF5"/>
+        </svg>`
+      },
+      {
+        num: "06",
+        title: "AI 스파크 안테나 봇",
+        desc: "에메랄드-틸 배경 위 심플 화이트 봇 + 4각 AI 스파크 별 안테나",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i06_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#10B981"/><stop offset="100%" stop-color="#0F766E"/>
+            </linearGradient>
+            <filter id="i06_sh" x="80" y="60" width="352" height="390" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#042F2E" flood-opacity="0.26"/>
+            </filter>
+          </defs>
+          <rect width="512" height="512" fill="url(#i06_bg)"/>
+          <g filter="url(#i06_sh)">
+            <path d="M256 76 Q262 118 302 124 Q262 130 256 172 Q250 130 210 124 Q250 118 256 76 Z" fill="#FFFFFF"/>
+            <rect x="116" y="182" width="280" height="212" rx="88" fill="#FFFFFF"/>
+            <circle cx="208" cy="284" r="26" fill="#065F46"/>
+            <circle cx="304" cy="284" r="26" fill="#065F46"/>
+            <circle cx="199" cy="274" r="7" fill="#FFFFFF"/>
+            <circle cx="295" cy="274" r="7" fill="#FFFFFF"/>
+            <circle cx="164" cy="316" r="10" fill="#A7F3D0"/>
+            <circle cx="348" cy="316" r="10" fill="#A7F3D0"/>
+          </g>
+        </svg>`
+      },
+      {
+        num: "07",
+        title: "소프트 클레이 3D 화이트",
+        desc: "부드러운 3D 클레이 질감의 화이트 로봇 + 에메랄드 글래스 스크린",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i07_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ECFDF5"/><stop offset="100%" stop-color="#D1FAE5"/>
+            </linearGradient>
+            <radialGradient id="i07_clay" cx="210" cy="190" r="220" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="72%" stop-color="#F8FAFC"/><stop offset="100%" stop-color="#CBD5E1"/>
+            </radialGradient>
+            <linearGradient id="i07_scr" x1="150" y1="205" x2="360" y2="345" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#10B981"/><stop offset="100%" stop-color="#047857"/>
+            </linearGradient>
+            <filter id="i07_sh" x="70" y="70" width="372" height="390" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0" dy="22" stdDeviation="20" flood-color="#065F46" flood-opacity="0.22"/>
+            </filter>
+          </defs>
+          <rect width="512" height="512" fill="url(#i07_bg)"/>
+          <g filter="url(#i07_sh)">
+            <circle cx="256" cy="112" r="26" fill="#10B981"/>
+            <circle cx="247" cy="103" r="8" fill="#A7F3D0"/>
+            <rect x="247" y="132" width="18" height="38" rx="9" fill="#94A3B8"/>
+            <rect x="108" y="164" width="296" height="226" rx="96" fill="url(#i07_clay)"/>
+            <rect x="148" y="206" width="216" height="142" rx="60" fill="url(#i07_scr)"/>
+            <path d="M180 226 C204 214 256 214 294 218" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="9" stroke-linecap="round"/>
+            <circle cx="212" cy="276" r="22" fill="#FFFFFF"/>
+            <circle cx="300" cy="276" r="22" fill="#FFFFFF"/>
+            <path d="M242 308 Q256 320 270 308" stroke="#D1FAE5" stroke-width="8" stroke-linecap="round"/>
+          </g>
+        </svg>`
+      },
+      {
+        num: "08",
+        title: "스위스 지오메트릭 딥그린",
+        desc: "화이트 캔버스 위 단단한 딥포레스트 지오메트릭 봇 + 에메랄드 시그널",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <rect width="512" height="512" fill="#FFFFFF"/>
+          <rect x="244" y="120" width="24" height="52" rx="12" fill="#064E3B"/>
+          <circle cx="256" cy="106" r="24" fill="#10B981"/>
+          <rect x="112" y="166" width="288" height="224" rx="70" fill="#064E3B"/>
+          <rect x="148" y="220" width="216" height="114" rx="57" fill="#FFFFFF"/>
+          <circle cx="212" cy="277" r="24" fill="#10B981"/>
+          <circle cx="300" cy="277" r="24" fill="#10B981"/>
+          <rect x="192" y="390" width="32" height="28" rx="14" fill="#064E3B"/>
+          <rect x="288" y="390" width="32" height="28" rx="14" fill="#064E3B"/>
+        </svg>`
+      },
+      {
+        num: "09",
+        title: "프렌들리 윙크 봇",
+        desc: "활기찬 에메랄드 배경 위 동글동글 화이트 로봇 + 친근한 윙크 표정",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i09_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#10B981"/><stop offset="100%" stop-color="#059669"/>
+            </linearGradient>
+            <filter id="i09_sh" x="80" y="70" width="352" height="370" filterUnits="userSpaceOnUse">
+              <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#022C22" flood-opacity="0.22"/>
+            </filter>
+          </defs>
+          <rect width="512" height="512" fill="url(#i09_bg)"/>
+          <g filter="url(#i09_sh)">
+            <line x1="256" y1="130" x2="256" y2="174" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round"/>
+            <circle cx="256" cy="112" r="24" fill="#A7F3D0"/>
+            <rect x="114" y="172" width="284" height="224" rx="96" fill="#FFFFFF"/>
+            <circle cx="206" cy="276" r="25" fill="#064E3B"/>
+            <circle cx="198" cy="267" r="7" fill="#FFFFFF"/>
+            <path d="M278 278 Q304 252 330 278" stroke="#064E3B" stroke-width="20" stroke-linecap="round"/>
+            <path d="M238 320 Q256 336 274 320" stroke="#10B981" stroke-width="11" stroke-linecap="round"/>
+            <circle cx="164" cy="312" r="12" fill="#A7F3D0"/>
+            <circle cx="348" cy="312" r="12" fill="#A7F3D0"/>
+          </g>
+        </svg>`
+      },
+      {
+        num: "10",
+        title: "프로스트 에메랄드 링",
+        desc: "화이트-실버 배경 위 에메랄드 헤일로 링 + 슬레이트 미니멀 로봇",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i10_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E2E8F0"/>
+            </linearGradient>
+            <linearGradient id="i10_ring" x1="90" y1="90" x2="422" y2="422" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#059669"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" fill="url(#i10_bg)"/>
+          <circle cx="256" cy="256" r="186" stroke="url(#i10_ring)" stroke-width="20" fill="#FFFFFF" fill-opacity="0.72"/>
+          <line x1="256" y1="154" x2="256" y2="188" stroke="#1E293B" stroke-width="16" stroke-linecap="round"/>
+          <circle cx="256" cy="140" r="18" fill="#10B981"/>
+          <rect x="148" y="188" width="216" height="162" rx="56" fill="#1E293B"/>
+          <rect x="196" y="246" width="26" height="44" rx="13" fill="#34D399"/>
+          <rect x="290" y="246" width="26" height="44" rx="13" fill="#34D399"/>
+        </svg>`
+      },
+      {
+        num: "11",
+        title: "딥 포레스트 & 샴페인 골드",
+        desc: "고급스러운 딥 포레스트 배경 + 펄 화이트 봇 + 샴페인 골드 포인트",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="i11_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#064E3B"/><stop offset="100%" stop-color="#022C22"/>
+            </linearGradient>
+            <linearGradient id="i11_gold" x1="230" y1="88" x2="282" y2="144" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FDE68A"/><stop offset="100%" stop-color="#F59E0B"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" fill="url(#i11_bg)"/>
+          <circle cx="256" cy="240" r="190" fill="#FBBF24" fill-opacity="0.10"/>
+          <line x1="256" y1="132" x2="256" y2="170" stroke="#F8FAFC" stroke-width="18" stroke-linecap="round"/>
+          <circle cx="256" cy="112" r="24" fill="url(#i11_gold)"/>
+          <rect x="116" y="168" width="280" height="218" rx="80" fill="#F8FAFC"/>
+          <rect x="150" y="206" width="212" height="142" rx="52" fill="#064E3B"/>
+          <circle cx="212" cy="277" r="24" fill="url(#i11_gold)"/>
+          <circle cx="300" cy="277" r="24" fill="url(#i11_gold)"/>
+          <circle cx="204" cy="269" r="6" fill="#FFFFFF" fill-opacity="0.8"/>
+          <circle cx="292" cy="269" r="6" fill="#FFFFFF" fill-opacity="0.8"/>
+        </svg>`
+      },
+      {
+        num: "12",
+        title: "모던 듀오톤 플랫 봇",
+        desc: "화이트 배경 위 선명한 에메랄드 듀오톤 쉐이딩 + 깔끔한 화이트 바이저",
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <clipPath id="i12_headClip">
+              <rect x="114" y="168" width="284" height="222" rx="78"/>
+            </clipPath>
+          </defs>
+          <rect width="512" height="512" fill="#FFFFFF"/>
+          <circle cx="256" cy="256" r="210" fill="#ECFDF5"/>
+          <rect x="245" y="128" width="22" height="44" rx="11" fill="#059669"/>
+          <circle cx="256" cy="110" r="24" fill="#10B981"/>
+          <g clip-path="url(#i12_headClip)">
+            <rect x="114" y="168" width="284" height="222" fill="#10B981"/>
+            <rect x="256" y="168" width="142" height="222" fill="#059669"/>
+          </g>
+          <rect x="150" y="208" width="212" height="142" rx="52" fill="#FFFFFF"/>
+          <rect x="198" y="252" width="28" height="52" rx="14" fill="#111827"/>
+          <rect x="286" y="252" width="28" height="52" rx="14" fill="#111827"/>
+          <circle cx="207" cy="264" r="5" fill="#34D399"/>
+          <circle cx="295" cy="264" r="5" fill="#34D399"/>
+        </svg>`
+      }
+    ];
+
+    const grid = document.getElementById('iconGrid');
+    const modal = document.getElementById('modal');
+    const mNum = document.getElementById('mNum');
+    const mTitle = document.getElementById('mTitle');
+    const mDesc = document.getElementById('mDesc');
+    const mStage = document.getElementById('mStage');
+    const mIcon = document.getElementById('mIcon');
+    const mZoom = document.getElementById('mZoom');
+    const mZoomVal = document.getElementById('mZoomVal');
+    const mMinis = document.getElementById('mMinis');
+    let currentIdx = 0;
+
+    DESIGNS.forEach((d, idx) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="icon-frame">${d.svg}</div>
+        <div class="card-meta">
+          <div class="card-head">
+            <span class="num-badge">${d.num}</span>
+            <span class="card-title">${d.title}</span>
+          </div>
+          <div class="card-desc">${d.desc}</div>
+        </div>
+      `;
+      card.addEventListener('click', () => openModal(idx));
+      grid.appendChild(card);
+    });
+
+    function openModal(idx) {
+      currentIdx = (idx + DESIGNS.length) % DESIGNS.length;
+      const d = DESIGNS[currentIdx];
+      mNum.textContent = d.num;
+      mTitle.textContent = d.title;
+      mDesc.textContent = d.desc;
+      mIcon.innerHTML = d.svg;
+      mMinis.innerHTML = `
+        <div class="mini-item"><div class="mini-box" style="width:56px;height:56px;border-radius:23%">${d.svg}</div><span>홈화면</span></div>
+        <div class="mini-item"><div class="mini-box" style="width:56px;height:56px;border-radius:50%">${d.svg}</div><span>원형</span></div>
+        <div class="mini-item"><div class="mini-box" style="width:32px;height:32px;border-radius:8px">${d.svg}</div><span>32px</span></div>
+        <div class="mini-item"><div class="mini-box" style="width:18px;height:18px;border-radius:4px">${d.svg}</div><span>파비콘</span></div>
+      `;
+      modal.classList.add('open');
+    }
+
+    document.getElementById('mClose').addEventListener('click', () => modal.classList.remove('open'));
+    modal.addEventListener('click', () => modal.classList.remove('open'));
+    document.getElementById('mPrev').addEventListener('click', () => openModal(currentIdx - 1));
+    document.getElementById('mNext').addEventListener('click', () => openModal(currentIdx + 1));
+
+    mZoom.addEventListener('input', () => {
+      const px = mZoom.value;
+      mIcon.style.width = px + 'px';
+      mIcon.style.height = px + 'px';
+      mZoomVal.textContent = px + 'px';
+    });
+
+    document.getElementById('mStageBg').addEventListener('click', (e) => {
+      mStage.classList.toggle('dark');
+      e.target.textContent = mStage.classList.contains('dark') ? '라이트 전환' : '다크 전환';
+    });
+
+    document.querySelectorAll('[data-theme]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-theme]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.body.classList.toggle('theme-dark', btn.dataset.theme === 'dark');
+      });
+    });
+
+    document.querySelectorAll('[data-mask]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-mask]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.body.classList.toggle('mask-circle', btn.dataset.mask === 'circle');
+      });
+    });
+  </script>
+</body>
+</html>
