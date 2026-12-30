@@ -149,21 +149,28 @@ function buildReplyQuoteBarDom(replyTarget) {
   return el;
 }
 
-function jumpToMessageByIndex(targetIdx) {
+function jumpToMessageByIndex(targetIdx, options = {}) {
   const beginJump = () => {
     if (typeof beginProgrammaticScrollJump === 'function') {
-      beginProgrammaticScrollJump(800);
+      beginProgrammaticScrollJump(options.smooth === false ? 180 : 1800);
     } else {
       isAutoScrollPinned = false;
       if (typeof isProgrammaticScroll !== 'undefined') isProgrammaticScroll = true;
     }
   };
   const performScroll = () => {
+    const container = document.getElementById('messages-container');
     const targetEl = document.getElementById(`msg-row-${targetIdx}`)
       || document.querySelector(`#messages-container [data-msg-idx="${targetIdx}"]`);
     if (!targetEl) return false;
-    beginJump();
-    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const block = options.block || 'center';
+    const smooth = options.smooth !== undefined ? Boolean(options.smooth) : false;
+    if (typeof scrollContainerToElement === 'function' && container) {
+      scrollContainerToElement(container, targetEl, { smooth, block, topOffset: 18 });
+    } else {
+      beginJump();
+      targetEl.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block });
+    }
     targetEl.classList.remove('is-jump-highlight');
     // 강제 리플로우로 연속 탭 시에도 애니메이션 재실행
     void targetEl.offsetWidth;

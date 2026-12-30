@@ -302,7 +302,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
         }
         saveChatRoomsToStorage(true);
         if (room.id === currentRoomId) {
-          renderMessagesForCurrentRoom(true);
+          renderMessagesForCurrentRoom(false);
           updateRoomConfigBar();
           focusChatInput({ isInitialLoad: true });
         }
@@ -317,7 +317,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
       if (data && data.liveRun) {
         applyActiveRunsSnapshot([data.liveRun], false);
       }
-      renderMessagesForCurrentRoom(true);
+      renderMessagesForCurrentRoom(false);
     }
   } catch (err) {
     const room = getRoomById(roomId) || getRoomById(sessionId);
@@ -325,7 +325,7 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
       room.historyLoaded = true;
     }
     if (room && room.id === currentRoomId) {
-      renderMessagesForCurrentRoom(true);
+      renderMessagesForCurrentRoom(false);
     }
     if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId && (roomId === currentThreadRoomId || sessionId === currentThreadRoomId)) {
       if (typeof renderThreadPanelBody === 'function') {

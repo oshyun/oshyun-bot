@@ -273,7 +273,7 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true, options = {}
   if (!skipCurrentRoomRender) {
     const liveFeedDomMounted = Boolean(typeof document !== 'undefined' && document.getElementById && document.getElementById('live-feed-text'));
     if (currentRoomAffected || (curLive && curLive.isRunning && !liveFeedDomMounted)) {
-      renderMessagesForCurrentRoom(true);
+      renderMessagesForCurrentRoom(false);
       updateComposerStatusBar();
       updateSendButtonState();
     } else if (activeChildSyncEntries.length > 0 && typeof updateSubAgentChipsStatus === 'function') {

@@ -166,7 +166,7 @@ function _handleWsTurnQueued(data, targetRoom, liveState, isCurrentRoom) {
   if (isCurrentRoom) {
     if (!liveState.feed) liveState.feed = `답변 생성 중 (대기열 ${qPos}건)`;
     setOrbState('thinking', liveState.feed);
-    renderMessagesForCurrentRoom(true);
+    renderMessagesForCurrentRoom(data.channel !== 'task_report' && isAutoScrollPinned);
     updateSendButtonState();
   }
 }
@@ -224,7 +224,7 @@ function _handleWsTurnSteered(data, targetRoom, liveState, isCurrentRoom, isThre
       setOrbState('thinking', liveState.feed);
       updateSendButtonState();
     }
-    renderMessagesForCurrentRoom(isCurrentRoom);
+    renderMessagesForCurrentRoom(isCurrentRoom && data.channel !== 'task_report' && isAutoScrollPinned);
   }
   if (isThreadRoom && typeof renderThreadPanelBody === 'function') renderThreadPanelBody();
 }

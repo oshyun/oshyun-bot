@@ -850,7 +850,7 @@ async function syncRoomsWithServer() {
     syncLiveElapsedTimer();
     const curRoom = getCurrentRoom();
     if (curRoom && roomLiveStates[curRoom.id] && roomLiveStates[curRoom.id].isRunning) {
-      renderMessagesForCurrentRoom(true);
+      renderMessagesForCurrentRoom(false);
       updateComposerStatusBar();
       updateSendButtonState();
     }

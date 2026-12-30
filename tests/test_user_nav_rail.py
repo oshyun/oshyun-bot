@@ -13,7 +13,7 @@ class TestUserNavRailStaticAndTokens(unittest.TestCase):
     def test_index_html_mounts_user_nav_rail_and_assets(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="/css/user-nav-rail.css?v=2"', html)
-        self.assertIn('src="/js/user-nav-rail.js?v=4"', html)
+        self.assertIn('src="/js/user-nav-rail.js?v=5"', html)
         self.assertIn('id="user-nav-rail"', html)
         self.assertIn('id="user-nav-tooltip"', html)
         self.assertIn('id="user-nav-track"', html)
@@ -307,7 +307,7 @@ vm.runInContext(code, sandbox);
 // 1) 바닥 고정 상태에서 지연 보정 타이머 예약 후 점프 시작 -> 재고정 방지 및 타이머 취소
 sandbox.scrollToBottom(false, true);
 assert.strictEqual(timers.size, 1);
-sandbox.beginProgrammaticScrollJump(800);
+sandbox.beginProgrammaticScrollJump(1800);
 assert.strictEqual(timers.size, 1); // 이전 retry 타이머 취소되고 점프 가드 타이머 1개만 유지
 assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
 assert.strictEqual(vm.runInContext('isProgrammaticScroll', sandbox), true);
@@ -325,8 +325,8 @@ assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
 sandbox.scrollToBottomIfNear(false, false);
 assert.strictEqual(container.scrollTop, 590);
 
-// 4) 가드 만료 후 바닥 근처 스크롤이면 정상 재고정
-nowMs += 900;
+// 4) 가드 만료(1800ms+) 후 바닥 근처 스크롤이면 정상 재고정
+nowMs += 1900;
 for (const fn of Array.from(timers.values())) fn();
 timers.clear();
 container.scrollTop = 598;

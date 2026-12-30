@@ -230,24 +230,28 @@ function scrollToUserNavIndex(idx, options = {}) {
   _updateUserNavTooltip(idx, true);
 
   const smooth = Boolean(options.smooth);
-  if (typeof beginProgrammaticScrollJump === 'function') {
-    beginProgrammaticScrollJump(smooth ? 800 : 120);
+  if (typeof scrollContainerToElement === 'function') {
+    scrollContainerToElement(container, item.el, { smooth, block: 'start', topOffset: 18 });
   } else {
-    if (typeof isAutoScrollPinned !== 'undefined') isAutoScrollPinned = false;
-    if (typeof isProgrammaticScroll !== 'undefined') isProgrammaticScroll = true;
-  }
+    if (typeof beginProgrammaticScrollJump === 'function') {
+      beginProgrammaticScrollJump(smooth ? 1800 : 180);
+    } else {
+      if (typeof isAutoScrollPinned !== 'undefined') isAutoScrollPinned = false;
+      if (typeof isProgrammaticScroll !== 'undefined') isProgrammaticScroll = true;
+    }
 
-  const cRect = container.getBoundingClientRect ? container.getBoundingClientRect() : null;
-  const eRect = item.el.getBoundingClientRect ? item.el.getBoundingClientRect() : null;
-  if (cRect && eRect && typeof container.scrollTo === 'function') {
-    const targetTop = Math.max(0, container.scrollTop + (eRect.top - cRect.top) - 18);
-    container.scrollTo({ top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
-  } else if (typeof item.el.scrollIntoView === 'function') {
-    item.el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
-  }
+    const cRect = container.getBoundingClientRect ? container.getBoundingClientRect() : null;
+    const eRect = item.el.getBoundingClientRect ? item.el.getBoundingClientRect() : null;
+    if (cRect && eRect && typeof container.scrollTo === 'function') {
+      const targetTop = Math.max(0, container.scrollTop + (eRect.top - cRect.top) - 18);
+      container.scrollTo({ top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
+    } else if (typeof item.el.scrollIntoView === 'function') {
+      item.el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+    }
 
-  if (typeof updateScrollBottomButton === 'function') {
-    updateScrollBottomButton();
+    if (typeof updateScrollBottomButton === 'function') {
+      updateScrollBottomButton();
+    }
   }
   return true;
 }
@@ -274,9 +278,9 @@ function renderDrawerQuestions(activeIdx) {
     row.onclick = () => {
       toggleMasterSidebar(false);
       if (messageIndex !== null && el.closest('.is-flat-timeline')) {
-        jumpToMessageByIndex(messageIndex);
+        jumpToMessageByIndex(messageIndex, { smooth: false, block: 'start' });
       } else {
-        scrollToUserNavIndex(i, { smooth: true });
+        scrollToUserNavIndex(i, { smooth: false });
       }
     };
     fragment.appendChild(row);

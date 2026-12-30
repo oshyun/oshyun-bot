@@ -834,7 +834,7 @@ function _handleWsOrchestratorDispatch(data) {
     saveChatRoomsToStorage();
     renderRoomList();
     if (targetRoom.id === currentRoomId) {
-      renderMessagesForCurrentRoom(true);
+      renderMessagesForCurrentRoom(false);
       updateRoomConfigBar();
       updateComposerStatusBar();
       updateSendButtonState();

@@ -10,7 +10,7 @@ let _programmaticJumpTimer = null;    // smooth 점프 가드 해제 타이머
 const SCROLL_DETACH_THRESHOLD = 80;   // 바닥에서 80px 이상 벗어나면 auto-scroll 해제 (자유 탐색 모드)
 const SCROLL_REATTACH_THRESHOLD = 35; // 바닥 35px 이내로 스크롤하면 auto-scroll 재활성화
 const SCROLL_BUTTON_THRESHOLD = 120;  // 맨 아래로 버튼 표시 거리
-const PROGRAMMATIC_JUMP_GUARD_MS = 800;
+const PROGRAMMATIC_JUMP_GUARD_MS = 1800;
 
 function clearProgrammaticScrollJump() {
   _programmaticJumpUntil = 0;
@@ -36,6 +36,53 @@ function beginProgrammaticScrollJump(durationMs = PROGRAMMATIC_JUMP_GUARD_MS) {
       isProgrammaticScroll = false;
     }, durationMs);
   }
+}
+
+function scrollContainerToElement(container, targetEl, options = {}) {
+  if (!container || !targetEl) return false;
+  const block = options.block || 'start';
+  const topOffset = typeof options.topOffset === 'number' ? options.topOffset : 18;
+  const cRect = typeof container.getBoundingClientRect === 'function' ? container.getBoundingClientRect() : null;
+  const eRect = typeof targetEl.getBoundingClientRect === 'function' ? targetEl.getBoundingClientRect() : null;
+
+  let targetTop = null;
+  if (cRect && eRect) {
+    const rawOffset = eRect.top - cRect.top;
+    if (block === 'center') {
+      const centerShift = (container.clientHeight - eRect.height) / 2;
+      targetTop = container.scrollTop + rawOffset - Math.max(18, centerShift);
+    } else {
+      targetTop = container.scrollTop + rawOffset - topOffset;
+    }
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    targetTop = Math.max(0, Math.min(maxScroll, targetTop));
+  }
+
+  const useSmooth = Boolean(options.smooth);
+  const guardMs = useSmooth ? PROGRAMMATIC_JUMP_GUARD_MS : 180;
+
+  beginProgrammaticScrollJump(guardMs);
+
+  if (targetTop !== null) {
+    if (useSmooth && typeof container.scrollTo === 'function') {
+      container.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ top: targetTop, behavior: 'auto' });
+      // 일부 WebView/모의 DOM에서 scrollTo가 scrollTop을 동기 반영하지 않는 경우 보정
+      if (Math.abs(container.scrollTop - targetTop) > 2) {
+        container.scrollTop = targetTop;
+      }
+    } else {
+      container.scrollTop = targetTop;
+    }
+    _lastScrollTop = container.scrollTop;
+  } else if (typeof targetEl.scrollIntoView === 'function') {
+    targetEl.scrollIntoView({ block, behavior: useSmooth ? 'smooth' : 'auto' });
+    _lastScrollTop = container.scrollTop;
+  }
+
+  updateScrollBottomButton();
+  return true;
 }
 
 function updateScrollBottomButton() {
@@ -184,6 +231,16 @@ function initMessagesScrollListeners() {
         isAutoScrollPinned = false;
         updateScrollBottomButton();
       }
+    }
+  }, { passive: true });
+
+  // 3. smooth 스크롤 종료 시 점프 가드 즉시 정리
+  container.addEventListener('scrollend', () => {
+    if (_programmaticJumpUntil > 0) {
+      clearProgrammaticScrollJump();
+      isProgrammaticScroll = false;
+      _lastScrollTop = container.scrollTop;
+      updateScrollBottomButton();
     }
   }, { passive: true });
 }
