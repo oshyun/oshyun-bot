@@ -736,8 +736,10 @@
 }
 @media (hover: none), (pointer: coarse) {
   .msg,
+  .msg *,
   .msg .bubble,
-  .msg .md {
+  .msg .md,
+  .msg .slot-live-stream-rendered {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;

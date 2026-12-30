@@ -348,10 +348,15 @@ class TestAndroidNativeFrontendContract(unittest.TestCase):
         self.assertIn("NativePullRefreshView", main_kt)
         self.assertIn("View.OVER_SCROLL_NEVER", main_kt)
         self.assertNotIn("SwipeRefreshLayout", main_kt)
+        self.assertIn("onPageStarted", main_kt)
         self.assertIn("onUpdatePullToRefresh", main_kt)
         self.assertIn("onFinishPullToRefresh", main_kt)
         self.assertIn("onCancelPullToRefresh", main_kt)
         self.assertIn("onNativeRefresh", main_kt)
+
+        with open(os.path.join(android_dir, "NativePullRefreshView.kt"), "r", encoding="utf-8") as fh:
+            ptr_view_kt = fh.read()
+        self.assertIn("animGen", ptr_view_kt)
 
         with open(os.path.join(android_dir, "AndroidJsBridge.kt"), "r", encoding="utf-8") as fh:
             bridge_kt = fh.read()
@@ -621,6 +626,70 @@ for (const [dir, startY, endY] of [['top', 200, 390], ['bottom', 500, 310]]) {
     throw new Error(`short-view ${dir} pull failed: ` + JSON.stringify(calls.finishes));
   }
 }
+
+// 7) 상단/하단 서브픽셀 정착 스크롤(scrollTop 2->0, distFromBottom 2->0)이 scroll 이벤트를 발생시켜도 PTR이 오취소되지 않아야 함
+messages.scrollHeight = 1500;
+messages.clientHeight = 600;
+resetCalls();
+messages.scrollTop = 2;
+fire('touchstart', touchEv(msgTextNode, 180, 200));
+messages.scrollTop = 0;
+fire('scroll', { target: messages });
+const mvTopEarly = touchEv(msgTextNode, 180, 206); // 6px (< 8dp Android touch slop) 단계에서 선점
+fire('touchmove', mvTopEarly);
+fire('touchmove', touchEv(msgTextNode, 180, 380));
+fire('touchend', {});
+if (!mvTopEarly.prevented) throw new Error('top pull must capture preventDefault before 8dp Android touch slop');
+if (calls.finishes.length !== 1 || calls.finishes[0].dir !== 'top' || calls.finishes[0].trigger !== true) {
+  throw new Error('subpixel settle scroll broke top PTR: ' + JSON.stringify(calls.finishes));
+}
+
+resetCalls();
+messages.scrollTop = 898; // distFromBottom = 2px
+fire('touchstart', touchEv(msgTextNode, 180, 500));
+messages.scrollTop = 900; // distFromBottom = 0px 로 정착
+fire('scroll', { target: messages });
+const mvBottomEarly = touchEv(msgTextNode, 180, 494); // -6px
+fire('touchmove', mvBottomEarly);
+fire('touchmove', touchEv(msgTextNode, 180, 320));
+fire('touchend', {});
+if (!mvBottomEarly.prevented) throw new Error('bottom pull must capture preventDefault before 8dp Android touch slop');
+if (calls.finishes.length !== 1 || calls.finishes[0].dir !== 'bottom' || calls.finishes[0].trigger !== true) {
+  throw new Error('subpixel settle scroll broke bottom PTR: ' + JSON.stringify(calls.finishes));
+}
+
+// 8) 수평 스와이프 제스처: Text 노드 타겟 + 초기 미세 세로 흔들림(엄지 호) + 축 잠금 preventDefault 검증
+let leftDrawerOpened = 0;
+let rightSidebarOpened = 0;
+sandbox.isTouchOrMobileDevice = () => true;
+sandbox.openRoomDrawer = () => { leftDrawerOpened += 1; };
+sandbox.toggleMasterSidebar = (open) => { if (open) rightSidebarOpened += 1; };
+sandbox.initMobileSwipeGestures();
+
+function swipeTouchEv(target, x, y, isEnd = false) {
+  let prevented = false;
+  return {
+    target,
+    touches: isEnd ? [] : [{ clientX: x, clientY: y }],
+    changedTouches: [{ clientX: x, clientY: y }],
+    cancelable: true,
+    preventDefault() { prevented = true; },
+    get prevented() { return prevented; },
+  };
+}
+
+fire('touchstart', swipeTouchEv(msgTextNode, 60, 350));
+fire('touchmove', swipeTouchEv(msgTextNode, 68, 366)); // 초기 16px 세로 흔들림
+const swipeMvLock = swipeTouchEv(msgTextNode, 100, 368);
+fire('touchmove', swipeMvLock);
+fire('touchend', swipeTouchEv(msgTextNode, 210, 370, true));
+if (!swipeMvLock.prevented) throw new Error('horizontal swipe must preventDefault once x-axis locked');
+if (leftDrawerOpened !== 1) throw new Error('swipe right with thumb arc failed to open left drawer');
+
+fire('touchstart', swipeTouchEv(msgTextNode, 320, 350));
+fire('touchmove', swipeTouchEv(msgTextNode, 290, 354));
+fire('touchend', swipeTouchEv(msgTextNode, 160, 358, true));
+if (rightSidebarOpened !== 1) throw new Error('swipe left failed to open right sidebar');
 
 console.log('ALL_ANDROID_PTR_SCENARIOS_PASSED');
 """

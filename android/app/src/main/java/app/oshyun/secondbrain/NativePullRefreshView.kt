@@ -50,6 +50,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
     private var currentDirection: String = DIRECTION_TOP
     private var isRefreshingState = false
     private var currentBottomMarginPx = dp(84)
+    private var animGen: Int = 0
 
     init {
         isClickable = false
@@ -86,6 +87,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
         val normalizedDir = if (direction == DIRECTION_BOTTOM) DIRECTION_BOTTOM else DIRECTION_TOP
 
         applyAnchorLayout(normalizedDir, bottomOffsetDp)
+        animGen += 1
         spinnerContainer.animate().cancel()
 
         if (visibility != View.VISIBLE) {
@@ -122,6 +124,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
         applyAnchorLayout(normalizedDir, bottomOffsetDp)
         isRefreshingState = true
         visibility = View.VISIBLE
+        animGen += 1
         spinnerContainer.animate().cancel()
 
         circleBg.setStroke(dp(1), accentColor)
@@ -143,6 +146,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
     fun cancelPull() {
         if (isRefreshingState) return
         if (visibility != View.VISIBLE) return
+        val gen = ++animGen
         spinnerContainer.animate().cancel()
         val exitY = if (currentDirection == DIRECTION_BOTTOM) hiddenOffsetPx.toFloat() else -hiddenOffsetPx.toFloat()
         spinnerContainer.animate()
@@ -152,7 +156,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
             .scaleY(0.82f)
             .setDuration(170L)
             .withEndAction {
-                if (!isRefreshingState) {
+                if (gen == animGen && !isRefreshingState) {
                     progressDrawable.stop()
                     visibility = View.GONE
                 }
@@ -162,6 +166,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
 
     fun stopRefreshing() {
         isRefreshingState = false
+        val gen = ++animGen
         spinnerContainer.animate().cancel()
         if (visibility != View.VISIBLE) {
             progressDrawable.stop()
@@ -173,7 +178,7 @@ class NativePullRefreshView(context: Context) : FrameLayout(context) {
             .scaleY(0.75f)
             .setDuration(180L)
             .withEndAction {
-                if (!isRefreshingState) {
+                if (gen == animGen && !isRefreshingState) {
                     progressDrawable.stop()
                     visibility = View.GONE
                 }

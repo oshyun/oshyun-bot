@@ -1,4 +1,24 @@
 // ─── 모바일 드로어 & 제스처 (화면 전체 스와이프 지원) ───
+function _asGestureElement(target) {
+  if (!target) return null;
+  if (target.nodeType === 1) return target;
+  return target.parentElement || null;
+}
+
+function _hasHorizontallyScrollableAncestor(target) {
+  let el = _asGestureElement(target);
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (el.scrollWidth !== undefined && el.clientWidth !== undefined && el.scrollWidth > el.clientWidth + 4) {
+      const ox = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el).overflowX : '';
+      if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') {
+        return true;
+      }
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 function isAnyBlockingOverlayOpen() {
   if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) return true;
   if (document.querySelector('.image-lightbox.active, .modal-backdrop.open, .auto-modal-backdrop, #modal-prompts-center.open, .room-config-popover.open, .topbar-customizer-popover.open')) {
@@ -38,8 +58,10 @@ function initMobileSwipeGestures() {
   let touchStartY = 0;
   let touchStartTime = 0;
   let isEligible = false;
+  let axisLocked = null; // null | 'x' | 'y'
 
   window.addEventListener('touchstart', (e) => {
+    axisLocked = null;
     if (isAnyBlockingOverlayOpen()) {
       isEligible = false;
       return;
@@ -51,9 +73,13 @@ function initMobileSwipeGestures() {
       return;
     }
 
-    const target = e.target;
+    const targetEl = _asGestureElement(e.target);
     // 텍스트 입력창, 슬라이더, 코드 블록, 가로 테이블/칩, 모달, 대화방 스와이프 삭제 영역 및 상단 헤더 영역에서는 드로어 스와이프 배제
-    if (target && target.closest && target.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .user-nav-rail, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
+    if (targetEl && targetEl.closest && targetEl.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .user-nav-rail, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
+      isEligible = false;
+      return;
+    }
+    if (targetEl && _hasHorizontallyScrollableAncestor(targetEl)) {
       isEligible = false;
       return;
     }
@@ -75,23 +101,42 @@ function initMobileSwipeGestures() {
     if (!isEligible) return;
     if (!e.touches || e.touches.length !== 1) {
       isEligible = false;
+      axisLocked = null;
       return;
     }
     const dx = Math.abs(e.touches[0].clientX - touchStartX);
     const dy = Math.abs(e.touches[0].clientY - touchStartY);
-    // 세로 스크롤로 이미 방향이 잡힌 제스처가 끝날 때 수평 드로어가 열리는 오작동 방지
-    if (dy > 14 && dy > dx * 1.15) {
-      isEligible = false;
+
+    if (!axisLocked) {
+      if (dx >= 10 && dx > dy * 1.15) {
+        axisLocked = 'x';
+      } else if (dy >= 20 && dy > dx * 1.35) {
+        // 명확한 세로 스크롤 방향이 확정된 경우에만 수평 드로어 스와이프 배제
+        axisLocked = 'y';
+        isEligible = false;
+        return;
+      }
     }
-  }, { passive: true });
+
+    // 수평 스와이프 축이 잠기면 세로 스크롤/touchcancel 하이재킹을 선제 차단
+    if (axisLocked === 'x' && e.cancelable) {
+      e.preventDefault();
+    }
+  }, { passive: false });
 
   window.addEventListener('touchend', (e) => {
     if (isAnyBlockingOverlayOpen()) {
       isEligible = false;
+      axisLocked = null;
       return;
     }
-    if (!isEligible || !e.changedTouches || !e.changedTouches[0]) return;
+    if (!isEligible || !e.changedTouches || !e.changedTouches[0]) {
+      axisLocked = null;
+      return;
+    }
+    const wasLockedX = axisLocked === 'x';
     isEligible = false;
+    axisLocked = null;
 
     const touchEndX = e.changedTouches[0].clientX;
     const touchEndY = e.changedTouches[0].clientY;
@@ -100,10 +145,11 @@ function initMobileSwipeGestures() {
     const dt = Date.now() - touchStartTime;
 
     // 수평 스와이프 판정:
-    // 1) 45px 이상 가로 이동
-    // 2) 가로 이동이 세로 이동보다 1.3배 이상 지배적 (세로 스크롤 오작동 방지)
-    // 3) 650ms 이내의 자연스러운 제스처
-    if (Math.abs(dx) >= 45 && Math.abs(dx) > dy * 1.3 && dt < 650) {
+    // 축 잠금 시 자연스러운 엄지 호(arc)와 다소 느린 스와이프도 허용
+    const minDx = wasLockedX ? 40 : 45;
+    const minRatio = wasLockedX ? 1.15 : 1.25;
+    const maxDt = wasLockedX ? 950 : 850;
+    if (Math.abs(dx) >= minDx && Math.abs(dx) > dy * minRatio && dt < maxDt) {
       const sidebar = document.getElementById('room-sidebar');
       const isLeftOpen = sidebar ? sidebar.classList.contains('open') : false;
       const masterSidebar = document.getElementById('master-sidebar');
@@ -138,17 +184,18 @@ function initMobileSwipeGestures() {
 
   window.addEventListener('touchcancel', () => {
     isEligible = false;
+    axisLocked = null;
   }, { passive: true });
 }
 
 // ─── 모바일 당겨서 새로고침 (Pull to Refresh - 상단 당김 & 하단 당김 통합 SSOT) ───
 const PTR_MAX_VISUAL_PX = 68;         // 웹 인디케이터 최대 시각적 이동 한계
 const PTR_DAMPING_K = 260;            // 지수 감쇠(Asymptotic Rubber-band) 저항 계수
-const PTR_EDGE_TOLERANCE_PX = 4;      // 고해상도 DPR 서브픽셀 반올림 허용 오차 (상/하단 경계)
+const PTR_EDGE_TOLERANCE_PX = 6;      // 고해상도 DPR 서브픽셀 반올림 허용 오차 (상/하단 경계)
 const PTR_SCROLL_CANCEL_PX = 3;       // 터치 중 실제 스크롤로 간주하는 최소 scrollTop 변화량
 const PTR_OPPOSITE_CANCEL_PX = 14;    // 초기 미세 흔들림을 무시하고 반대 방향 스크롤로 취소하는 임계값
-const PTR_HORIZONTAL_CANCEL_PX = 18;  // 명확한 수평 스와이프로 간주해 PTR을 취소하는 최소 X 이동량
-const PTR_CAPTURE_SLOP_PX = 10;       // 경계 방향 당김 시 Chromium 스크롤/오버스크롤 선점 슬롭
+const PTR_HORIZONTAL_CANCEL_PX = 12;  // 명확한 수평 스와이프로 간주해 PTR을 취소하는 최소 X 이동량
+const PTR_CAPTURE_SLOP_PX = 4;        // Android 8dp 터치 슬롭 전에 Chromium 스크롤/오버스크롤을 선점하는 임계값
 const PTR_ANGLE_RATIO = 1.15;         // 수직 당김 방향 잠금 최소 비율 (한 손 엄지 대각선 당김 허용)
 
 let _ptrResetTimer = null;
@@ -211,11 +258,7 @@ function initPullToRefresh() {
   let nativeRafId = null;
   let pendingNativeUpdate = null;
 
-  function normalizeEventElement(target) {
-    if (!target) return null;
-    if (target.nodeType === 1) return target;
-    return target.parentElement || null;
-  }
+  const normalizeEventElement = _asGestureElement;
 
   function isScrollableElement(el) {
     if (!el || el === document.body || el === document.documentElement) return false;
@@ -451,15 +494,38 @@ function initPullToRefresh() {
     });
   }
 
-  // 터치 진행 중 실제 스크롤 이벤트가 발생하면 일반 스크롤 제스처로 확정해 PTR 영구 취소
+  // 터치 진행 중 실제 스크롤 이벤트가 경계 반대쪽으로 이탈한 경우에만 일반 스크롤 제스처로 확정해 PTR 영구 취소
+  // (상단 1~4px -> 0px 또는 하단 1~4px -> maxScroll 서브픽셀 정착 스크롤로 오취소되는 회귀 차단)
   window.addEventListener('scroll', (e) => {
     if (!isEligible || pullDirection) return;
     const targetEl = normalizeEventElement(e.target);
     if (!targetEl) return;
-    if (isBlockedContainer(targetEl) || trackedScrollers.includes(targetEl)) {
+    if (isBlockedContainer(targetEl)) {
       hasScrolledDuringTouch = true;
       cancelPull();
+      return;
     }
+    if (!trackedScrollers.includes(targetEl) || !activeScroller) return;
+
+    const curScrollTop = getScrollTop(activeScroller);
+    const curDistBottom = getDistFromBottom(activeScroller);
+    const nowAtTop = areAllScrollersAtTop(trackedScrollers);
+    const nowAtBottom = areAllScrollersAtBottom(trackedScrollers);
+    const movedAwayFromTop = (curScrollTop - startScrollTop) > PTR_SCROLL_CANCEL_PX;
+    const movedAwayFromBottom = (curDistBottom - startDistFromBottom) > PTR_SCROLL_CANCEL_PX;
+
+    if (
+      (!nowAtTop && !nowAtBottom) ||
+      (startedAtTop && !startedAtBottom && movedAwayFromTop) ||
+      (startedAtBottom && !startedAtTop && movedAwayFromBottom)
+    ) {
+      hasScrolledDuringTouch = true;
+      cancelPull();
+      return;
+    }
+
+    if (curScrollTop < startScrollTop) startScrollTop = curScrollTop;
+    if (curDistBottom < startDistFromBottom) startDistFromBottom = curDistBottom;
   }, { passive: true, capture: true });
 
   window.addEventListener('touchstart', (e) => {
@@ -804,8 +870,8 @@ function initPinchZoomFontSize() {
     }
 
     // 대화창 영역 내부 터치인지 확인
-    const target = e.target;
-    if (!target || !target.closest || !target.closest('#chat-main-area, #messages-container, #view-chat')) {
+    const targetEl = _asGestureElement(e.target);
+    if (!targetEl || !targetEl.closest || !targetEl.closest('#chat-main-area, #messages-container, #view-chat')) {
       return;
     }
 

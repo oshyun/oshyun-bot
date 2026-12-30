@@ -44,9 +44,25 @@ window.OshyunNativeBridge = {
     }
   },
   handleBackPress() {
-    // 1. 이미지 라이트박스
+    // 1. 이미지 라이트박스 및 말풍선 텍스트 선택 시트/컨텍스트 메뉴
     if (typeof isImageLightboxOpen === 'function' && isImageLightboxOpen()) {
       if (typeof closeImageLightbox === 'function') closeImageLightbox();
+      return true;
+    }
+    if (document.querySelector('.msg-select-overlay')) {
+      if (typeof closeMessageSelectSheet === 'function') {
+        closeMessageSelectSheet();
+      } else {
+        document.querySelectorAll('.msg-select-overlay').forEach((el) => el.remove());
+      }
+      return true;
+    }
+    if (document.querySelector('.msg-context-menu, .msg-context-backdrop')) {
+      if (typeof closeMessageContextMenu === 'function') {
+        closeMessageContextMenu();
+      } else {
+        document.querySelectorAll('.msg-context-menu, .msg-context-backdrop').forEach((el) => el.remove());
+      }
       return true;
     }
     // 2. 열려 있는 모달

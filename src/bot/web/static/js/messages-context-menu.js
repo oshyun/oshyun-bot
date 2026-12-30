@@ -111,15 +111,15 @@ function _extractMessageSelectableText(msgEl) {
     }
   }
 
-  // 어시스턴트/통합 말풍선은 렌더링된 본문(.md, .bubble)에서 UI 크롬을 제외한 가독성 텍스트 추출
+  // 어시스턴트/통합 말풍선은 렌더링된 본문(.md, .sub-agent-md, .slot-live-stream-rendered, .bubble)에서 UI 크롬을 제외한 가독성 텍스트 추출
   if (msgEl.querySelectorAll) {
-    const contentNodes = Array.from(msgEl.querySelectorAll('.md, .bubble-text-body, .bubble'))
+    const contentNodes = Array.from(msgEl.querySelectorAll('.md, .sub-agent-md, .slot-live-stream-rendered, .bubble-text-body, .bubble'))
       .filter((el) => {
         if (el.closest('.msg') !== msgEl) return false;
         // 상위 노드도 이미 선택 목록에 포함된 경우 중복 추출 방지
         let p = el.parentElement;
         while (p && p !== msgEl) {
-          if (p.matches && p.matches('.md, .bubble-text-body, .bubble')) return false;
+          if (p.matches && p.matches('.md, .sub-agent-md, .slot-live-stream-rendered, .bubble-text-body, .bubble')) return false;
           p = p.parentElement;
         }
         return true;
@@ -696,9 +696,16 @@ function bindMessageLongPressEvents() {
     },
   });
 
+  const asMsgElement = (target) => {
+    if (!target) return null;
+    if (target.nodeType === 1) return target;
+    return target.parentElement || null;
+  };
+
   const isIgnoredPressTarget = (target) => {
-    if (!target || !target.closest) return true;
-    return Boolean(target.closest(
+    const el = asMsgElement(target);
+    if (!el || !el.closest) return true;
+    return Boolean(el.closest(
       '.msg-select-overlay, .msg-select-sheet, .msg-context-menu, .msg-context-backdrop, button, a, input, textarea, select, summary, .bubble-expand-btn, .thread-card-action-bar'
     ));
   };
@@ -721,8 +728,9 @@ function bindMessageLongPressEvents() {
       pressCtrl.cancel('multitouch');
       return;
     }
-    if (isIgnoredPressTarget(e.target)) return;
-    const msgEl = e.target.closest('.msg');
+    const targetEl = asMsgElement(e.target);
+    if (!targetEl || isIgnoredPressTarget(targetEl)) return;
+    const msgEl = targetEl.closest('.msg');
     if (!msgEl) return;
     startLongPress(msgEl, e.touches[0].clientX, e.touches[0].clientY, false);
   }, { passive: true });
@@ -753,8 +761,9 @@ function bindMessageLongPressEvents() {
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || pressCtrl.isRecentTouch()) return;
     _suppressMsgClickUntil = 0;
-    if (isIgnoredPressTarget(e.target)) return;
-    const msgEl = e.target.closest('.msg');
+    const targetEl = asMsgElement(e.target);
+    if (!targetEl || isIgnoredPressTarget(targetEl)) return;
+    const msgEl = targetEl.closest('.msg');
     if (!msgEl) return;
     startLongPress(msgEl, e.clientX, e.clientY, true);
   });
@@ -773,14 +782,16 @@ function bindMessageLongPressEvents() {
   });
 
   document.addEventListener('selectstart', (e) => {
-    if (e.target && e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], .msg-select-sheet')) return;
+    const targetEl = asMsgElement(e.target);
+    if (targetEl && targetEl.closest && targetEl.closest('input, textarea, [contenteditable="true"], .msg-select-overlay, .msg-select-sheet')) return;
     if (pressCtrl.isActiveTouch() || _activeMsgContextMenu || Date.now() < _suppressMsgClickUntil || pressCtrl.shouldSuppressClick()) {
       e.preventDefault();
     }
   });
 
   document.addEventListener('contextmenu', (e) => {
-    if (e.target && e.target.closest && e.target.closest('.msg-select-overlay, .msg-select-sheet')) {
+    const targetEl = asMsgElement(e.target);
+    if (targetEl && targetEl.closest && targetEl.closest('.msg-select-overlay, .msg-select-sheet')) {
       return;
     }
     if (Date.now() < _suppressMsgContextMenuUntil || pressCtrl.shouldSuppressContextMenu()) {
@@ -788,12 +799,29 @@ function bindMessageLongPressEvents() {
       e.stopPropagation();
       return;
     }
-    if (e.target && e.target.closest && e.target.closest('.msg-context-backdrop, .msg-context-menu')) {
+    if (targetEl && targetEl.closest && targetEl.closest('.msg-context-backdrop, .msg-context-menu')) {
       return;
     }
-    const msgEl = e.target && e.target.closest ? e.target.closest('.msg') : null;
+    const msgEl = targetEl && targetEl.closest ? targetEl.closest('.msg') : null;
     if (!msgEl) return;
-    if (e.target.closest('a, input, textarea, select')) return;
+    if (targetEl.closest('a, input, textarea, select')) return;
+
+    const isTouchLongPressContext = pressCtrl.isActiveTouch() || pressCtrl.isRecentTouch(900);
+    if (isTouchLongPressContext) {
+      if (isIgnoredPressTarget(targetEl)) return;
+      const { buttons, metaText } = _collectMessageActionButtons(msgEl);
+      if (!buttons.length && !metaText && !_extractMessageSelectableText(msgEl)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pressCtrl.cancel('touch-contextmenu');
+      _suppressMsgClickUntil = Date.now() + 800;
+      _suppressMsgContextMenuUntil = Date.now() + lpApi.DEFAULTS.CONTEXT_SUPPRESS_MS;
+      if (typeof lpApi.clearTextSelection === 'function') lpApi.clearTextSelection();
+      if (!openMessageSelectSheet(msgEl)) {
+        openMessageContextMenu(msgEl, e.clientX, e.clientY);
+      }
+      return;
+    }
 
     const sel = window.getSelection ? window.getSelection() : null;
     if (sel && sel.toString().trim().length > 0) return;
@@ -807,7 +835,8 @@ function bindMessageLongPressEvents() {
   }, true);
 
   document.addEventListener('click', (e) => {
-    if (e.target && e.target.closest && e.target.closest('.msg-select-overlay, .msg-select-sheet')) {
+    const targetEl = asMsgElement(e.target);
+    if (targetEl && targetEl.closest && targetEl.closest('.msg-select-overlay, .msg-select-sheet')) {
       return;
     }
     if (Date.now() < _suppressMsgClickUntil || pressCtrl.consumeClickSuppression()) {
@@ -840,7 +869,8 @@ function bindMessageLongPressEvents() {
     closeMessageContextMenu();
   }, { passive: true });
   document.addEventListener('scroll', (e) => {
-    if (_activeMsgContextMenu && Date.now() - _msgContextOpenedAt > 150 && e.target && !e.target.closest?.('.msg-context-menu')) {
+    const targetEl = asMsgElement(e.target);
+    if (_activeMsgContextMenu && Date.now() - _msgContextOpenedAt > 150 && targetEl && !targetEl.closest?.('.msg-context-menu')) {
       closeMessageContextMenu();
     }
   }, { passive: true, capture: true });

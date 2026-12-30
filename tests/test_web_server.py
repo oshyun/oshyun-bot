@@ -3971,7 +3971,7 @@ console.log(JSON.stringify(out));
         self.assertIn('hasScrolledDuringTouch', ptr_block)
         self.assertIn('const PTR_MAX_VISUAL_PX = 68;', content)
         self.assertIn('const PTR_DAMPING_K = 260;', content)
-        self.assertIn('const PTR_EDGE_TOLERANCE_PX = 4;', content)
+        self.assertIn('const PTR_EDGE_TOLERANCE_PX = 6;', content)
         self.assertIn('const PTR_ANGLE_RATIO = 1.15;', content)
         self.assertIn('Math.min(24, Math.max(12, Math.round(t * 0.1)))', content)
         self.assertIn('resetPullToRefreshIndicator(', ptr_block)

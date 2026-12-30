@@ -688,10 +688,19 @@ function bindRoomLongPressEvents() {
     }
   };
 
-  const isIgnoredRoomTarget = (target) => (
-    !target || !target.closest ||
-    Boolean(target.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn, .sb-pin-indicator, .sb-tree-pin-btn'))
-  );
+  const asRoomElement = (target) => {
+    if (!target) return null;
+    if (target.nodeType === 1) return target;
+    return target.parentElement || null;
+  };
+
+  const isIgnoredRoomTarget = (target) => {
+    const el = asRoomElement(target);
+    return (
+      !el || !el.closest ||
+      Boolean(el.closest('.room-actions-inline, .room-check, .room-swipe-del-btn, .sb-tree-del-btn, .sb-pin-indicator, .sb-tree-pin-btn'))
+    );
+  };
 
   const startGesture = (itemEl, clientX, clientY, isMouse = false) => {
     clearTimers();
@@ -820,8 +829,9 @@ function bindRoomLongPressEvents() {
       return;
     }
     resetClickSuppression();
-    if (isIgnoredRoomTarget(e.target)) return;
-    const item = e.target.closest('.room-item, .sb-tree-item');
+    const targetEl = asRoomElement(e.target);
+    if (!targetEl || isIgnoredRoomTarget(targetEl)) return;
+    const item = targetEl.closest('.room-item, .sb-tree-item');
     if (!item) return;
 
     if (isEditableElement(document.activeElement)) {
@@ -852,8 +862,9 @@ function bindRoomLongPressEvents() {
   sidebarEl.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || pressCtrl.isRecentTouch()) return;
     resetClickSuppression();
-    if (isIgnoredRoomTarget(e.target)) return;
-    const item = e.target.closest('.room-item, .sb-tree-item');
+    const targetEl = asRoomElement(e.target);
+    if (!targetEl || isIgnoredRoomTarget(targetEl)) return;
+    const item = targetEl.closest('.room-item, .sb-tree-item');
     if (!item) return;
     startGesture(item, e.clientX, e.clientY, true);
   });
@@ -875,7 +886,8 @@ function bindRoomLongPressEvents() {
   }, { passive: true, capture: true });
 
   sidebarEl.addEventListener('contextmenu', (e) => {
-    const item = e.target.closest('.room-item, .sb-tree-item');
+    const targetEl = asRoomElement(e.target);
+    const item = targetEl && targetEl.closest ? targetEl.closest('.room-item, .sb-tree-item') : null;
     if (!item) return;
     e.preventDefault();
     clearTimers();
@@ -897,7 +909,8 @@ function bindRoomLongPressEvents() {
   if (!window._roomSwipeDocListenerBound) {
     window._roomSwipeDocListenerBound = true;
     document.addEventListener('click', (e) => {
-      if (openSwipedRoomItem && !e.target.closest('.room-item-wrap')) {
+      const targetEl = asRoomElement(e.target);
+      if (openSwipedRoomItem && (!targetEl || !targetEl.closest || !targetEl.closest('.room-item-wrap'))) {
         closeSwipedRoom();
       }
     }, true);

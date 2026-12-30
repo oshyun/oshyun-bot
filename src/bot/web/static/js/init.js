@@ -325,7 +325,23 @@ function setupDiagnosticGesture() {
 }
 
 // ─── 초기화 ───
-window.addEventListener('DOMContentLoaded', () => {
+let _domInitStarted = false;
+function _bootstrapWebApp() {
+  if (_domInitStarted) return;
+  _domInitStarted = true;
+
+  const runSafeInit = (label, fn) => {
+    if (typeof fn !== 'function') return;
+    try {
+      fn();
+    } catch (err) {
+      console.error(`[Init] ${label} 초기화 실패:`, err);
+      if (typeof reportClientError === 'function') {
+        reportClientError('INIT_MODULE_ERROR', err, { initLabel: label });
+      }
+    }
+  };
+
   // 3초 전역 세이프가드 워치독: 네트워크, 소켓, API 지연/실패 시에도 무조건 스켈레톤 해제 및 정상 빈 방/캐시 렌더링
   const initWatchdog = setTimeout(() => {
     if (!isAppInitialized) {
@@ -447,15 +463,15 @@ window.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    bindRoomLongPressEvents();
-    bindMessageLongPressEvents();
-    initMobileSwipeGestures();
-    initPullToRefresh();
-    initPinchZoomFontSize();
-    initVisualViewportHandler();
-    setupDiagnosticGesture();
+    runSafeInit('bindRoomLongPressEvents', () => bindRoomLongPressEvents());
+    runSafeInit('bindMessageLongPressEvents', () => bindMessageLongPressEvents());
+    runSafeInit('initMobileSwipeGestures', () => initMobileSwipeGestures());
+    runSafeInit('initPullToRefresh', () => initPullToRefresh());
+    runSafeInit('initPinchZoomFontSize', () => initPinchZoomFontSize());
+    runSafeInit('initVisualViewportHandler', () => initVisualViewportHandler());
+    runSafeInit('setupDiagnosticGesture', () => setupDiagnosticGesture());
     if (typeof initMessagesScrollListeners === 'function') {
-      initMessagesScrollListeners();
+      runSafeInit('initMessagesScrollListeners', () => initMessagesScrollListeners());
     }
 
     document.addEventListener('pointerdown', (e) => {
@@ -575,7 +591,13 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   // 백그라운드 탭 또는 rAF 쓰로틀링 방지용 하이브리드 폴백 타이머 (32ms)
   setTimeout(startDeferred, 32);
-});
+}
+
+if (typeof document !== 'undefined' && document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', _bootstrapWebApp);
+} else {
+  _bootstrapWebApp();
+}
 
 if (typeof window !== 'undefined' && window.history && 'scrollRestoration' in window.history) {
   try { window.history.scrollRestoration = 'manual'; } catch (_) {}

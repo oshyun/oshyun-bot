@@ -78,12 +78,26 @@ body.android-native .nav-item {
   -webkit-user-select: none;
 }
 
-/* 본문·코드·입력창은 텍스트 선택 정상 보존 */
+/* 말풍선·본문·코드는 롱프레스 텍스트 선택 시트와 Android 네이티브 선택 충돌(touchcancel) 방지를 위해 선택 잠금 */
+body.android-native .msg,
 body.android-native .msg .bubble,
-body.android-native pre,
-body.android-native code,
+body.android-native .msg .md,
+body.android-native .msg pre,
+body.android-native .msg code,
+body.android-native .msg .slot-live-stream-rendered {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 텍스트 선택 시트 본문·입력창·볼트 뷰어는 네이티브 텍스트 선택 정상 보존 */
+body.android-native .msg-select-body,
+body.android-native .vault-preview,
+body.android-native .vault-preview pre,
+body.android-native .vault-preview code,
 body.android-native textarea,
-body.android-native input {
+body.android-native input,
+body.android-native [contenteditable="true"] {
   user-select: text;
   -webkit-user-select: text;
 }
