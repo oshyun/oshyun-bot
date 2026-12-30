@@ -577,6 +577,10 @@ window.addEventListener('DOMContentLoaded', () => {
   setTimeout(startDeferred, 32);
 });
 
+if (typeof window !== 'undefined' && window.history && 'scrollRestoration' in window.history) {
+  try { window.history.scrollRestoration = 'manual'; } catch (_) {}
+}
+
 window.addEventListener('popstate', (event) => {
   try {
     if (typeof OverlayHistoryManager !== 'undefined' && OverlayHistoryManager.handlePopState(event)) {
@@ -588,7 +592,7 @@ window.addEventListener('popstate', (event) => {
     const stateRoomId = event && event.state && event.state.roomId;
     const urlRoomId = new URLSearchParams(window.location.search).get('room');
     const targetRoomId = stateRoomId || urlRoomId;
-    if (targetRoomId && typeof selectRoom === 'function') {
+    if (targetRoomId && targetRoomId !== currentRoomId && typeof selectRoom === 'function') {
       selectRoom(targetRoomId, { historyMode: 'none' });
     }
   } catch (_) {}

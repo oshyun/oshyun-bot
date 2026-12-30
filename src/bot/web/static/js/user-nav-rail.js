@@ -276,6 +276,11 @@ function renderDrawerQuestions(activeIdx) {
     time.textContent = formatTurnActivityTime(message?.createdAt) || el.querySelector('.msg-time')?.textContent || '';
     row.append(label, time);
     row.onclick = () => {
+      if (typeof beginProgrammaticScrollJump === 'function') {
+        beginProgrammaticScrollJump(400);
+      } else if (typeof isAutoScrollPinned !== 'undefined') {
+        isAutoScrollPinned = false;
+      }
       toggleMasterSidebar(false);
       if (messageIndex !== null && el.closest('.is-flat-timeline')) {
         jumpToMessageByIndex(messageIndex, { smooth: false, block: 'start' });

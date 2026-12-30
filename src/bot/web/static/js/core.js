@@ -222,7 +222,7 @@ const OverlayHistoryManager = (() => {
     if (_pendingBackTimer) clearTimeout(_pendingBackTimer);
     _pendingBackTimer = setTimeout(() => {
       _flushAfterBack();
-    }, 350);
+    }, 1000);
     try {
       if (count === 1) {
         window.history.back();

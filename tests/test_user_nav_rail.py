@@ -13,7 +13,7 @@ class TestUserNavRailStaticAndTokens(unittest.TestCase):
     def test_index_html_mounts_user_nav_rail_and_assets(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="/css/user-nav-rail.css?v=2"', html)
-        self.assertIn('src="/js/user-nav-rail.js?v=5"', html)
+        self.assertIn('src="/js/user-nav-rail.js?v=6"', html)
         self.assertIn('id="user-nav-rail"', html)
         self.assertIn('id="user-nav-tooltip"', html)
         self.assertIn('id="user-nav-track"', html)
@@ -325,10 +325,18 @@ assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
 sandbox.scrollToBottomIfNear(false, false);
 assert.strictEqual(container.scrollTop, 590);
 
-// 4) 가드 만료(1800ms+) 후 바닥 근처 스크롤이면 정상 재고정
+// 4) 가드 만료(1800ms+) 후에도 비하향(정지/미세상향) 스크롤 이벤트로는 재고정되지 않음
 nowMs += 1900;
 for (const fn of Array.from(timers.values())) fn();
 timers.clear();
+container.scrollTop = 590;
+sandbox.onMessagesScroll();
+assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
+container.scrollTop = 589;
+sandbox.onMessagesScroll();
+assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), false);
+
+// 5) 명시적으로 아래로 스크롤해 바닥 35px 이내 도달 시에만 정상 재고정
 container.scrollTop = 598;
 sandbox.onMessagesScroll();
 assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), true);
@@ -340,6 +348,11 @@ assert.strictEqual(vm.runInContext('isAutoScrollPinned', sandbox), true);
             check=False,
         )
         self.assertEqual(res.returncode, 0, f"node test failed:\n{res.stdout}\n{res.stderr}")
+
+    def test_popstate_same_room_does_not_reselect_or_rollback(self):
+        init_js = (STATIC_DIR / "js" / "init.js").read_text(encoding="utf-8")
+        self.assertIn("targetRoomId !== currentRoomId", init_js)
+        self.assertIn("scrollRestoration = 'manual'", init_js)
 
 
 if __name__ == "__main__":

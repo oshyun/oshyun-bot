@@ -59,7 +59,7 @@ function scrollContainerToElement(container, targetEl, options = {}) {
   }
 
   const useSmooth = Boolean(options.smooth);
-  const guardMs = useSmooth ? PROGRAMMATIC_JUMP_GUARD_MS : 180;
+  const guardMs = useSmooth ? PROGRAMMATIC_JUMP_GUARD_MS : 400;
 
   beginProgrammaticScrollJump(guardMs);
 
@@ -112,7 +112,9 @@ function onMessagesScroll() {
 
   const dist = Math.max(0, container.scrollHeight - container.scrollTop - container.clientHeight);
   const currentScrollTop = container.scrollTop;
-  const isScrollingUp = currentScrollTop < _lastScrollTop - 2;
+  const prevScrollTop = _lastScrollTop;
+  const isScrollingUp = currentScrollTop < prevScrollTop - 2;
+  const isScrollingDown = currentScrollTop > prevScrollTop + 1;
   _lastScrollTop = currentScrollTop;
 
   // 사용자가 위로 스크롤하거나 바닥에서 임계값 이상 떨어지면 자동 스크롤 락 해제
@@ -120,8 +122,8 @@ function onMessagesScroll() {
     if (dist > 15) { // 서브픽셀 렌더링 오차 방어
       isAutoScrollPinned = false;
     }
-  } else if (dist <= SCROLL_REATTACH_THRESHOLD) {
-    // 사용자가 다시 바닥 근처로 돌아오면 자동 스크롤 재개
+  } else if (isScrollingDown && dist <= SCROLL_REATTACH_THRESHOLD) {
+    // 사용자가 명시적으로 아래로 스크롤해 바닥 근처로 돌아온 경우에만 자동 스크롤 재개
     isAutoScrollPinned = true;
   }
 
