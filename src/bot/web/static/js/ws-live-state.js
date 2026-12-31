@@ -288,6 +288,9 @@ function applyActiveRunsSnapshot(activeRuns, isFullSnapshot = true, options = {}
   if (typeof updateAllInlineChatChips === 'function') {
     updateAllInlineChatChips();
   }
+  if (typeof syncRunningTasksUi === 'function') {
+    syncRunningTasksUi();
+  }
 }
 
 let _liveTimerInterval = null;

@@ -211,13 +211,31 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
       }
     });
   }
-  slotCard.innerHTML = `
-    <div class="slot-placeholder-top">
-      <span class="spinner sm"></span>
-      <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
-    </div>
-    <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
-  `;
+  const taskDisplayTitle = subTitle || label || '하위 작업';
+  const taskStartMs = typeof getTaskStartMs === 'function'
+    ? getTaskStartMs(childRoomId, info.m && info.m.createdAt)
+    : ((isLiveOwned && childLive && childLive.startedAt) || 0);
+  if (typeof buildRunningTaskInlineCardHtml === 'function') {
+    slotCard.innerHTML = buildRunningTaskInlineCardHtml({
+      title: taskDisplayTitle,
+      agentName: label,
+      feed: liveFeed,
+      roomId: childRoomId,
+      isQueued: isQueuedSlot,
+      startedAt: taskStartMs,
+      createdAt: info.m && info.m.createdAt,
+      livePreviewHtml,
+      showHint: !hasLiveStream,
+    });
+  } else {
+    slotCard.innerHTML = `
+      <div class="slot-placeholder-top">
+        <span class="spinner sm"></span>
+        <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
+      </div>
+      <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
+    `;
+  }
   section.appendChild(slotCard);
   return section;
 }

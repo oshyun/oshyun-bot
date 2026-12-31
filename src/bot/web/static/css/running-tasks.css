@@ -1,0 +1,904 @@
+/* ═══════════════════════════════════════════════════════════════
+   실행 중 태스크 UX (Topbar Pill · Inline Task Card · Detail Sheet)
+   라이트 테마 SSOT (Pickle White & Emerald)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ─── 1. 상단 플로팅 실행 중 태스크 필 (Topbar Floating Pill) ─── */
+.topbar-running-bar {
+  display: none;
+  justify-content: center;
+  align-items: center;
+  padding: 6px 14px 4px;
+  background: transparent;
+  position: relative;
+  z-index: 25;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.topbar-running-bar.is-visible {
+  display: flex;
+}
+
+.topbar-running-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 6px 12px 6px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.topbar-running-pill:hover {
+  background: var(--bg-card);
+  border-color: var(--selection-border);
+  box-shadow: var(--shadow-md);
+}
+
+.topbar-running-pill:active {
+  transform: scale(0.985);
+}
+
+.rt-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.rt-pulse-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: var(--accent-glow);
+  animation: rtPulseRing 1.8s ease-out infinite;
+}
+
+.rt-pulse-dot.is-queued {
+  background: var(--warning);
+}
+
+.rt-pulse-dot.is-queued::after {
+  background: var(--warning-soft);
+}
+
+@keyframes rtPulseRing {
+  0% { transform: scale(0.7); opacity: 0.9; }
+  75%, 100% { transform: scale(1.75); opacity: 0; }
+}
+
+.topbar-running-pill-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--text);
+}
+
+.topbar-running-pill-sep {
+  color: var(--text-3);
+  font-weight: 400;
+  flex-shrink: 0;
+}
+
+.topbar-running-pill-timer {
+  color: var(--accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.topbar-running-pill-extra {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.topbar-running-pill-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+/* ─── 2. 채팅 인라인 실행 중 태스크 카드 (Inline Running Task Card) ─── */
+.consolidated-section.is-pending-section {
+  gap: 0;
+}
+
+.consolidated-section.is-pending-section > .consolidated-section-head {
+  display: none;
+}
+
+.rt-inline-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 460px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+
+.rt-inline-card:hover {
+  border-color: var(--selection-border);
+  background: var(--bg-subtle);
+  box-shadow: var(--shadow-md);
+}
+
+.rt-inline-card:active {
+  transform: scale(0.992);
+}
+
+.msg-slot-placeholder.is-streaming-live .rt-inline-card {
+  max-width: 100%;
+  cursor: default;
+}
+
+.rt-inline-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px 12px;
+  min-width: 0;
+}
+
+.rt-inline-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rt-inline-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rt-inline-title {
+  font-size: calc(14.5px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.rt-inline-agent-tag {
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.rt-inline-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: calc(13px * var(--ui-scale, 1));
+  line-height: 1.35;
+}
+
+.rt-inline-feed {
+  color: var(--accent-text);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.rt-inline-sep {
+  color: var(--accent);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.rt-inline-timer {
+  color: var(--accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.rt-inline-chev {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+  flex-shrink: 0;
+  transition: transform 0.14s ease, color 0.14s ease;
+}
+
+.rt-inline-card:hover .rt-inline-chev {
+  color: var(--text-2);
+  transform: translateX(2px);
+}
+
+.rt-inline-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 15px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.rt-inline-hint svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.msg-slot-placeholder.is-streaming-live .rt-inline-hint {
+  display: none;
+}
+
+.msg-slot-placeholder.is-completed .rt-inline-card {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+}
+
+.msg-slot-placeholder.is-completed .rt-inline-hint {
+  display: none;
+}
+
+.msg-slot-placeholder.is-streaming-live .slot-live-preview-body {
+  padding: 10px 15px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+
+/* ─── 3. 태스크 상세 바텀 시트 / 패널 (#thread-slide-panel 개편) ─── */
+.rt-sheet-handle-wrap {
+  display: none;
+  justify-content: center;
+  padding: 8px 0 2px;
+  flex-shrink: 0;
+}
+
+.rt-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+@media (max-width: 1024px) {
+  .thread-sidebar {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    max-height: min(88dvh, 760px);
+    min-height: 42dvh;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    border-radius: 22px 22px 0 0;
+    box-shadow: 0 -12px 40px rgba(15, 23, 42, 0.14);
+    transform: translateY(100%);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .thread-sidebar.open {
+    transform: translateY(0);
+  }
+
+  .rt-sheet-handle-wrap {
+    display: flex;
+  }
+}
+
+.rt-sheet-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  flex-shrink: 0;
+}
+
+.rt-sheet-header .thread-sidebar-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rt-circle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.rt-circle-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.rt-circle-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rt-sheet-title-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.rt-sheet-title-col #thread-panel-title {
+  max-width: 100%;
+  font-size: calc(15px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.rt-sheet-subtitle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--accent-text);
+  line-height: 1.25;
+}
+
+.rt-sheet-subtitle.is-done {
+  color: var(--text-2);
+}
+
+.rt-sheet-subtitle.is-error {
+  color: var(--danger);
+}
+
+.rt-sheet-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+
+.rt-more-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.rt-more-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 186px;
+  background: var(--bg-elevated, var(--bg-card));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 80;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px) scale(0.97);
+  transform-origin: top right;
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.rt-more-popover.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.rt-more-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(13px * var(--ui-scale, 1));
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.rt-more-item:hover {
+  background: var(--bg-hover);
+}
+
+.rt-more-item.is-danger {
+  color: var(--danger);
+}
+
+.rt-more-item.is-danger:hover {
+  background: var(--danger-soft);
+}
+
+.rt-more-item svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* 다중 실행 중 태스크 전환 바 */
+.rt-task-switcher {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0 0;
+}
+
+.rt-task-switcher::-webkit-scrollbar {
+  display: none;
+}
+
+.rt-task-switcher.is-visible {
+  display: flex;
+}
+
+.rt-switcher-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.rt-switcher-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--selection-border);
+  color: var(--accent-text);
+}
+
+/* ─── 4. 시트 내부 3단 카드 구조 (지금 하는 일 / 과정 보기 / 맡긴 내용 보기) ─── */
+.rt-sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Card 1: 지금 하는 일 */
+.rt-now-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rt-now-card.is-running {
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--bg-subtle) 100%);
+  border-color: var(--selection-border);
+}
+
+.rt-now-card.is-error {
+  background: var(--danger-soft);
+  border-color: rgba(229, 72, 77, 0.24);
+}
+
+.rt-now-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 650;
+  color: var(--accent-text);
+}
+
+.rt-now-card.is-done .rt-now-label {
+  color: var(--accent-text);
+}
+
+.rt-now-card.is-error .rt-now-label {
+  color: var(--danger);
+}
+
+.rt-now-headline {
+  font-size: calc(16px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.38;
+  letter-spacing: -0.015em;
+}
+
+.rt-now-detail {
+  font-size: calc(13px * var(--ui-scale, 1));
+  color: var(--text-2);
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+/* Card 2: 과정 보기 아코디언 + 세로 스테퍼 */
+.rt-process-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rt-process-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.rt-process-header:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.rt-process-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: calc(14px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text);
+}
+
+.rt-process-header-left svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-2);
+}
+
+.rt-process-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.rt-process-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+  transition: transform 0.18s ease;
+}
+
+.rt-process-header[aria-expanded="true"] .rt-process-chev {
+  transform: rotate(180deg);
+}
+
+.rt-timeline {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 6px 14px;
+}
+
+.rt-timeline.is-collapsed {
+  display: none;
+}
+
+.rt-tl-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  position: relative;
+  padding-bottom: 14px;
+}
+
+.rt-tl-node:last-child {
+  padding-bottom: 2px;
+}
+
+/* 세로 연결 레일 */
+.rt-tl-node:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 20px;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--border-strong);
+}
+
+.rt-tl-marker {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+}
+
+.rt-tl-hollow {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.8px solid var(--text-3);
+  background: var(--bg-card);
+}
+
+.rt-tl-group-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rt-tl-group-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.rt-tl-solid-done {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.rt-tl-solid-err {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.rt-tl-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 1px;
+}
+
+.rt-tl-text {
+  font-size: calc(13.5px * var(--ui-scale, 1));
+  font-weight: 500;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.rt-tl-text.is-active {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.rt-tl-text.is-error {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+.rt-tl-time {
+  font-size: calc(11.5px * var(--ui-scale, 1));
+  color: var(--text-3);
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+.rt-tl-steps-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(13.5px * var(--ui-scale, 1));
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+
+.rt-tl-steps-toggle:hover {
+  color: var(--accent-text);
+}
+
+.rt-tl-steps-toggle svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  transition: transform 0.16s ease;
+}
+
+.rt-tl-steps-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.rt-tl-substeps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.rt-tl-substeps.is-collapsed {
+  display: none;
+}
+
+/* Card 3: 맡긴 내용 보기 버튼 카드 */
+.rt-prompt-trigger-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.rt-prompt-trigger-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.rt-prompt-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: calc(14px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text);
+}
+
+.rt-prompt-trigger-left svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-2);
+}
+
+.rt-prompt-trigger-chev {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+}
+
+/* 맡긴 내용 서브뷰 */
+.rt-prompt-subview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rt-prompt-subview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rt-prompt-subview-title {
+  font-size: calc(13px * var(--ui-scale, 1));
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+/* 결과 / 실시간 응답 카드 */
+.rt-result-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.rt-result-section-head {
+  font-size: calc(12px * var(--ui-scale, 1));
+  font-weight: 650;
+  color: var(--text-3);
+  padding: 0 2px;
+}
+
+/* 사이드바 실행 중 트레이 경과 시간 뱃지 */
+.sb-running-elapsed {
+  font-size: calc(11px * var(--ui-scale, 1));
+  font-weight: 600;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}

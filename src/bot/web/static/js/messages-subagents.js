@@ -269,6 +269,9 @@ function updateSubAgentChipsStatus(roomId, newStatus, reasonText = '', roomTitle
   if (stateUpdated && typeof saveChatRoomsToStorage === 'function') {
     saveChatRoomsToStorage();
   }
+  if (typeof syncRunningTasksUi === 'function') {
+    syncRunningTasksUi();
+  }
 }
 
 function openSubSessionChip(targetIdOrTitle, displayTitle = '') {
@@ -718,14 +721,34 @@ function buildSlotBodyDom(m, meta, isNested = false) {
     const livePreviewHtml = (childRoomId && isLiveOwned && typeof _buildSlotLivePreviewHtml === 'function')
       ? _buildSlotLivePreviewHtml(childRoomId, slotTaskId, bypassStepObj)
       : '';
-    slotCard.innerHTML = `
-      <div class="slot-placeholder-top">
-        <span class="spinner sm"></span>
-        <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
-        ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 방 이어받음</span>` : ''}
-      </div>
-      <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
-    `;
+    const subRoomForTitle = childRoomId && typeof getRoomById === 'function' ? getRoomById(childRoomId) : null;
+    const inlineTitle = (meta && meta.effectiveThreadTitle) || (subRoomForTitle && subRoomForTitle.title) || (meta && meta.agentInfo && meta.agentInfo.name) || '하위 작업';
+    const inlineAgentName = (meta && meta.agentInfo && meta.agentInfo.name) || '';
+    const inlineStartMs = typeof getTaskStartMs === 'function'
+      ? getTaskStartMs(childRoomId, m && m.createdAt)
+      : ((isLiveOwned && childLive && childLive.startedAt) || 0);
+    if (typeof buildRunningTaskInlineCardHtml === 'function') {
+      slotCard.innerHTML = buildRunningTaskInlineCardHtml({
+        title: inlineTitle,
+        agentName: inlineAgentName,
+        feed: liveFeed,
+        roomId: childRoomId,
+        isQueued: isQueuedSlot,
+        startedAt: inlineStartMs,
+        createdAt: m && m.createdAt,
+        livePreviewHtml,
+        showHint: !hasLiveStream,
+      });
+    } else {
+      slotCard.innerHTML = `
+        <div class="slot-placeholder-top">
+          <span class="spinner sm"></span>
+          <span class="slot-live-feed-text shimmer">${escapeHtml(liveFeed)}</span>
+          ${isReusedSlot ? `<span class="slot-reused-tag" title="기존 하위 대화방 맥락을 이어받아 실행 중">기존 방 이어받음</span>` : ''}
+        </div>
+        <div class="slot-live-preview-body"${childRoomId ? ` data-child-room-id="${escapeHtml(childRoomId)}"` : ''}>${livePreviewHtml}</div>
+      `;
+    }
     return slotCard;
   }
 

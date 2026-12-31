@@ -95,6 +95,7 @@
   <link rel="stylesheet" href="/css/prompts-center.css?v=24">
   <link rel="stylesheet" href="/css/mobile-native.css?v=9">
   <link rel="stylesheet" href="/css/user-nav-rail.css?v=2">
+  <link rel="stylesheet" href="/css/running-tasks.css?v=1">
 </head>
 <body>
   <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeRoomDrawer()"></div>
@@ -411,6 +412,9 @@
           </div>
         </div>
       </header>
+
+      <!-- 상단 플로팅 실행 중 태스크 필 (활성 작업 존재 시 노출) -->
+      <div class="topbar-running-bar" id="topbar-running-bar" aria-live="polite"></div>
 
       <!-- 모바일 당겨서 새로고침 (Pull to Refresh) 인디케이터 -->
       <div id="ptr-indicator" class="ptr-indicator" aria-hidden="true">
@@ -1246,40 +1250,53 @@
       <!-- 모바일 드로어 백드롭 -->
       <div id="master-drawer-backdrop" class="master-drawer-backdrop" onclick="toggleMasterSidebar(false)"></div>
 
-      <!-- 우측 슬라이드 스레드 패널 (Thread Slide-over Panel) -->
+      <!-- 태스크 상세 바텀 시트 / 우측 슬라이드 스레드 패널 -->
       <aside class="thread-sidebar" id="thread-slide-panel" aria-label="하위 작업 스레드 패널">
-        <div class="thread-sidebar-header">
+        <div class="rt-sheet-handle-wrap" aria-hidden="true"><div class="rt-sheet-handle"></div></div>
+        <div class="thread-sidebar-header rt-sheet-header">
           <div class="thread-sidebar-header-top">
-            <div class="thread-sidebar-title">
-              <span class="thread-icon" style="display:inline-flex;align-items:center;color:var(--accent);">
-                <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-              </span>
+            <button type="button" class="rt-circle-btn" id="btn-thread-back" onclick="if (typeof handleThreadBackClick === 'function') handleThreadBackClick(); else closeThreadPanel();" title="뒤로 / 닫기" aria-label="닫기">
+              <svg class="i" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            </button>
+            <div class="thread-sidebar-title rt-sheet-title-col">
               <span id="thread-panel-title">하위 작업</span>
+              <div class="rt-sheet-subtitle" id="thread-panel-subtitle">
+                <span class="thread-status-badge" id="thread-panel-status">작업 중</span>
+                <span class="rt-sheet-elapsed-sep" id="thread-panel-elapsed-sep" aria-hidden="true">·</span>
+                <span class="rt-sheet-elapsed" id="thread-panel-elapsed">0:00</span>
+              </div>
             </div>
-            <div class="thread-sidebar-actions">
-              <button type="button" class="btn sm ghost btn-thread-abort" id="btn-thread-abort" onclick="handleAbortButtonClick(event, currentThreadRoomId)" title="하위 작업 실행 중단" style="display:none;">
-                <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
-                <span>중단</span>
+            <div class="thread-sidebar-actions rt-more-wrap">
+              <button type="button" class="rt-circle-btn" id="btn-thread-more" onclick="toggleThreadMoreMenu(event)" title="작업 메뉴" aria-haspopup="true" aria-expanded="false" aria-label="작업 메뉴">
+                <svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
               </button>
-              <button type="button" class="icon-btn" id="btn-thread-open-room" onclick="expandThreadToFullRoom()" title="원본 방 열기 (심화 작업)" aria-label="원본 방 열기 (심화 작업)" style="width:32px;height:32px;display:none;">
-                <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-              </button>
-              <button class="drawer-close-btn" onclick="closeThreadPanel()" title="스레드 닫기" aria-label="닫기">
-                <svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
+              <div class="rt-more-popover" id="thread-more-popover" role="menu" aria-label="작업 추가 메뉴">
+                <button type="button" class="rt-more-item is-danger btn-thread-abort" id="btn-thread-abort" onclick="closeThreadMoreMenu(); handleAbortButtonClick(event, currentThreadRoomId)" title="하위 작업 실행 중단" style="display:none;">
+                  <svg class="i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
+                  <span>작업 중단</span>
+                </button>
+                <button type="button" class="rt-more-item btn-thread-followup" id="btn-thread-followup" onclick="closeThreadMoreMenu(); followupCurrentThreadInMaster()" title="마스터 입력창에 이 스레드 맥락을 연결해 후속 지시" style="display:none;">
+                  <svg class="i" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+                  <span>후속 지시 보내기</span>
+                </button>
+                <button type="button" class="rt-more-item" id="btn-thread-open-room" onclick="closeThreadMoreMenu(); expandThreadToFullRoom()" title="원본 방 열기 (심화 작업)" style="display:none;">
+                  <svg class="i" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                  <span>원본 대화방 열기</span>
+                </button>
+                <button type="button" class="rt-more-item" onclick="closeThreadPanel()" title="패널 닫기">
+                  <svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  <span>닫기</span>
+                </button>
+              </div>
             </div>
           </div>
           <div class="thread-sidebar-meta" id="thread-panel-meta">
-            <span class="thread-status-badge" id="thread-panel-status">대기</span>
             <span class="thread-model-pill" id="thread-panel-model-pill" style="display:none;" title="사용 중인 모델 및 추론 강도(Effort)">
               <span class="thread-model-name" id="thread-panel-model"></span>
               <span class="thread-model-effort" id="thread-panel-effort" style="display:none;"></span>
             </span>
-            <button type="button" class="btn sm accent btn-thread-followup" id="btn-thread-followup" onclick="followupCurrentThreadInMaster()" title="마스터 입력창에 이 스레드 맥락을 연결해 후속 지시" style="display:none;">
-              <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
-              <span>후속 지시</span>
-            </button>
           </div>
+          <div class="rt-task-switcher" id="thread-task-switcher" aria-label="실행 중인 다른 작업"></div>
         </div>
         <div class="thread-sidebar-body" id="thread-panel-body">
           <div class="thread-empty">하위 작업을 선택하면 실행 단계와 상세 로그가 표시됩니다.</div>
@@ -1909,27 +1926,28 @@
   <script src="/js/master-memory.js?v=43"></script>
   <script src="/js/master-memory-dnd.js?v=1"></script>
   <script src="/js/ws-chips.js?v=1"></script>
-  <script src="/js/ws-live-state.js?v=2"></script>
+  <script src="/js/ws-live-state.js?v=3"></script>
   <script src="/js/ws.js?v=45"></script>
-  <script src="/js/ws-turn-events.js?v=2"></script>
+  <script src="/js/ws-turn-events.js?v=3"></script>
   <script src="/js/a2ui.js?v=5"></script>
   <script src="/js/markdown.js?v=29"></script>
   <script src="/js/image-lightbox.js?v=1"></script>
   <script src="/js/composer.js?v=45"></script>
   <script src="/js/prompt-suggestions.js?v=4"></script>
-  <script src="/js/rooms-ui.js?v=44"></script>
+  <script src="/js/rooms-ui.js?v=45"></script>
   <script src="/js/room-config-bar.js?v=1"></script>
   <script src="/js/topbar-customizer.js?v=3"></script>
-  <script src="/js/thread-panel.js?v=1"></script>
+  <script src="/js/running-tasks-ui.js?v=1"></script>
+  <script src="/js/thread-panel.js?v=2"></script>
   <script src="/js/pwa-shortcut-modal.js?v=1"></script>
   <script src="/js/messages-subagent-parse.js?v=1"></script>
-  <script src="/js/messages-subagents.js?v=4"></script>
+  <script src="/js/messages-subagents.js?v=5"></script>
   <script src="/js/messages-actions.js?v=16"></script>
   <script src="/js/user-nav-rail.js?v=6"></script>
   <script src="/js/messages-context-menu.js?v=3"></script>
   <script src="/js/messages.js?v=51"></script>
   <script src="/js/messages-flat-timeline.js?v=4"></script>
-  <script src="/js/messages-flat-render.js?v=1"></script>
+  <script src="/js/messages-flat-render.js?v=2"></script>
   <script src="/js/messages-turn-groups.js?v=1"></script>
   <script src="/js/messages-turns.js?v=10"></script>
   <script src="/js/chat-search.js?v=6"></script>

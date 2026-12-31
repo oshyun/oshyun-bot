@@ -403,6 +403,12 @@ function renderMasterSubtaskTree(masterChildRooms) {
     const timeCls = isRecentLabel(relTime) ? 'sb-tree-time is-recent' : 'sb-tree-time';
     const timeTitle = fullTime ? `최근 활동: ${escapeHtml(fullTime)}` : '';
     const pinBtnLabel = isPinned ? '고정 해제' : '상단 고정';
+    const runningStartMs = (isRunning && typeof getTaskStartMs === 'function')
+      ? getTaskStartMs(r.id, r.updatedAt || r.createdAt)
+      : 0;
+    const runningElapsedHtml = (isRunning && runningStartMs > 0 && typeof formatTaskElapsed === 'function')
+      ? `<span class="sb-running-elapsed" data-rt-timer-room="${safeId}" data-rt-start="${runningStartMs}">${escapeHtml(formatTaskElapsed(runningStartMs))}</span>`
+      : (relTime ? `<span class="${timeCls}"${timeTitle ? ` title="${timeTitle}"` : ''}>${escapeHtml(relTime)}</span>` : '');
 
     return `
       <div class="${wrapCls}" data-room-id="${safeId}">
@@ -418,8 +424,8 @@ function renderMasterSubtaskTree(masterChildRooms) {
               ${isPinned ? `<button type="button" class="sb-pin-indicator is-pinned" onclick="togglePinRoom(event, '${safeId}')" title="고정됨 (클릭 시 해제)" aria-label="고정됨">${pinSvg}</button>` : ''}
               <span class="sb-tree-title">${escapeHtml(r.title || '대화')}</span>
               <span class="sb-tree-right">
-                ${isRunning ? '<span class="run-spinner" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
-                ${relTime ? `<span class="${timeCls}"${timeTitle ? ` title="${timeTitle}"` : ''}>${escapeHtml(relTime)}</span>` : ''}
+                ${isRunning ? '<span class="rt-pulse-dot" role="status" aria-label="실행 중"></span>' : (isUnread ? '<span class="sb-tree-dot"></span>' : '')}
+                ${runningElapsedHtml}
                 <button type="button" class="sb-tree-pin-btn ${isPinned ? 'is-pinned' : ''}" onclick="togglePinRoom(event, '${safeId}')" title="${pinBtnLabel}" aria-label="${pinBtnLabel}">${isPinned ? unpinSvg : pinSvg}</button>
                 <button type="button" class="sb-tree-del-btn" onclick="event.stopPropagation();deleteRoom(event, '${safeId}')" title="삭제">✕</button>
               </span>
