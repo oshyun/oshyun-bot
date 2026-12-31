@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
 import android.util.TypedValue
 import android.view.Gravity
@@ -27,6 +28,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -140,13 +142,29 @@ class MainActivity : AppCompatActivity() {
             cameraPhotoFile = null
             cameraPhotoUri = null
 
-            val uris = if (result.resultCode == Activity.RESULT_OK) {
-                extractFileChooserUris(result.resultCode, result.data, capturedFile, capturedUri)
-            } else {
+            if (result.resultCode != Activity.RESULT_OK) {
                 runCatching { capturedFile?.delete() }
-                null
+                callback.onReceiveValue(null)
+                return@registerForActivityResult
             }
-            callback.onReceiveValue(uris)
+
+            val rawUris = extractFileChooserUris(result.resultCode, result.data, capturedFile, capturedUri)
+            if (rawUris.isNullOrEmpty()) {
+                callback.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+
+            // 외부 content:// URI 임시 권한 만료·WebView FD 재오픈 실패 방지를 위해 앱 cacheDir로 선복사
+            lifecycleScope.launch {
+                val cachedUris = withContext(Dispatchers.IO) {
+                    copyFileChooserUrisToCache(rawUris, capturedUri)
+                }
+                if (isDestroyed || isFinishing) {
+                    callback.onReceiveValue(null)
+                } else {
+                    callback.onReceiveValue(cachedUris)
+                }
+            }
         }
 
     private val speechLauncher =
@@ -435,6 +453,7 @@ class MainActivity : AppCompatActivity() {
                     if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
 
                 val extraIntents = mutableListOf<Intent>()
@@ -772,6 +791,91 @@ class MainActivity : AppCompatActivity() {
             collected.add(capturedUri)
         }
         return if (collected.isNotEmpty()) collected.toTypedArray() else null
+    }
+
+    private fun copyFileChooserUrisToCache(
+        rawUris: Array<Uri>,
+        capturedUri: Uri?,
+    ): Array<Uri> {
+        val pickedRoot = File(cacheDir, "picked").apply { mkdirs() }
+        pruneOldCacheEntries(pickedRoot, maxAgeMs = 24L * 60L * 60L * 1000L)
+        pruneOldCacheEntries(File(cacheDir, "camera"), maxAgeMs = 24L * 60L * 60L * 1000L)
+
+        val batchTs = System.currentTimeMillis()
+        val resolved = ArrayList<Uri>(rawUris.size)
+        rawUris.forEachIndexed { idx, uri ->
+            if (capturedUri != null && uri == capturedUri) {
+                resolved.add(uri)
+                return@forEachIndexed
+            }
+            val copied = copySingleUriToPickedCache(uri, pickedRoot, batchTs, idx)
+            resolved.add(copied ?: uri)
+        }
+        return resolved.toTypedArray()
+    }
+
+    private fun copySingleUriToPickedCache(
+        uri: Uri,
+        pickedRoot: File,
+        batchTs: Long,
+        index: Int,
+    ): Uri? {
+        return try {
+            val displayName = resolveSafePickedFileName(uri, batchTs, index)
+            val slotDir = File(pickedRoot, "${batchTs}_$index").apply { mkdirs() }
+            val destFile = File(slotDir, displayName)
+            contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            } ?: return null
+            if (!destFile.exists() || destFile.length() <= 0L) {
+                runCatching { destFile.delete() }
+                return null
+            }
+            FileProvider.getUriForFile(
+                this,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                destFile
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveSafePickedFileName(uri: Uri, batchTs: Long, index: Int): String {
+        var rawName = ""
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) rawName = c.getString(nameIdx).orEmpty().trim()
+                }
+            }
+        }
+        val cleanName = rawName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._가-힣 -]"), "_")
+            .trim()
+        if (cleanName.isNotEmpty() && cleanName != "." && cleanName != "..") {
+            return cleanName
+        }
+        val mime = contentResolver.getType(uri).orEmpty()
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            ?.takeIf { it.isNotBlank() }
+            ?: "jpg"
+        return "picked_${batchTs}_$index.$ext"
+    }
+
+    private fun pruneOldCacheEntries(dir: File, maxAgeMs: Long) {
+        if (!dir.exists() || !dir.isDirectory) return
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        dir.listFiles()?.forEach { child ->
+            if (child.lastModified() in 1 until cutoff) {
+                runCatching { child.deleteRecursively() }
+            }
+        }
     }
 
     private fun buildCameraCaptureIntent(): Intent? {

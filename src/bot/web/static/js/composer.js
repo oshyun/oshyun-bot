@@ -24,6 +24,32 @@ function handleFileSelect(e) {
   }
 }
 
+function snapshotAttachmentFile(att) {
+  if (!att || !att.file || typeof att.file.arrayBuffer !== 'function') {
+    return Promise.resolve(att ? att.file : null);
+  }
+  const origFile = att.file;
+  const origName = att.name || origFile.name || 'file';
+  const origType = att.type || origFile.type || 'application/octet-stream';
+  return origFile.arrayBuffer().then((buf) => {
+    const blob = new Blob([buf], { type: origType });
+    try {
+      att.file = new File([blob], origName, {
+        type: origType,
+        lastModified: origFile.lastModified || Date.now(),
+      });
+    } catch (_) {
+      att.file = blob;
+    }
+    att.size = buf.byteLength || att.size;
+    att.snapshotted = true;
+    return att.file;
+  }).catch((err) => {
+    console.warn('[Attachment Snapshot Fallback]', origName, err);
+    return origFile;
+  });
+}
+
 function addAttachmentFiles(files) {
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
@@ -32,13 +58,18 @@ function addAttachmentFiles(files) {
       /\.(png|jpe?g|gif|webp|bmp|heic|heif|svg)$/i.test(file.name || '')
     );
     const previewUrl = isImageFile ? URL.createObjectURL(file) : '';
-    pendingAttachments.push({
+    const entry = {
       file: file,
       name: file.name,
       size: file.size,
       type: file.type || 'application/octet-stream',
       previewUrl: previewUrl,
-    });
+      snapshotted: false,
+      uploadedRecord: null,
+      _snapshotPromise: null,
+    };
+    entry._snapshotPromise = snapshotAttachmentFile(entry);
+    pendingAttachments.push(entry);
   }
   renderComposerAttachments();
   updateSendButtonState();
@@ -114,25 +145,111 @@ function renderComposerAttachments() {
   wrap.innerHTML = longPasteHtml + attHtml;
 }
 
+const ATTACHMENT_UPLOAD_TIMEOUT_MS = 30000;
+const ATTACHMENT_UPLOAD_MAX_ATTEMPTS = 3;
+const ATTACHMENT_UPLOAD_RETRY_BASE_MS = 800;
+
+function isRetryableUploadError(err, statusCode) {
+  if (typeof statusCode === 'number') {
+    return statusCode === 408 || statusCode === 429 || statusCode >= 500;
+  }
+  if (!err) return false;
+  if (err.name === 'AbortError' || err.name === 'TypeError') return true;
+  const msg = String(err.message || err).toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out')
+  );
+}
+
+async function uploadSingleAttachmentWithRetry(att, index, totalCount) {
+  if (att.uploadedRecord) return att.uploadedRecord;
+  if (att._snapshotPromise) {
+    await att._snapshotPromise;
+  }
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= ATTACHMENT_UPLOAD_MAX_ATTEMPTS; attempt++) {
+    const formData = new FormData();
+    formData.append('file', att.file, att.name);
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller
+      ? setTimeout(() => controller.abort(), ATTACHMENT_UPLOAD_TIMEOUT_MS)
+      : null;
+
+    let statusCode = null;
+    try {
+      const resp = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+      });
+      statusCode = resp.status;
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        const httpErr = new Error(`파일 업로드 실패 (HTTP ${resp.status}): ${errText}`);
+        if (attempt < ATTACHMENT_UPLOAD_MAX_ATTEMPTS && isRetryableUploadError(httpErr, statusCode)) {
+          lastErr = httpErr;
+        } else {
+          throw httpErr;
+        }
+      } else {
+        const data = await resp.json();
+        if (!data.ok || !Array.isArray(data.files) || !data.files.length) {
+          throw new Error(data.error || '파일 업로드 처리 오류');
+        }
+        att.uploadedRecord = data.files[0];
+        return att.uploadedRecord;
+      }
+    } catch (err) {
+      const isAbort = err && err.name === 'AbortError';
+      lastErr = isAbort
+        ? new Error(`파일 업로드 시간 초과 (${Math.round(ATTACHMENT_UPLOAD_TIMEOUT_MS / 1000)}초)`)
+        : err;
+      if (attempt >= ATTACHMENT_UPLOAD_MAX_ATTEMPTS || !isRetryableUploadError(err, statusCode)) {
+        if (typeof reportClientError === 'function') {
+          reportClientError('ATTACHMENT_UPLOAD_FAILURE', lastErr, {
+            fileName: att.name,
+            fileSize: att.size,
+            fileType: att.type,
+            snapshotted: Boolean(att.snapshotted),
+            fileIndex: index + 1,
+            totalFiles: totalCount,
+            attempts: attempt,
+            statusCode: statusCode,
+          });
+        }
+        throw lastErr;
+      }
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+    }
+
+    if (typeof showToast === 'function') {
+      showToast(`첨부파일 재시도 중… (${attempt}/${ATTACHMENT_UPLOAD_MAX_ATTEMPTS - 1})`);
+    }
+    const backoffMs = ATTACHMENT_UPLOAD_RETRY_BASE_MS * Math.pow(2, attempt - 1);
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
+  }
+
+  throw lastErr || new Error('파일 업로드 실패');
+}
+
 async function uploadPendingAttachments() {
   if (!pendingAttachments.length) return [];
-  const formData = new FormData();
-  for (const att of pendingAttachments) {
-    formData.append('file', att.file, att.name);
+  const uploaded = [];
+  const total = pendingAttachments.length;
+  for (let i = 0; i < total; i++) {
+    const rec = await uploadSingleAttachmentWithRetry(pendingAttachments[i], i, total);
+    uploaded.push(rec);
   }
-  const resp = await fetch('/api/upload', {
-    method: 'POST',
-    body: formData,
-  });
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`파일 업로드 실패 (HTTP ${resp.status}): ${errText}`);
-  }
-  const data = await resp.json();
-  if (!data.ok || !data.files) {
-    throw new Error(data.error || '파일 업로드 처리 오류');
-  }
-  return data.files;
+  return uploaded;
 }
 
 function getRawChatInputTypedText(input) {

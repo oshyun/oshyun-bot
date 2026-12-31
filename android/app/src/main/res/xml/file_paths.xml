@@ -6,4 +6,7 @@
     <cache-path
         name="camera"
         path="camera/" />
+    <cache-path
+        name="picked"
+        path="picked/" />
 </paths>
