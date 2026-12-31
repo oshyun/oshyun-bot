@@ -520,6 +520,19 @@ class TestAuditFixBackendCore(unittest.IsolatedAsyncioTestCase):
                 content = f.read()
             self.assertIn("[전부 다 수정]", content)
 
+    # 16. AGENTS.md 불만·교정 피드백 재발 방지 규칙 존재 확인
+    def test_16_agents_md_contains_feedback_prevention_rule(self) -> None:
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        for rel in (
+            "src/bot/instructions/common/AGENTS.md",
+            "src/bot/instructions/orchestrator/AGENTS.md",
+            "src/bot/instructions/expert_vault/AGENTS.md",
+        ):
+            with open(os.path.join(root, rel), "r", encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("재발 방지", content)
+            self.assertIn("교정 피드백", content)
+
 
 if __name__ == "__main__":
     unittest.main()

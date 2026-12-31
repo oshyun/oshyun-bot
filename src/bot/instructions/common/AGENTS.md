@@ -12,6 +12,7 @@
 - **코딩(`AGENT_CODEDIR`)**: 고유 `git worktree`, 단위 테스트, `/simplify`, `main` merge, `./scripts/restart.sh web`(필요 시 `cal`, ACP 미수정 시 인자 없는 `restart.sh` 금지), `git push origin main`. `android/` 변경 시 `./scripts/publish_apk.sh --bump patch --notes "요약"`·`./scripts/check_ota_sync.sh` 필수.
 - **정적 규칙 복사 금지**: 하위 세션은 작업공간 `AGENTS.md`·`rules/`를 자동 로드하므로 동적 목표·요구사항·파라미터만 전달.
 - **온디맨드 메모리**: 과거 문맥이 필요한 경우에만 `session-ctl memory` 조회.
+- **불만·교정 피드백 재발 방지**: 사용자 요청이 에이전트 행동에 대한 불만·반복 지적·교정 피드백이면 단순 사과·답변으로 끝내지 않고, 재발 방지를 위해 관련 지침(`common`/`orchestrator`/도메인 `AGENTS.md`) 또는 메모리에 해당 규칙을 즉시 반영한다(지침 수정은 `__expert_coding__` 위임 또는 담당 워커가 직접 반영).
 - **탐색/안전 (워커 전용)**: 볼트(`_bot/컨텍스트.md` 우선)로 답 가능하면 웹 검색 금지. 예약 확정 이미지·일정은 즉시 `scripts/gcal.py create` 1-Step 등록(성공 후 `status`/`list`/`tail` 재검증, 명시 요청 없는 `할일.md`·`컨텍스트.md` 편집·Git 커밋 금지, 실패 시 소스 열람·인라인 스크립트 없이 오류 즉시 보고). Python `subprocess` `shell=True` 금지(인자 리스트/`shlex.quote()`/`json.dump()`).
 
 ## 2. 계층 귀속 & 모델 배정
