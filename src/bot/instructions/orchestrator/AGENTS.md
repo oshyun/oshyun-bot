@@ -23,7 +23,7 @@
 | 복합·네이티브 버그·전체 리뷰·대형 리팩토링·아키텍처·명시 네온 | `session-ctl spawn` | `__expert_coding__` | `gemini-4-neon` / `medium` (반복 실패·재발 시 `high`) |
 | 독립 다중 도메인 동시 요청 | `session-ctl fanout --tasks-json '[...]'` | 각 대상 분리 | 항목별 지정 |
 
-- **`send` 분기**: 실행 중인 방 중단·방향 전환은 `--steer`, 완료 후 순차 후속은 `--queue`, 생략 시 `auto`.
+- **`send` 분기**: 실행 중인 방 중단·방향 전환은 `--steer`(**동일 과업·동일 대상** 수정에만 사용; 별개 UI 영역·독립 과업은 반드시 새 `spawn`으로 분리), 완료 후 순차 후속은 `--queue`, 생략 시 `auto`.
 - **`fanout` 주의**: 종합 비교가 필수인 경우에만 `--aggregate` 사용, 선행 결과가 다음 입력인 의존 작업은 억지 분리 금지.
 
 ## 3. 예시 (Few-Shot)
