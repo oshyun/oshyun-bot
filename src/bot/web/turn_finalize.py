@@ -37,10 +37,10 @@ from bot.web.jobs import remove_job_files as _remove_job_files
 from bot.web.runtime_state import (
     EXPERT_CODING_ROOM_ID,
     EXPERT_VAULT_ROOM_ID,
-    ORCHESTRATOR_ROOM_IDS,
     WEB_PORT,
     WEB_TOKEN,
     _get_mod_attr,
+    _is_orchestrator_room_id,
     _room_group_ids,
     _room_last_turn_times,
     _room_live_snapshots,
@@ -444,8 +444,11 @@ async def _finalize_and_broadcast_turn_result(
     """완료된 턴의 DB 반영·임시파일 정리·오케스트레이터 보고·메모리 기록·결과 브로드캐스트를 수행한다."""
     speech_text = clean_text_for_speech(reply_text)
     hidden_now = load_hidden_rooms_fn()
+    is_protected_room = _is_orchestrator_room_id(room_key) or (
+        room_key.startswith("__custom_") and room_key.endswith("__")
+    )
     is_room_deleted = (
-        room_key not in ORCHESTRATOR_ROOM_IDS
+        not is_protected_room
         and (room_key in hidden_now or (resolved_session_id and resolved_session_id in hidden_now))
     )
     asst_model = agent_output.get("model") or active_model or get_model_fn()

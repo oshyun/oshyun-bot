@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import sys
@@ -13,17 +14,43 @@ import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 from bot.core.bot_logger import logger, vault_log
 from bot.engine.agent_engine import clear_session, delete_session_files, kill_job
+from bot.web.jobs import remove_job_files
 from bot.web.rooms_storage import (
     CORE_ORCHESTRATOR_ROOM_ID,
-    ORCHESTRATOR_ROOM_IDS,
     _get_room_chat_file,
     _is_orchestrator_room_id,
     _save_hidden_rooms,
 )
-from bot.web.runtime_state import _get_mod_attr, get_master_supervisor
+from bot.web.runtime_state import (
+    _get_mod_attr,
+    _room_group_ids,
+    _room_last_turn_times,
+    _room_session_ids,
+    clear_room_live_runtime,
+    get_master_supervisor,
+)
 
 _RE_DELETED_TASK_ID = re.compile(r"\b(mt-[0-9a-f]{6,12}|task_[0-9a-zA-Z_]+)\b")
 _RE_DELETED_ROOM_ID = re.compile(r"\b(room-\d+-[0-9a-f]+)\b")
+
+_TRUE_STRINGS = frozenset({"1", "true", "yes", "on"})
+_FALSE_STRINGS = frozenset({"0", "false", "no", "off"})
+
+
+def _parse_positive_int(raw_val: Any) -> int | None:
+    """불리언·비정수 실수를 배제하고 양의 정수만 안전하게 파싱한다."""
+    if isinstance(raw_val, bool) or raw_val is None:
+        return None
+    if isinstance(raw_val, float):
+        if not math.isfinite(raw_val) or not raw_val.is_integer():
+            return None
+        n = int(raw_val)
+    else:
+        try:
+            n = int(raw_val)
+        except (TypeError, ValueError):
+            return None
+    return n if n > 0 else None
 
 
 def _parse_int_list(raw_val: Any) -> list[int]:
@@ -31,19 +58,75 @@ def _parse_int_list(raw_val: Any) -> list[int]:
     if not isinstance(raw_val, list):
         return out
     for x in raw_val:
-        try:
-            n = int(x)
-            if n > 0 and n not in out:
-                out.append(n)
-        except (TypeError, ValueError):
-            continue
+        n = _parse_positive_int(x)
+        if n is not None and n not in out:
+            out.append(n)
     return out
+
+
+def _parse_bool_flag(raw_val: Any, *, default: bool | None = None) -> bool | None:
+    """JSON/쿼리 불리언 값을 안전하게 파싱한다 ('false'/'0' 문자열 오판 방지)."""
+    if raw_val is None:
+        return default
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, (int, float)):
+        if isinstance(raw_val, float) and not math.isfinite(raw_val):
+            return default
+        return bool(raw_val)
+    if isinstance(raw_val, str):
+        norm = raw_val.strip().lower()
+        if norm in _TRUE_STRINGS:
+            return True
+        if norm in _FALSE_STRINGS:
+            return False
+        return default
+    return bool(raw_val)
+
+
+async def _read_optional_json_dict(request: web.Request) -> dict[str, Any]:
+    """선택적 JSON 본문을 dict로 파싱한다(빈 본문·비객체·파싱 오류 시 빈 dict 반환)."""
+    try:
+        raw_payload = await request.json()
+    except Exception as exc:
+        logger.debug("[rooms_lifecycle] 선택적 JSON 본문 파싱 생략: %s", exc)
+        return {}
+    return raw_payload if isinstance(raw_payload, dict) else {}
+
+
+def _poke_supervisor_safe() -> Any:
+    """마스터 슈퍼바이저가 활성 상태면 상태 갱신을 안전하게 알리고 인스턴스를 반환한다."""
+    try:
+        supervisor = get_master_supervisor()
+        if supervisor is not None:
+            supervisor.poke()
+        return supervisor
+    except Exception as exc:
+        logger.debug("[rooms_lifecycle] 마스터 슈퍼바이저 poke 생략: %s", exc)
+        return None
+
+
+def _resolve_archive_flag(payload: dict[str, Any], *, default: bool) -> bool:
+    """아카이브 요청 payload에서 isArchived/archive 플래그를 일관 파싱한다."""
+    for key in ("isArchived", "archive"):
+        if key in payload:
+            parsed = _parse_bool_flag(payload[key], default=default)
+            return default if parsed is None else parsed
+    return default
+
+
+def _is_protected_orchestrator_room_id(room_id: str | None) -> bool:
+    """마스터·전문가·등록 커스텀 에이전트 및 `__custom_*__` 패턴 방 여부를 일관 판별한다."""
+    clean = str(room_id or "").strip()
+    if not clean:
+        return False
+    return _is_orchestrator_room_id(clean) or (clean.startswith("__custom_") and clean.endswith("__"))
 
 
 def _collect_memory_agent_scopes(actual_room_id: str, room_rec: dict[str, Any] | None) -> list[str]:
     """메시지 삭제 시 정리 대상이 되는 에이전트 메모리 스코프 목록을 수집한다."""
     scopes: list[str] = []
-    if _is_orchestrator_room_id(actual_room_id):
+    if _is_protected_orchestrator_room_id(actual_room_id):
         scopes.append(actual_room_id)
     parent_aid = str((room_rec or {}).get("parentAgentId") or "").strip()
     if not parent_aid and (room_rec or {}).get("isOrchestratorChild"):
@@ -58,7 +141,7 @@ def _collect_memory_agent_scopes(actual_room_id: str, room_rec: dict[str, Any] |
         cfg = agent_configs.get_agent_config(cur)
         cur = str((cfg or {}).get("parentAgentId") or "").strip() if isinstance(cfg, dict) else ""
     origin_aid = str((room_rec or {}).get("originRoomId") or "").strip()
-    if origin_aid and origin_aid not in visited and _is_orchestrator_room_id(origin_aid):
+    if origin_aid and origin_aid not in visited and _is_protected_orchestrator_room_id(origin_aid):
         scopes.append(origin_aid)
     if "master" not in scopes:
         scopes.append("master")
@@ -101,6 +184,172 @@ def _collect_delete_targets(request: web.Request, payload: dict[str, Any]) -> tu
     return target_room_ids, target_session_ids, room_id, session_id
 
 
+def _resolve_delete_targets(
+    current_chat_db: Any,
+    norm_rids: list[str],
+    norm_sids: list[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """삭제 대상 키를 DB와 대조해 전체 키, 보호 오케스트레이터 방 ID, 실제 삭제 가능 키로 분류한다.
+
+    오케스트레이터 방에 귀속된 sessionId가 hidden_rooms / delete_room / master_tasks.deleted_rooms 로
+    새어나가지 않도록 함께 보호 집합에 포함한다.
+    """
+    protected_orch_rids: list[str] = []
+    protected_keys: set[str] = set()
+
+    def _mark_protected_orch(orch_rid: str, *associated_keys: str) -> None:
+        if orch_rid and orch_rid not in protected_orch_rids:
+            protected_orch_rids.append(orch_rid)
+        if orch_rid:
+            protected_keys.add(orch_rid)
+        for ak in associated_keys:
+            if ak:
+                protected_keys.add(ak)
+
+    for key in list(dict.fromkeys(norm_rids + norm_sids)):
+        key_is_orch = _is_protected_orchestrator_room_id(key)
+        if key_is_orch:
+            _mark_protected_orch(key)
+        try:
+            row = current_chat_db.get_room(key)
+        except Exception as exc:
+            logger.debug("[rooms_lifecycle] 삭제 대상 방 DB 조회 실패 (%s): %s", key, exc)
+            row = None
+        if not row:
+            continue
+        db_rid = str(row.get("id") or "").strip()
+        db_sid = str(row.get("sessionId") or "").strip()
+        if db_rid and db_rid not in norm_rids:
+            norm_rids.append(db_rid)
+        if db_sid and db_sid not in norm_sids:
+            norm_sids.append(db_sid)
+        if key_is_orch or (db_rid and _is_protected_orchestrator_room_id(db_rid)):
+            _mark_protected_orch(db_rid or key, key, db_sid)
+
+    all_target_keys = list(dict.fromkeys(norm_rids + norm_sids))
+    for key in all_target_keys:
+        if _is_protected_orchestrator_room_id(key):
+            _mark_protected_orch(key)
+    deletable_keys = [k for k in all_target_keys if k not in protected_keys]
+    return all_target_keys, protected_orch_rids, deletable_keys
+
+
+def _stop_jobs_for_deleted_targets(
+    target_set: set[str],
+    load_jobs_fn: Any,
+    remove_job_fn: Any,
+) -> None:
+    """삭제 대상 방·세션에 연결된 활성 job 프로세스·임시파일·레코드를 안전하게 종료/제거한다."""
+    if not (load_jobs_fn and remove_job_fn and target_set):
+        return
+    try:
+        jobs_data = load_jobs_fn()
+    except Exception as exc:
+        logger.warning("[rooms_lifecycle] web_jobs 로드 실패: %s", exc)
+        return
+    if not isinstance(jobs_data, dict):
+        return
+
+    kill_job_fn = _get_mod_attr("kill_job", kill_job)
+    for jid, jrec in list(jobs_data.items()):
+        if not isinstance(jrec, dict):
+            continue
+        j_rid = str(jrec.get("room_id") or "").strip()
+        j_sid = str(jrec.get("session_id") or "").strip()
+        if not ((j_rid and j_rid in target_set) or (j_sid and j_sid in target_set)):
+            continue
+        j_pid = jrec.get("pid")
+        if j_pid:
+            try:
+                kill_job_fn(j_pid)
+            except Exception as exc:
+                logger.warning("[rooms_lifecycle] 삭제 대상 job PID 종료 실패 (job=%s, pid=%s): %s", jid, j_pid, exc)
+        remove_job_files(jrec.get("out_file"), jrec.get("err_file"))
+        try:
+            remove_job_fn(jid)
+        except Exception as exc:
+            logger.warning("[rooms_lifecycle] web_jobs 레코드 제거 실패 (job=%s): %s", jid, exc)
+
+
+def _cleanup_deleted_room_storage(
+    *,
+    current_chat_db: Any,
+    deletable_keys: list[str],
+    protected_orch_rids: list[str],
+    active_clear_fn: Any,
+    server_mod: Any,
+) -> None:
+    """삭제 가능 방은 영구 삭제·숨김·원장/레거시 정리를, 보호 오케스트레이터 방은 세션 리셋만 수행한다."""
+    from bot.web.orchestrator_state import _resolve_agent_reset_meta
+
+    if deletable_keys:
+        save_hidden_fn = _get_mod_attr("_save_hidden_rooms", _save_hidden_rooms)
+        save_hidden_fn(deletable_keys)
+
+    for orch_rid in protected_orch_rids:
+        ns, _, _ = _resolve_agent_reset_meta(orch_rid)
+        active_clear_fn(ns=ns)
+        _room_session_ids.pop(orch_rid, None)
+        if server_mod and hasattr(server_mod, "_room_session_ids"):
+            server_mod._room_session_ids.pop(orch_rid, None)
+        if hasattr(current_chat_db, "update_room"):
+            try:
+                current_chat_db.update_room(orch_rid, clear_session_id=True)
+            except Exception as exc:
+                logger.debug("[rooms_lifecycle] 오케스트레이터 방 sessionId 초기화 생략 (%s): %s", orch_rid, exc)
+
+    if deletable_keys:
+        try:
+            if len(deletable_keys) == 1:
+                current_chat_db.delete_room(deletable_keys[0], hard_delete=True)
+            else:
+                current_chat_db.delete_rooms_bulk(deletable_keys, hard_delete=True)
+        except Exception as exc:
+            logger.warning("[chat_db] 대화방 삭제 실패: %s", exc)
+
+        try:
+            import bot.master.master_tasks as master_tasks
+            master_tasks.handle_rooms_deleted(deletable_keys)
+        except Exception as exc:
+            logger.warning("[rooms_lifecycle] 삭제 방 원장 정리 실패: %s", exc)
+
+        get_chat_file_fn = _get_mod_attr("_get_room_chat_file", _get_room_chat_file)
+        for rid in deletable_keys:
+            chat_file = get_chat_file_fn(rid)
+            if os.path.isfile(chat_file):
+                try:
+                    os.remove(chat_file)
+                except OSError as exc:
+                    logger.debug("[rooms_lifecycle] 레거시 채팅 파일 삭제 실패 (%s): %s", chat_file, exc)
+
+    if deletable_keys or protected_orch_rids:
+        _poke_supervisor_safe()
+
+
+def _delete_session_files_safe(
+    active_del_files_fn: Any,
+    session_id: str | None,
+    norm_sids: list[str],
+) -> dict[str, Any]:
+    """세션 파일 삭제 호출을 예외 안전하게 실행하고 기존 반환 계약 형식을 유지한다."""
+    def _call_one(sid: str) -> Any:
+        try:
+            return active_del_files_fn(sid)
+        except Exception as exc:
+            logger.warning("[rooms_lifecycle] 세션 파일 삭제 실패 (sid=%s): %s", sid, exc)
+            return {"deleted": False, "error": str(exc)}
+
+    if len(norm_sids) > 1:
+        del_results = [_call_one(sid) for sid in norm_sids if sid]
+        all_ok = all(not (isinstance(r, dict) and r.get("deleted") is False) for r in del_results)
+        return {"deleted": all_ok, "count": len(del_results), "details": del_results}
+    if session_id:
+        return _call_one(session_id)
+    if norm_sids:
+        return _call_one(norm_sids[0])
+    return {"deleted": True}
+
+
 async def delete_rooms_and_sessions(
     *,
     target_room_ids: list[str] | None = None,
@@ -116,8 +365,6 @@ async def delete_rooms_and_sessions(
     vault_log_fn: Any = None,
 ) -> dict[str, Any]:
     """REST / WebSocket 공용 대화방·세션 삭제 및 정리 로직."""
-    from bot.web.orchestrator_state import _resolve_agent_reset_meta
-
     norm_rids: list[str] = []
     for rid in ([room_id] if room_id else []) + list(target_room_ids or []):
         crid = str(rid or "").strip()
@@ -130,20 +377,9 @@ async def delete_rooms_and_sessions(
             norm_sids.append(csid)
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
-    for key in list(dict.fromkeys(norm_rids + norm_sids)):
-        try:
-            row = current_chat_db.get_room(key)
-            if row:
-                db_rid = str(row.get("id") or "").strip()
-                db_sid = str(row.get("sessionId") or "").strip()
-                if db_rid and db_rid not in norm_rids:
-                    norm_rids.append(db_rid)
-                if db_sid and db_sid not in norm_sids:
-                    norm_sids.append(db_sid)
-        except Exception:
-            pass
-
-    all_target_keys = list(dict.fromkeys(norm_rids + norm_sids))
+    all_target_keys, protected_orch_rids, deletable_keys = _resolve_delete_targets(
+        current_chat_db, norm_rids, norm_sids
+    )
     target_set = set(all_target_keys)
 
     active_cancel_fn = cancel_run_fn or _get_mod_attr("cancel_active_run", None)
@@ -154,81 +390,31 @@ async def delete_rooms_and_sessions(
     active_vlog_fn = vault_log_fn or _get_mod_attr("vault_log", vault_log)
     load_jobs_fn = _get_mod_attr("_load_web_jobs", None)
     remove_job_fn = _get_mod_attr("_remove_web_job", None)
-    mod = sys.modules.get("bot.web.server")
+    server_mod = sys.modules.get("bot.web.server")
 
     for k in all_target_keys:
         if active_cancel_fn:
-            active_cancel_fn(k)
-        if mod and hasattr(mod, "_room_session_ids"):
-            mod._room_session_ids.pop(k, None)
-
-    if load_jobs_fn and remove_job_fn:
-        jobs_data = load_jobs_fn()
-        for jid, jrec in list(jobs_data.items()):
-            if not isinstance(jrec, dict):
-                continue
-            j_rid = str(jrec.get("room_id") or "").strip()
-            j_sid = str(jrec.get("session_id") or "").strip()
-            if (j_rid and j_rid in target_set) or (j_sid and j_sid in target_set):
-                j_pid = jrec.get("pid")
-                if j_pid:
-                    kill_job_fn = _get_mod_attr("kill_job", kill_job)
-                    kill_job_fn(j_pid)
-                remove_job_fn(jid)
-
-    hideable_keys = [k for k in all_target_keys if not _is_orchestrator_room_id(k)]
-    if hideable_keys:
-        save_hidden_fn = _get_mod_attr("_save_hidden_rooms", _save_hidden_rooms)
-        save_hidden_fn(hideable_keys)
-
-    for k in all_target_keys:
-        if _is_orchestrator_room_id(k):
-            ns, _, _ = _resolve_agent_reset_meta(k)
-            active_clear_fn(ns=ns)
-            if mod and hasattr(mod, "_room_session_ids"):
-                mod._room_session_ids.pop(k, None)
-
-    deletable_keys = [k for k in all_target_keys if not _is_orchestrator_room_id(k)]
-    if deletable_keys:
-        try:
-            if len(deletable_keys) == 1:
-                current_chat_db.delete_room(deletable_keys[0], hard_delete=True)
-            else:
-                current_chat_db.delete_rooms_bulk(deletable_keys, hard_delete=True)
-        except Exception as exc:
-            logger.warning("[chat_db] 대화방 삭제 실패: %s", exc)
-
-        try:
-            import bot.master.master_tasks as master_tasks
-            master_tasks.handle_rooms_deleted(all_target_keys)
-        except Exception:
-            pass
-
-        try:
-            supervisor = get_master_supervisor()
-            if supervisor:
-                supervisor.poke()
-        except Exception:
-            pass
-
-    get_chat_file_fn = _get_mod_attr("_get_room_chat_file", _get_room_chat_file)
-    for rid in all_target_keys:
-        chat_file = get_chat_file_fn(rid)
-        if os.path.isfile(chat_file):
             try:
-                os.remove(chat_file)
-            except OSError:
-                pass
+                active_cancel_fn(k)
+            except Exception as exc:
+                logger.warning("[rooms_lifecycle] 삭제 대상 실행 취소 실패 (%s): %s", k, exc)
+        _room_session_ids.pop(k, None)
+        _room_group_ids.pop(k, None)
+        _room_last_turn_times.pop(k, None)
+        clear_room_live_runtime(k)
+        if server_mod and hasattr(server_mod, "_room_session_ids"):
+            server_mod._room_session_ids.pop(k, None)
 
-    if len(norm_sids) > 1:
-        del_results = [active_del_files_fn(sid) for sid in norm_sids if sid]
-        del_result = {"deleted": True, "count": len(del_results), "details": del_results}
-    elif session_id:
-        del_result = active_del_files_fn(session_id)
-    elif norm_sids:
-        del_result = active_del_files_fn(norm_sids[0])
-    else:
-        del_result = {"deleted": True}
+    _stop_jobs_for_deleted_targets(target_set, load_jobs_fn, remove_job_fn)
+    _cleanup_deleted_room_storage(
+        current_chat_db=current_chat_db,
+        deletable_keys=deletable_keys,
+        protected_orch_rids=protected_orch_rids,
+        active_clear_fn=active_clear_fn,
+        server_mod=server_mod,
+    )
+
+    del_result = _delete_session_files_safe(active_del_files_fn, session_id, norm_sids)
 
     deleted_count = max(len(norm_rids), len(norm_sids), len(all_target_keys))
     if active_vlog_fn:
@@ -260,20 +446,14 @@ async def delete_rooms_and_sessions(
         "roomIds": norm_rids,
         "sessionIds": norm_sids,
         "deletedCount": deleted_count,
-        "hidden": True,
+        "hidden": bool(deletable_keys),
         "result": del_result,
     }
 
 
 async def handle_api_delete_session(request: web.Request) -> web.Response:
     """POST /api/session/delete (및 /api/session/batch-delete) — 대화방 삭제 후 SQLite 영구 삭제 및 브로드캐스트."""
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
-
+    payload = await _read_optional_json_dict(request)
     target_room_ids, target_session_ids, room_id, session_id = _collect_delete_targets(request, payload)
     result = await delete_rooms_and_sessions(
         target_room_ids=target_room_ids,
@@ -288,31 +468,23 @@ async def handle_api_delete_session(request: web.Request) -> web.Response:
 async def handle_archive_chat_room(request: web.Request) -> web.Response:
     """POST /api/chat/rooms/{room_id}/archive — 대화방 아카이브(보관) 또는 복원."""
     room_id = request.match_info.get("room_id", "").strip()
-    payload: dict = {}
-    try:
-        raw_payload = await request.json()
-        if isinstance(raw_payload, dict):
-            payload = raw_payload
-    except Exception:
-        pass
+    payload = await _read_optional_json_dict(request)
     if not room_id:
         room_id = str(payload.get("roomId") or "").strip()
     if not room_id:
         return web.json_response({"ok": False, "error": "roomId 가 필요합니다."}, status=400)
 
-    if room_id in ORCHESTRATOR_ROOM_IDS or (room_id.startswith("__custom_") and room_id.endswith("__")):
+    current_chat_db = _get_mod_attr("chat_db", chat_db)
+    existing = current_chat_db.get_room(room_id) if hasattr(current_chat_db, "get_room") else None
+    resolved_room_id = str(existing.get("id") or room_id).strip() if isinstance(existing, dict) else room_id
+
+    if _is_protected_orchestrator_room_id(room_id) or _is_protected_orchestrator_room_id(resolved_room_id):
         return web.json_response({"ok": False, "error": "마스터 및 전문가 에이전트 방은 아카이브할 수 없습니다."}, status=400)
 
-    current_chat_db = _get_mod_attr("chat_db", chat_db)
-    if "isArchived" in payload:
-        is_archived = bool(payload["isArchived"])
-    elif "archive" in payload:
-        is_archived = bool(payload["archive"])
-    else:
-        existing = current_chat_db.get_room(room_id)
-        is_archived = not bool(existing.get("isArchived")) if existing else True
+    default_archived = not bool(existing.get("isArchived")) if isinstance(existing, dict) else True
+    is_archived = _resolve_archive_flag(payload, default=default_archived)
 
-    ok = current_chat_db.archive_room(room_id, is_archived=is_archived)
+    ok = current_chat_db.archive_room(resolved_room_id, is_archived=is_archived)
     if not ok:
         return web.json_response({"ok": False, "error": "방을 찾을 수 없거나 아카이브 갱신 실패(보호 대상 방 등)"}, status=404)
 
@@ -320,28 +492,17 @@ async def handle_archive_chat_room(request: web.Request) -> web.Response:
     if broadcast_fn:
         await broadcast_fn({
             "type": "room_archived",
-            "roomId": room_id,
+            "roomId": resolved_room_id,
             "isArchived": is_archived,
         })
 
-    supervisor = get_master_supervisor()
-    if supervisor is not None:
-        supervisor.poke()
-
-    return web.json_response({"ok": True, "roomId": room_id, "isArchived": is_archived})
+    _poke_supervisor_safe()
+    return web.json_response({"ok": True, "roomId": resolved_room_id, "isArchived": is_archived})
 
 
 async def handle_batch_archive_chat_rooms(request: web.Request) -> web.Response:
     """POST /api/chat/rooms/batch-archive (및 /api/session/batch-archive) — 대화방 일괄 아카이브(보관) 또는 복원."""
-    payload: dict = {}
-    try:
-        raw_payload = await request.json()
-        if isinstance(raw_payload, dict):
-            payload = raw_payload
-    except Exception:
-        pass
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = await _read_optional_json_dict(request)
 
     raw_targets = payload.get("targets") or payload.get("roomIds") or payload.get("sessionIds") or payload.get("rooms") or []
     target_ids: list[str] = []
@@ -362,24 +523,18 @@ async def handle_batch_archive_chat_rooms(request: web.Request) -> web.Response:
     if not target_ids:
         return web.json_response({"ok": False, "error": "보관 대상(targets 또는 roomIds)이 필요합니다."}, status=400)
 
-    if "isArchived" in payload:
-        is_archived = bool(payload["isArchived"])
-    elif "archive" in payload:
-        is_archived = bool(payload["archive"])
-    else:
-        is_archived = True
+    is_archived = _resolve_archive_flag(payload, default=True)
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     eligible_ids: list[str] = []
     for tid in target_ids:
-        if tid in ORCHESTRATOR_ROOM_IDS or (tid.startswith("__custom_") and tid.endswith("__")):
+        if _is_protected_orchestrator_room_id(tid):
             continue
         existing = current_chat_db.get_room(tid) if hasattr(current_chat_db, "get_room") else {"id": tid}
-        if existing:
-            resolved_id = str(existing.get("id") or tid)
-            if resolved_id not in ORCHESTRATOR_ROOM_IDS and not (resolved_id.startswith("__custom_") and resolved_id.endswith("__")):
-                if resolved_id not in eligible_ids:
-                    eligible_ids.append(resolved_id)
+        if isinstance(existing, dict):
+            resolved_id = str(existing.get("id") or tid).strip()
+            if resolved_id and not _is_protected_orchestrator_room_id(resolved_id) and resolved_id not in eligible_ids:
+                eligible_ids.append(resolved_id)
 
     archived_count = current_chat_db.archive_rooms_bulk(eligible_ids, is_archived=is_archived) if eligible_ids else 0
 
@@ -392,41 +547,34 @@ async def handle_batch_archive_chat_rooms(request: web.Request) -> web.Response:
                     "roomId": tid,
                     "isArchived": is_archived,
                 })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("[rooms_lifecycle] 일괄 아카이브 WS 브로드캐스트 실패 (%s): %s", tid, exc)
 
-    supervisor = get_master_supervisor()
-    if supervisor is not None:
-        supervisor.poke()
-
+    _poke_supervisor_safe()
     return web.json_response({
         "ok": True,
         "archivedCount": archived_count,
         "isArchived": is_archived,
         "targets": target_ids,
+        "roomIds": eligible_ids,
     })
 
 
 async def handle_archive_stale_chat_rooms(request: web.Request) -> web.Response:
     """POST /api/chat/rooms/archive-stale — 일정 기간 이상 미사용 유휴 대화방 안전 일괄 보관."""
-    payload: dict = {}
-    try:
-        raw_payload = await request.json()
-        if isinstance(raw_payload, dict):
-            payload = raw_payload
-    except Exception:
-        pass
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = await _read_optional_json_dict(request)
 
+    raw_max_age = payload.get("maxAgeDays", payload.get("olderThanDays", 7.0))
+    if isinstance(raw_max_age, bool):
+        return web.json_response({"ok": False, "error": "maxAgeDays는 숫자여야 합니다."}, status=400)
     try:
-        max_age_days = float(payload.get("maxAgeDays", payload.get("olderThanDays", 7.0)))
+        max_age_days = float(raw_max_age)
     except (TypeError, ValueError):
         return web.json_response({"ok": False, "error": "maxAgeDays는 숫자여야 합니다."}, status=400)
-    if max_age_days < 0:
-        return web.json_response({"ok": False, "error": "maxAgeDays는 0 이상이어야 합니다."}, status=400)
+    if not math.isfinite(max_age_days) or max_age_days < 0:
+        return web.json_response({"ok": False, "error": "maxAgeDays는 0 이상의 유한한 숫자여야 합니다."}, status=400)
 
-    dry_run = bool(payload.get("dryRun", False))
+    dry_run = bool(_parse_bool_flag(payload.get("dryRun"), default=False))
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     live_ids: set[str] = set()
@@ -436,8 +584,8 @@ async def handle_archive_stale_chat_rooms(request: web.Request) -> web.Response:
             rid = str(r.get("id") or "").strip()
             if rid and is_room_busy(rid):
                 live_ids.add(rid)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[rooms_lifecycle] 유휴 보관 대상 스캔 중 활성 방 조회 실패: %s", exc)
 
     res = current_chat_db.archive_stale_rooms(
         max_age_days=max_age_days,
@@ -455,11 +603,9 @@ async def handle_archive_stale_chat_rooms(request: web.Request) -> web.Response:
                         "roomId": tid,
                         "isArchived": True,
                     })
-                except Exception:
-                    pass
-        supervisor = get_master_supervisor()
-        if supervisor is not None:
-            supervisor.poke()
+                except Exception as exc:
+                    logger.warning("[rooms_lifecycle] 유휴 아카이브 WS 브로드캐스트 실패 (%s): %s", tid, exc)
+        _poke_supervisor_safe()
 
     return web.json_response({"ok": True, **res})
 
@@ -467,19 +613,15 @@ async def handle_archive_stale_chat_rooms(request: web.Request) -> web.Response:
 async def handle_api_cancel_room(request: web.Request) -> web.Response:
     """POST /api/chat/room/cancel (및 /api/chat/rooms/{room_id}/cancel) — 실행 중인 응답 취소 REST 폴백 엔드포인트."""
     room_id = request.match_info.get("room_id", "").strip()
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = await _read_optional_json_dict(request)
 
     from bot.web.room_queue import execute_cancel_request
 
+    raw_cancel_all = payload.get("all") if "all" in payload else payload.get("cancelAll")
     res = await execute_cancel_request(
         raw_room_id=room_id or payload.get("roomId") or payload.get("sessionId") or "",
-        cancel_all=bool(payload.get("all") or payload.get("cancelAll")),
-        terminate_session=bool(payload.get("terminateSession", False)),
+        cancel_all=bool(_parse_bool_flag(raw_cancel_all, default=False)),
+        terminate_session=bool(_parse_bool_flag(payload.get("terminateSession"), default=False)),
     )
     return web.json_response(res)
 
@@ -506,9 +648,11 @@ def _extract_deleted_context_signals(
             deleted_sids.add(str(m["sessionId"]).strip())
         if m.get("createdAt") is not None:
             try:
-                timestamps.append(float(m["createdAt"]))
-            except (TypeError, ValueError):
-                pass
+                ts_val = float(m["createdAt"])
+                if math.isfinite(ts_val):
+                    timestamps.append(ts_val)
+            except (TypeError, ValueError) as exc:
+                logger.debug("[rooms_lifecycle] 삭제 메시지 타임스탬프 파싱 생략: %s", exc)
         for st in (m.get("steps") or []):
             if not isinstance(st, dict):
                 continue
@@ -536,6 +680,215 @@ def _extract_deleted_context_signals(
     return deleted_texts, timestamps, extracted_task_ids, child_room_ids, deleted_sids
 
 
+def _check_running_delete_conflict(
+    *,
+    actual_room_id: str,
+    clean_rid: str,
+    clean_ids: list[int],
+    clean_gid: str | None,
+    reset_session: bool | None,
+    msg_by_id: dict[Any, dict[str, Any]],
+) -> tuple[bool, str | None]:
+    """실행 중인 대화방의 활성 메시지·턴·세션과 삭제 요청이 충돌하는지 판별한다."""
+    from bot.web.runtime_state import (
+        _active_agent_pids,
+        _active_watch_tasks,
+        _room_live_snapshots,
+    )
+
+    active_task = _active_watch_tasks.get(actual_room_id) or _active_watch_tasks.get(clean_rid)
+    snap = _room_live_snapshots.get(actual_room_id) or _room_live_snapshots.get(clean_rid)
+    is_room_running = bool(
+        (active_task is not None and not active_task.done())
+        or (actual_room_id in _active_agent_pids)
+        or (clean_rid in _active_agent_pids)
+        or isinstance(snap, dict)
+    )
+    if not is_room_running:
+        return False, None
+
+    active_msg_ids: set[int] = set()
+    snap_gid: str | None = None
+    if isinstance(snap, dict):
+        for k in ("asstMsgId", "userMsgId"):
+            val = _parse_positive_int(snap.get(k))
+            if val is not None:
+                active_msg_ids.add(val)
+        snap_gid = str(snap.get("groupId") or "").strip() or None
+
+    if (
+        not active_msg_ids
+        or (clean_ids and active_msg_ids.intersection(clean_ids))
+        or (clean_gid and (not snap_gid or clean_gid == snap_gid))
+    ):
+        return True, "실행 중인 응답은 삭제할 수 없습니다. 먼저 실행을 중단해 주세요."
+
+    if snap_gid and clean_ids:
+        for mid in clean_ids:
+            msg = msg_by_id.get(mid)
+            msg_gid = str((msg or {}).get("containerId") or (msg or {}).get("groupId") or "").strip() or None
+            if msg_gid and msg_gid == snap_gid:
+                return True, "실행 중인 응답은 삭제할 수 없습니다. 먼저 실행을 중단해 주세요."
+
+    if reset_session is True:
+        return True, "실행 중인 응답이 있어 세션을 초기화할 수 없습니다. 먼저 실행을 중단해 주세요."
+
+    return True, None
+
+
+def _cleanup_deleted_message_side_effects(
+    *,
+    actual_room_id: str,
+    room_rec: dict[str, Any] | None,
+    deleted_ids: list[int],
+    extracted_task_ids: set[str],
+    child_room_ids: set[str],
+    deleted_texts: list[str],
+    timestamps: list[float],
+    remaining_count: int,
+    remaining_msgs: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """DB 커밋 후 원장(master_tasks)·메모리(master_memory) 후처리를 예외 격리해 실행한다."""
+    latest_remaining_asst_text: str | None = None
+    for rm in reversed(remaining_msgs):
+        if rm.get("role") in ("assistant", "model") and str(rm.get("text") or "").strip():
+            latest_remaining_asst_text = str(rm["text"]).strip()
+            break
+    latest_remaining_msg_id = max(
+        (int(rm["id"]) for rm in remaining_msgs if _parse_positive_int(rm.get("id")) is not None),
+        default=None,
+    )
+
+    tasks_res: dict[str, Any] = {}
+    try:
+        import bot.master.master_tasks as master_tasks
+        tasks_res = master_tasks.cleanup_tasks_for_deleted_messages(
+            actual_room_id,
+            deleted_msg_ids=deleted_ids,
+            task_ids=list(extracted_task_ids),
+            deleted_texts=deleted_texts,
+            remaining_count=remaining_count,
+            latest_remaining_asst_text=latest_remaining_asst_text,
+            latest_remaining_msg_id=latest_remaining_msg_id,
+        ) or {}
+        extracted_task_ids.update(tasks_res.get("removedTaskIds") or [])
+    except Exception as exc:
+        logger.warning("[rooms_lifecycle] 메시지 삭제 후 원장 정리 실패 (room=%s): %s", actual_room_id, exc)
+
+    mem_res: dict[str, Any] = {}
+    try:
+        import bot.master.master_memory as master_memory
+        agent_scopes = _collect_memory_agent_scopes(actual_room_id, room_rec)
+        mem_res = master_memory.remove_memories_for_deleted_messages(
+            room_id=actual_room_id,
+            agent_ids=agent_scopes,
+            task_ids=list(extracted_task_ids),
+            child_room_ids=list(child_room_ids),
+            deleted_texts=deleted_texts,
+            timestamps=timestamps,
+            all_messages_deleted=(remaining_count == 0),
+        ) or {}
+    except Exception as exc:
+        logger.warning("[rooms_lifecycle] 메시지 삭제 후 메모리 정리 실패 (room=%s): %s", actual_room_id, exc)
+
+    return tasks_res, mem_res
+
+
+def _apply_message_delete_session_policy(
+    *,
+    current_chat_db: Any,
+    actual_room_id: str,
+    is_orch: bool,
+    session_ns: str,
+    is_room_running: bool,
+    active_sid_before: str | None,
+    deleted_ids: list[int],
+    deleted_sids: set[str],
+    msg_by_id: dict[Any, dict[str, Any]],
+    remaining_count: int,
+    reset_session: bool | None,
+    ws_session_map: dict[str, Any] | None,
+    get_session_fn: Any,
+) -> tuple[bool, str | None]:
+    """메시지 삭제 후 세션 리셋 여부 또는 오염 경고를 결정·적용한다(실행 중 라이브 세션 보호)."""
+    last_before_id = max(
+        (int(m["id"]) for m in msg_by_id.values() if _parse_positive_int(m.get("id")) is not None),
+        default=0,
+    )
+    deleted_latest = bool(last_before_id and last_before_id in deleted_ids)
+    session_affected = bool(active_sid_before) and (
+        remaining_count == 0
+        or deleted_latest
+        or (active_sid_before in deleted_sids)
+        or bool(deleted_ids)
+    )
+
+    if is_room_running:
+        should_reset_session = False
+    elif remaining_count == 0:
+        should_reset_session = True
+    elif reset_session is True:
+        should_reset_session = True
+    elif reset_session is False:
+        should_reset_session = False
+    else:
+        should_reset_session = session_affected
+
+    if should_reset_session:
+        current_chat_db.update_room(actual_room_id, clear_session_id=True)
+        _room_session_ids.pop(actual_room_id, None)
+        if isinstance(ws_session_map, dict):
+            ws_session_map.pop(actual_room_id, None)
+        global_sid = get_session_fn(ns=session_ns)
+        if is_orch or (active_sid_before and global_sid and active_sid_before == global_sid):
+            clear_session_fn = _get_mod_attr("clear_session", clear_session)
+            clear_session_fn(ns=session_ns)
+        return True, None
+
+    if session_affected:
+        if is_room_running:
+            return False, (
+                "현재 응답이 실행 중이어서 기존 AI 세션을 유지했습니다. "
+                "오염 방지를 위해 완료 후 필요 시 새 대화로 전환해 주세요."
+            )
+        return False, (
+            "기존 AI 세션이 유지되어 다음 답변에 삭제된 대화 맥락이 남아 있을 수 있습니다. "
+            "오염 방지를 위해 필요 시 새 대화로 전환해 주세요."
+        )
+    return False, None
+
+
+async def _broadcast_message_deleted_events(
+    *,
+    event_payload: dict[str, Any],
+    supervisor: Any,
+    mem_res: dict[str, Any],
+    tasks_res: dict[str, Any],
+    session_reset: bool,
+) -> None:
+    """메시지 삭제 이벤트·마스터 그래프·상태 페이로드를 WS 구독자에게 브로드캐스트한다."""
+    from bot.web.runtime_state import broadcast_ws_json
+
+    broadcast_fn = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+    if not broadcast_fn:
+        return
+    await broadcast_fn(event_payload)
+    if supervisor is not None and (mem_res.get("removedCount") or tasks_res.get("removedTasksCount")):
+        try:
+            from bot.master.master_supervisor import compact_graph_for_ws
+            ws_graph = compact_graph_for_ws(
+                supervisor.current_graph(),
+                include_memory=bool(mem_res.get("removedCount")),
+            )
+            await broadcast_fn({"type": "master_graph", "graph": ws_graph})
+        except Exception as exc:
+            logger.debug("[rooms_lifecycle] 메시지 삭제 후 master_graph 브로드캐스트 생략: %s", exc)
+    if session_reset:
+        build_status_fn = _get_mod_attr("build_status_payload", None)
+        if build_status_fn:
+            await broadcast_fn(build_status_fn())
+
+
 async def delete_room_messages_and_context(
     *,
     room_id: str,
@@ -550,16 +903,13 @@ async def delete_room_messages_and_context(
         return 400, {"ok": False, "error": "roomId 가 필요합니다."}
 
     clean_ids: list[int] = []
-    if message_id is not None:
-        try:
-            mid = int(message_id)
-            if mid > 0:
-                clean_ids.append(mid)
-        except (TypeError, ValueError):
-            pass
-    for mid in (message_ids or []):
-        if isinstance(mid, int) and mid > 0 and mid not in clean_ids:
-            clean_ids.append(mid)
+    parsed_single = _parse_positive_int(message_id)
+    if parsed_single is not None:
+        clean_ids.append(parsed_single)
+    for raw_mid in (message_ids or []):
+        parsed_mid = _parse_positive_int(raw_mid)
+        if parsed_mid is not None and parsed_mid not in clean_ids:
+            clean_ids.append(parsed_mid)
     clean_gid = str(group_id or "").strip() or None
     if not clean_ids and not clean_gid:
         return 400, {"ok": False, "error": "삭제할 messageId/messageIds 또는 groupId 가 필요합니다."}
@@ -568,50 +918,29 @@ async def delete_room_messages_and_context(
     room_rec = current_chat_db.get_room(clean_rid)
     actual_room_id = str(room_rec["id"]) if (room_rec and room_rec.get("id")) else clean_rid
 
-    from bot.web.runtime_state import (
-        _active_agent_pids,
-        _active_watch_tasks,
-        _room_live_snapshots,
-        _room_session_ids,
-        broadcast_ws_json,
-    )
-
-    active_task = _active_watch_tasks.get(actual_room_id) or _active_watch_tasks.get(clean_rid)
-    snap = _room_live_snapshots.get(actual_room_id) or _room_live_snapshots.get(clean_rid)
-    is_room_running = bool(
-        (active_task is not None and not active_task.done())
-        or (actual_room_id in _active_agent_pids)
-        or (clean_rid in _active_agent_pids)
-        or isinstance(snap, dict)
-    )
-    if is_room_running:
-        active_msg_ids = set()
-        if isinstance(snap, dict):
-            for k in ("asstMsgId", "userMsgId"):
-                val = snap.get(k)
-                if isinstance(val, int) and val > 0:
-                    active_msg_ids.add(val)
-            snap_gid = str(snap.get("groupId") or "").strip() or None
-        else:
-            snap_gid = None
-        if (clean_ids and active_msg_ids.intersection(clean_ids)) or (clean_gid and (not snap_gid or clean_gid == snap_gid)) or not active_msg_ids:
-            return 409, {
-                "ok": False,
-                "error": "실행 중인 응답은 삭제할 수 없습니다. 먼저 실행을 중단해 주세요.",
-            }
-
     all_msgs_before = current_chat_db.get_messages(actual_room_id)
     msg_by_id = {m.get("id"): m for m in all_msgs_before if isinstance(m, dict) and m.get("id") is not None}
 
-    is_orch = _is_orchestrator_room_id(actual_room_id)
+    is_room_running, conflict_error = _check_running_delete_conflict(
+        actual_room_id=actual_room_id,
+        clean_rid=clean_rid,
+        clean_ids=clean_ids,
+        clean_gid=clean_gid,
+        reset_session=reset_session,
+        msg_by_id=msg_by_id,
+    )
+    if conflict_error is not None:
+        return 409, {"ok": False, "error": conflict_error}
+
+    is_orch = _is_protected_orchestrator_room_id(actual_room_id)
     if is_orch:
         from bot.web.orchestrator_state import _resolve_agent_reset_meta
         session_ns, _, _ = _resolve_agent_reset_meta(actual_room_id)
     else:
         session_ns = ""
 
-    mod = sys.modules.get("bot.web.server")
-    ws_session_map = getattr(mod, "_room_session_ids", None) if mod else None
+    server_mod = sys.modules.get("bot.web.server")
+    ws_session_map = getattr(server_mod, "_room_session_ids", None) if server_mod else None
     get_session_fn = _get_mod_attr("get_session", None)
     if get_session_fn is None:
         from bot.engine.agent_engine import get_session as _default_get_session
@@ -640,77 +969,35 @@ async def delete_room_messages_and_context(
     deleted_texts, timestamps, extracted_task_ids, child_room_ids, deleted_sids = (
         _extract_deleted_context_signals(deleted_ids, deleted_msgs, all_msgs_before)
     )
-
     remaining_msgs = current_chat_db.get_messages(actual_room_id)
-    latest_remaining_asst_text: str | None = None
-    for rm in reversed(remaining_msgs):
-        if rm.get("role") in ("assistant", "model") and str(rm.get("text") or "").strip():
-            latest_remaining_asst_text = str(rm["text"]).strip()
-            break
-    latest_remaining_msg_id = max(
-        (int(rm["id"]) for rm in remaining_msgs if isinstance(rm.get("id"), int)),
-        default=None,
-    )
 
-    import bot.master.master_memory as master_memory
-    import bot.master.master_tasks as master_tasks
-
-    tasks_res = master_tasks.cleanup_tasks_for_deleted_messages(
-        actual_room_id,
-        deleted_msg_ids=deleted_ids,
-        task_ids=list(extracted_task_ids),
-        deleted_texts=deleted_texts,
-        remaining_count=remaining_count,
-        latest_remaining_asst_text=latest_remaining_asst_text,
-        latest_remaining_msg_id=latest_remaining_msg_id,
-    )
-    extracted_task_ids.update(tasks_res.get("removedTaskIds") or [])
-
-    agent_scopes = _collect_memory_agent_scopes(actual_room_id, room_rec)
-    mem_res = master_memory.remove_memories_for_deleted_messages(
-        room_id=actual_room_id,
-        agent_ids=agent_scopes,
-        task_ids=list(extracted_task_ids),
-        child_room_ids=list(child_room_ids),
+    tasks_res, mem_res = _cleanup_deleted_message_side_effects(
+        actual_room_id=actual_room_id,
+        room_rec=room_rec,
+        deleted_ids=deleted_ids,
+        extracted_task_ids=extracted_task_ids,
+        child_room_ids=child_room_ids,
         deleted_texts=deleted_texts,
         timestamps=timestamps,
-        all_messages_deleted=(remaining_count == 0),
+        remaining_count=remaining_count,
+        remaining_msgs=remaining_msgs,
     )
 
-    last_before_id = max((int(m["id"]) for m in msg_by_id.values() if isinstance(m.get("id"), int)), default=0)
-    deleted_latest = bool(last_before_id and last_before_id in deleted_ids)
-    session_affected = bool(active_sid_before) and (
-        remaining_count == 0
-        or deleted_latest
-        or (active_sid_before in deleted_sids)
-        or bool(deleted_ids)
+    session_reset, session_pollution_warning = _apply_message_delete_session_policy(
+        current_chat_db=current_chat_db,
+        actual_room_id=actual_room_id,
+        is_orch=is_orch,
+        session_ns=session_ns,
+        is_room_running=is_room_running,
+        active_sid_before=active_sid_before,
+        deleted_ids=deleted_ids,
+        deleted_sids=deleted_sids,
+        msg_by_id=msg_by_id,
+        remaining_count=remaining_count,
+        reset_session=reset_session,
+        ws_session_map=ws_session_map if isinstance(ws_session_map, dict) else None,
+        get_session_fn=get_session_fn,
     )
-    if remaining_count == 0:
-        should_reset_session = True
-    elif reset_session is True:
-        should_reset_session = True
-    elif reset_session is False:
-        should_reset_session = False
-    else:
-        should_reset_session = session_affected
-
-    session_reset = False
-    session_pollution_warning: str | None = None
-    if should_reset_session:
-        current_chat_db.update_room(actual_room_id, clear_session_id=True)
-        _room_session_ids.pop(actual_room_id, None)
-        if isinstance(ws_session_map, dict):
-            ws_session_map.pop(actual_room_id, None)
-        global_sid = get_session_fn(ns=session_ns)
-        if is_orch or (active_sid_before and global_sid and active_sid_before == global_sid):
-            clear_session_fn = _get_mod_attr("clear_session", clear_session)
-            clear_session_fn(ns=session_ns)
-        session_reset = True
-    elif session_affected:
-        session_pollution_warning = (
-            "기존 AI 세션이 유지되어 다음 답변에 삭제된 대화 맥락이 남아 있을 수 있습니다. "
-            "오염 방지를 위해 필요 시 새 대화로 전환해 주세요."
-        )
 
     vault_log(
         "🗑️ 메시지 삭제",
@@ -718,11 +1005,7 @@ async def delete_room_messages_and_context(
         f"memRemoved={mem_res.get('removedCount', 0)}, tasksRemoved={tasks_res.get('removedTasksCount', 0)}, sessionReset={session_reset}",
     )
 
-    supervisor = get_master_supervisor()
-    if supervisor is not None:
-        supervisor.poke()
-
-    broadcast_fn = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
+    supervisor = _poke_supervisor_safe()
     event_payload: dict[str, Any] = {
         "type": "message_deleted",
         "ok": True,
@@ -739,22 +1022,13 @@ async def delete_room_messages_and_context(
         "memoryRemovedCount": int(mem_res.get("removedCount") or 0),
         "tasksRemovedCount": int(tasks_res.get("removedTasksCount") or 0),
     }
-    if broadcast_fn:
-        await broadcast_fn(event_payload)
-        if supervisor is not None and (mem_res.get("removedCount") or tasks_res.get("removedTasksCount")):
-            try:
-                from bot.master.master_supervisor import compact_graph_for_ws
-                ws_graph = compact_graph_for_ws(
-                    supervisor.current_graph(),
-                    include_memory=bool(mem_res.get("removedCount")),
-                )
-                await broadcast_fn({"type": "master_graph", "graph": ws_graph})
-            except Exception:
-                pass
-        if session_reset:
-            build_status_fn = _get_mod_attr("build_status_payload", None)
-            if build_status_fn:
-                await broadcast_fn(build_status_fn())
+    await _broadcast_message_deleted_events(
+        event_payload=event_payload,
+        supervisor=supervisor,
+        mem_res=mem_res,
+        tasks_res=tasks_res,
+        session_reset=session_reset,
+    )
 
     return 200, {
         **event_payload,
@@ -775,20 +1049,12 @@ async def handle_api_delete_message(request: web.Request) -> web.Response:
     raw_msg_id = payload.get("messageId")
     parsed_id: int | None = None
     if raw_msg_id is not None and str(raw_msg_id).strip():
-        try:
-            parsed_id = int(raw_msg_id)
-        except (TypeError, ValueError):
+        parsed_id = _parse_positive_int(raw_msg_id)
+        if parsed_id is None:
             return web.json_response({"ok": False, "error": "messageId 는 양의 정수여야 합니다."}, status=400)
     parsed_ids = _parse_int_list(payload.get("messageIds"))
     group_id = str(payload.get("groupId") or payload.get("containerId") or "").strip() or None
-    raw_reset = payload.get("resetSession")
-    if isinstance(raw_reset, str):
-        norm_reset = raw_reset.strip().lower()
-        reset_opt = True if norm_reset in ("1", "true", "yes") else (False if norm_reset in ("0", "false", "no") else None)
-    elif raw_reset is None:
-        reset_opt = None
-    else:
-        reset_opt = bool(raw_reset)
+    reset_opt = _parse_bool_flag(payload.get("resetSession"), default=None)
 
     status_code, body = await delete_room_messages_and_context(
         room_id=room_id,
