@@ -11,12 +11,12 @@
   - `bot_logger.py`: 공통 로깅(`data/logs`).
   - `chat_db.py`: 통합 SQLite 대화 DB(`data/state/chat.db`, WAL 모드).
   - `agent_configs.py`: 에이전트 설정 중앙 레지스트리.
-  - `child_error_report.py`, `cron.py`, `schedules.py`, `burn_todo.py`.
+  - `child_error_report.py`, `cron.py`, `schedules.py`.
 - **`bot.engine/`** (`agy` 단일 실행 계열, core 만 의존):
   - `agent_engine.py`: `agy` 호출 래퍼(`run_agent` / `spawn_agent` / `watch_agent`, `detached_pid_alive` / `kill_job`).
   - `agy_wrapper.py`, `engine_drivers.py`, `engine_sandbox.py` + `sandbox.sb`, `engine_settings.py`, `stream_parser.py`, `usage_pricing.py`.
 - **`bot.master/`**: `master_supervisor.py`, `master_memory.py`, `master_tasks.py`.
-- **`bot.scheduler/`**: `scheduler.py`(cron 다이제스트 + 토큰 버닝 감시), `burn_runner.py`.
+- **`bot.scheduler/`**: `scheduler.py`(cron 다이제스트 + 토큰 버닝 감시), `burn_runner.py`(통합 Facade → `burn_state.py`, `burn_quota.py`, `burn_deploy.py`, `burn_exec.py`, `burn_drain.py`).
 - **`bot.google/`**: `google_auth.py`, `gmail_manager.py`, `gcal_manager.py`.
 - **`bot.web/`**: `server.py`(진입점 `python -m bot.web.server`), `runtime_state.py`, `orchestrator.py`, `execution.py`(레거시 테스트 mock facade), `rooms.py`, `ws.py`, `speech.py`, `automation.py`, `google.py`, `vault.py`, `jobs.py`, `job_recovery.py`, `stream_watch.py`, `turn_execution.py`, `room_queue.py`, `agent_reporting.py`, `auth.py`, `static/`(빌드 없는 순수 HTML/CSS/JS).
 - **`bot/instructions/`**: 역할별 시스템 프롬프트 허브.

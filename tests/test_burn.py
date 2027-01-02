@@ -546,6 +546,261 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("push" in c and "origin" in c and "main" in c for c in cmds))
         self.assertTrue(any(c[-1] == "web" and "restart.sh" in c[0] for c in cmds))
 
+    def test_extract_bucket_pct_prioritizes_gemini_over_other_groups(self):
+        # Claude 그룹이 먼저 오고 높은 잔여율을 갖더라도 Gemini 그룹 잔여율을 SSOT로 추출해야 한다.
+        multi_group_usage = {
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Claude Models",
+                            "buckets": [
+                                {"window": "weekly", "name": "Weekly", "remaining_fraction": 0.95, "reset_time": "2027-01-03T00:00:00Z"},
+                                {"window": "5h", "name": "Five Hour", "remaining_fraction": 0.90},
+                            ],
+                        },
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"window": "weekly", "name": "Weekly", "remaining_fraction": 0.08, "reset_time": "2027-01-03T00:00:00Z"},
+                                {"window": "5h", "name": "Five Hour", "remaining_fraction": 0.22},
+                            ],
+                        },
+                    ]
+                }
+            }
+        }
+        self.assertEqual(burn_runner._extract_bucket_pct(multi_group_usage, weekly=True), 8)
+        self.assertEqual(burn_runner._extract_bucket_pct(multi_group_usage, weekly=False), 22)
+        self.assertEqual(burn_runner._extract_weekly_pct(multi_group_usage), 8)
+        self.assertEqual(burn_runner._extract_quota_snapshot(multi_group_usage)["weekly_pct"], 8)
+
+        # Gemini 그룹이 없을 때 첫 그룹 폴백 + None fraction 방어
+        fallback_usage = {
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Other Models",
+                            "buckets": [
+                                {"window": "weekly", "name": "Weekly", "remaining_fraction": 0.44, "reset_time": "2027-01-03T00:00:00Z"},
+                                {"window": "5h", "name": "Five Hour", "remaining_fraction": None},
+                            ],
+                        }
+                    ]
+                }
+            }
+        }
+        self.assertEqual(burn_runner._extract_bucket_pct(fallback_usage, weekly=True), 44)
+        self.assertIsNone(burn_runner._extract_bucket_pct(fallback_usage, weekly=False))
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            cache_path = os.path.join(tmp_dir, "cache.json")
+            self.assertTrue(burn_runner._sync_quota_cache_file(fallback_usage, cache_file=cache_path))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_refresh_burn_lock_extends_ttl_and_rejects_non_owner(self):
+        tmp_dir = tempfile.mkdtemp()
+        lock_path = os.path.join(tmp_dir, "burn.lock")
+        try:
+            ok, meta = burn_runner.acquire_burn_lock(owner="drain-1", lock_file=lock_path, max_ttl=60)
+            self.assertTrue(ok)
+            # acquired_at 을 과거로 돌려 TTL 만료 직전 상태 시뮬레이션
+            meta["acquired_at"] = 100.0
+            with open(lock_path, "w", encoding="utf-8") as f:
+                json.dump(meta, f)
+            self.assertTrue(burn_runner.get_burn_lock_status(lock_file=lock_path, max_ttl=60)["stale"])
+
+            # 타 소유자는 하트비트 갱신 불가
+            self.assertFalse(burn_runner.refresh_burn_lock("other-owner", lock_file=lock_path, max_ttl=60))
+            self.assertTrue(burn_runner.get_burn_lock_status(lock_file=lock_path, max_ttl=60)["stale"])
+
+            # 본인 소유자 갱신 시 acquired_at 갱신되어 live 복구
+            self.assertTrue(burn_runner.refresh_burn_lock("drain-1", lock_file=lock_path, max_ttl=60))
+            st = burn_runner.get_burn_lock_status(lock_file=lock_path, max_ttl=60)
+            self.assertTrue(st["locked"])
+            self.assertFalse(st["stale"])
+            saved = burn_runner._read_lock_file(lock_path)
+            self.assertIn("heartbeat_at_iso", saved)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    async def test_run_exec_timeout_kills_process_and_returns_124(self):
+        rc, out, err = await burn_runner._run_exec(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            timeout=0.1,
+        )
+        self.assertEqual(rc, 124)
+        self.assertEqual(out, "")
+        self.assertIn("시간 초과", err)
+
+    async def test_execute_burn_task_releases_lock_and_saves_state_before_detached_restart(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        tmp_dir = tempfile.mkdtemp()
+        fake_repo_root = os.path.join(tmp_dir, "repo")
+        os.makedirs(os.path.join(fake_repo_root, "scripts"), exist_ok=True)
+        with open(os.path.join(fake_repo_root, "scripts", "restart.sh"), "w", encoding="utf-8") as f:
+            f.write("#!/usr/bin/env bash\nexit 0\n")
+        orig_state = burn_runner.BURN_STATE_FILE
+        orig_lock = burn_runner.BURN_LOCK_FILE
+        orig_jobs = burn_runner.JOBS_DIR
+        orig_root = burn_runner.ROOT_DIR
+        burn_runner.BURN_STATE_FILE = os.path.join(tmp_dir, "burn_state.json")
+        burn_runner.BURN_LOCK_FILE = os.path.join(tmp_dir, "burn.lock")
+        burn_runner.JOBS_DIR = os.path.join(tmp_dir, "jobs")
+        burn_runner.ROOT_DIR = fake_repo_root
+        os.makedirs(burn_runner.JOBS_DIR, exist_ok=True)
+
+        events: list[str] = []
+        fake_proc = MagicMock(pid=43210)
+
+        async def fake_run_exec(cmd, *, cwd=None):
+            if "worktree" in cmd and "add" in cmd:
+                # 워크트리 경로 생성 시뮬레이션
+                os.makedirs(cmd[-2], exist_ok=True)
+                return 0, "", ""
+            if "status" in cmd:
+                return 0, "", ""
+            if "diff" in cmd and "--stat" in cmd:
+                return 0, "1 file changed", ""
+            if "rev-parse" in cmd:
+                return 0, "abc1234", ""
+            return 0, "", ""
+
+        async def fake_deploy(**kw):
+            self.assertTrue(kw.get("defer_restart"))
+            events.append("deploy_merge_push")
+            return {
+                "merged": True,
+                "pushed": True,
+                "restarted": None,
+                "restart_target": "web",
+                "ota_published": False,
+                "worktree_removed": True,
+                "changed_files": ["src/bot/scheduler/burn_runner.py"],
+                "error": None,
+            }
+
+        async def fake_send(bot, chat_id, text):
+            if "완료" in text:
+                events.append("send_report")
+                # 보고 시점에 active_job 은 이미 해제되고 history 에 기록되어 있어야 한다
+                self.assertIsNone(burn_runner.get_active_burn_job())
+                self.assertEqual(burn_runner._get_burn_state()["history"][-1]["status"], "completed")
+
+        async def fake_trigger_restart(target, *, repo_root=None, detached=False):
+            events.append(f"restart:{target}:detached={detached}")
+            # 자기 프로세스 재시작 기동 시점에는 원자적 락이 이미 완전히 해제되어 있어야 한다
+            self.assertFalse(burn_runner.get_burn_lock_status()["locked"])
+            self.assertIsNone(burn_runner.get_active_burn_job())
+            return True
+
+        try:
+            task = burn_runner.build_autonomous_burn_task(prompt="테스트 개선", title="순서 검증")
+            with patch.object(burn_runner, "get_agy_usage_data", AsyncMock(return_value=(_drain_usage(0.70, 0.80), ""))), \
+                 patch.object(burn_runner, "get_engine", return_value="agy"), \
+                 patch.object(burn_runner, "get_supported_efforts", return_value=("low", "medium", "high")), \
+                 patch.object(burn_runner, "spawn_agent", return_value=fake_proc), \
+                 patch.object(burn_runner, "watch_agent", AsyncMock(return_value={"result": "완료", "returncode": 0})), \
+                 patch.object(burn_runner, "_run_exec", side_effect=fake_run_exec), \
+                 patch.object(burn_runner, "_finalize_and_deploy_repo_worktree", side_effect=fake_deploy), \
+                 patch.object(burn_runner, "_trigger_service_restart", side_effect=fake_trigger_restart):
+                res = await burn_runner.execute_burn_task(
+                    task,
+                    bot=None,
+                    chat_id=0,
+                    send_to_chat=fake_send,
+                )
+            self.assertEqual(res["status"], "completed")
+            self.assertEqual(res["pending_restart"], "web")
+            self.assertEqual(events, ["deploy_merge_push", "send_report", "restart:web:detached=True"])
+        finally:
+            burn_runner.BURN_STATE_FILE = orig_state
+            burn_runner.BURN_LOCK_FILE = orig_lock
+            burn_runner.JOBS_DIR = orig_jobs
+            burn_runner.ROOT_DIR = orig_root
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    async def test_drain_preserves_active_releases_lock_and_triggers_detached_restart(self):
+        from unittest.mock import AsyncMock, patch
+
+        tmp_dir = tempfile.mkdtemp()
+        lock_file = os.path.join(tmp_dir, "drain.lock")
+        state: dict = {}
+        restart_calls: list[tuple[str, bool, bool]] = []
+
+        async def fake_usage():
+            return _drain_usage(0.65, 0.85), ""
+
+        async def fake_exec(task, **kw):
+            return {"status": "completed", "pending_restart": "web"}
+
+        async def fake_trigger_restart(target, *, repo_root=None, detached=False):
+            lock_is_locked = burn_runner.get_burn_lock_status(lock_file=lock_file)["locked"]
+            restart_calls.append((target, detached, lock_is_locked))
+            return True
+
+        notify = AsyncMock()
+        try:
+            with patch.object(burn_runner, "get_agy_usage_data", fake_usage), \
+                 patch.object(burn_runner, "execute_burn_task", fake_exec), \
+                 patch.object(burn_runner, "_get_burn_state", lambda: dict(state)), \
+                 patch.object(burn_runner, "_save_burn_state", lambda s: state.update(s)), \
+                 patch.object(burn_runner, "BURN_LOCK_FILE", lock_file), \
+                 patch.object(burn_runner, "_trigger_service_restart", side_effect=fake_trigger_restart):
+                reason = await burn_runner.run_burn_drain(bot=None, chat_id=0, send_to_chat=notify)
+
+            self.assertEqual(reason, "restart_for_deploy(web)")
+            # 재기동 후 자동 이어달리기를 위해 active=True 유지
+            self.assertTrue(state["drain"]["active"])
+            self.assertEqual(state["drain"]["iterations"], 1)
+            # 재시작 시점에 락은 이미 해제되어 있어야 함
+            self.assertEqual(restart_calls, [("web", True, False)])
+            # 드레인 완전 종료 알림은 보내지 않음
+            notify.assert_not_awaited()
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_spawn_detached_restart_uses_new_session_without_shell(self):
+        from unittest.mock import patch
+        import subprocess
+        import bot.scheduler.burn_deploy as burn_deploy
+
+        with patch.object(burn_deploy.subprocess, "Popen") as mock_popen:
+            ok = burn_runner._spawn_detached_restart(["/repo/scripts/restart.sh", "web"], repo_root="/nonexistent", delay_sec=1.5)
+        self.assertTrue(ok)
+        mock_popen.assert_called_once()
+        args, kwargs = mock_popen.call_args
+        self.assertIsInstance(args[0], list)
+        self.assertEqual(args[0][0], sys.executable)
+        self.assertIn("/repo/scripts/restart.sh", args[0])
+        self.assertEqual(args[0][-1], "web")
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertTrue(kwargs["close_fds"])
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+        self.assertNotIn("shell", kwargs)
+
+    def test_facade_patch_propagation_across_submodules(self):
+        from unittest.mock import patch
+        import bot.scheduler.burn_state as burn_state
+        import bot.scheduler.burn_quota as burn_quota
+        import bot.scheduler.burn_deploy as burn_deploy
+        import bot.scheduler.burn_exec as burn_exec
+        import bot.scheduler.burn_drain as burn_drain
+
+        with patch.object(burn_runner, "BURN_STATE_FILE", "/tmp/facade-state-check.json"), \
+             patch.object(burn_runner, "is_burn_running", return_value=True):
+            self.assertEqual(burn_state.BURN_STATE_FILE, "/tmp/facade-state-check.json")
+            self.assertTrue(burn_quota.is_burn_running())
+        # 모든 책임 모듈이 로드 및 Facade 연결 상태인지 확인
+        self.assertTrue(callable(burn_deploy._finalize_and_deploy_repo_worktree))
+        self.assertTrue(callable(burn_exec.execute_burn_task))
+        self.assertTrue(callable(burn_drain.run_burn_drain))
+
 
 class TestTokenBurnSkill(unittest.TestCase):
     def setUp(self):
