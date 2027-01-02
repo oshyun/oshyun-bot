@@ -609,6 +609,8 @@ let _slashCommandsLoadedAt = 0;
 let _slashCommandsPromise = null;
 const SLASH_COMMANDS_TTL_MS = 60000;
 let _slashMenuIndex = 0;
+let _slashPointerState = { x: 0, y: 0, moved: false, active: false };
+let _slashMenuEventsBound = false;
 
 async function fetchSlashCommands(force = false) {
   const now = Date.now();
@@ -701,9 +703,41 @@ function selectSlashCommand(cmd) {
   _moveChatInputCursorToEnd(input);
 }
 
-function _renderSlashCommandMenu(matches) {
+function _bindSlashCommandMenuEvents(menu) {
+  if (!menu || _slashMenuEventsBound || typeof menu.addEventListener !== 'function') return;
+  _slashMenuEventsBound = true;
+  menu.addEventListener('pointerdown', (e) => {
+    _slashPointerState = { x: e.clientX || 0, y: e.clientY || 0, moved: false, active: true };
+  }, { passive: true });
+  menu.addEventListener('pointermove', (e) => {
+    if (!_slashPointerState.active || _slashPointerState.moved) return;
+    if (Math.hypot((e.clientX || 0) - _slashPointerState.x, (e.clientY || 0) - _slashPointerState.y) > 8) {
+      _slashPointerState.moved = true;
+    }
+  }, { passive: true });
+  menu.addEventListener('pointercancel', () => {
+    _slashPointerState.moved = true;
+    _slashPointerState.active = false;
+  }, { passive: true });
+  menu.addEventListener('scroll', () => {
+    _slashPointerState.moved = true;
+  }, { passive: true });
+  menu.addEventListener('mousedown', (e) => {
+    if (e.button === 0) e.preventDefault();
+  });
+  menu.addEventListener('click', (e) => {
+    const item = e.target && e.target.closest ? e.target.closest('.slash-command-item') : null;
+    const wasMoved = _slashPointerState.moved;
+    _slashPointerState = { x: 0, y: 0, moved: false, active: false };
+    if (!item || wasMoved) return;
+    selectSlashCommand(item.dataset.cmd);
+  });
+}
+
+function _renderSlashCommandMenu(matches, scrollActive = false) {
   const menu = document.getElementById('slash-command-menu');
   if (!menu) return;
+  _bindSlashCommandMenuEvents(menu);
   if (_slashMenuIndex >= matches.length) _slashMenuIndex = 0;
   menu.innerHTML = matches.map((item, idx) => {
     const isActive = idx === _slashMenuIndex;
@@ -711,7 +745,7 @@ function _renderSlashCommandMenu(matches) {
     const srcLabel = item.source ? `<span class="slash-command-source${isBuiltin ? ' is-builtin' : ''}">${escapeHtml(item.source)}</span>` : '';
     const aliasLabel = item.alias ? `<span class="slash-command-alias">${escapeHtml(item.alias)}</span>` : '';
     return `
-    <div class="slash-command-item${isActive ? ' active' : ''}" role="option" aria-selected="${isActive}" data-cmd="${escapeHtml(item.cmd)}" onpointerdown="event.preventDefault(); selectSlashCommand(this.dataset.cmd)">
+    <div class="slash-command-item${isActive ? ' active' : ''}" role="option" aria-selected="${isActive}" data-cmd="${escapeHtml(item.cmd)}">
       <div class="slash-command-left">
         <span class="slash-command-name">${escapeHtml(item.cmd)}</span>
         ${aliasLabel}
@@ -721,9 +755,11 @@ function _renderSlashCommandMenu(matches) {
     </div>`;
   }).join('');
   menu.style.display = 'flex';
-  const activeEl = menu.querySelector('.slash-command-item.active');
-  if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-    activeEl.scrollIntoView({ block: 'nearest' });
+  if (scrollActive) {
+    const activeEl = menu.querySelector('.slash-command-item.active');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
   }
 }
 
@@ -1175,13 +1211,13 @@ function handleInputKeyDown(e) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         _slashMenuIndex = (_slashMenuIndex + 1) % matches.length;
-        _renderSlashCommandMenu(matches);
+        _renderSlashCommandMenu(matches, true);
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
         _slashMenuIndex = (_slashMenuIndex - 1 + matches.length) % matches.length;
-        _renderSlashCommandMenu(matches);
+        _renderSlashCommandMenu(matches, true);
         return;
       }
       if (e.key === 'Escape') {
