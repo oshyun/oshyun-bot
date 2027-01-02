@@ -353,13 +353,16 @@ async def handle_burn_todo_create(request: web.Request) -> web.Response:
             status=400,
         )
 
-    entry = burn_todo.add(
-        title,
-        prompt,
-        workdir_type=workdir_type,
-        priority=priority,
-        repeatable=bool(body.get("repeatable", False)),
-    )
+    try:
+        entry = burn_todo.add(
+            title,
+            prompt,
+            workdir_type=workdir_type,
+            priority=priority,
+            repeatable=bool(body.get("repeatable", False)),
+        )
+    except burn_todo.DuplicateBurnTaskError as exc:
+        return web.json_response({"status": "error", "error": str(exc)}, status=409)
     await _broadcast_automation_update("burn")
     return web.json_response({"status": "ok", "item": _format_burn_task_view(entry)})
 

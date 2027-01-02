@@ -363,38 +363,42 @@ async def _finish_burn_task(
     final_usage_data, _ = await get_agy_usage_data()
     final_weekly_pct = _extract_weekly_pct(final_usage_data)
 
-    # 1. repo 작업인 경우 커밋 및 diff 확인
-    if workdir_type == "repo" and wt_path and os.path.exists(wt_path):
-        # 혹시 에이전트가 커밋을 빼먹었을 경우 자동 커밋
-        status_proc = await asyncio.create_subprocess_exec(
-            "git", "-C", wt_path, "status", "--porcelain",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        s_out, _ = await status_proc.communicate()
-        if s_out.strip():
-            add_proc = await asyncio.create_subprocess_exec(
-                "git", "-C", wt_path, "add", "-A",
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    wt_exists = bool(wt_path and os.path.exists(wt_path))
+    effective_wt_path = wt_path if wt_exists else None
+
+    # 1. repo 작업인 경우 커밋 및 diff 확인 (실패 시 강제 자동 커밋 생략)
+    if workdir_type == "repo" and wt_exists and wt_path:
+        if not failed:
+            # 혹시 에이전트가 커밋을 빼먹었을 경우 자동 커밋
+            status_proc = await asyncio.create_subprocess_exec(
+                "git", "-C", wt_path, "status", "--porcelain",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
-            _, add_err = await add_proc.communicate()
-            if add_proc.returncode != 0:
-                logger.warning(
-                    "[burn_runner] git add 실패 (rc=%s): %s",
-                    add_proc.returncode,
-                    add_err.decode("utf-8", "replace").strip(),
-                )
-            else:
-                commit_proc = await asyncio.create_subprocess_exec(
-                    "git", "-C", wt_path, "commit", "-m", f"feat(auto-burn): {title}",
+            s_out, _ = await status_proc.communicate()
+            if s_out.strip():
+                add_proc = await asyncio.create_subprocess_exec(
+                    "git", "-C", wt_path, "add", "-A",
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 )
-                _, commit_err = await commit_proc.communicate()
-                if commit_proc.returncode != 0:
+                _, add_err = await add_proc.communicate()
+                if add_proc.returncode != 0:
                     logger.warning(
-                        "[burn_runner] git commit 실패 (rc=%s): %s",
-                        commit_proc.returncode,
-                        commit_err.decode("utf-8", "replace").strip(),
+                        "[burn_runner] git add 실패 (rc=%s): %s",
+                        add_proc.returncode,
+                        add_err.decode("utf-8", "replace").strip(),
                     )
+                else:
+                    commit_proc = await asyncio.create_subprocess_exec(
+                        "git", "-C", wt_path, "commit", "-m", f"feat(auto-burn): {title}",
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    )
+                    _, commit_err = await commit_proc.communicate()
+                    if commit_proc.returncode != 0:
+                        logger.warning(
+                            "[burn_runner] git commit 실패 (rc=%s): %s",
+                            commit_proc.returncode,
+                            commit_err.decode("utf-8", "replace").strip(),
+                        )
 
         # diff --stat 확인
         diff_proc = await asyncio.create_subprocess_exec(
@@ -415,7 +419,7 @@ async def _finish_burn_task(
     # 2. 토큰 사용량 포맷팅
     token_str = format_token_usage(token_usage)
 
-    # 3. 상태 갱신
+    # 3. 상태 갱신 (실패 여부 반영 및 삭제된 stale wt_path 정리)
     final_status = "failed" if failed else "completed"
     summary_text = (
         f"실패 - {agent_output[:160]}" if failed else f"브랜치 {branch_name} ({commit_hash}) - {token_str}"
@@ -424,14 +428,20 @@ async def _finish_burn_task(
         task_id,
         status=final_status,
         pid=None,
+        wt_path=effective_wt_path,
         token_usage=token_usage,
         cost=cost,
         result_summary=summary_text,
     )
 
     # 4. 결과 리포트 전송
+    header_line = (
+        f"❌ **[토큰 버닝 실패] {title}**\n"
+        if failed
+        else f"✅ **[토큰 버닝 완료] {title}**\n"
+    )
     report_lines = [
-        f"✅ **[토큰 버닝 완료] {title}**\n",
+        header_line,
         f"• **세션 ID**: `{session_id}`",
         f"• 🪙 **사용한 토큰량**: **{token_str}**",
     ]
@@ -446,29 +456,32 @@ async def _finish_burn_task(
 
     if workdir_type == "repo":
         report_lines.append(f"• **생성 브랜치**: `{branch_name}` (`{commit_hash}`)")
-        report_lines.append(f"• **워크트리 경로**: `{wt_path}`")
+        if effective_wt_path:
+            report_lines.append(f"• **워크트리 경로**: `{effective_wt_path}`")
         if diff_summary:
             report_lines.append(f"• **변경 통계**:\n```\n{diff_summary}\n```")
-        report_lines.append(
-            "\n💡 **적용 방법**: 내용 검토 후 마음에 들면 `main`에 merge 하고 워크트리를 제거하세요:\n"
-            f"`git merge {branch_name} && git worktree remove {wt_path}`\n"
-        )
+        if not failed and effective_wt_path:
+            report_lines.append(
+                "\n💡 **적용 방법**: 내용 검토 후 마음에 들면 `main`에 merge 하고 워크트리를 제거하세요:\n"
+                f"`git merge {branch_name} && git worktree remove {effective_wt_path}`\n"
+            )
     else:
-        report_lines.append("• **볼트 작업 완료**\n")
+        report_lines.append("• **볼트 작업 실패**\n" if failed else "• **볼트 작업 완료**\n")
 
     report_lines.append(f"**[에이전트 요약 보고]**\n{agent_output[:1500]}")
     final_report = "\n".join(report_lines)
 
     await send_to_chat(bot, chat_id, final_report)
     if vault_log:
-        vault_log("✅ 토큰버닝 완료", f"{title} ({token_str}, 커밋: {commit_hash or 'done'})")
+        log_icon = "❌ 토큰버닝 실패" if failed else "✅ 토큰버닝 완료"
+        vault_log(log_icon, f"{title} ({token_str}, 커밋: {commit_hash or final_status})")
 
     return {
-        "status": "completed",
+        "status": final_status,
         "task_id": task_id,
         "session_id": session_id,
         "branch_name": branch_name,
-        "wt_path": wt_path,
+        "wt_path": effective_wt_path,
         "token_usage": token_usage,
         "token_summary": token_str,
         "summary": summary_text,
@@ -799,6 +812,7 @@ async def recover_stuck_burn_tasks(
                         resume_start_ts = min(resume_start_ts, parsed_dt.timestamp())
                     except Exception:
                         pass
+                run_failed = False
                 try:
                     run_res = await watch_agent(
                         curr_out_file,
@@ -807,9 +821,16 @@ async def recover_stuck_burn_tasks(
                         timeout=DEFAULT_BURN_TIMEOUT,
                         err_file=curr_err_file,
                     )
-                    agent_output = run_res.get("result", "")
+                    agent_output = run_res.get("result", "") if isinstance(run_res, dict) else ""
+                    if isinstance(run_res, dict) and (
+                        run_res.get("is_error")
+                        or (run_res.get("returncode") not in (None, 0))
+                        or bool(run_res.get("error"))
+                    ):
+                        run_failed = True
                 except Exception as exc:
                     agent_output = f"재개 감시 중 오류 발생: {exc}"
+                    run_failed = True
 
                 await _finish_burn_task(
                     curr_task,
@@ -823,6 +844,7 @@ async def recover_stuck_burn_tasks(
                     token_usage=run_res.get("usage") if isinstance(run_res, dict) else None,
                     cost=run_res.get("cost") if isinstance(run_res, dict) else None,
                     vault_log=vault_log,
+                    failed=run_failed,
                 )
 
             asyncio.create_task(_resume_watcher())

@@ -69,6 +69,65 @@ class TestBurnTodo(unittest.TestCase):
         task_reset = burn_todo.get_task(target_id)
         self.assertEqual(task_reset["status"], "pending")
 
+    def test_duplicate_prevention(self):
+        burn_todo.add("중복 테스트 과제", "고유 프롬프트 A", priority=1)
+        with self.assertRaises(burn_todo.DuplicateBurnTaskError):
+            burn_todo.add("  중복   테스트 과제 ", "다른 프롬프트 B", priority=2)
+        with self.assertRaises(burn_todo.DuplicateBurnTaskError):
+            burn_todo.add("다른 제목", "  고유   프롬프트 a ", priority=2)
+
+    def test_legacy_migration_and_stale_wt_cleanup(self):
+        legacy_items = [
+            {
+                "id": "burn-test-suite",
+                "title": "구 테스트",
+                "category": "test",
+                "workdir_type": "repo",
+                "prompt": "src/telegram-bot/ tg_format.py pytest 보강",
+                "priority": 1,
+                "status": "completed",
+                "repeatable": True,
+                "last_run": "20261028-1545",
+                "wt_path": "/nonexistent/oshyun-bot-wt-stale-1",
+            },
+            {
+                "id": "burn-custom-legacy",
+                "title": "커스텀 구경로",
+                "category": "custom",
+                "workdir_type": "vault",
+                "prompt": "스크래치패드.md 와 src/telegram-bot/ 정리",
+                "priority": 2,
+                "status": "completed",
+                "repeatable": True,
+                "last_run": "20261020-1000",
+                "wt_path": "/nonexistent/oshyun-bot-wt-stale-2",
+            },
+        ]
+        with open(paths.BURN_TODO_FILE, "w", encoding="utf-8") as f:
+            json.dump(legacy_items, f)
+
+        migrated = burn_todo.list_all()
+        by_id = {x["id"]: x for x in migrated}
+        self.assertNotIn("src/telegram-bot/", by_id["burn-test-suite"]["prompt"])
+        self.assertIn("src/bot/", by_id["burn-test-suite"]["prompt"])
+        self.assertIsNone(by_id["burn-test-suite"]["wt_path"])
+        self.assertIn("_bot/컨텍스트.md", by_id["burn-custom-legacy"]["prompt"])
+        self.assertIn("src/bot/", by_id["burn-custom-legacy"]["prompt"])
+        self.assertIsNone(by_id["burn-custom-legacy"]["wt_path"])
+
+    def test_repeatable_round_robin_avoids_priority1_starvation(self):
+        items = [
+            {"id": "p1-recent", "title": "P1 최근", "prompt": "p1", "priority": 1, "status": "completed", "repeatable": True, "last_run": "20270102-0900"},
+            {"id": "p5-oldest", "title": "P5 오래됨", "prompt": "p5", "priority": 5, "status": "completed", "repeatable": True, "last_run": "20261107-0340"},
+            {"id": "p2-mid", "title": "P2 중간", "prompt": "p2", "priority": 2, "status": "completed", "repeatable": True, "last_run": "20261201-0100"},
+        ]
+        with open(paths.BURN_TODO_FILE, "w", encoding="utf-8") as f:
+            json.dump(items, f)
+
+        nxt = burn_todo.get_next_pending()
+        self.assertIsNotNone(nxt)
+        self.assertEqual(nxt["id"], "p5-oldest")
+
 
 class TestBurnCondition(unittest.TestCase):
     def setUp(self):
@@ -423,6 +482,37 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(burn_runner.is_burn_enabled())
             ok, _, _ = burn_runner.evaluate_burn_condition(_drain_usage(0.9), force=False)
             self.assertFalse(ok)
+
+    async def test_finish_burn_task_marks_failed_and_clears_stale_wt(self):
+        from unittest.mock import AsyncMock, patch
+
+        tmp_dir = tempfile.mkdtemp()
+        orig_todo = burn_todo.BURN_TODO_FILE
+        burn_todo.BURN_TODO_FILE = os.path.join(tmp_dir, "burn_todo.json")
+        try:
+            task = burn_todo.add("실패 분기 검증", "테스트용 실패 과제", priority=1)
+            sent = AsyncMock()
+            with patch.object(burn_runner, "get_agy_usage_data", AsyncMock(return_value=(None, ""))):
+                res = await burn_runner._finish_burn_task(
+                    task,
+                    bot=None,
+                    chat_id=0,
+                    send_to_chat=sent,
+                    agent_output="실행 중 예외 발생: timeout",
+                    workdir_type="repo",
+                    branch_name="auto-burn-fail",
+                    wt_path="/nonexistent/stale-wt-dir",
+                    failed=True,
+                )
+            self.assertEqual(res["status"], "failed")
+            self.assertIsNone(res["wt_path"])
+            saved = burn_todo.get_task(task["id"])
+            self.assertEqual(saved["status"], "failed")
+            self.assertIsNone(saved["wt_path"])
+            self.assertIn("실패", sent.call_args.args[2])
+        finally:
+            burn_todo.BURN_TODO_FILE = orig_todo
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 class TestTokenBurnSkill(unittest.TestCase):

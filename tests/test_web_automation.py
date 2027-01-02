@@ -211,7 +211,7 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
             self.assertTrue(data["canRun"])
             self.assertGreater(len(data["items"]), 0)
 
-        # 새 TODO 추가 및 삭제
+        # 새 TODO 추가, 중복 차단(409) 및 삭제
         resp = await self.client.post(
             "/api/burn/todo",
             json={"title": "테스트 과제", "prompt": "코드 점검", "workdirType": "repo"},
@@ -220,6 +220,12 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
         item = (await resp.json())["item"]
         self.assertEqual(item["workdirLabel"], "코드 워크트리")
         self.assertEqual(item["statusLabel"], "대기")
+
+        dup_resp = await self.client.post(
+            "/api/burn/todo",
+            json={"title": "테스트 과제", "prompt": "다른 내용", "workdirType": "repo"},
+        )
+        self.assertEqual(dup_resp.status, 409)
 
         resp = await self.client.delete(f"/api/burn/todo/{item['id']}")
         self.assertEqual(resp.status, 200)
