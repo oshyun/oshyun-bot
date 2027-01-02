@@ -663,8 +663,13 @@ def archive_room(
 ) -> bool:
     """대화방을 아카이브(보관)하거나 보관 해제한다 (마스터 및 전문가 에이전트는 보관 불가)."""
     target = str(room_id_or_session_id).strip()
-    if not target or (is_archived and _is_protected_room_id(target)):
+    if not target:
         return False
+    if is_archived:
+        if _is_protected_room_id(target):
+            return False
+        if not _filter_unprotected_targets([target], db_path=db_path):
+            return False
 
     archived_val = 1 if is_archived else 0
     with get_connection(db_path) as conn:

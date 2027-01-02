@@ -290,7 +290,9 @@ async def handle_archive_chat_room(request: web.Request) -> web.Response:
     room_id = request.match_info.get("room_id", "").strip()
     payload: dict = {}
     try:
-        payload = await request.json()
+        raw_payload = await request.json()
+        if isinstance(raw_payload, dict):
+            payload = raw_payload
     except Exception:
         pass
     if not room_id:
@@ -333,7 +335,9 @@ async def handle_batch_archive_chat_rooms(request: web.Request) -> web.Response:
     """POST /api/chat/rooms/batch-archive (및 /api/session/batch-archive) — 대화방 일괄 아카이브(보관) 또는 복원."""
     payload: dict = {}
     try:
-        payload = await request.json()
+        raw_payload = await request.json()
+        if isinstance(raw_payload, dict):
+            payload = raw_payload
     except Exception:
         pass
     if not isinstance(payload, dict):
@@ -366,11 +370,22 @@ async def handle_batch_archive_chat_rooms(request: web.Request) -> web.Response:
         is_archived = True
 
     current_chat_db = _get_mod_attr("chat_db", chat_db)
-    archived_count = current_chat_db.archive_rooms_bulk(target_ids, is_archived=is_archived)
+    eligible_ids: list[str] = []
+    for tid in target_ids:
+        if tid in ORCHESTRATOR_ROOM_IDS or (tid.startswith("__custom_") and tid.endswith("__")):
+            continue
+        existing = current_chat_db.get_room(tid) if hasattr(current_chat_db, "get_room") else {"id": tid}
+        if existing:
+            resolved_id = str(existing.get("id") or tid)
+            if resolved_id not in ORCHESTRATOR_ROOM_IDS and not (resolved_id.startswith("__custom_") and resolved_id.endswith("__")):
+                if resolved_id not in eligible_ids:
+                    eligible_ids.append(resolved_id)
+
+    archived_count = current_chat_db.archive_rooms_bulk(eligible_ids, is_archived=is_archived) if eligible_ids else 0
 
     broadcast_fn = _get_mod_attr("broadcast_ws_json", None)
-    if broadcast_fn:
-        for tid in target_ids:
+    if broadcast_fn and archived_count > 0:
+        for tid in eligible_ids:
             try:
                 await broadcast_fn({
                     "type": "room_archived",
@@ -396,7 +411,9 @@ async def handle_archive_stale_chat_rooms(request: web.Request) -> web.Response:
     """POST /api/chat/rooms/archive-stale — 일정 기간 이상 미사용 유휴 대화방 안전 일괄 보관."""
     payload: dict = {}
     try:
-        payload = await request.json()
+        raw_payload = await request.json()
+        if isinstance(raw_payload, dict):
+            payload = raw_payload
     except Exception:
         pass
     if not isinstance(payload, dict):

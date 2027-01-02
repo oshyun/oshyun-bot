@@ -164,7 +164,7 @@ const flatHtmlAll = elements.get('sb-flat-room-list').innerHTML;
 assert(!flatHtmlAll.includes('sb-inline-topic-tag'), 'Inline topic tag should be removed');
 assert(!flatHtmlAll.includes('sb-topic-container'), 'Container group UI should be removed');
 assert(flatHtmlAll.includes('단일 주제 방') && flatHtmlAll.includes('묶음 방 A') && flatHtmlAll.includes('묶음 방 B'), 'All rooms must render flat');
-assert(flatHtmlAll.includes('run-spinner'), 'Running indicator missing on active room');
+assert(flatHtmlAll.includes('rt-pulse-dot'), 'Running indicator missing on active room');
 assert(flatHtmlAll.includes('sb-tree-dot'), 'Unread dot missing on unread room');
 
 // 2. 세그먼트 필터 전환: __expert_vault__ 선택 시 볼트 방만 노출되고 핀 고정 카드가 세컨브레인으로 변경된다.

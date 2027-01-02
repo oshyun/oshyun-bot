@@ -239,6 +239,16 @@ async def run_agy_cli(
             stdout=stdout_bytes.decode("utf-8", errors="replace").strip(),
             stderr=stderr_bytes.decode("utf-8", errors="replace").strip(),
         )
+    except asyncio.CancelledError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await proc.wait()
+        except Exception:
+            pass
+        raise
     except asyncio.TimeoutError:
         try:
             proc.kill()

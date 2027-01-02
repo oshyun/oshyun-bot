@@ -456,7 +456,7 @@ function extractSlotMetadata(m) {
   );
   const sourceChipLabel = hasDistinctSubTitle ? effectiveThreadTitle : '스레드';
   const threadBtnHtml = showHeaderThreadBtn
-    ? `<button type="button" class="subagent-source-pill" onclick="event.stopPropagation();openThreadPanel('${escapeHtml(targetThreadTaskId || '')}', '${escapeHtml(effectiveThreadRoomId)}', '${escapeHtml(effectiveThreadTitle)}')" title="클릭하여 하위 스레드 상세·로그 보기"><span class="subagent-source-title">${escapeHtml(sourceChipLabel)}</span><span class="subagent-source-arrow" aria-hidden="true">↗</span></button>`
+    ? `<button type="button" class="subagent-source-pill" data-task-id="${escapeHtml(targetThreadTaskId || '')}" data-room-id="${escapeHtml(effectiveThreadRoomId)}" data-title="${escapeHtml(effectiveThreadTitle)}" onclick="event.stopPropagation();openThreadPanel(this.dataset.taskId, this.dataset.roomId, this.dataset.title)" title="클릭하여 하위 스레드 상세·로그 보기"><span class="subagent-source-title">${escapeHtml(sourceChipLabel)}</span><span class="subagent-source-arrow" aria-hidden="true">↗</span></button>`
     : '';
 
   let slotStatusPillHtml = '';

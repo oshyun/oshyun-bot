@@ -295,7 +295,7 @@ async def _try_handle_npay_direct_command(
             is_orchestrator=is_orchestrator,
             is_success=True,
             result_text=reply_text,
-            status="completed",
+            status="done",
             on_complete=on_complete,
         )
         final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id

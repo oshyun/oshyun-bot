@@ -353,31 +353,8 @@
   transition: transform .15s ease;
 }
 .assistant-head.is-child-clickable:hover .child-nav-hint,
-.sub-agent-room-btn:hover .child-nav-hint,
-.child-room-badge:hover .child-nav-hint {
+.sub-agent-room-btn:hover .child-nav-hint {
   transform: translate(1px, -1px);
-}
-.child-room-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: calc(11px * var(--ui-scale, 1));
-  font-weight: 600;
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border: 1px solid rgba(16, 185, 129, .28);
-  border-radius: 999px;
-  padding: 1px 8px;
-  cursor: pointer;
-  transition: background .12s, border-color .12s;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.child-room-badge:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent);
 }
 /* 마스터 에이전트 하위 에이전트 위임 칩 UI */
 .sub-agent-chip {

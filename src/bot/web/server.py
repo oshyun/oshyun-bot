@@ -303,35 +303,6 @@ def get_ssl_context() -> ssl.SSLContext | None:
         return None
 
 
-async def start_web_server(
-    host: str = WEB_HOST,
-    port: int = WEB_PORT,
-    ssl_context: ssl.SSLContext | None = None,
-) -> web.AppRunner | None:
-    """웹 서버(bot.web.server) 이벤트 루프 안에서 비차단으로 WebSocket/HTTP 서버를 기동한다."""
-    if not WEB_ENABLED:
-        logger.info("WEB_ENABLED=0 — 웹 API 서버 기동을 건너뜁니다.")
-        return None
-
-    if ssl_context is None:
-        ssl_context = get_ssl_context()
-
-    web_app = create_web_app()
-    runner = web.AppRunner(web_app, access_log=None)
-    await runner.setup()
-    try:
-        site = web.TCPSite(runner, host=host, port=port, ssl_context=ssl_context)
-        await site.start()
-        proto = "https" if ssl_context else "http"
-        ws_proto = "wss" if ssl_context else "ws"
-        logger.info("웹 API 서버 기동 완료: %s://%s:%d (WS: %s://%s:%d/ws)", proto, host, port, ws_proto, host, port)
-        return runner
-    except OSError as exc:
-        logger.warning("웹 API 서버 포트(%s:%d) 바인딩 실패(무시): %s", host, port, exc)
-        await runner.cleanup()
-        return None
-
-
 _instance_lock_file = None
 
 

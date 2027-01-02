@@ -7,8 +7,11 @@ from datetime import datetime
 import logging
 import os
 import sys
+import threading
 
 from bot.core.paths import WEB_LOG_FILE, WORKDIR
+
+_LOG_FILE_LOCK = threading.Lock()
 
 
 def _is_test_runner() -> bool:
@@ -20,14 +23,17 @@ def _append_log(path: str, entry: str) -> None:
     if _is_test_runner() and path in (WEB_LOG_FILE, BOT_LOG_PATH):
         return
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a+", encoding="utf-8", errors="replace") as f:
-            f.write(entry + "\n")
-            f.seek(0)
-            lines = f.readlines()
-        if len(lines) > 100:
-            with open(path, "w", encoding="utf-8") as f:
-                f.writelines(lines[-100:])
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with _LOG_FILE_LOCK:
+            with open(path, "a+", encoding="utf-8", errors="replace") as f:
+                f.write(entry + "\n")
+                f.seek(0)
+                lines = f.readlines()
+            if len(lines) > 100:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.writelines(lines[-100:])
     except Exception:
         pass
 
@@ -55,9 +61,10 @@ logger = logging.getLogger("oshyun-bot")
 
 
 def setup_web_logger() -> logging.Logger:
-    """웹 서버 전용 로거 설정 (web-server.log 최근 100줄 유지)."""
+    """웹 서버 전용 로거 설정 (web-server.log 최근 100줄 유지, 루트 중복 기록 차단)."""
     web_logger = logging.getLogger("oshyun-web")
     web_logger.setLevel(logging.INFO)
+    web_logger.propagate = False
     has_handler = any(
         isinstance(h, CappedFileHandler) and getattr(h, "log_path", "") == WEB_LOG_FILE
         for h in web_logger.handlers

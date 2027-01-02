@@ -61,10 +61,17 @@ def parse_datetime_input(val: datetime | date | str, default_hour: int = 9) -> t
     except ValueError:
         pass
 
-    # 일반적인 날짜+시간 패턴 파싱 시도
-    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y/%m/%d %H:%M", "%Y.%m.%d %H:%M"):
+    # 일반적인 날짜+시간 패턴 파싱 시도 (공백/T 구분 모두 허용)
+    for fmt, target in (
+        ("%Y-%m-%dT%H:%M", s_norm),
+        ("%Y-%m-%dT%H:%M:%S", s_norm),
+        ("%Y/%m/%d %H:%M", s),
+        ("%Y/%m/%d %H:%M:%S", s),
+        ("%Y.%m.%d %H:%M", s),
+        ("%Y.%m.%d %H:%M:%S", s),
+    ):
         try:
-            dt = datetime.strptime(s_norm, fmt)
+            dt = datetime.strptime(target, fmt)
             local_tz = datetime.now().astimezone().tzinfo or timezone(timedelta(hours=9))
             return dt.replace(tzinfo=local_tz), False
         except ValueError:
@@ -157,7 +164,8 @@ class GoogleCalendarManager:
             from google.auth.transport.requests import Request
             from google.oauth2.credentials import Credentials
 
-            creds = Credentials.from_authorized_user_file(self.token_file, SCOPES)
+            # 공용 google_token.json의 기존 Gmail/OIDC 스코프를 보존하기 위해 scopes를 강제 덮어쓰지 않는다.
+            creds = Credentials.from_authorized_user_file(self.token_file)
             if creds and creds.expired and creds.refresh_token:
                 logger.info("Google Calendar 토큰 만료됨, 자동 갱신 시도")
                 creds.refresh(Request())
@@ -169,9 +177,22 @@ class GoogleCalendarManager:
 
     def _save_credentials(self, creds: Any) -> None:
         """Credentials 객체를 token.json 파일로 원자적 저장."""
-        os.makedirs(os.path.dirname(os.path.abspath(self.token_file)), exist_ok=True)
-        with open(self.token_file, "w", encoding="utf-8") as f:
-            f.write(creds.to_json())
+        import uuid
+
+        target_abs = os.path.abspath(self.token_file)
+        os.makedirs(os.path.dirname(target_abs), exist_ok=True)
+        tmp_path = f"{target_abs}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(creds.to_json())
+            os.replace(tmp_path, target_abs)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
         logger.info("Google Calendar 토큰 저장 완료: %s", self.token_file)
 
     def get_auth_url(self, redirect_uri: str = "http://localhost:8080/") -> str:
@@ -302,12 +323,15 @@ class GoogleCalendarManager:
         is_all_day = all_day or start_is_all_day
 
         if is_all_day:
-            s_date = start_dt if isinstance(start_dt, date) else start_dt.date()
+            s_date = start_dt.date() if isinstance(start_dt, datetime) else start_dt
             if end_time:
                 end_dt, _ = parse_datetime_input(end_time)
-                e_date = end_dt if isinstance(end_dt, date) else end_dt.date()
+                e_date = end_dt.date() if isinstance(end_dt, datetime) else end_dt
+                if e_date <= s_date:
+                    e_date = s_date + timedelta(days=1)
             else:
-                e_date = s_date
+                # Google Calendar API v3 종일 일정의 end.date 는 배타적(exclusive)
+                e_date = s_date + timedelta(days=1)
             start_body = {"date": s_date.isoformat()}
             end_body = {"date": e_date.isoformat()}
         else:
@@ -318,7 +342,10 @@ class GoogleCalendarManager:
             if end_time:
                 end_dt, _ = parse_datetime_input(end_time)
                 if isinstance(end_dt, date) and not isinstance(end_dt, datetime):
-                    end_dt = datetime(end_dt.year, end_dt.month, end_dt.day, start_dt.hour + 1, start_dt.minute, tzinfo=start_dt.tzinfo)
+                    end_dt = datetime(
+                        end_dt.year, end_dt.month, end_dt.day,
+                        start_dt.hour, start_dt.minute, tzinfo=start_dt.tzinfo,
+                    ) + timedelta(hours=1)
             else:
                 end_dt = start_dt + timedelta(hours=1)
 

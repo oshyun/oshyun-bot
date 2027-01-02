@@ -89,6 +89,7 @@ _CHAT_DB_SUBMODULES = (
     "bot.core.chat_db_schema",
     "bot.core.chat_db_rooms",
     "bot.core.chat_db_messages",
+    "bot.core.chat_db_containers",
 )
 
 install_facade(__name__, _CHAT_DB_SUBMODULES)

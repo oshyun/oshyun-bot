@@ -1,5 +1,6 @@
 // oshyun-bot PWA Service Worker
-const CACHE_NAME = 'oshyun-hub-v27';
+const CACHE_NAME = 'oshyun-hub-v28';
+const MAX_CACHE_ENTRIES = 60;
 const CORE_ASSETS = [
   '/manifest.json',
   '/favicon.svg',
@@ -62,14 +63,24 @@ self.addEventListener('fetch', (event) => {
     fetch(event.request)
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
-          const responseClone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseClone);
-          });
+          const contentLen = Number(response.headers.get('content-length') || 0);
+          if (!contentLen || contentLen <= 2 * 1024 * 1024) {
+            const responseClone = response.clone();
+            caches.open(CACHE_NAME).then(async (cache) => {
+              await cache.put(event.request, responseClone);
+              const keys = await cache.keys();
+              if (keys.length > MAX_CACHE_ENTRIES) {
+                await Promise.all(keys.slice(0, keys.length - MAX_CACHE_ENTRIES).map((k) => cache.delete(k)));
+              }
+            }).catch(() => {});
+          }
         }
         return response;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        return cached || new Response('', { status: 503, statusText: 'Offline' });
+      })
   );
 });
 
@@ -100,7 +111,7 @@ self.addEventListener('push', (event) => {
       return self.registration.showNotification(title, {
         body: payload.body || '답변이 도착했습니다.',
         icon: '/icons/icon-192.png',
-        badge: '/favicon.svg',
+        badge: '/icons/icon-192.png',
         tag,
         renotify: true,
         data: {
@@ -122,13 +133,18 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ('focus' in client) {
-          return client.focus().then(() => {
-            if (roomId) {
-              client.postMessage({ type: 'NAVIGATE_ROOM', roomId });
-            }
-          });
+        if (!('focus' in client)) continue;
+        try {
+          const cUrl = new URL(client.url);
+          if (cUrl.origin !== self.location.origin || cUrl.pathname.startsWith('/login')) continue;
+        } catch (_) {
+          continue;
         }
+        return client.focus().then(() => {
+          if (roomId) {
+            client.postMessage({ type: 'NAVIGATE_ROOM', roomId });
+          }
+        });
       }
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);

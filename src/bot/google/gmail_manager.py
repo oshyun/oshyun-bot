@@ -283,7 +283,6 @@ class GmailManager:
                 mid = msg.get("id", "")
                 if not mid or mid in seen_ids:
                     continue
-                seen_ids.add(mid)
                 total_matched += 1
 
                 ok, reason = evaluate_message_safety(
@@ -299,6 +298,7 @@ class GmailManager:
                     "reason": reason,
                 }
                 if ok:
+                    seen_ids.add(mid)
                     approved.append(entry)
                     total_approved += 1
                     if not dry_run and fdef.get("action") == "trash":

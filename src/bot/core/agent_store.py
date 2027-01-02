@@ -162,17 +162,6 @@ def get_agent_workdir(agent_id: str | None) -> str | None:
     return str(cfg.get("workdir") or "").strip() or None
 
 
-def get_agent_add_dirs(agent_id: str | None) -> list[str]:
-    """에이전트의 사전 정의 add-dir 목록을 반환한다."""
-    cfg = get_agent_config(agent_id)
-    if not cfg:
-        return []
-    raw = cfg.get("addDirs")
-    if isinstance(raw, list):
-        return [str(d) for d in raw if d]
-    return []
-
-
 def resolve_agent_model(
     agent_id_or_cfg: str | dict[str, Any] | None,
     default_model: str | None = None,
@@ -222,13 +211,13 @@ def get_agent_instruction_content(agent_id: str) -> str | None:
 
 def get_runtime_instruction_dir(agent_id: str) -> str | None:
     """특정 에이전트의 런타임 지침 디렉토리를 동기화해 반환한다."""
+    clean = str(agent_id or "").strip()
     with _lock:
         agents_map = _load_all_unlocked()
-    clean = str(agent_id or "").strip()
-    cfg = agents_map.get(clean)
-    if not cfg:
-        return None
-    return _sync_runtime_instruction_file(cfg, agents_map=agents_map)
+        cfg = agents_map.get(clean)
+        if not cfg:
+            return None
+        return _sync_runtime_instruction_file(cfg, agents_map=agents_map)
 
 
 def upsert_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
@@ -332,11 +321,13 @@ def delete_custom_agent_config(agent_id: str) -> bool:
         _save_all_unlocked(agents)
 
         safe_dir_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", clean.strip("_"))
-        target_dir = os.path.join(RUNTIME_INSTRUCTIONS_DIR, safe_dir_name)
-        if os.path.isdir(target_dir):
-            try:
-                import shutil
-                shutil.rmtree(target_dir, ignore_errors=True)
-            except Exception:
-                pass
+        if safe_dir_name:
+            real_root = os.path.realpath(RUNTIME_INSTRUCTIONS_DIR)
+            target_dir = os.path.realpath(os.path.join(real_root, safe_dir_name))
+            if target_dir.startswith(real_root + os.sep) and os.path.isdir(target_dir):
+                try:
+                    import shutil
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                except Exception:
+                    pass
         return True

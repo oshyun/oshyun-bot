@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import json
 import re
 import subprocess
@@ -100,12 +102,22 @@ def build_status_payload() -> dict:
     }
 
 
+def _is_valid_ip_literal(ip_str: str) -> bool:
+    """arp 등 외부 명령에 전달할 IP 문자열이 유효한 IPv4/IPv6 리터럴인지 검증한다."""
+    try:
+        ipaddress.ip_address(ip_str)
+        return True
+    except ValueError:
+        return False
+
+
 def get_mac_address_for_ip(ip_address: str) -> str:
     """주어진 IP에 대한 MAC 주소를 조회한다 (로컬호스트, LAN ARP 테이블, 또는 외부망 식별)."""
-    if not ip_address or ip_address in ("127.0.0.1", "::1", "localhost"):
+    ip_clean = str(ip_address or "").strip()
+    if not ip_clean or ip_clean in ("127.0.0.1", "::1", "localhost"):
         try:
             output = subprocess.check_output(
-                ["ifconfig", "en0"], stderr=subprocess.DEVNULL, text=True
+                ["ifconfig", "en0"], stderr=subprocess.DEVNULL, text=True, timeout=2
             )
             match = re.search(r"ether\s+([0-9a-fA-F:]{11,17})", output)
             if match:
@@ -115,9 +127,12 @@ def get_mac_address_for_ip(ip_address: str) -> str:
             pass
         return "로컬 호스트"
 
+    if not _is_valid_ip_literal(ip_clean):
+        return "외부망 접속 (WAN 라우팅에 의해 은닉)"
+
     try:
         output = subprocess.check_output(
-            ["arp", "-n", ip_address], stderr=subprocess.DEVNULL, text=True
+            ["arp", "-n", ip_clean], stderr=subprocess.DEVNULL, text=True, timeout=2
         )
         match = re.search(r"\s+at\s+([0-9a-fA-F:]{11,17})\s+", output)
         if match:
@@ -128,7 +143,7 @@ def get_mac_address_for_ip(ip_address: str) -> str:
     except Exception:
         pass
 
-    if ip_address.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.3")):
+    if ip_clean.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.3")):
         return "조회 불가 (LAN ARP 미등록)"
 
     return "외부망 접속 (WAN 라우팅에 의해 은닉)"
@@ -137,16 +152,12 @@ def get_mac_address_for_ip(ip_address: str) -> str:
 async def handle_status(request: web.Request) -> web.Response:
     """GET /api/status — 현재 봇 설정, 세션 상태 및 클라이언트 접속 IP/MAC 조회."""
     payload = _get_mod_attr("build_status_payload", build_status_payload)()
-    forwarded = request.headers.get("X-Forwarded-For", "").strip()
-    real_ip = request.headers.get("X-Real-IP", "").strip()
-    if forwarded:
-        client_ip = forwarded.split(",")[0].strip()
-    elif real_ip:
-        client_ip = real_ip
-    else:
-        client_ip = request.remote or "알 수 없음"
+    client_ip = _get_client_ip(request)
+    if client_ip == "unknown":
+        client_ip = "알 수 없음"
 
-    client_mac = _get_mod_attr("get_mac_address_for_ip", get_mac_address_for_ip)(client_ip)
+    mac_fn = _get_mod_attr("get_mac_address_for_ip", get_mac_address_for_ip)
+    client_mac = await asyncio.to_thread(mac_fn, client_ip)
 
     if client_ip in ("192.168.0.1", "192.168.1.1", "10.0.0.1"):
         ip_type = "nat_loopback"
@@ -190,6 +201,8 @@ async def handle_settings(request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         return web.json_response({"error": "유효하지 않은 JSON 요청입니다."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
 
     get_eng_fn = _get_mod_attr("get_engine", get_engine)
     set_eng_fn = _get_mod_attr("set_engine", set_engine)
@@ -246,6 +259,8 @@ async def handle_client_errors(request: web.Request) -> web.Response:
             payload = json.loads(body_text) if body_text else {}
     except Exception as exc:
         payload = {"type": "RAW_PAYLOAD_ERROR", "message": str(exc)}
+    if not isinstance(payload, dict):
+        payload = {"type": "RAW_PAYLOAD_ERROR", "message": str(payload)[:200]}
 
     err_type = str(payload.get("type") or "CLIENT_ERROR").strip()
     msg = str(payload.get("message") or "").strip()

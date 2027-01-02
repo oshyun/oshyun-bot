@@ -96,8 +96,8 @@
   text-align: center;
 }
 .auto-btn.primary {
-  background: #10B981;
-  border-color: #10B981;
+  background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
 }
 .auto-btn.primary:disabled {

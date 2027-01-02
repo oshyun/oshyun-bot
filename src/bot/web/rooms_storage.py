@@ -463,11 +463,6 @@ def _load_chat_rooms_index() -> list[dict]:
     return valid_rooms
 
 
-def _save_chat_rooms_index(rooms: list[dict]) -> None:
-    """레거시 파일 인덱스 저장 비활성화 (SQLite chat.db 단일 SSOT 원칙)."""
-    return
-
-
 def _update_room_metadata(
     room_id: str,
     title: str | None = None,

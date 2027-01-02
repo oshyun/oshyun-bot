@@ -36,14 +36,29 @@ AUTH_DELAY_SECONDS = float(os.getenv("WEB_AUTH_DELAY", os.getenv("VOICE_WEB_AUTH
 _failed_auth_attempts: dict[str, list[float]] = {}
 
 
+_TRUSTED_PROXY_REMOTES = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
 def _get_client_ip(request: web.Request) -> str:
-    """클라이언트의 실제 IP 주소를 추출한다 (프록시 헤더 고려)."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        client_ip = forwarded.split(",")[0].strip()
-        if client_ip:
-            return client_ip
-    return request.remote or "unknown"
+    """클라이언트의 실제 IP 주소를 추출한다 (신뢰할 수 있는 로컬 프록시에서만 X-Forwarded-For 신뢰)."""
+    remote = (request.remote or "").strip()
+    if remote in _TRUSTED_PROXY_REMOTES:
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            client_ip = forwarded.split(",")[0].strip()
+            if client_ip:
+                return client_ip
+    return remote or "unknown"
+
+
+def _prune_expired_auth_attempts(now: float) -> None:
+    """만료된 브루트포스 기록을 정리해 메모리 무제한 증가를 방지한다."""
+    expired_ips = [
+        k for k, ts_list in _failed_auth_attempts.items()
+        if not ts_list or (now - max(ts_list)) >= AUTH_LOCKOUT_WINDOW_SECONDS
+    ]
+    for k in expired_ips:
+        _failed_auth_attempts.pop(k, None)
 
 
 def _is_ip_locked(ip: str) -> bool:
@@ -52,7 +67,10 @@ def _is_ip_locked(ip: str) -> bool:
     history = _failed_auth_attempts.get(ip, [])
     # 윈도우 내 실패 이력만 보존
     valid_history = [t for t in history if now - t < AUTH_LOCKOUT_WINDOW_SECONDS]
-    _failed_auth_attempts[ip] = valid_history
+    if valid_history:
+        _failed_auth_attempts[ip] = valid_history
+    else:
+        _failed_auth_attempts.pop(ip, None)
     if len(valid_history) >= AUTH_MAX_FAILURES:
         last_failed = max(valid_history)
         if now - last_failed < AUTH_LOCKOUT_DURATION_SECONDS:
@@ -62,7 +80,10 @@ def _is_ip_locked(ip: str) -> bool:
 
 def _record_failed_attempt(ip: str) -> None:
     """인증 실패 기록을 추가한다."""
-    _failed_auth_attempts.setdefault(ip, []).append(time.time())
+    now = time.time()
+    if len(_failed_auth_attempts) >= 256:
+        _prune_expired_auth_attempts(now)
+    _failed_auth_attempts.setdefault(ip, []).append(now)
 
 
 def _reset_failed_attempts(ip: str) -> None:
@@ -391,6 +412,7 @@ async def handle_login_submit(request: web.Request) -> web.Response:
             cookie_val,
             max_age=AUTH_SESSION_TTL_SECONDS,
             httponly=True,
+            secure=bool(request.secure),
             samesite="Lax",
             path="/",
         )

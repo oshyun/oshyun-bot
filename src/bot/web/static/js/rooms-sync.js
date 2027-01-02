@@ -116,8 +116,6 @@ function _formatAgentSlotSubMeta(roomId, isRunning) {
   return { text: relTime || '대기', title };
 }
 
-const AGENT_NODE_COLLAPSE_STORAGE_KEY = 'oshyun_sidebar_collapsed_agents';
-
 const SIDEBAR_AGENT_FILTER_STORAGE_KEY = 'oshyun_sidebar_agent_filter';
 
 function getSidebarAgentFilter() {

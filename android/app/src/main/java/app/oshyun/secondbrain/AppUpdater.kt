@@ -169,15 +169,19 @@ object AppUpdater {
                         if (pct != lastPct) {
                             lastPct = pct
                             activity.runOnUiThread {
-                                progressBar.isIndeterminate = false
-                                progressBar.progress = pct
-                                dialog.setMessage("$pct% 다운로드 완료")
+                                if (!activity.isFinishing && !activity.isDestroyed && dialog.isShowing) {
+                                    progressBar.isIndeterminate = false
+                                    progressBar.progress = pct
+                                    dialog.setMessage("$pct% 다운로드 완료")
+                                }
                             }
                         }
                     }
                 }
+                if (activity.isFinishing || activity.isDestroyed) {
+                    return@launch
+                }
                 if (!ok || !targetFile.exists()) {
-                    runCatching { dialog.dismiss() }
                     toast(activity, "APK 다운로드에 실패했습니다.")
                     return@launch
                 }
@@ -185,7 +189,6 @@ object AppUpdater {
                 val isValidApk = withContext(Dispatchers.IO) { isLikelyApkFile(targetFile) }
                 if (!isValidApk) {
                     runCatching { targetFile.delete() }
-                    runCatching { dialog.dismiss() }
                     toast(activity, "유효한 APK 파일이 아닙니다. 로그인 상태를 확인해 주세요.")
                     return@launch
                 }
@@ -194,15 +197,15 @@ object AppUpdater {
                     val actualHash = withContext(Dispatchers.IO) { sha256Hex(targetFile) }
                     if (!actualHash.equals(expectedSha256, ignoreCase = true)) {
                         runCatching { targetFile.delete() }
-                        runCatching { dialog.dismiss() }
                         toast(activity, "파일 무결성 검증(SHA-256)에 실패했습니다.")
                         return@launch
                     }
                 }
 
-                runCatching { dialog.dismiss() }
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
                 launchInstaller(activity, targetFile)
             } finally {
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
                 isDownloading = false
             }
         }

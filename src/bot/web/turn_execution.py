@@ -86,6 +86,162 @@ from bot.web.turn_finalize import (
 )
 
 
+def _init_live_turn_state(
+    *,
+    job_id: str,
+    room_id: str | None,
+    room_key: str,
+    asst_msg_id: int | None,
+    actual_user_msg_id: int | None,
+    client_msg_id: str | None,
+    out_file_path: str,
+    err_file_path: str,
+    start_timestamp: float,
+    current_session_id: str | None,
+    active_group_id: str | None,
+    session_namespace: str,
+    channel: str,
+    is_voice_mode: bool,
+    user_text: str,
+    full_raw_prompt: str,
+    attachments: list[dict] | None,
+    attached_paths: list[str],
+    active_model: str | None,
+    active_effort: str | None,
+    task_id: str | None,
+    resolved_user_created_at: float | None,
+    reply_meta: dict[str, Any] | None,
+    current_chat_db: Any,
+) -> tuple[dict[str, Any], bool, list[dict], dict[str, Any], dict[str, Any]]:
+    """턴 시작 시 job 영속화·라이브 스냅샷·DB running 상태·started 페이로드를 초기화한다."""
+    job_meta_base = {
+        "job_id": job_id,
+        "room_id": room_key,
+        "msg_id": asst_msg_id,
+        "user_msg_id": actual_user_msg_id,
+        "client_msg_id": client_msg_id,
+        "pid": None,
+        "out_file": out_file_path,
+        "err_file": err_file_path,
+        "started_at": start_timestamp,
+        "session_id": current_session_id,
+        "group_id": active_group_id,
+        "session_namespace": session_namespace,
+        "channel": channel,
+        "voice_mode": is_voice_mode,
+        "user_text": user_text,
+        "model": active_model,
+        "effort": active_effort,
+        "task_id": task_id,
+        "raw_prompt": full_raw_prompt,
+    }
+    _save_web_job(job_id, dict(job_meta_base))
+
+    is_dev_task = is_dev_task_room(room_id or room_key)
+    initial_feed = "생각하는 중…" if is_dev_task else format_simple_loading_feed(None, is_streaming=False)
+    collected_steps: list[dict] = []
+    live_snapshot: dict[str, Any] = {
+        "jobId": job_id,
+        "asstMsgId": asst_msg_id,
+        "userMsgId": actual_user_msg_id,
+        "clientMsgId": client_msg_id,
+        "roomId": room_id or room_key,
+        "sessionId": current_session_id,
+        "groupId": active_group_id,
+        "userText": user_text,
+        "rawPrompt": full_raw_prompt,
+        "attachments": attachments or [],
+        "attachedFiles": attached_paths,
+        "channel": channel,
+        "voiceMode": is_voice_mode,
+        "engine": get_engine(),
+        "model": active_model,
+        "effort": active_effort,
+        "startTimestamp": start_timestamp,
+        "startedAt": int(start_timestamp * 1000),
+        "userCreatedAt": resolved_user_created_at,
+        "feed": initial_feed,
+        "steps": collected_steps,
+        "streamText": "",
+        "taskId": task_id,
+    }
+    _room_live_feeds[room_key] = initial_feed
+    _room_live_snapshots[room_key] = live_snapshot
+
+    if current_chat_db and hasattr(current_chat_db, "update_room_status"):
+        try:
+            current_chat_db.update_room_status(room_key, "running", active_job_id=job_id, run_updated_at=start_timestamp)
+        except Exception as st_err:
+            logger.debug("[turn_execution] 방(%s) running 상태 DB 갱신 경고: %s", room_key, st_err)
+
+    if task_id:
+        master_tasks.update_task(
+            task_id,
+            status="running",
+            startedAt=start_timestamp,
+            feed="생각하는 중…",
+            sessionId=current_session_id,
+        )
+    poke_master_supervisor()
+
+    started_payload: dict[str, Any] = {
+        "type": "started",
+        "jobId": job_id,
+        "roomId": room_id,
+        "sessionId": current_session_id,
+        "groupId": active_group_id,
+        "containerId": active_group_id,
+        "userText": user_text,
+        "rawPrompt": full_raw_prompt,
+        "userMsgId": actual_user_msg_id,
+        "clientMsgId": client_msg_id,
+        "asstMsgId": asst_msg_id,
+        "attachments": attachments or [],
+        "attachedFiles": attached_paths,
+        "channel": channel,
+        "voiceMode": is_voice_mode,
+        "engine": live_snapshot["engine"],
+        "model": live_snapshot["model"],
+        "effort": live_snapshot["effort"],
+        "startedAt": live_snapshot["startedAt"],
+        "userCreatedAt": resolved_user_created_at,
+    }
+    if reply_meta:
+        started_payload["replyMeta"] = reply_meta
+        started_payload["classificationMeta"] = {"replyMeta": reply_meta}
+        live_snapshot["replyMeta"] = reply_meta
+    if task_id:
+        started_payload["taskId"] = task_id
+    return job_meta_base, is_dev_task, collected_steps, live_snapshot, started_payload
+
+
+def _sync_resolved_session(
+    *,
+    room_key: str,
+    session_namespace: str,
+    target_workdir: str | None,
+    current_session_id: str | None,
+    new_session_id: str | None,
+    sync_global_session: bool,
+    current_set_session: Any,
+    current_update_last_activity: Any,
+    current_set_session_workdir: Any,
+) -> str | None:
+    """실행 결과에서 확정된 session_id를 방/전역 상태에 동기화한다."""
+    if new_session_id:
+        if sync_global_session or hasattr(current_set_session, "_mock_name"):
+            current_set_session(new_session_id, ns=session_namespace)
+            current_update_last_activity(ns=session_namespace)
+        _room_session_ids[room_key] = new_session_id
+    elif current_session_id:
+        _room_session_ids[room_key] = current_session_id
+
+    resolved_session_id = new_session_id or current_session_id
+    if resolved_session_id and (sync_global_session or hasattr(current_set_session_workdir, "_mock_name")):
+        current_set_session_workdir(target_workdir, ns=session_namespace)
+    return resolved_session_id
+
+
 async def execute_chat_turn(
     user_text: str,
     is_voice_mode: bool,
@@ -241,172 +397,99 @@ async def execute_chat_turn(
     err_file_path = os.path.join(JOBS_DIR, f"{job_id}.err")
     start_timestamp = time.time()
 
-    job_meta_base = {
-        "job_id": job_id,
-        "room_id": room_key,
-        "msg_id": asst_msg_id,
-        "user_msg_id": actual_user_msg_id,
-        "client_msg_id": client_msg_id,
-        "pid": None,
-        "out_file": out_file_path,
-        "err_file": err_file_path,
-        "started_at": start_timestamp,
-        "session_id": current_session_id,
-        "group_id": active_group_id,
-        "session_namespace": session_namespace,
-        "channel": channel,
-        "voice_mode": is_voice_mode,
-        "user_text": user_text,
-        "model": active_model,
-        "effort": active_effort,
-        "task_id": task_id,
-        "raw_prompt": full_raw_prompt,
-    }
-    _save_web_job(job_id, dict(job_meta_base))
-
-    is_dev_task = is_dev_task_room(room_id or room_key)
-    initial_feed = "생각하는 중…" if is_dev_task else format_simple_loading_feed(None, is_streaming=False)
-    collected_steps: list[dict] = []
-    live_snapshot: dict[str, Any] = {
-        "jobId": job_id,
-        "asstMsgId": asst_msg_id,
-        "userMsgId": actual_user_msg_id,
-        "clientMsgId": client_msg_id,
-        "roomId": room_id or room_key,
-        "sessionId": current_session_id,
-        "groupId": active_group_id,
-        "userText": user_text,
-        "rawPrompt": full_raw_prompt,
-        "attachments": attachments or [],
-        "attachedFiles": attached_paths,
-        "channel": channel,
-        "voiceMode": is_voice_mode,
-        "engine": get_engine(),
-        "model": active_model,
-        "effort": active_effort,
-        "startTimestamp": start_timestamp,
-        "startedAt": int(start_timestamp * 1000),
-        "userCreatedAt": resolved_user_created_at,
-        "feed": initial_feed,
-        "steps": collected_steps,
-        "streamText": "",
-        "taskId": task_id,
-    }
-    _room_live_feeds[room_key] = initial_feed
-    _room_live_snapshots[room_key] = live_snapshot
-
-    if current_chat_db and hasattr(current_chat_db, "update_room_status"):
-        try:
-            current_chat_db.update_room_status(room_key, "running", active_job_id=job_id, run_updated_at=start_timestamp)
-        except Exception as st_err:
-            logger.debug("[turn_execution] 방(%s) running 상태 DB 갱신 경고: %s", room_key, st_err)
-
-    if task_id:
-        master_tasks.update_task(
-            task_id,
-            status="running",
-            startedAt=start_timestamp,
-            feed="생각하는 중…",
-            sessionId=current_session_id,
-        )
-    poke_master_supervisor()
-
-    started_payload: dict[str, Any] = {
-        "type": "started",
-        "jobId": job_id,
-        "roomId": room_id,
-        "sessionId": current_session_id,
-        "groupId": active_group_id,
-        "containerId": active_group_id,
-        "userText": user_text,
-        "rawPrompt": full_raw_prompt,
-        "userMsgId": actual_user_msg_id,
-        "clientMsgId": client_msg_id,
-        "asstMsgId": asst_msg_id,
-        "attachments": attachments or [],
-        "attachedFiles": attached_paths,
-        "channel": channel,
-        "voiceMode": is_voice_mode,
-        "engine": live_snapshot["engine"],
-        "model": live_snapshot["model"],
-        "effort": live_snapshot["effort"],
-        "startedAt": live_snapshot["startedAt"],
-        "userCreatedAt": resolved_user_created_at,
-    }
-    if reply_meta:
-        started_payload["replyMeta"] = reply_meta
-        started_payload["classificationMeta"] = {"replyMeta": reply_meta}
-        live_snapshot["replyMeta"] = reply_meta
-    if task_id:
-        started_payload["taskId"] = task_id
-    await current_broadcast(started_payload)
-
-    _schedule_background_classifiers(
-        room_key=room_key,
-        user_text=user_text,
-        group_ctx=group_ctx,
-        user_msg_id=actual_user_msg_id,
-        asst_msg_id=asst_msg_id,
-        job_id=job_id,
-        is_orchestrator=is_orchestrator,
-        room_db=room_db,
-        new_title=new_title,
-        parent_agent_id=parent_agent_id,
-        channel=channel,
-        current_chat_db=current_chat_db,
-        current_broadcast=current_broadcast,
-    )
-
-    npay_direct_result, effective_prompt = await _try_handle_npay_direct_command(
-        user_text=user_text,
-        attached_paths=attached_paths,
-        is_voice_mode=is_voice_mode,
-        effective_prompt=effective_prompt,
-        start_timestamp=start_timestamp,
-        asst_msg_id=asst_msg_id,
-        actual_user_msg_id=actual_user_msg_id,
-        client_msg_id=client_msg_id,
+    job_meta_base, is_dev_task, collected_steps, live_snapshot, started_payload = _init_live_turn_state(
         job_id=job_id,
         room_id=room_id,
         room_key=room_key,
-        task_id=task_id,
-        channel=channel,
-        is_orchestrator=is_orchestrator,
-        on_complete=on_complete,
-        turn_group_state=turn_group_state,
-        active_group_id=active_group_id,
-        current_session_id=current_session_id,
-        full_raw_prompt=full_raw_prompt,
-        current_chat_db=current_chat_db,
-        current_broadcast=current_broadcast,
-        finalize_completion_fn=_finalize_orchestrator_completion,
-        remove_job_fn=_remove_web_job,
-        get_mod_attr_fn=_get_mod_attr,
-    )
-    if npay_direct_result is not None:
-        return npay_direct_result
-
-    spawn_kwargs = _build_spawn_kwargs(
-        prompt_ctx=prompt_ctx,
-        target_workdir=target_workdir,
+        asst_msg_id=asst_msg_id,
+        actual_user_msg_id=actual_user_msg_id,
+        client_msg_id=client_msg_id,
         out_file_path=out_file_path,
         err_file_path=err_file_path,
+        start_timestamp=start_timestamp,
+        current_session_id=current_session_id,
+        active_group_id=active_group_id,
+        session_namespace=session_namespace,
+        channel=channel,
+        is_voice_mode=is_voice_mode,
+        user_text=user_text,
+        full_raw_prompt=full_raw_prompt,
+        attachments=attachments,
+        attached_paths=attached_paths,
         active_model=active_model,
         active_effort=active_effort,
-        active_add_dirs=active_add_dirs,
-        slash_commands=slash_commands,
-        is_orchestrator=is_orchestrator,
-        room_key=room_key,
-        parent_agent_id=parent_agent_id,
         task_id=task_id,
+        resolved_user_created_at=resolved_user_created_at,
+        reply_meta=reply_meta,
+        current_chat_db=current_chat_db,
     )
 
+    current_pid: int | None = None
+    active_out_file = out_file_path
+    active_err_file = err_file_path
+    active_temp_files: list[str] = [out_file_path, err_file_path]
+
+    async def _handle_watch_cancelled() -> None:
+        cancel_reason = consume_job_cancel_reason(job_id, room_key=room_key)
+        is_steer_interrupt = (cancel_reason == "steer") and not is_shutting_down()
+        is_user_cancel = (cancel_reason == "user_cancel") and not is_shutting_down()
+        clear_room_live_runtime(room_key, job_id=job_id, pid=current_pid)
+        if is_steer_interrupt or is_user_cancel:
+            await finalize_cancelled_watch_turn(
+                room_id=room_id,
+                room_key=room_key,
+                job_id=job_id,
+                msg_id=asst_msg_id,
+                user_msg_id=actual_user_msg_id,
+                task_id=task_id,
+                channel=channel,
+                is_orchestrator=is_orchestrator,
+                is_steer_interrupt=is_steer_interrupt,
+                stream_text=live_snapshot.get("streamText") or "",
+                steps=filter_dev_steps(collected_steps, is_dev_task=is_dev_task),
+                model=active_model,
+                effort=active_effort,
+                on_complete=on_complete,
+                current_broadcast=current_broadcast,
+                current_chat_db=current_chat_db,
+                remove_job_fn=_remove_web_job,
+                temp_paths=tuple(dict.fromkeys(active_temp_files)),
+            )
+        elif cancel_reason == "zombie_reaped":
+            logger.info("[web_jobs] 좀비 리퍼 회수로 턴 감시 종료: %s (room=%s, pid=%s)", job_id, room_key, current_pid)
+        else:
+            logger.info("[web_jobs] 서버 종료 감지 — 작업 보존(detach): %s (room=%s, pid=%s)", job_id, room_key, current_pid)
+            if task_id:
+                master_tasks.update_task(task_id, feed="서버 재시작 중 (백그라운드 유지)…")
+
     try:
-        agent_proc = current_spawn_agent(effective_prompt, current_session_id, **spawn_kwargs)
-    except Exception as exc:
-        return await _handle_spawn_failure(
-            exc,
+        await current_broadcast(started_payload)
+
+        _schedule_background_classifiers(
+            room_key=room_key,
+            user_text=user_text,
+            group_ctx=group_ctx,
+            user_msg_id=actual_user_msg_id,
             asst_msg_id=asst_msg_id,
+            job_id=job_id,
+            is_orchestrator=is_orchestrator,
+            room_db=room_db,
+            new_title=new_title,
+            parent_agent_id=parent_agent_id,
+            channel=channel,
+            current_chat_db=current_chat_db,
+            current_broadcast=current_broadcast,
+        )
+
+        npay_direct_result, effective_prompt = await _try_handle_npay_direct_command(
+            user_text=user_text,
+            attached_paths=attached_paths,
+            is_voice_mode=is_voice_mode,
+            effective_prompt=effective_prompt,
+            start_timestamp=start_timestamp,
+            asst_msg_id=asst_msg_id,
+            actual_user_msg_id=actual_user_msg_id,
+            client_msg_id=client_msg_id,
             job_id=job_id,
             room_id=room_id,
             room_key=room_key,
@@ -414,19 +497,60 @@ async def execute_chat_turn(
             channel=channel,
             is_orchestrator=is_orchestrator,
             on_complete=on_complete,
+            turn_group_state=turn_group_state,
+            active_group_id=active_group_id,
+            current_session_id=current_session_id,
+            full_raw_prompt=full_raw_prompt,
             current_chat_db=current_chat_db,
             current_broadcast=current_broadcast,
             finalize_completion_fn=_finalize_orchestrator_completion,
             remove_job_fn=_remove_web_job,
             get_mod_attr_fn=_get_mod_attr,
         )
+        if npay_direct_result is not None:
+            return npay_direct_result
 
-    current_pid: int | None = agent_proc.pid
-    active_out_file = out_file_path
-    active_err_file = err_file_path
-    active_temp_files: list[str] = [out_file_path, err_file_path]
-    _active_agent_pids[room_key] = agent_proc.pid
-    _save_web_job(job_id, {**job_meta_base, "pid": agent_proc.pid})
+        spawn_kwargs = _build_spawn_kwargs(
+            prompt_ctx=prompt_ctx,
+            target_workdir=target_workdir,
+            out_file_path=out_file_path,
+            err_file_path=err_file_path,
+            active_model=active_model,
+            active_effort=active_effort,
+            active_add_dirs=active_add_dirs,
+            slash_commands=slash_commands,
+            is_orchestrator=is_orchestrator,
+            room_key=room_key,
+            parent_agent_id=parent_agent_id,
+            task_id=task_id,
+        )
+
+        try:
+            agent_proc = current_spawn_agent(effective_prompt, current_session_id, **spawn_kwargs)
+        except Exception as exc:
+            return await _handle_spawn_failure(
+                exc,
+                asst_msg_id=asst_msg_id,
+                job_id=job_id,
+                room_id=room_id,
+                room_key=room_key,
+                task_id=task_id,
+                channel=channel,
+                is_orchestrator=is_orchestrator,
+                on_complete=on_complete,
+                current_chat_db=current_chat_db,
+                current_broadcast=current_broadcast,
+                finalize_completion_fn=_finalize_orchestrator_completion,
+                remove_job_fn=_remove_web_job,
+                get_mod_attr_fn=_get_mod_attr,
+            )
+
+        current_pid = agent_proc.pid
+        _active_agent_pids[room_key] = agent_proc.pid
+        _save_web_job(job_id, {**job_meta_base, "pid": agent_proc.pid})
+    except asyncio.CancelledError:
+        await _handle_watch_cancelled()
+        raise
 
     def _start_stream_tail(target_out: str, target_sid: str | None) -> tuple[asyncio.Event, asyncio.Task[Any]]:
         stop_ev = asyncio.Event()
@@ -491,37 +615,6 @@ async def execute_chat_turn(
             progress_payload["taskId"] = task_id
         await current_broadcast(progress_payload)
 
-    async def _handle_watch_cancelled() -> None:
-        cancel_reason = consume_job_cancel_reason(job_id, room_key=room_key)
-        is_steer_interrupt = (cancel_reason == "steer") and not is_shutting_down()
-        is_user_cancel = (cancel_reason == "user_cancel") and not is_shutting_down()
-        clear_room_live_runtime(room_key, job_id=job_id, pid=current_pid)
-        if is_steer_interrupt or is_user_cancel:
-            await finalize_cancelled_watch_turn(
-                room_id=room_id,
-                room_key=room_key,
-                job_id=job_id,
-                msg_id=asst_msg_id,
-                user_msg_id=actual_user_msg_id,
-                task_id=task_id,
-                channel=channel,
-                is_orchestrator=is_orchestrator,
-                is_steer_interrupt=is_steer_interrupt,
-                stream_text=live_snapshot.get("streamText") or "",
-                steps=filter_dev_steps(collected_steps, is_dev_task=is_dev_task),
-                model=active_model,
-                effort=active_effort,
-                on_complete=on_complete,
-                current_broadcast=current_broadcast,
-                current_chat_db=current_chat_db,
-                remove_job_fn=_remove_web_job,
-                temp_paths=tuple(dict.fromkeys(active_temp_files)),
-            )
-        else:
-            logger.info("[web_jobs] 서버 종료 감지 — 작업 보존(detach): %s (room=%s, pid=%s)", job_id, room_key, current_pid)
-            if task_id:
-                master_tasks.update_task(task_id, feed="서버 재시작 중 (백그라운드 유지)…")
-
     async def _retry_turn(
         feed_msg: str,
         retry_session_id: str | None,
@@ -532,6 +625,9 @@ async def execute_chat_turn(
         cur_task = asyncio.current_task()
         if cur_task is not None:
             _active_watch_tasks[room_key] = cur_task
+        # 재시도 전 이전 시도의 오류 스트림·스텝 누적을 초기화해 구 오류 텍스트 역노출 방지
+        live_snapshot["streamText"] = ""
+        collected_steps.clear()
         await current_broadcast({
             "type": "progress",
             "jobId": job_id,
@@ -669,18 +765,17 @@ async def execute_chat_turn(
                 reply_text = retried["reply_text"]
 
         elapsed_seconds = int(time.time() - start_timestamp)
-        new_session_id = agent_output.get("session_id")
-        if new_session_id:
-            if sync_global_session or hasattr(current_set_session, "_mock_name"):
-                current_set_session(new_session_id, ns=session_namespace)
-                current_update_last_activity(ns=session_namespace)
-            _room_session_ids[room_key] = new_session_id
-        elif current_session_id:
-            _room_session_ids[room_key] = current_session_id
-
-        resolved_session_id = new_session_id or current_session_id
-        if resolved_session_id and (sync_global_session or hasattr(current_set_session_workdir, "_mock_name")):
-            current_set_session_workdir(target_workdir, ns=session_namespace)
+        resolved_session_id = _sync_resolved_session(
+            room_key=room_key,
+            session_namespace=session_namespace,
+            target_workdir=target_workdir,
+            current_session_id=current_session_id,
+            new_session_id=agent_output.get("session_id"),
+            sync_global_session=sync_global_session,
+            current_set_session=current_set_session,
+            current_update_last_activity=current_update_last_activity,
+            current_set_session_workdir=current_set_session_workdir,
+        )
 
         reply_text = _recover_reply_text(reply_text, agent_output, live_snapshot, resolved_session_id, collected_steps)
 

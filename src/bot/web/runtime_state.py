@@ -239,6 +239,7 @@ _room_live_feeds: dict[str, str] = {}
 _room_live_snapshots: dict[str, dict[str, Any]] = {}
 _user_cancelled_rooms: set[str] = set()
 _steered_rooms: set[str] = set()
+_reaped_rooms: set[str] = set()
 _cancelled_jobs: dict[str, str] = {}
 _shutting_down: bool = False
 
@@ -249,7 +250,7 @@ def mark_job_cancelled(
     *,
     room_key: str | None = None,
 ) -> None:
-    """특정 job_id에 취소/steer 사유를 기록한다 (job_id 부재 시 레거시 방 집합 폴백)."""
+    """특정 job_id에 취소/steer/회수 사유를 기록한다 (job_id 부재 시 레거시 방 집합 폴백)."""
     clean_jid = str(job_id or "").strip()
     clean_reason = str(reason or "user_cancel").strip() or "user_cancel"
     if clean_jid:
@@ -257,6 +258,8 @@ def mark_job_cancelled(
     elif room_key:
         if clean_reason == "steer":
             _steered_rooms.add(room_key)
+        elif clean_reason == "zombie_reaped":
+            _reaped_rooms.add(room_key)
         else:
             _user_cancelled_rooms.add(room_key)
 
@@ -266,12 +269,16 @@ def consume_job_cancel_reason(
     *,
     room_key: str | None = None,
 ) -> str | None:
-    """특정 job_id(및 레거시 room_key)의 취소/steer 사유를 소비하며 반환한다."""
+    """특정 job_id(및 레거시 room_key)의 취소/steer/회수 사유를 소비하며 반환한다."""
     clean_jid = str(job_id or "").strip()
     reason: str | None = None
     if clean_jid:
         reason = _cancelled_jobs.pop(clean_jid, None)
     if room_key:
+        if room_key in _reaped_rooms:
+            _reaped_rooms.discard(room_key)
+            if reason is None:
+                reason = "zombie_reaped"
         if room_key in _steered_rooms:
             _steered_rooms.discard(room_key)
             if reason is None:
@@ -371,12 +378,16 @@ _OWNER_STATE_MODULES = (
     "bot.web.stream_watch",
     "bot.web.room_queue",
     "bot.web.agent_reporting",
+    "bot.web.subagent_slots",
     "bot.web.turn_context",
+    "bot.web.turn_finalize",
     "bot.web.turn_execution",
     "bot.web.automation",
     "bot.web.orchestrator_state",
     "bot.web.orchestrator_similarity",
     "bot.web.orchestrator_api",
+    "bot.web.orchestrator_events_api",
+    "bot.web.orchestrator_fanout",
     "bot.web.orchestrator_delegation",
     "bot.web.orchestrator_dispatch",
     "bot.web.orchestrator_agents",
@@ -691,7 +702,7 @@ async def broadcast_ws_json(message_dict: dict) -> None:
     if _sse_subscribers and str(payload.get("type") or "") in _SSE_STREAM_EVENT_TYPES:
         ev_room = str(payload.get("roomId") or "").strip()
         for q, room_filter in list(_sse_subscribers):
-            if room_filter is not None and ev_room and ev_room not in room_filter:
+            if room_filter is not None and ev_room not in room_filter:
                 continue
             try:
                 q.put_nowait(payload)

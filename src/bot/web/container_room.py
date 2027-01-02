@@ -264,14 +264,3 @@ async def reconcile_unclassified_rooms_once(
     """주제 컨테이너 기능 제거로 비활성화됨(하위호환 no-op)."""
     return []
 
-
-async def run_container_reconcile_loop(
-    *,
-    chat_db_mod: Any,
-    is_orchestrator_fn: Callable[[str | None], bool],
-    broadcast_fn: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
-    interval: float = 300.0,
-    initial_delay: float = 3.0,
-) -> None:
-    """주제 컨테이너 기능 제거로 비활성화됨(하위호환 no-op)."""
-    return None

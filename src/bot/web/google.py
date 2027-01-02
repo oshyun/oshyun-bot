@@ -6,6 +6,8 @@ Gmail 수신/볼트 동기화 엔드포인트를 제공한다.
 
 from __future__ import annotations
 
+import html as _html
+import json
 import logging
 
 from aiohttp import web
@@ -36,12 +38,17 @@ async def handle_google_status(_request: web.Request) -> web.Response:
     })
 
 
-async def handle_google_credentials(request: web.Request) -> web.Response:
-    """POST /api/google/credentials — Google OAuth client credentials JSON 저장."""
+async def _read_json_dict(request: web.Request) -> dict:
     try:
         body = await request.json()
     except Exception:
-        body = {}
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+async def handle_google_credentials(request: web.Request) -> web.Response:
+    """POST /api/google/credentials — Google OAuth client credentials JSON 저장."""
+    body = await _read_json_dict(request)
 
     content = body.get("credentials") or body
     if not content:
@@ -98,7 +105,7 @@ async def handle_google_auth_callback(request: web.Request) -> web.Response:
     """GET /api/google/auth/callback — Google OAuth redirect 수신 및 토큰 교환."""
     error = request.query.get("error")
     if error:
-        err_msg = f"구글 인증 거부 또는 오류: {error}"
+        err_msg = _html.escape(f"구글 인증 거부 또는 오류: {error}")
         html = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -163,7 +170,9 @@ async def handle_google_auth_callback(request: web.Request) -> web.Response:
 
     if success:
         account_info = default_google_auth.get_account_info()
-        email = account_info.get("email") or "인증 완료"
+        email_raw = str(account_info.get("email") or "인증 완료")
+        email_html = _html.escape(email_raw)
+        email_js = json.dumps(email_raw, ensure_ascii=False)
         html = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -207,7 +216,7 @@ async def handle_google_auth_callback(request: web.Request) -> web.Response:
   <script>
     if (window.opener) {{
       try {{
-        window.opener.postMessage({{ type: 'google_auth_success', email: '{email}' }}, '*');
+        window.opener.postMessage({{ type: 'google_auth_success', email: {email_js} }}, window.location.origin);
         setTimeout(() => window.close(), 1200);
       }} catch(e) {{}}
     }}
@@ -218,7 +227,7 @@ async def handle_google_auth_callback(request: web.Request) -> web.Response:
     <div class="icon">✅</div>
     <h2>구글 계정 연동 완료</h2>
     <p>성공적으로 연동되었습니다.</p>
-    <div class="email">{email}</div>
+    <div class="email">{email_html}</div>
     <p>이 창은 잠시 후 자동으로 닫힙니다.</p>
     <button class="btn" onclick="window.close(); location.href='/';">창 닫기</button>
   </div>
@@ -280,10 +289,7 @@ async def handle_google_auth_callback(request: web.Request) -> web.Response:
 
 async def handle_google_auth_code(request: web.Request) -> web.Response:
     """POST /api/google/auth/code — 사용자가 직접 입력한 인증 코드로 토큰 교환."""
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _read_json_dict(request)
 
     code = str(body.get("code") or "").strip()
     redirect_uri = str(body.get("redirectUri") or "").strip() or _build_default_redirect_uri(request)
@@ -341,13 +347,13 @@ async def handle_gmail_sync(request: web.Request) -> web.Response:
             status=401,
         )
 
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _read_json_dict(request)
 
     query = str(body.get("query") or "newer_than:7d").strip()
-    max_results = int(body.get("maxResults") or 20)
+    try:
+        max_results = max(1, min(200, int(body.get("maxResults") or 20)))
+    except (TypeError, ValueError):
+        max_results = 20
 
     try:
         result = default_gmail_manager.sync_to_vault(query=query, max_results=max_results)
@@ -379,10 +385,7 @@ async def handle_gmail_trash(request: web.Request) -> web.Response:
             status=403,
         )
 
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _read_json_dict(request)
 
     message_id = str(body.get("messageId") or body.get("id") or "").strip()
     if not message_id:
@@ -404,10 +407,7 @@ async def handle_gmail_trash(request: web.Request) -> web.Response:
 
 async def handle_schedules_ensure_gmail(request: web.Request) -> web.Response:
     """POST /api/schedules/ensure-gmail — Gmail 정기 수신 스케줄 등록/확보."""
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _read_json_dict(request)
 
     cron = str(body.get("cron") or "0 8 * * *").strip()
     entry = ensure_default_gmail_schedule(cron=cron)

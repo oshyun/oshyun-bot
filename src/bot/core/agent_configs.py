@@ -46,7 +46,6 @@ from bot.core.agent_defaults import (  # noqa: F401
 from bot.core.agent_instructions import (  # noqa: F401
     _sync_runtime_instruction_file,
     build_agent_runtime_instruction,
-    build_custom_agent_instruction,
     build_dynamic_routing_section,
     ensure_cosmetics_agent_directory,
     get_descendant_experts,
@@ -56,7 +55,6 @@ from bot.core.agent_store import (  # noqa: F401
     _load_all_unlocked,
     _save_all_unlocked,
     delete_custom_agent_config,
-    get_agent_add_dirs,
     get_agent_config,
     get_agent_instruction_content,
     get_agent_workdir,

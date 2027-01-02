@@ -12,7 +12,7 @@ import asyncio
 import logging
 import weakref
 from datetime import datetime
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 import bot.core.schedules as schedules
 import bot.scheduler.burn_runner as burn_runner
@@ -210,13 +210,18 @@ async def _fire(
             result = mail_report
             cost = 0.0
         else:
+            run_kwargs: dict[str, Any] = {
+                "workdir": workdir,
+                "model": schedule_entry.get("model") or get_model(),  # 스케줄에 모델이 지정되었으면 우선 사용, 없으면 발화 시점의 /model 설정.
+                "extra_args": extra_args,
+                "timeout": timeout,
+            }
+            if schedule_entry.get("effort"):
+                run_kwargs["effort"] = schedule_entry.get("effort")
             run_result = await run_agent(
                 prompt,
                 None,  # 새 세션 — 정기 작업은 사용자 대화 맥락을 잇지 않는다.
-                workdir=workdir,
-                model=schedule_entry.get("model") or get_model(),  # 스케줄에 모델이 지정되었으면 우선 사용, 없으면 발화 시점의 /model 설정.
-                extra_args=extra_args,
-                timeout=timeout,
+                **run_kwargs,
             )
             result = run_result["result"]
             cost = run_result["cost"]

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any
 
 from bot.core.paths import ATTACHED_FILES_DIR as _ATTACHED_FILES_DIR, JOBS_DIR as _JOBS_DIR
 
@@ -47,23 +46,3 @@ def _sandbox_prefix(workdir: str) -> list[str]:
         *[item for k, v in params.items() for item in ("-D", f"{k}={v}")],
     ]
 
-
-def _get_engine_instance_helper(engine: str | None = None) -> Any:
-    mod = sys.modules.get("bot.engine.engine_drivers") or sys.modules.get("bot.engine.agent_engine")
-    if mod and hasattr(mod, "get_engine_instance"):
-        return mod.get_engine_instance(engine)
-    from bot.engine.engine_drivers import get_engine_instance
-
-    return get_engine_instance(engine)
-
-
-def sandbox_placement_warnings(workdir: str) -> list[str]:
-    """샌드박스 및 배치 경고 목록을 활성 엔진 인스턴스로부터 얻는다."""
-    return _get_engine_instance_helper().get_placement_warnings(workdir)
-
-
-def _resolve_agy_model_effort(model: str, effort: str | None) -> str:
-    """agy 모델명에 effort 레벨을 반영한다(호환성 래퍼)."""
-    engine = _get_engine_instance_helper("agy")
-    resolved_model, _ = engine.resolve_model_and_effort(model, effort)
-    return resolved_model

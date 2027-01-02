@@ -177,19 +177,8 @@ def evaluate_burn_condition(
 
 def _extract_weekly_pct(usage_data: dict[str, Any] | None) -> int | None:
     """AGY 쿼터 데이터에서 주간 한도 잔여율(%)을 추출한다."""
-    if not usage_data:
-        return None
-    data = usage_data.get("command", {}).get("data", {})
-    groups = data.get("groups", [])
-    for g in groups:
-        for b in g.get("buckets", []):
-            w = b.get("window", "").lower()
-            b_name = b.get("name", "").lower()
-            if "weekly" in w or "weekly" in b_name:
-                frac = b.get("remaining_fraction")
-                if frac is not None:
-                    return int(round(frac * 100))
-    return None
+    pct = _extract_bucket_pct(usage_data, weekly=True)
+    return int(round(pct)) if pct is not None else None
 
 
 async def _finish_burn_task(
@@ -206,11 +195,13 @@ async def _finish_burn_task(
     cost: float | None = None,
     initial_weekly_pct: int | None = None,
     vault_log=None,
+    session_id_override: str | None = None,
+    failed: bool = False,
 ) -> dict[str, Any]:
     """버닝 작업 완료 후 Git 커밋/diff 검증, 토큰 사용량 집계 및 결과 리포트를 발송한다."""
     task_id = task["id"]
     title = task.get("title", task_id)
-    session_id = task.get("session_id", "")
+    session_id = session_id_override or task.get("session_id", "")
     diff_summary = ""
     commit_hash = ""
 
@@ -271,12 +262,13 @@ async def _finish_burn_task(
     token_str = format_token_usage(token_usage)
 
     # 3. 상태 갱신
+    final_status = "failed" if failed else "completed"
     summary_text = (
-        f"브랜치 {branch_name} ({commit_hash}) - {token_str}"
+        f"실패 - {agent_output[:160]}" if failed else f"브랜치 {branch_name} ({commit_hash}) - {token_str}"
     )
     burn_todo.update_task(
         task_id,
-        status="completed",
+        status=final_status,
         pid=None,
         token_usage=token_usage,
         cost=cost,
@@ -452,6 +444,7 @@ async def execute_burn_task(
 
     # 5. watch_agent 로 출력 파일 tail 및 결과 도출
     run_res = None
+    run_failed = False
     try:
         run_res = await watch_agent(
             out_file,
@@ -462,9 +455,12 @@ async def execute_burn_task(
             proc=proc,
         )
         agent_output = run_res.get("result", "")
+        if run_res.get("is_error") or str(agent_output).startswith(("⚠️", "실행 중 예외")):
+            run_failed = True
     except Exception as exc:
         logger.exception("토큰 버닝 에이전트 실행 실패: %s", exc)
         agent_output = f"실행 중 예외 발생: {exc}"
+        run_failed = True
 
     return await _finish_burn_task(
         task,
@@ -479,6 +475,8 @@ async def execute_burn_task(
         cost=run_res.get("cost") if isinstance(run_res, dict) else None,
         initial_weekly_pct=initial_weekly_pct,
         vault_log=vault_log,
+        session_id_override=session_id,
+        failed=run_failed,
     )
 
 

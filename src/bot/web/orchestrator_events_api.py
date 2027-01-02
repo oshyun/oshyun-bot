@@ -60,8 +60,11 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
     from bot.web.room_queue import enqueue_room_turn
     from bot.web.runtime_state import _room_session_ids, broadcast_ws_json
 
-    if task_id and channel == "task_report" and master_tasks.get_task(task_id) and not master_tasks.claim_report(task_id):
-        return web.json_response({"ok": True, "status": "duplicate", "taskId": task_id})
+    claimed_report = False
+    if task_id and channel == "task_report" and master_tasks.get_task(task_id):
+        if not master_tasks.claim_report(task_id):
+            return web.json_response({"ok": True, "status": "duplicate", "taskId": task_id})
+        claimed_report = True
     if not task_id and channel == "task_report" and room_id and is_room_completion_recently_reported(room_id, content=message):
         return web.json_response({"ok": True, "status": "duplicate", "roomId": room_id})
 
@@ -82,15 +85,20 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
     )
     target_sid = _room_session_ids.get(parent_agent_id) or get_session(ns=parent_ns)
 
-    enqueue_result = await current_enqueue(
-        room_id=parent_agent_id,
-        user_text=message,
-        is_voice_mode=False,
-        client_session_id=target_sid,
-        is_new_session=False,
-        channel=channel,
-        task_id=task_id,
-    )
+    try:
+        enqueue_result = await current_enqueue(
+            room_id=parent_agent_id,
+            user_text=message,
+            is_voice_mode=False,
+            client_session_id=target_sid,
+            is_new_session=False,
+            channel=channel,
+            task_id=task_id,
+        )
+    except Exception:
+        if claimed_report and task_id:
+            master_tasks.release_report(task_id)
+        raise
     is_already_running = enqueue_result["already_running"]
     q_size = enqueue_result["queue_size"]
 

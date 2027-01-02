@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import threading
 import time
+import uuid
 from typing import Callable
 
 from bot.core.paths import SESSION_LOG_FILE as _SESSION_LOG_FILE
+from bot.engine.agy_models import strip_agy_effort_suffix
 from bot.engine.usage_pricing import _calc_cost
+
+_SESSION_LOG_LOCK = threading.Lock()
 
 # 빈 응답 판정용 표시 문구 — _parse_stream 이 결과 텍스트로 만들고,
 # watch_agent 가 '사실상 비었는가' 판정에 재사용한다.
@@ -117,34 +123,42 @@ def _filter_stderr(err: str) -> str:
 
 def _append_session_log(out: str) -> None:
     """원본 스트림(JSONL)을 그대로 로그에 추가한다. 최근 100 세션 유지."""
+    if ("unittest" in sys.modules or "pytest" in sys.modules) and not os.getenv("DATA_DIR"):
+        return
     raw_lines = [line for line in out.splitlines() if line.strip()]
     if not raw_lines:
         return
     try:
-        os.makedirs(os.path.dirname(_SESSION_LOG_FILE), exist_ok=True)
-        try:
-            with open(_SESSION_LOG_FILE, encoding="utf-8") as log_reader:
-                existing = log_reader.read()
-        except FileNotFoundError:
-            existing = ""
+        parent = os.path.dirname(_SESSION_LOG_FILE)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with _SESSION_LOG_LOCK:
+            try:
+                with open(_SESSION_LOG_FILE, encoding="utf-8") as log_reader:
+                    existing = log_reader.read()
+            except FileNotFoundError:
+                existing = ""
 
-        # 세션 구분: 고유 마커로 분리 (git diff '--- a/' 와의 충돌 방지)
-        marker = f"=== SESSION_MARKER {time.time()} ===\n"
-        if "=== SESSION_MARKER " in existing:
-            blocks = existing.split("=== SESSION_MARKER ")
-            blocks = [b for b in blocks if b.strip()]
-        else:
-            # 기존 레거시 구분자 호환
-            blocks = existing.split("--- ")
-            blocks = [b for b in blocks if b.strip()]
+            # 세션 구분: 고유 마커로 분리 (git diff '--- a/' 와의 충돌 방지)
+            prefix = "=== SESSION_MARKER "
+            marker = f"{prefix}{time.time()} ===\n"
+            if prefix in existing:
+                blocks = existing.split(prefix)
+                blocks = [b for b in blocks if b.strip()]
+            else:
+                blocks = existing.split("--- ")
+                blocks = [b for b in blocks if b.strip()]
 
-        blocks.append(marker.lstrip("=== SESSION_MARKER ") + "\n".join(raw_lines) + "\n")
-        if len(blocks) > 100:
-            blocks = blocks[-100:]
+            body_marker = marker[len(prefix):] if marker.startswith(prefix) else marker
+            blocks.append(body_marker + "\n".join(raw_lines) + "\n")
+            if len(blocks) > 100:
+                blocks = blocks[-100:]
 
-        with open(_SESSION_LOG_FILE, "w", encoding="utf-8") as log_writer:
-            for block in blocks:
-                log_writer.write("=== SESSION_MARKER " + block)
+            tmp_path = f"{_SESSION_LOG_FILE}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+            with open(tmp_path, "w", encoding="utf-8") as log_writer:
+                for block in blocks:
+                    log_writer.write(prefix + block)
+            os.replace(tmp_path, _SESSION_LOG_FILE)
     except Exception:
         pass
 
@@ -295,8 +309,7 @@ def _parse_stream(
             session_id = ev.get("conversation_id") or session_id
             init_info = ev.get("init") or {}
             if init_info.get("model"):
-                raw_m = str(init_info.get("model"))
-                actual_model = raw_m.removesuffix("-high").removesuffix("-medium").removesuffix("-low")
+                actual_model = strip_agy_effort_suffix(str(init_info.get("model")))
         elif event_name == "step_update":
             su = ev.get("step_update") or {}
             if su.get("conversation_id") and not session_id:

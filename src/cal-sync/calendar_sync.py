@@ -231,12 +231,22 @@ def _assemble(sections: list[str], now: datetime) -> str:
 
 
 def _write_note(text: str) -> None:
-    """원자적 기록(tmp → replace). 부모 폴더가 없으면 만든다."""
+    """원자적 기록(고유 tmp → replace). 부모 폴더가 없으면 만든다."""
+    import uuid
+
     os.makedirs(os.path.dirname(NOTE_PATH) or ".", exist_ok=True)
-    tmp = NOTE_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, NOTE_PATH)
+    tmp = f"{NOTE_PATH}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, NOTE_PATH)
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 # ── 메인 루프 ──────────────────────────────────────────────────────────

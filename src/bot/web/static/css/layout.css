@@ -553,7 +553,7 @@
   transition: width .25s ease;
 }
 .avatar-usage-badge.safe,
-.avatar-usage-badge .quota-fill.safe { background: #10B981; }
+.avatar-usage-badge .quota-fill.safe { background: var(--accent); }
 .avatar-usage-badge.warning,
 .avatar-usage-badge .quota-fill.warning { background: #F59E0B; }
 .avatar-usage-badge.danger,
@@ -572,18 +572,9 @@
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-.avatar-usage-badge .quota-num.safe { color: #10B981; }
+.avatar-usage-badge .quota-num.safe { color: var(--accent); }
 .avatar-usage-badge .quota-num.warning { color: #F59E0B; }
 .avatar-usage-badge .quota-num.danger { color: #EF4444; }
-.sb-footer-settings {
-  width: 30px; height: 30px; padding: 0; border-radius: 8px;
-  display: inline-flex; align-items: center; justify-content: center;
-  color: var(--text-3); flex-shrink: 0;
-  transition: background .12s, color .12s;
-}
-.sb-footer-settings:hover { background: var(--bg-active); color: var(--text); }
-.sb-footer-settings.active { background: var(--bg-active); color: var(--accent-text); }
-.sb-footer-settings svg.i { width: 16px; height: 16px; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex-shrink: 0; box-shadow: 0 0 0 3px var(--accent-soft); }
 .status-dot.thinking, .status-dot.working { background: #F59E0B; box-shadow: 0 0 0 3px rgba(245, 158, 11, .18); animation: pulse 1.2s ease-in-out infinite; }
 .status-dot.offline { background: var(--text-3); box-shadow: none; }

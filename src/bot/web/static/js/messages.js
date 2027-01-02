@@ -275,7 +275,7 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
     const navSubTarget = childRoomId || (matchedSubRoom && matchedSubRoom.id) || parsed.roomId || (matchedSubRoom ? matchedSubRoom.title : (findChatRoom(parsed.roomTitle) ? parsed.roomTitle : ''));
     const displaySubTitle = parsed.roomTitle || (matchedSubRoom && matchedSubRoom.title) || navSubTarget;
     const roomChipHtml = navSubTarget
-      ? `<button type="button" class="sub-agent-room-btn" onclick="event.stopPropagation(); openSubSessionChip('${escapeHtml(navSubTarget)}', '${escapeHtml(displaySubTitle)}');" title="클릭 시 [${escapeHtml(displaySubTitle)}] 스레드 미리보기 열기">${escapeHtml(displaySubTitle)}<span class="child-nav-hint">↗</span></button>`
+      ? `<button type="button" class="sub-agent-room-btn" data-sub-target="${escapeHtml(navSubTarget)}" data-sub-title="${escapeHtml(displaySubTitle)}" onclick="event.stopPropagation(); openSubSessionChip(this.dataset.subTarget, this.dataset.subTitle);" title="클릭 시 [${escapeHtml(displaySubTitle)}] 스레드 미리보기 열기">${escapeHtml(displaySubTitle)}<span class="child-nav-hint">↗</span></button>`
       : `<span style="font-weight:600;">${escapeHtml(parsed.roomTitle || '하위 에이전트')}</span>`;
     head.innerHTML = `<span class="assistant-avatar sub-agent-avatar${avatarErrCls}">${ICONS.spark}</span>${roomChipHtml}<span class="model-tag sub-agent-tag is-${parsed.statusKind}"${tagTitleAttr}>${escapeHtml(parsed.metaBadge)}</span>${buildMsgTimeHtml(m.createdAt)}`;
     row.appendChild(head);
@@ -347,13 +347,13 @@ function buildMessageRowDom(m, idx, qOrder = 0) {
         const isImg = (att.type && att.type.startsWith('image/')) || (fileUrl && fileUrl.match(/\.(png|jpe?g|gif|webp|bmp|svg)$/i));
         if (isImg && fileUrl) {
           return `
-            <div class="msg-attachment-item" onclick="openImageLightbox('${escapeHtml(fileUrl)}', this)" title="${escapeHtml(att.name || '이미지')}">
+            <div class="msg-attachment-item" data-file-url="${escapeHtml(fileUrl)}" onclick="openImageLightbox(this.dataset.fileUrl, this)" title="${escapeHtml(att.name || '이미지')}">
               <img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(att.name || '이미지')}" loading="lazy">
             </div>
           `;
         }
         return `
-          <a class="msg-attachment-item" href="${escapeHtml(fileUrl)}" target="_blank" style="padding:8px 12px;font-size:13px;color:var(--accent);text-decoration:none;">
+          <a class="msg-attachment-item" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:8px 12px;font-size:13px;color:var(--accent);text-decoration:none;">
             📎 ${escapeHtml(att.name || '첨부파일')}
           </a>
         `;

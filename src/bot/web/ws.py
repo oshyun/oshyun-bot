@@ -149,7 +149,8 @@ async def _handle_ws_cancel_queued(
             elif cancel_user_id and snap.get("userMsgId") == cancel_user_id:
                 snap_matches = True
 
-        if cancel_all or snap_matches or (is_active_run and not cancel_client_id):
+        has_target_criteria = bool(cancel_client_id or cancel_text or cancel_user_id)
+        if cancel_all or snap_matches or (is_active_run and not has_target_criteria):
             cancel_run_fn(target_room)
             fallback_active_cancelled = True
             await broadcast_fn(
@@ -463,6 +464,11 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
                 except json.JSONDecodeError:
                     await send_json_safe(
                         {"type": "error", "message": "잘못된 JSON 메시지입니다."}
+                    )
+                    continue
+                if not isinstance(incoming, dict):
+                    await send_json_safe(
+                        {"type": "error", "message": "JSON 객체 형식의 메시지가 필요합니다."}
                     )
                     continue
 

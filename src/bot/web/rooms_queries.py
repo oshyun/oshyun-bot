@@ -51,6 +51,8 @@ async def handle_api_rename_room(request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "유효하지 않은 JSON 요청입니다."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"ok": False, "error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
 
     room_id = str(payload.get("roomId") or payload.get("id") or "").strip()
     session_id = str(payload.get("sessionId") or "").strip() or None
@@ -94,6 +96,8 @@ async def handle_api_room_settings(request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "유효하지 않은 JSON 요청입니다."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"ok": False, "error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
 
     room_id = str(payload.get("roomId") or payload.get("id") or "").strip()
     session_id = str(payload.get("sessionId") or "").strip() or None

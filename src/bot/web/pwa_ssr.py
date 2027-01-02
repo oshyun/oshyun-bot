@@ -162,21 +162,21 @@ def register_static_and_pwa_routes(
 
                 raw_html = re.sub(
                     r"<title>.*?</title>",
-                    f"<title>{title_esc} - Second Bot</title>",
+                    lambda _m: f"<title>{title_esc} - Second Bot</title>",
                     raw_html,
                     count=1,
                     flags=re.IGNORECASE,
                 )
                 raw_html = re.sub(
                     r'<meta\s+name=["\']apple-mobile-web-app-title["\']\s+content=["\'].*?["\']>',
-                    f'<meta name="apple-mobile-web-app-title" content="{short_title_esc}">',
+                    lambda _m: f'<meta name="apple-mobile-web-app-title" content="{short_title_esc}">',
                     raw_html,
                     count=1,
                     flags=re.IGNORECASE,
                 )
                 raw_html = re.sub(
                     r'<link\s+([^>]*?)rel=["\']manifest["\']([^>]*?)>',
-                    f'<link id="pwa-manifest-link" rel="manifest" href="/manifest.json?room={room_id_esc}">',
+                    lambda _m: f'<link id="pwa-manifest-link" rel="manifest" href="/manifest.json?room={room_id_esc}">',
                     raw_html,
                     count=1,
                     flags=re.IGNORECASE,

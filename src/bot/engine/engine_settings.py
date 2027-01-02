@@ -288,13 +288,3 @@ def get_effort() -> str | None:
     _sync_from_disk()
     return _settings.get("effort")
 
-
-def get_verbose() -> bool:
-    _sync_from_disk()
-    return bool(_settings.get("verbose", True))
-
-
-def set_verbose(enabled: bool) -> None:
-    _sync_from_disk()
-    _settings["verbose"] = enabled
-    _save_settings(_settings)

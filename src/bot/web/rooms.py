@@ -46,7 +46,6 @@ from bot.web.rooms_storage import (  # noqa: F401
     _load_room_messages,
     _merge_room_cluster,
     _normalize_room_ts,
-    _save_chat_rooms_index,
     _save_hidden_room,
     _save_hidden_rooms,
     _update_room_metadata,

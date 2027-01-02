@@ -604,11 +604,18 @@ def schedule_push_for_ws_payload(payload: dict[str, Any]) -> None:
         logger.debug("[web_push] 중복 알림 억제: room=%s title=%s", room_id, notification.get("title"))
         return
     if has_web_subs:
-        web_task = loop.create_task(send_push_notification(notification))
-        web_task.add_done_callback(_on_push_task_done)
+        _track_push_task(loop.create_task(send_push_notification(notification)))
     if has_fcm:
-        fcm_task = loop.create_task(send_fcm_notification(notification))
-        fcm_task.add_done_callback(_on_push_task_done)
+        _track_push_task(loop.create_task(send_fcm_notification(notification)))
+
+
+_bg_push_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _track_push_task(task: asyncio.Task[Any]) -> None:
+    _bg_push_tasks.add(task)
+    task.add_done_callback(_bg_push_tasks.discard)
+    task.add_done_callback(_on_push_task_done)
 
 
 def register_push_routes(web_app: web.Application) -> None:
@@ -636,7 +643,9 @@ def register_push_routes(web_app: web.Application) -> None:
             data = await request.json()
         except Exception:
             return web.json_response({"ok": False, "error": "잘못된 JSON 요청입니다."}, status=400)
-        endpoint = str((data or {}).get("endpoint") or "").strip()
+        if not isinstance(data, dict):
+            return web.json_response({"ok": False, "error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
+        endpoint = str(data.get("endpoint") or "").strip()
         removed = remove_subscription(endpoint)
         return web.json_response({"ok": True, "removed": removed})
 
@@ -645,7 +654,9 @@ def register_push_routes(web_app: web.Application) -> None:
             data = await request.json()
         except Exception:
             data = {}
-        room_id = str((data or {}).get("roomId") or "").strip()
+        if not isinstance(data, dict):
+            data = {}
+        room_id = str(data.get("roomId") or "").strip()
         notif = {
             "title": "[oshyun-bot] 테스트 푸시 알림",
             "body": "백그라운드 Web Push 알림이 정상적으로 동작합니다.",

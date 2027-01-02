@@ -6,9 +6,6 @@
    - Zero-dependency: 빌드 없이 Vanilla JS로 동작
    ═══════════════════════════════════════════════════════════════ */
 
-const A2UI_PROTOCOL_VERSION = '1.0';
-const A2UI_CATALOG_ID = 'oshyun.bot.cards.v1';
-
 function _a2uiEsc(val) {
   if (val === null || val === undefined) return '';
   if (typeof escapeHtml === 'function') return escapeHtml(String(val));

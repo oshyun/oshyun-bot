@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.error
@@ -23,7 +24,7 @@ from typing import Any
 
 
 def _load_env() -> None:
-    """리포지토리 루트의 .env 파일을 자동으로 로드한다."""
+    """리포지토리 루트의 .env 파일을 자동으로 로드하고 DOMAIN__KEY 호환 키를 동기화한다."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     root_dir = os.path.dirname(script_dir)
     candidate_roots = [root_dir]
@@ -48,6 +49,19 @@ def _load_env() -> None:
                                     os.environ[k] = v
                 except Exception:
                     pass
+
+    # 도메인__키(WEB__PORT 등)가 설정돼 있으면 레거시 키보다 우선 반영
+    for domain_k, legacy_k in (
+        ("WEB__HOST", "WEB_HOST"),
+        ("WEB__PORT", "WEB_PORT"),
+        ("WEB__TOKEN", "WEB_TOKEN"),
+        ("WEB__SSL_ENABLED", "WEB_SSL_ENABLED"),
+        ("WEB__SSL_CERT", "WEB_SSL_CERT"),
+        ("WEB__SSL_KEY", "WEB_SSL_KEY"),
+    ):
+        val = os.getenv(domain_k, "").strip()
+        if val:
+            os.environ[legacy_k] = val
 
 
 def _get_api_config() -> tuple[str, str]:
@@ -250,14 +264,6 @@ def cmd_send(args: argparse.Namespace) -> int:
     caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
     if caller_origin:
         payload["originRoomId"] = caller_origin
-    if getattr(args, "batch_id", None):
-        payload["batchId"] = args.batch_id.strip()
-    if getattr(args, "group_id", None):
-        payload["groupId"] = args.group_id.strip()
-    if getattr(args, "aggregate", False):
-        payload["aggregate"] = True
-    if getattr(args, "aggregate_prompt", None):
-        payload["aggregatePrompt"] = args.aggregate_prompt.strip()
 
     timeout = 30 if args.async_mode else 620
     res = _api_request("POST", "/api/orchestrator/dispatch", payload=payload, timeout=timeout)
@@ -311,14 +317,6 @@ def cmd_spawn(args: argparse.Namespace) -> int:
     caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
     if caller_origin:
         payload["originRoomId"] = caller_origin
-    if getattr(args, "batch_id", None):
-        payload["batchId"] = args.batch_id.strip()
-    if getattr(args, "group_id", None):
-        payload["groupId"] = args.group_id.strip()
-    if getattr(args, "aggregate", False):
-        payload["aggregate"] = True
-    if getattr(args, "aggregate_prompt", None):
-        payload["aggregatePrompt"] = args.aggregate_prompt.strip()
 
     timeout = 30 if args.async_mode else 620
     res = _api_request("POST", "/api/orchestrator/dispatch", payload=payload, timeout=timeout)
@@ -738,7 +736,8 @@ def cmd_supervise(args: argparse.Namespace) -> int:
         cmd.extend(["--master-callback", f"{cb_base}/v1/callbacks/task-events"])
 
     if getattr(args, "async_mode", False):
-        log_path = f"/tmp/{task_id}_wrapper.log"
+        safe_task_id = re.sub(r"[^a-zA-Z0-9._-]", "_", task_id).strip("._") or "task"
+        log_path = f"/tmp/{safe_task_id}_wrapper.log"
         log_f = open(log_path, "ab")
         try:
             proc = subprocess.Popen(
@@ -913,17 +912,17 @@ def cmd_memory(args: argparse.Namespace) -> int:
     if not res.get("ok"):
         # API 통신 불가 시 로컬 모듈(master_memory) 직접 fallback
         try:
+            import glob
             repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             for sp in [
-                os.path.join(repo_root, ".venv", "lib", "python3.9", "site-packages"),
-                os.path.join(repo_root, ".venv", "lib", "python3.10", "site-packages"),
-                os.path.join(repo_root, ".venv", "lib", "python3.11", "site-packages"),
+                *sorted(glob.glob(os.path.join(repo_root, ".venv", "lib", "python*", "site-packages"))),
                 os.path.join(repo_root, "src"),
             ]:
                 if os.path.isdir(sp) and sp not in sys.path:
                     sys.path.insert(0, sp)
             import bot.master.master_memory as master_memory
             lim = max(1, int(getattr(args, "limit", 20)))
+            mem_agent_id = master_memory.normalize_agent_id(agent_id) if agent_id else "master"
             if args.add:
                 op = master_memory.add_memory(
                     args.add,
@@ -931,8 +930,9 @@ def cmd_memory(args: argparse.Namespace) -> int:
                     tier=args.tier or "hot",
                     kind=getattr(args, "kind", None) or "note",
                     room_id=getattr(args, "room_id", None) or "",
+                    agent_id=mem_agent_id,
                 )
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif getattr(args, "batch", None):
                 raw_b = str(args.batch).strip()
                 if raw_b.startswith("@") and os.path.isfile(raw_b[1:]):
@@ -941,8 +941,8 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 elif os.path.isfile(raw_b):
                     with open(raw_b, "r", encoding="utf-8") as bf:
                         raw_b = bf.read()
-                op = master_memory.apply_memory_batch(json.loads(raw_b))
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                op = master_memory.apply_memory_batch(json.loads(raw_b), agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif getattr(args, "update", None):
                 op = master_memory.apply_memory_batch([{
                     "action": "update",
@@ -950,33 +950,33 @@ def cmd_memory(args: argparse.Namespace) -> int:
                     "text": getattr(args, "text", None),
                     "title": args.title or None,
                     "tier": args.tier or None,
-                }])
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                }], agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif getattr(args, "rebalance", False):
                 if getattr(master_memory, "LLM_SUMMARY_ENABLED", False):
                     import asyncio
-                    op = asyncio.run(master_memory.rebalance_memory_with_llm())
+                    op = asyncio.run(master_memory.rebalance_memory_with_llm(agent_id=mem_agent_id))
                 else:
-                    op = master_memory.rebalance_memory()
+                    op = master_memory.rebalance_memory(agent_id=mem_agent_id)
                 res = {"ok": True, **op}
             elif getattr(args, "move", None):
-                op = master_memory.move_item(args.move, getattr(args, "to_tier", None) or "hot")
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                op = master_memory.move_memory_item(args.move, getattr(args, "to_tier", None) or "hot", agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif getattr(args, "delete", None):
-                op = master_memory.delete_item(args.delete)
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                op = master_memory.delete_memory_item(args.delete, agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif getattr(args, "promote", None):
-                op = master_memory.promote_tier(args.promote)
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                op = master_memory.promote_tier(args.promote, agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif args.demote:
-                op = master_memory.demote_tier(args.demote)
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                op = master_memory.demote_tier(args.demote, agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             elif args.clear:
-                op = master_memory.clear_tier(args.clear)
-                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim)}
+                op = master_memory.clear_memory(args.clear, agent_id=mem_agent_id)
+                res = {"ok": True, "lastOperation": op.get("lastOperation"), **master_memory.get_memory_snapshot(limit_per_tier=lim, agent_id=mem_agent_id)}
             else:
                 t = args.tier if args.tier and args.tier != "all" else None
-                res = {"ok": True, **master_memory.get_memory_snapshot(tier=t, limit_per_tier=lim)}
+                res = {"ok": True, **master_memory.get_memory_snapshot(tier=t, limit_per_tier=lim, agent_id=mem_agent_id)}
         except Exception:
             pass
 
@@ -1455,7 +1455,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_send = sub.add_parser("send", help="특정 채팅방(AGY 세션)에 메시지를 보내 작업 실행")
     p_send.add_argument("target", help="대상 채팅방의 Room ID, Session ID, 또는 제목 키워드")
     p_send.add_argument("message", help="전달할 프롬프트/지시 메시지")
-    p_send.add_argument("--effort", choices=["low", "medium", "high", "max"], help="작업 복잡도에 따른 추론 강도 동적 지정 (low|medium|high|max)")
+    p_send.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], help="작업 복잡도에 따른 추론 강도 동적 지정 (low|medium|high|xhigh|max)")
     p_send.add_argument("--model", type=str, help="사용할 특정 모델명 지정 (선택)")
     p_send.add_argument("--mode", choices=["auto", "queue", "steer"], default="auto", help="대상 방이 실행 중일 때 전달 방식 (auto: 의도 자동 판별, queue: 대기열 순차 실행, steer: 현재 실행 중단 후 즉시 방향 전환)")
     p_send_delivery = p_send.add_mutually_exclusive_group()
@@ -1473,7 +1473,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_spawn.add_argument("title", help="새로 만들 채팅방 제목")
     p_spawn.add_argument("message", help="새 세션에 전달할 첫 프롬프트/지시 메시지")
     p_spawn.add_argument("--parent", help="부모 전문가/오케스트레이터 에이전트 ID 지정 (예: __core__, __expert_vault__, __expert_coding__, __custom_*__)")
-    p_spawn.add_argument("--effort", choices=["low", "medium", "high", "max"], help="신규 세션의 추론 강도 지정 (low|medium|high|max)")
+    p_spawn.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], help="신규 세션의 추론 강도 지정 (low|medium|high|xhigh|max)")
     p_spawn.add_argument("--model", type=str, help="신규 세션의 모델명 지정 (선택)")
     p_spawn.add_argument("--force-new", action="store_true", help="유사한 기존 채팅방이 있어도 재사용하지 않고 무조건 새 세션 생성")
     p_spawn.add_argument("--container", type=str, help="소속 주제 컨테이너 이름 명시 지정 (생략 시 AI 자동 분류)")

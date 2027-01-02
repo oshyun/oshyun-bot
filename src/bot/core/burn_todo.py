@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+import copy
 from typing import Any
 
 from bot.core.json_store import read_json, write_json_atomic
@@ -102,7 +103,7 @@ def list_all() -> list[dict[str, Any]]:
     """모든 TODO 항목을 반환한다. 파일이 없으면 기본 프리셋을 시드한다."""
     items = read_json(BURN_TODO_FILE, None, expect_type=list)
     if items is None:
-        items = list(DEFAULT_BURN_TASKS)
+        items = copy.deepcopy(DEFAULT_BURN_TASKS)
         write_json_atomic(BURN_TODO_FILE, items, indent=2)
     return items
 

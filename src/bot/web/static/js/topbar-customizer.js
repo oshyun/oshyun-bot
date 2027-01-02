@@ -48,15 +48,6 @@ function getTopbarConfigList() {
   return defaultItems;
 }
 
-function getTopbarVisibilityPreferences() {
-  const list = getTopbarConfigList();
-  const map = {};
-  list.forEach(item => {
-    map[item.id] = item.visible;
-  });
-  return map;
-}
-
 function saveTopbarVisibilityPreferences(prefs) {
   // prefs가 배열 형태이면 그대로 저장, 객체 형태이면 기존 순서 유지하며 visible 갱신
   if (Array.isArray(prefs)) {

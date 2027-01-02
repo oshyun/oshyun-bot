@@ -136,10 +136,21 @@ object ServerApiClient {
         }
         var conn: HttpURLConnection? = null
         try {
+            val targetUrl = URL(fullUrl)
+            val baseUrl = URL(cleanBase)
+            val isSameOrigin = targetUrl.host.equals(baseUrl.host, ignoreCase = true) &&
+                targetUrl.protocol.equals(baseUrl.protocol, ignoreCase = true) &&
+                (targetUrl.port == baseUrl.port)
             destFile.parentFile?.mkdirs()
-            conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+            conn = (targetUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                applyCommonHeaders(this, cleanBase)
+                if (isSameOrigin) {
+                    applyCommonHeaders(this, cleanBase)
+                    instanceFollowRedirects = false
+                } else {
+                    connectTimeout = 10000
+                    setRequestProperty("User-Agent", "OshyunBotAndroid/1.0")
+                }
                 readTimeout = 60000
             }
             if (conn.responseCode !in 200..299) return@withContext false

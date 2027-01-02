@@ -854,6 +854,9 @@ async def _watch_and_finish_web_job(
                 temp_paths=(out_file, err_file),
             )
             should_cleanup_job = False
+        elif cancel_reason == "zombie_reaped":
+            should_cleanup_job = False
+            logger.info("[web_jobs] 좀비 리퍼 회수로 재부착 감시 종료: %s (room=%s, pid=%s)", job_id, room_id, pid)
         else:
             # 서버 종료/재시작으로 인한 취소 — 다음 기동 시 다시 재부착할 수 있도록 job/출력 파일 보존
             should_cleanup_job = False

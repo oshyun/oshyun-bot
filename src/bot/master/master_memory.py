@@ -178,7 +178,9 @@ from bot.master.memory_context import (  # noqa: F401
 
 _MEMORY_SUBMODULES = (
     "bot.master.memory_text",
+    "bot.master.memory_format",
     "bot.master.memory_store",
+    "bot.master.memory_compaction",
     "bot.master.memory_batch",
     "bot.master.memory_rebalance",
     "bot.master.memory_context",

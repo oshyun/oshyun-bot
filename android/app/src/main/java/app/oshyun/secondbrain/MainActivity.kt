@@ -310,9 +310,12 @@ class MainActivity : AppCompatActivity() {
             val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
             val uri = runCatching { Uri.parse(url) }.getOrNull()
             val serverHost = Uri.parse(AppPrefs.getServerUrl(this)).host
-            val isApk = mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+            val sameHost = !serverHost.isNullOrBlank() && uri?.host.equals(serverHost, ignoreCase = true)
+            val isApk = sameHost && (
+                mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
                 (uri != null && isApkDownloadUri(uri, serverHost)) ||
                 fileName.endsWith(".apk", ignoreCase = true)
+            )
             if (isApk) {
                 AppUpdater.installFromUrl(this, url, fileName)
             } else {
@@ -413,6 +416,12 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
+                val serverHost = Uri.parse(AppPrefs.getServerUrl(this@MainActivity)).host
+                val reqHost = request.origin?.host
+                if (serverHost.isNullOrBlank() || !reqHost.equals(serverHost, ignoreCase = true)) {
+                    request.deny()
+                    return
+                }
                 val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
                 if (wantsAudio && ContextCompat.checkSelfPermission(
                         this@MainActivity,
@@ -599,8 +608,11 @@ class MainActivity : AppCompatActivity() {
         AppState.activeRoomId = ""
         unregisterNetworkCallback()
         stopNativeRefreshSpinner()
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = null
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
+        (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
     }
@@ -927,10 +939,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isApkDownloadUri(uri: Uri, serverHost: String?): Boolean {
+        val sameHost = !serverHost.isNullOrBlank() && uri.host.equals(serverHost, ignoreCase = true)
+        if (!sameHost) return false
         val path = uri.path.orEmpty().lowercase()
         if (path.endsWith(".apk")) return true
-        val sameHost = !serverHost.isNullOrBlank() && uri.host == serverHost
-        return sameHost && (path == "/api/app/download" || path.startsWith("/api/app/download/"))
+        return path == "/api/app/download" || path.startsWith("/api/app/download/")
     }
 
     private fun performNativeHaptic(style: String) {
@@ -996,9 +1009,20 @@ class MainActivity : AppCompatActivity() {
         if (WidgetIntents.isVoiceLaunchIntent(intent)) {
             pendingVoiceShortcut = true
         }
-        val shared = SharePayloadHandler.extractFromIntent(this, intent)
-        if (shared != null) {
-            pendingSharedPayload = shared
+        val action = intent.action
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            val intentCopy = Intent(intent)
+            lifecycleScope.launch {
+                val shared = withContext(Dispatchers.IO) {
+                    SharePayloadHandler.extractFromIntent(this@MainActivity, intentCopy)
+                }
+                if (shared != null) {
+                    pendingSharedPayload = shared
+                    if (pageLoadedOnce) {
+                        deliverPendingActions()
+                    }
+                }
+            }
         }
     }
 
@@ -1032,7 +1056,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun deliverFilesToWeb(files: List<SharedFile>, source: String) {
-        if (files.isEmpty() || !pageLoadedOnce) return
+        if (files.isEmpty()) return
+        if (!pageLoadedOnce) {
+            val prev = pendingSharedPayload
+            pendingSharedPayload = SharedPayload(
+                text = prev?.text.orEmpty(),
+                files = (prev?.files.orEmpty()) + files
+            )
+            return
+        }
         val filesJsonQuoted = JSONObject.quote(SharePayloadHandler.toFilesJson(files))
         val sourceQuoted = JSONObject.quote(source)
         webView.evaluateJavascript(

@@ -41,10 +41,7 @@ case "$BUILD_TYPE" in
     ;;
   release)
     TASK="assembleRelease"
-    APK_PATH="$ANDROID_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
-    if [[ -f "$ANDROID_DIR/app/build/outputs/apk/release/app-release.apk" ]]; then
-      APK_PATH="$ANDROID_DIR/app/build/outputs/apk/release/app-release.apk"
-    fi
+    APK_PATH="$ANDROID_DIR/app/build/outputs/apk/release/app-release.apk"
     ;;
   *)
     echo "사용법: $0 [debug|release]" >&2
@@ -54,6 +51,10 @@ esac
 
 cd "$ANDROID_DIR"
 ./gradlew "$TASK" --no-daemon
+
+if [[ "$BUILD_TYPE" == "release" && ! -f "$APK_PATH" && -f "$ANDROID_DIR/app/build/outputs/apk/release/app-release-unsigned.apk" ]]; then
+  APK_PATH="$ANDROID_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+fi
 
 if [[ -f "$APK_PATH" ]]; then
   echo "[build_apk] 빌드 완료: $APK_PATH"

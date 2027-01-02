@@ -55,6 +55,8 @@ _NEW_STATE_MODULES = (
     "bot.web.stream_watch",
     "bot.web.room_queue",
     "bot.web.agent_reporting",
+    "bot.web.subagent_slots",
+    "bot.web.turn_context",
     "bot.web.turn_execution",
     "bot.web.turn_finalize",
     "bot.web.automation",

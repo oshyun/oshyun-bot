@@ -44,7 +44,6 @@ from bot.web.orchestrator_state import (  # noqa: F401
     _is_room_currently_running,
     _master_state_lock,
     _record_master_state_event,
-    ensure_core_orchestrator_room,
     ensure_orchestrator_room,
     reset_core_orchestrator_state,
 )
@@ -108,8 +107,10 @@ _ORCHESTRATOR_SUBMODULES = (
     "bot.web.orchestrator_state",
     "bot.web.orchestrator_similarity",
     "bot.web.orchestrator_api",
+    "bot.web.orchestrator_events_api",
     "bot.web.orchestrator_delegation",
     "bot.web.orchestrator_dispatch",
+    "bot.web.orchestrator_fanout",
     "bot.web.orchestrator_agents",
 )
 

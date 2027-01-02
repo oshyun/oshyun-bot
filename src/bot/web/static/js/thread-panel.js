@@ -130,7 +130,7 @@ function syncThreadTaskSwitcher() {
   switcherEl.innerHTML = entries.map((e) => {
     const isActive = e.roomId === currentThreadRoomId;
     return `
-      <button type="button" class="rt-switcher-chip${isActive ? ' active' : ''}" onclick="openThreadPanel('${esc(e.taskId)}', '${esc(e.roomId)}', '${esc(e.title)}')">
+      <button type="button" class="rt-switcher-chip${isActive ? ' active' : ''}" data-task-id="${esc(e.taskId)}" data-room-id="${esc(e.roomId)}" data-title="${esc(e.title)}" onclick="openThreadPanel(this.dataset.taskId, this.dataset.roomId, this.dataset.title)">
         <span class="rt-pulse-dot" aria-hidden="true"></span>
         <span>${esc(e.title)}</span>
       </button>

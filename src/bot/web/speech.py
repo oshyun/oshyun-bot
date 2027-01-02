@@ -522,6 +522,8 @@ async def handle_tts(request: web.Request) -> web.Response:
             payload = await request.json()
         except Exception:
             return web.json_response({"error": "유효하지 않은 JSON 요청입니다."}, status=400)
+        if not isinstance(payload, dict):
+            return web.json_response({"error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
         raw_text = str(payload.get("text") or "").strip()
         voice_id = str(payload.get("voice") or curr_voice).strip()
         speech_rate = str(payload.get("rate") or "+0%").strip()

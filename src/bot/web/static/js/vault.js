@@ -43,7 +43,7 @@ function onVaultSearch() {
     container.innerHTML = matched.map(item => {
       const folder = item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : '';
       return `
-        <div class="tree-node file ${item.path === currentEditingPath ? 'active' : ''}" style="padding-left:10px" onclick="openVaultFile('${escapeHtml(item.path)}')">
+        <div class="tree-node file ${item.path === currentEditingPath ? 'active' : ''}" style="padding-left:10px" data-vault-path="${escapeHtml(item.path)}" onclick="openVaultFile(this.dataset.vaultPath)">
           ${ICONS.file}<span class="nm">${escapeHtml(item.name)}</span>
           ${folder ? `<span class="tree-path">${escapeHtml(folder)}</span>` : ''}
         </div>
@@ -67,7 +67,7 @@ function renderTreeItems(items, level = 0) {
       `;
     }
     return `
-      <div class="tree-node file ${item.path === currentEditingPath ? 'active' : ''}" style="padding-left:${indent + 16}px" onclick="openVaultFile('${escapeHtml(item.path)}')">
+      <div class="tree-node file ${item.path === currentEditingPath ? 'active' : ''}" style="padding-left:${indent + 16}px" data-vault-path="${escapeHtml(item.path)}" onclick="openVaultFile(this.dataset.vaultPath)">
         ${ICONS.file}<span class="nm">${escapeHtml(item.name)}</span>
       </div>
     `;

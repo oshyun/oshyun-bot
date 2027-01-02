@@ -229,8 +229,9 @@ async def run_app_update_watch_loop(interval: float = 30.0) -> None:
                 curr_mtime = None
 
             if curr_mtime is not None and (last_mtime is None or curr_mtime != last_mtime):
-                last_mtime = curr_mtime
-                await check_and_notify_new_release(force=False)
+                res = await check_and_notify_new_release(force=False)
+                if res.get("notified") or res.get("reason") == "already_notified":
+                    last_mtime = curr_mtime
             elif curr_mtime is None:
                 last_mtime = None
         except asyncio.CancelledError:

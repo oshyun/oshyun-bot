@@ -327,16 +327,25 @@ async def compact_idle_agent_sessions_once(
                 continue
 
             seen_sessions.add(cur_session_id)
-            current_task = asyncio.current_task()
-            if current_task is not None:
-                _active_compact_tasks[room_id] = current_task
+            compact_task = asyncio.create_task(
+                compact_runner(cur_session_id, room_id=room_id, timeout=cmd_timeout)
+            )
+            _active_compact_tasks[room_id] = compact_task
             try:
-                ok, detail = await compact_runner(cur_session_id, room_id=room_id, timeout=cmd_timeout)
+                ok, detail = await compact_task
             except asyncio.CancelledError:
+                if not compact_task.done():
+                    compact_task.cancel()
+                    try:
+                        await compact_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                if is_shutting_down():
+                    raise
                 logger.info("[idle_compact] 에이전트(%s) compact 태스크 취소됨", room_id)
                 continue
             finally:
-                if _active_compact_tasks.get(room_id) is current_task:
+                if _active_compact_tasks.get(room_id) is compact_task:
                     _active_compact_tasks.pop(room_id, None)
 
             if ok:
@@ -395,9 +404,11 @@ async def run_idle_compact_loop(
         threshold,
         poll_interval,
     )
-    while True:
+    while not is_shutting_down():
         try:
             await asyncio.sleep(poll_interval)
+            if is_shutting_down():
+                return
             await compact_idle_agent_sessions_once(idle_seconds=threshold)
         except asyncio.CancelledError:
             logger.info("[idle_compact] 에이전트 유휴 자동 compact 루프 종료")

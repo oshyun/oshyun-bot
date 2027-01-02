@@ -675,6 +675,7 @@ def get_room_lazy_history(
 
         last_cid = containers[-1]["containerId"] if containers else None
         expanded_cids: list[str] = []
+        expand_ungrouped = include_ungrouped_inline
         for c in containers:
             last_ts = float(c["lastCreatedAt"] or 0)
             is_recent = last_ts >= cutoff
@@ -683,7 +684,9 @@ def get_room_lazy_history(
             if is_recent or is_last or is_active:
                 c["isExpandedDefault"] = True
                 c["loaded"] = True
-                if c["containerId"] != "__ungrouped__":
+                if c["containerId"] == "__ungrouped__":
+                    expand_ungrouped = True
+                else:
                     expanded_cids.append(c["containerId"])
 
         messages: list[dict] = []
@@ -695,7 +698,7 @@ def get_room_lazy_history(
                 f"COALESCE(NULLIF(TRIM(container_id), ''), NULLIF(TRIM(group_id), '')) IN ({placeholders})"
             )
             params.extend(expanded_cids)
-        if include_ungrouped_inline:
+        if expand_ungrouped:
             where_clauses.append(
                 "((container_id IS NULL OR TRIM(container_id) = '') AND (group_id IS NULL OR TRIM(group_id) = ''))"
             )

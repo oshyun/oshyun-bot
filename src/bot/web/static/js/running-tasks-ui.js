@@ -170,7 +170,7 @@ function updateTopbarRunningPill() {
   const elapsedStr = primary.startedAt > 0 ? formatTaskElapsed(primary.startedAt) : '0:00';
 
   barEl.innerHTML = `
-    <button type="button" class="topbar-running-pill" onclick="openThreadPanel('${esc(primary.taskId)}', '${esc(primary.roomId)}', '${esc(primary.title)}')" title="클릭하여 실행 중인 작업 상세 보기">
+    <button type="button" class="topbar-running-pill" data-task-id="${esc(primary.taskId)}" data-room-id="${esc(primary.roomId)}" data-title="${esc(primary.title)}" onclick="openThreadPanel(this.dataset.taskId, this.dataset.roomId, this.dataset.title)" title="클릭하여 실행 중인 작업 상세 보기">
       <span class="rt-pulse-dot" aria-hidden="true"></span>
       <span class="topbar-running-pill-title">${esc(primary.title)}</span>
       <span class="topbar-running-pill-sep" aria-hidden="true">·</span>

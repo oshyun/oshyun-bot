@@ -557,6 +557,254 @@ async def _sync_child_followup_to_parent(
                     pass
             raise
 
+def _resolve_bypass_target_context(
+    room_id: str,
+    task_id: str | None,
+    task_rec: dict[str, Any],
+    current_chat_db: Any,
+) -> dict[str, Any]:
+    """하위 작업 완료 바이패스 대상(부모/발주처/슬롯/제목/발화자 레이블)을 해석한다."""
+    room_record = current_chat_db.get_room(room_id) if current_chat_db else None
+    if not isinstance(room_record, dict):
+        room_record = None
+    raw_parent = room_record.get("parentAgentId") if room_record else None
+    target_parent_id = (
+        raw_parent.strip() if isinstance(raw_parent, str) and raw_parent.strip() else CORE_ORCHESTRATOR_ROOM_ID
+    )
+    if not _is_orchestrator_room_id(target_parent_id):
+        target_parent_id = CORE_ORCHESTRATOR_ROOM_ID
+
+    origin_room_id: str | None = None
+    slot_msg_id: int | None = None
+    if task_rec:
+        raw_orig = task_rec.get("originRoomId")
+        if isinstance(raw_orig, str) and raw_orig.strip():
+            origin_room_id = raw_orig.strip()
+        raw_slot_id = task_rec.get("slotMsgId")
+        if isinstance(raw_slot_id, int) and raw_slot_id > 0:
+            slot_msg_id = raw_slot_id
+    if not origin_room_id and room_record:
+        raw_orig = room_record.get("originRoomId")
+        if isinstance(raw_orig, str) and raw_orig.strip():
+            origin_room_id = raw_orig.strip()
+    if slot_msg_id is None and current_chat_db and hasattr(current_chat_db, "find_unhydrated_slot_msg"):
+        try:
+            fallback_slot = current_chat_db.find_unhydrated_slot_msg(room_id, task_id)
+            if fallback_slot:
+                slot_msg_id = fallback_slot.get("id")
+                fb_rid = str(fallback_slot.get("roomId") or "").strip()
+                if not origin_room_id and fb_rid and _is_orchestrator_room_id(fb_rid):
+                    origin_room_id = fb_rid
+        except Exception:
+            pass
+
+    target_ui_room_id = (
+        origin_room_id if (origin_room_id and _is_orchestrator_room_id(origin_room_id)) else target_parent_id
+    )
+
+    room_title = room_id
+    raw_title = room_record.get("title") if room_record else None
+    if isinstance(raw_title, str) and raw_title.strip():
+        room_title = raw_title.strip()
+    else:
+        try:
+            from bot.web.rooms import _load_chat_rooms_index
+            for r in _load_chat_rooms_index():
+                if isinstance(r, dict) and r.get("id") == room_id:
+                    rt = r.get("title")
+                    if isinstance(rt, str) and rt.strip():
+                        room_title = rt.strip()
+                    break
+        except Exception:
+            pass
+
+    parent_cfg = agent_configs.get_agent_config(raw_parent) if raw_parent else None
+    parent_label = (
+        str(parent_cfg.get("name")).strip()
+        if parent_cfg and parent_cfg.get("name")
+        else (
+            "일반 대화" if target_parent_id == EXPERT_GENERAL_ROOM_ID
+            else ("세컨브레인" if target_parent_id == EXPERT_VAULT_ROOM_ID
+            else ("봇개발" if target_parent_id == EXPERT_CODING_ROOM_ID else "마스터"))
+        )
+    )
+    subagent_name = (
+        "하위 에이전트"
+        if (target_parent_id == CORE_ORCHESTRATOR_ROOM_ID or parent_label in ("마스터", "마스터 에이전트", "마스터 오케스트레이터"))
+        else parent_label
+    )
+    return {
+        "room_record": room_record,
+        "target_parent_id": target_parent_id,
+        "target_ui_room_id": target_ui_room_id,
+        "slot_msg_id": slot_msg_id,
+        "room_title": room_title,
+        "parent_label": parent_label,
+        "subagent_name": subagent_name,
+    }
+
+
+def _record_bypass_memories(
+    *,
+    is_success: bool,
+    room_id: str,
+    task_id: str | None,
+    result_text: str,
+    room_title: str,
+    target_ui_room_id: str,
+    target_parent_id: str,
+) -> None:
+    """하위 작업 완료 결과를 발주처 및 부모 에이전트 4계층 메모리에 기록한다."""
+    try:
+        status_label = "성공" if is_success else "실패"
+        notify_summary = master_memory.format_notify_memory(
+            status_label=status_label,
+            room_id=room_id,
+            task_id=task_id or "",
+            result_text=result_text or "",
+        )
+        if not master_memory.strip_memory_meta_tags(notify_summary):
+            return
+        targets = [target_ui_room_id]
+        if target_parent_id != target_ui_room_id:
+            targets.append(target_parent_id)
+        for target_rid in targets:
+            master_memory.add_memory(
+                notify_summary,
+                title=room_title or f"보고: {task_id or room_id}",
+                kind="notify",
+                room_id=room_id,
+                task_id=task_id or "",
+                summarize=True,
+                agent_id=master_memory.normalize_agent_id(target_rid),
+                topic=room_title[:24] if room_title else "",
+                upsert_by_topic=True,
+            )
+    except Exception:
+        pass
+
+
+def _persist_bypass_message(
+    *,
+    current_chat_db: Any,
+    target_ui_room_id: str,
+    slot_msg_id: int | None,
+    task_rec: dict[str, Any],
+    msg_text: str,
+    steps: list[dict[str, Any]],
+    model: str | None,
+    effort: str | None,
+    completed_at: float,
+) -> tuple[int | None, bool, str | None]:
+    """발주처 방에 바이패스 결과를 인플레이스 하이드레이션 또는 신규 삽입한다."""
+    bypass_group_id: str | None = None
+    if isinstance(task_rec, dict):
+        raw_grp = task_rec.get("groupId") or task_rec.get("batchId")
+        if isinstance(raw_grp, str) and raw_grp.strip():
+            bypass_group_id = raw_grp.strip()
+    if not bypass_group_id:
+        try:
+            from bot.web.runtime_state import _room_group_ids
+            bypass_group_id = _room_group_ids.get(target_ui_room_id)
+        except Exception:
+            bypass_group_id = None
+
+    msg_id: int | None = None
+    in_place_hydrated = False
+    if current_chat_db:
+        try:
+            if slot_msg_id and hasattr(current_chat_db, "update_message"):
+                prev_meta = _extract_existing_slot_meta(current_chat_db, slot_msg_id)
+                if prev_meta["groupId"]:
+                    bypass_group_id = prev_meta["groupId"]
+                if prev_meta["spawnedAt"] is not None:
+                    steps[0]["spawnedAt"] = prev_meta["spawnedAt"]
+                updated = current_chat_db.update_message(
+                    slot_msg_id,
+                    text=msg_text,
+                    steps=steps,
+                    model=model,
+                    effort=effort,
+                    created_at=completed_at,
+                    update_preview=True,
+                )
+                if updated:
+                    msg_id = slot_msg_id
+                    in_place_hydrated = True
+            if msg_id is None:
+                msg_id = current_chat_db.add_message(
+                    room_id=target_ui_room_id,
+                    role="assistant",
+                    text=msg_text,
+                    channel="thread_bypass",
+                    steps=steps,
+                    model=model,
+                    effort=effort,
+                    group_id=bypass_group_id,
+                    created_at=completed_at,
+                )
+        except Exception as exc:
+            logger.error("[web_jobs] 대상 방(%s) 바이패스 메시지 저장 실패: %s", target_ui_room_id, exc)
+    return msg_id, in_place_hydrated, bypass_group_id
+
+
+async def _dispatch_child_error_report(
+    *,
+    room_id: str,
+    task_id: str | None,
+    result_text: str,
+    room_record: dict[str, Any] | None,
+    room_title: str,
+    parent_label: str,
+    target_parent_id: str,
+    model: str | None,
+    effort: str | None,
+    error_claimed: bool,
+    enqueue_room_turn_default: Any,
+) -> None:
+    """하위 작업 실패 시 부모 에이전트에 오류 보고 턴을 큐잉한다."""
+    try:
+        if not (model or effort) and room_record:
+            raw_m = room_record.get("model")
+            raw_e = room_record.get("effort")
+            model = raw_m if isinstance(raw_m, str) else None
+            effort = raw_e if isinstance(raw_e, str) else None
+        try:
+            import bot.engine.engine_settings as engine_settings
+            allowed = engine_settings.get_all_model_labels()
+        except Exception:
+            allowed = {}
+        report_msg = child_error_report.build_error_report(
+            room_title=room_title,
+            room_id=room_id,
+            error_text=result_text,
+            task_id=task_id,
+            model=model,
+            effort=effort,
+            parent_label=parent_label,
+            allowed_models=allowed,
+        )
+        enqueue_fn = _get_mod_attr("enqueue_room_turn", enqueue_room_turn_default)
+        await enqueue_fn(
+            room_id=target_parent_id,
+            user_text=report_msg,
+            channel="task_report",
+            task_id=task_id,
+        )
+        if task_id:
+            try:
+                master_tasks.update_task(task_id, errorReportedAt=time.time())
+            except Exception:
+                pass
+        logger.info("[web_jobs] %s 에이전트(%s)에게 오류 보고 전달 완료 (task_id=%s, room=%s)", parent_label, target_parent_id, task_id, room_id)
+    except Exception as exc:
+        logger.error("[web_jobs] %s 에이전트 오류 보고 전달 실패: %s", parent_label, exc)
+        if task_id:
+            master_tasks.release_report(task_id)
+        elif error_claimed:
+            child_error_report.release_error_report(room_id, result_text)
+
+
 async def _notify_master_agent(
     room_id: str,
     task_id: str | None,
@@ -594,86 +842,22 @@ async def _notify_master_agent(
             and not (batch_id and batch_aggregates)
         )
         if not unhydrated_slot and not needs_error_retry:
-            return  # 이미 보고됨(중복 방지)
+            return
         already_reported = True if task_rec is not None else False
-    # task_id 없는(UI 직접 생성) 방의 오류는 (방, 원문) 단위로 멱등 처리
     error_claimed = False
     if not is_success and not task_id:
         if not child_error_report.claim_error_report(room_id, result_text):
             return
         error_claimed = True
 
-    room_record = current_chat_db.get_room(room_id) if current_chat_db else None
-    if not isinstance(room_record, dict):
-        room_record = None
-    raw_parent = room_record.get("parentAgentId") if room_record else None
-    target_parent_id = (
-        raw_parent.strip() if isinstance(raw_parent, str) and raw_parent.strip() else CORE_ORCHESTRATOR_ROOM_ID
-    )
-    if not _is_orchestrator_room_id(target_parent_id):
-        target_parent_id = CORE_ORCHESTRATOR_ROOM_ID
-
-    # 발주처(origin_room_id) 및 사전 예약 슬롯(slot_msg_id) 해석: 태스크 레코드 -> 방 레코드 -> DB 미하이드레이션 슬롯
-    origin_room_id: str | None = None
-    slot_msg_id: int | None = None
-    if task_rec:
-        raw_orig = task_rec.get("originRoomId")
-        if isinstance(raw_orig, str) and raw_orig.strip():
-            origin_room_id = raw_orig.strip()
-        raw_slot_id = task_rec.get("slotMsgId")
-        if isinstance(raw_slot_id, int) and raw_slot_id > 0:
-            slot_msg_id = raw_slot_id
-    if not origin_room_id and room_record:
-        raw_orig = room_record.get("originRoomId")
-        if isinstance(raw_orig, str) and raw_orig.strip():
-            origin_room_id = raw_orig.strip()
-    if slot_msg_id is None and current_chat_db and hasattr(current_chat_db, "find_unhydrated_slot_msg"):
-        try:
-            fallback_slot = current_chat_db.find_unhydrated_slot_msg(room_id, task_id)
-            if fallback_slot:
-                slot_msg_id = fallback_slot.get("id")
-                fb_rid = str(fallback_slot.get("roomId") or "").strip()
-                if not origin_room_id and fb_rid and _is_orchestrator_room_id(fb_rid):
-                    origin_room_id = fb_rid
-        except Exception:
-            pass
-
-    target_ui_room_id = (
-        origin_room_id if (origin_room_id and _is_orchestrator_room_id(origin_room_id)) else target_parent_id
-    )
-
-    room_title = room_id
-    raw_title = room_record.get("title") if room_record else None
-    if isinstance(raw_title, str) and raw_title.strip():
-        room_title = raw_title.strip()
-    else:
-        try:
-            from bot.web.rooms import _load_chat_rooms_index
-            rooms = _load_chat_rooms_index()
-            for r in rooms:
-                if isinstance(r, dict) and r.get("id") == room_id:
-                    rt = r.get("title")
-                    if isinstance(rt, str) and rt.strip():
-                        room_title = rt.strip()
-                    break
-        except Exception:
-            pass
-
-    # 하위 에이전트 발화자 레이블 결정 (긴 채팅명 제외, 간결한 에이전트명만 사용)
-    parent_cfg = agent_configs.get_agent_config(raw_parent) if raw_parent else None
-    parent_label = (
-        str(parent_cfg.get("name")).strip()
-        if parent_cfg and parent_cfg.get("name")
-        else (
-            "일반 대화" if target_parent_id == EXPERT_GENERAL_ROOM_ID
-            else ("세컨브레인" if target_parent_id == EXPERT_VAULT_ROOM_ID
-            else ("봇개발" if target_parent_id == EXPERT_CODING_ROOM_ID else "마스터"))
-        )
-    )
-    if target_parent_id == CORE_ORCHESTRATOR_ROOM_ID or parent_label in ("마스터", "마스터 에이전트", "마스터 오케스트레이터"):
-        subagent_name = "하위 에이전트"
-    else:
-        subagent_name = parent_label
+    ctx = _resolve_bypass_target_context(room_id, task_id, task_rec, current_chat_db)
+    room_record = ctx["room_record"]
+    target_parent_id = ctx["target_parent_id"]
+    target_ui_room_id = ctx["target_ui_room_id"]
+    slot_msg_id = ctx["slot_msg_id"]
+    room_title = ctx["room_title"]
+    parent_label = ctx["parent_label"]
+    subagent_name = ctx["subagent_name"]
 
     clean_res = result_text.strip() if result_text else ""
     if is_success:
@@ -686,6 +870,7 @@ async def _notify_master_agent(
             f"👉 상단 칩을 클릭하여 스레드 패널에서 세부 로그를 확인하거나 추가 지시를 전달할 수 있습니다."
         )
 
+    completed_at = time.time()
     steps = [{
         "kind": "subagent_bypass",
         "tool": "bypass",
@@ -696,8 +881,8 @@ async def _notify_master_agent(
         "status": "done" if is_success else "error",
         "reason": "정상 완료" if is_success else (clean_res[:60] if clean_res else "작업 중단"),
         "bypassedFromRoomId": room_id,
+        "completedAt": completed_at,
     }]
-
     delegated_rooms = [{
         "roomId": room_id,
         "title": room_title,
@@ -706,97 +891,33 @@ async def _notify_master_agent(
         "taskId": task_id,
     }]
 
-    # 1. 마스터/발주처 메모리에 하위 작업 결과 요약 등록 (다음 질문 시 맥락 인지용)
     if not already_reported and not bypass_done:
-        try:
-            status_label = "성공" if is_success else "실패"
-            notify_summary = master_memory.format_notify_memory(
-                status_label=status_label,
-                room_id=room_id,
-                task_id=task_id or "",
-                result_text=result_text or "",
-            )
-            if master_memory.strip_memory_meta_tags(notify_summary):
-                master_memory.add_memory(
-                    notify_summary,
-                    title=room_title or f"보고: {task_id or room_id}",
-                    kind="notify",
-                    room_id=room_id,
-                    task_id=task_id or "",
-                    summarize=True,
-                    agent_id=master_memory.normalize_agent_id(target_ui_room_id),
-                    topic=room_title[:24] if room_title else "",
-                    upsert_by_topic=True,
-                )
-                if target_parent_id != target_ui_room_id:
-                    master_memory.add_memory(
-                        notify_summary,
-                        title=room_title or f"보고: {task_id or room_id}",
-                        kind="notify",
-                        room_id=room_id,
-                        task_id=task_id or "",
-                        summarize=True,
-                        agent_id=master_memory.normalize_agent_id(target_parent_id),
-                        topic=room_title[:24] if room_title else "",
-                        upsert_by_topic=True,
-                    )
-        except Exception:
-            pass
+        _record_bypass_memories(
+            is_success=is_success,
+            room_id=room_id,
+            task_id=task_id,
+            result_text=result_text,
+            room_title=room_title,
+            target_ui_room_id=target_ui_room_id,
+            target_parent_id=target_parent_id,
+        )
 
-    # 2. 발주처(또는 부모) 방에 어시스턴트 메시지로 인플레이스 하이드레이션 또는 직접 삽입 (Bypass)
-    msg_id = None
+    msg_id: int | None = None
     in_place_hydrated = False
     bypass_group_id: str | None = None
-    if isinstance(task_rec, dict):
-        raw_grp = task_rec.get("groupId") or task_rec.get("batchId")
-        if isinstance(raw_grp, str) and raw_grp.strip():
-            bypass_group_id = raw_grp.strip()
-    if not bypass_group_id:
-        try:
-            from bot.web.runtime_state import _room_group_ids
-            bypass_group_id = _room_group_ids.get(target_ui_room_id)
-        except Exception:
-            bypass_group_id = None
-
-    completed_at = time.time()
-    steps[0]["completedAt"] = completed_at
-    if current_chat_db and not bypass_done:
-        try:
-            if slot_msg_id and hasattr(current_chat_db, "update_message"):
-                prev_meta = _extract_existing_slot_meta(current_chat_db, slot_msg_id)
-                if prev_meta["groupId"]:
-                    bypass_group_id = prev_meta["groupId"]
-                if prev_meta["spawnedAt"] is not None:
-                    steps[0]["spawnedAt"] = prev_meta["spawnedAt"]
-                updated = current_chat_db.update_message(
-                    slot_msg_id,
-                    text=msg_text,
-                    steps=steps,
-                    model=model,
-                    effort=effort,
-                    created_at=completed_at,
-                    update_preview=True,
-                )
-                if updated:
-                    msg_id = slot_msg_id
-                    in_place_hydrated = True
-            if msg_id is None:
-                msg_id = current_chat_db.add_message(
-                    room_id=target_ui_room_id,
-                    role="assistant",
-                    text=msg_text,
-                    channel="thread_bypass",
-                    steps=steps,
-                    model=model,
-                    effort=effort,
-                    group_id=bypass_group_id,
-                    created_at=completed_at,
-                )
-        except Exception as exc:
-            logger.error("[web_jobs] 대상 방(%s) 바이패스 메시지 저장 실패: %s", target_ui_room_id, exc)
-
-    # 3. 실시간 웹소켓 브로드캐스트 (사용자 화면에 0초 딜레이 즉시 표출)
     if not bypass_done:
+        msg_id, in_place_hydrated, bypass_group_id = _persist_bypass_message(
+            current_chat_db=current_chat_db,
+            target_ui_room_id=target_ui_room_id,
+            slot_msg_id=slot_msg_id,
+            task_rec=task_rec,
+            msg_text=msg_text,
+            steps=steps,
+            model=model,
+            effort=effort,
+            completed_at=completed_at,
+        )
+
         try:
             current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
             if current_broadcast:
@@ -835,8 +956,6 @@ async def _notify_master_agent(
         except Exception as exc:
             logger.error("[web_jobs] 대상 방(%s) 바이패스 웹소켓 브로드캐스트 실패: %s", target_ui_room_id, exc)
 
-    # 3-1. 백그라운드 경량 요약 생성 후 DB 갱신 및 WS 푸시 (마스터 화면 요약 전체 노출용)
-    if not bypass_done:
         try:
             from bot.web.bypass_summary import schedule_bypass_summary_update
             schedule_bypass_summary_update(
@@ -855,75 +974,43 @@ async def _notify_master_agent(
         except Exception as exc:
             logger.debug("[web_jobs] 바이패스 백그라운드 요약 스케줄 실패: %s", exc)
 
-    # 3-2. Fan-out 배치 소속 작업이면 완료 결과 수집 및(aggregate=True 시) 전원 완료 후 마스터 집계 Wake-up
-    if task_id and batch_id and not already_reported and not bypass_done:
-        try:
-            from bot.web.fanout_coordinator import on_batch_child_completed
-            await on_batch_child_completed(
-                batch_id=batch_id,
-                task_id=task_id,
-                room_id=room_id,
-                room_title=room_title,
-                status="done" if is_success else "failed",
-                is_success=is_success,
-                result_text=clean_res,
-                error_text="" if is_success else clean_res,
-            )
-        except Exception as exc:
-            logger.debug("[web_jobs] Fan-out 배치 완료 수집 오류 (batch=%s, task=%s): %s", batch_id, task_id, exc)
-
-    if task_id and not bypass_done:
-        try:
-            master_tasks.update_task(task_id, bypassedAt=completed_at)
-            bypass_done = True
-        except Exception:
-            pass
-
-    # 4. 완료 보고 vs 오류 보고 분기:
-    # 정상 완료(is_success=True) 시: 마스터가 다시 정리해서 보고하지 않고 사용자에게 100% 바이패스 (2차 턴 차단)
-    # 오류 발생(is_success=False) 시: 부모 에이전트(또는 마스터)에게 오류 보고를 전달하여 후속 조치/알림
-    # (단, aggregateOnComplete 배치는 전원 완료 시 통합 Wake-up으로 보고되므로 단건 오류 중복 보고를 생략)
-    if not is_success and not error_report_done and not (batch_id and batch_aggregates):
-        try:
-            if not (model or effort) and room_record:
-                raw_m = room_record.get("model")
-                raw_e = room_record.get("effort")
-                model = raw_m if isinstance(raw_m, str) else None
-                effort = raw_e if isinstance(raw_e, str) else None
+        if task_id and batch_id and not already_reported:
             try:
-                import bot.engine.engine_settings as engine_settings
-                allowed = engine_settings.get_all_model_labels()
+                from bot.web.fanout_coordinator import on_batch_child_completed
+                await on_batch_child_completed(
+                    batch_id=batch_id,
+                    task_id=task_id,
+                    room_id=room_id,
+                    room_title=room_title,
+                    status="done" if is_success else "failed",
+                    is_success=is_success,
+                    result_text=clean_res,
+                    error_text="" if is_success else clean_res,
+                )
+            except Exception as exc:
+                logger.debug("[web_jobs] Fan-out 배치 완료 수집 오류 (batch=%s, task=%s): %s", batch_id, task_id, exc)
+
+        if task_id:
+            try:
+                master_tasks.update_task(task_id, bypassedAt=completed_at)
+                bypass_done = True
             except Exception:
-                allowed = {}
-            report_msg = child_error_report.build_error_report(
-                room_title=room_title,
-                room_id=room_id,
-                error_text=result_text,
-                task_id=task_id,
-                model=model,
-                effort=effort,
-                parent_label=parent_label,
-                allowed_models=allowed,
-            )
-            enqueue_fn = _get_mod_attr("enqueue_room_turn", enqueue_room_turn)
-            await enqueue_fn(
-                room_id=target_parent_id,
-                user_text=report_msg,
-                channel="task_report",
-                task_id=task_id,
-            )
-            if task_id:
-                try:
-                    master_tasks.update_task(task_id, errorReportedAt=time.time())
-                except Exception:
-                    pass
-            logger.info("[web_jobs] %s 에이전트(%s)에게 오류 보고 전달 완료 (task_id=%s, room=%s)", parent_label, target_parent_id, task_id, room_id)
-        except Exception as exc:
-            logger.error("[web_jobs] %s 에이전트 오류 보고 전달 실패: %s", parent_label, exc)
-            if task_id:
-                master_tasks.release_report(task_id)  # 감독 루프 안전망이 재시도 (bypassedAt 유지되어 1~3-2단계는 스킵)
-            elif error_claimed:
-                child_error_report.release_error_report(room_id, result_text)
+                pass
+
+    if not is_success and not error_report_done and not (batch_id and batch_aggregates):
+        await _dispatch_child_error_report(
+            room_id=room_id,
+            task_id=task_id,
+            result_text=result_text,
+            room_record=room_record,
+            room_title=room_title,
+            parent_label=parent_label,
+            target_parent_id=target_parent_id,
+            model=model,
+            effort=effort,
+            error_claimed=error_claimed,
+            enqueue_room_turn_default=enqueue_room_turn,
+        )
 
     mark_room_completion_reported(room_id, content=clean_res)
     logger.info(

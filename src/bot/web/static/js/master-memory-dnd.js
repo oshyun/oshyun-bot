@@ -16,9 +16,6 @@ function cleanupMsbMemoryDrag() {
     });
   }
 }
-function cleanupMsbMemoryTouchDrag() {
-  cleanupMsbMemoryDrag();
-}
 
 function initMsbMemoryDragAndDrop() {
   if (msbMemoryDndInitialized) return;

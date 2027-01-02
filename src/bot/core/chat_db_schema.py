@@ -458,6 +458,9 @@ def cleanup_duplicate_rooms(db_path: str | None = None) -> int:
 
 def migrate_legacy_files_if_needed(db_path: str | None = None) -> None:
     """기존 JSON/JSONL 파일에 저장된 대화 데이터가 있으면 chat.db 로 1회 자동 마이그레이션한다."""
+    effective_path = os.path.abspath(db_path or CHAT_DB_FILE)
+    if effective_path != os.path.abspath(CHAT_DB_FILE):
+        return
     try:
         with get_connection(db_path) as conn:
             cur = conn.cursor()

@@ -221,8 +221,9 @@ async function saveGoogleCredentialsJson() {
   }
 }
 
-// 팝업 창 등에서 전달되는 성공 메시지 리스너
+// 팝업 창 등에서 전달되는 성공 메시지 리스너 (동일 출처만 허용)
 window.addEventListener('message', (event) => {
+  if (event.origin !== window.location.origin) return;
   if (event.data && event.data.type === 'google_auth_success') {
     showToast(`구글 연동 완료: ${event.data.email || '인증 성공'}`);
     loadGoogleAuthStatus();

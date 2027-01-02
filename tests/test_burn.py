@@ -74,12 +74,24 @@ class TestBurnCondition(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
         self.orig_burn_file = paths.BURN_TODO_FILE
+        self.orig_burn_state_file = paths.BURN_STATE_FILE
+        self.orig_runner_state_file = burn_runner.BURN_STATE_FILE
+        self._orig_env = {k: os.environ.pop(k, None) for k in ("BURN__ENABLED", "BURN_ENABLED")}
         paths.BURN_TODO_FILE = os.path.join(self.test_dir, "test_burn_todo.json")
         burn_todo.BURN_TODO_FILE = paths.BURN_TODO_FILE
+        paths.BURN_STATE_FILE = os.path.join(self.test_dir, "test_burn_state.json")
+        burn_runner.BURN_STATE_FILE = paths.BURN_STATE_FILE
 
     def tearDown(self):
+        for k, v in self._orig_env.items():
+            if v is not None:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
         paths.BURN_TODO_FILE = self.orig_burn_file
         burn_todo.BURN_TODO_FILE = self.orig_burn_file
+        paths.BURN_STATE_FILE = self.orig_burn_state_file
+        burn_runner.BURN_STATE_FILE = self.orig_runner_state_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def test_force_execution(self):
@@ -354,6 +366,7 @@ class TestTokenBurnSkill(unittest.TestCase):
         self._schedules = schedules
         self.test_dir = tempfile.mkdtemp()
         self.orig_sched_file = schedules.SCHEDULES_FILE
+        self._orig_env = {k: os.environ.pop(k, None) for k in ("BURN__ENABLED", "BURN_ENABLED")}
         schedules.SCHEDULES_FILE = os.path.join(self.test_dir, "schedules.json")
         skill_path = os.path.join(
             os.getenv("AGENT_WORKDIR", "/Users/user/obsidian/oshyun"),
@@ -366,6 +379,11 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.skill = mod
 
     def tearDown(self):
+        for k, v in self._orig_env.items():
+            if v is not None:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
         self._schedules.SCHEDULES_FILE = self.orig_sched_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
 

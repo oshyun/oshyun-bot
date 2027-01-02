@@ -322,10 +322,13 @@ async function loadChatHistoryFromServer(roomId, sessionId, options = {}) {
   } catch (err) {
     const room = getRoomById(roomId) || getRoomById(sessionId);
     if (room) {
-      room.historyLoaded = true;
+      room.historyLoadFailed = true;
     }
     if (room && room.id === currentRoomId) {
       renderMessagesForCurrentRoom(false);
+      if (typeof showToast === 'function') {
+        showToast('대화 이력을 불러오지 못했습니다. 방을 다시 선택해 재시도해 주세요.');
+      }
     }
     if (typeof currentThreadRoomId !== 'undefined' && currentThreadRoomId && (roomId === currentThreadRoomId || sessionId === currentThreadRoomId)) {
       if (typeof renderThreadPanelBody === 'function') {
@@ -406,6 +409,7 @@ async function loadOlderFlatMessagesFromServer(roomId) {
       btn.textContent = '이전 대화 불러오는 중…';
     }
   }
+  let succeeded = false;
   const promise = (async () => {
     try {
       const url = '/api/chat/history?roomId=' + encodeURIComponent(room.id) +
@@ -430,6 +434,7 @@ async function loadOlderFlatMessagesFromServer(roomId) {
         room.messageCount = Math.max(room.messageCount || 0, room.messages.length);
       }
       room.isLoadingOlderHistory = false;
+      succeeded = true;
       saveChatRoomsToStorage(true);
       if (room.id === currentRoomId && typeof renderMessagesForCurrentRoom === 'function') {
         renderMessagesForCurrentRoom(false, { preserveScrollForPrepend: true });
@@ -440,6 +445,13 @@ async function loadOlderFlatMessagesFromServer(roomId) {
     } finally {
       room.isLoadingOlderHistory = false;
       delete window._olderHistoryFetchingMap[fetchKey];
+      if (!succeeded && room.id === currentRoomId) {
+        const btn = document.querySelector('#messages-container .flat-load-more-btn');
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '불러오기 실패 · 다시 시도';
+        }
+      }
     }
   })();
   window._olderHistoryFetchingMap[fetchKey] = promise;

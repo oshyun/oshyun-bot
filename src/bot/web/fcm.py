@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 import time
 from typing import Any
 from urllib.parse import quote
@@ -51,8 +52,11 @@ VALID_CHANNELS = frozenset({
 # 방별 진행 중 FCM 알림 스로틀 상태 {room_key: {"lastSentAt": float, "lastFeed": str, "title": str}}
 _active_progress_rooms: dict[str, dict[str, Any]] = {}
 PROGRESS_UPDATE_MIN_INTERVAL_SECONDS = 8.0
+PROGRESS_ROOM_TTL_SECONDS = 2 * 3600.0
+_bg_fcm_tasks: set[asyncio.Task[Any]] = set()
 
 # 자격증명 파일 경로/mtime 기반 캐시 (토큰 리프레시 재사용)
+_creds_lock = threading.Lock()
 _cached_creds_meta: tuple[str, float] | None = None
 _cached_creds: Any = None
 _cached_project_id: str = ""
@@ -126,12 +130,13 @@ def _get_credentials_and_project() -> tuple[Any, str]:
 
 def _get_access_token_and_project() -> tuple[str, str]:
     """동기 스레드에서 호출: 유효한 OAuth2 액세스 토큰과 project_id를 반환한다."""
-    creds, project_id = _get_credentials_and_project()
-    if creds is None or not project_id or GoogleAuthRequest is None:
-        return "", ""
-    if not creds.valid:
-        creds.refresh(GoogleAuthRequest())
-    return str(creds.token or ""), project_id
+    with _creds_lock:
+        creds, project_id = _get_credentials_and_project()
+        if creds is None or not project_id or GoogleAuthRequest is None:
+            return "", ""
+        if not creds.valid:
+            creds.refresh(GoogleAuthRequest())
+        return str(creds.token or ""), project_id
 
 
 def list_fcm_tokens() -> list[dict[str, Any]]:
@@ -311,6 +316,13 @@ def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] |
         user_preview = _short_text(payload.get("userText"), max_len=50)
         body = f"응답 생성 중… ({user_preview})" if user_preview else "응답 생성 중…"
         started_ms = _normalize_started_at_ms(payload.get("startedAt"), now_ts)
+        # 장기 미정리 방 상태(TTL 초과) 정리
+        stale_keys = [
+            k for k, st in _active_progress_rooms.items()
+            if (now_ts - float(st.get("lastSentAt") or 0.0)) > PROGRESS_ROOM_TTL_SECONDS
+        ]
+        for k in stale_keys:
+            _active_progress_rooms.pop(k, None)
         _active_progress_rooms[room_key] = {
             "lastSentAt": now_ts,
             "lastFeed": body,
@@ -369,6 +381,7 @@ def build_progress_fcm_notification(payload: dict[str, Any]) -> dict[str, Any] |
 
 
 def _on_fcm_task_done(task: asyncio.Task) -> None:
+    _bg_fcm_tasks.discard(task)
     if task.cancelled():
         return
     exc = task.exception()
@@ -382,6 +395,7 @@ def _dispatch_fcm_task(notification: dict[str, Any]) -> None:
     except RuntimeError:
         return
     task = loop.create_task(send_fcm_notification(notification))
+    _bg_fcm_tasks.add(task)
     task.add_done_callback(_on_fcm_task_done)
 
 

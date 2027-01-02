@@ -29,7 +29,7 @@ import bot.core.child_error_report as child_error_report
 from bot.web.agent_reporting import _notify_master_agent, _sync_child_followup_to_parent
 from bot.web.room_queue import enqueue_room_turn
 from bot.web.stream_watch import _watch_and_finish_web_job, extract_stream_events_from_line
-from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, broadcast_ws_json, build_active_runs_payload, consume_job_cancel_reason, is_job_user_cancelled, poke_master_supervisor, is_shutting_down
+from bot.web.runtime_state import ORCHESTRATOR_ROOM_IDS, WEB_JOBS_FILE, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _sync_global_session_if_needed, broadcast_ws_json, build_active_runs_payload, consume_job_cancel_reason, is_job_user_cancelled, mark_job_cancelled, poke_master_supervisor, is_shutting_down
 
 _zombie_mono_tracker: dict[str, dict[str, Any]] = {}
 
@@ -508,6 +508,221 @@ async def _recover_startup_placeholders() -> int:
         logger.warning("[web_jobs] 기동 시 고아 플레이스홀더 복구 경고: %s", exc)
     return fixed_count
 
+def _evaluate_zombie_status(
+    room_id: str,
+    snap: dict[str, Any] | None,
+    job_id: str | None,
+    job_rec: dict[str, Any] | None,
+    *,
+    now: float,
+    now_mono: float,
+    max_inactive_seconds: float,
+    max_elapsed_seconds: float,
+) -> tuple[bool, str, int | None, float, float]:
+    """단일 방의 좀비(프로세스 사망·무응답·최대시간 초과) 여부를 평가한다."""
+    pid = _active_agent_pids.get(room_id) or (snap.get("pid") if snap else None) or (job_rec.get("pid") if job_rec else None)
+    started_at = float(
+        (snap.get("startTimestamp") if snap else None)
+        or (snap.get("startedAt", 0) / 1000.0 if snap and snap.get("startedAt") else None)
+        or (job_rec.get("started_at") if job_rec else None)
+        or now
+    )
+    wall_elapsed = max(0.0, now - started_at)
+
+    last_activity_time = started_at
+    out_file = job_rec.get("out_file") if job_rec else None
+    if out_file and os.path.exists(out_file):
+        try:
+            last_activity_time = max(last_activity_time, os.path.getmtime(out_file))
+        except OSError:
+            pass
+
+    session_id = (snap.get("sessionId") if snap else None) or (job_rec.get("session_id") if job_rec else None)
+    if session_id:
+        transcript_path = get_agy_transcript_path(session_id)
+        if transcript_path and os.path.exists(transcript_path):
+            try:
+                last_activity_time = max(last_activity_time, os.path.getmtime(transcript_path))
+            except OSError:
+                pass
+
+    wall_inactive = max(0.0, now - last_activity_time)
+
+    # wall-clock 점프(NTP 역행/급점프) 방어: monotonic 기준 경과·비활동 추적
+    track_key = f"{job_id or ''}:{pid or ''}:{int(started_at)}"
+    tr = _zombie_mono_tracker.get(room_id)
+    if tr is None or tr.get("key") != track_key:
+        tr = {
+            "key": track_key,
+            "base_mono": now_mono - wall_elapsed,
+            "last_act_mono": now_mono - wall_inactive,
+            "last_wall_act": last_activity_time,
+            "last_wall_now": now,
+        }
+        _zombie_mono_tracker[room_id] = tr
+    else:
+        if last_activity_time > tr["last_wall_act"] + 0.001:
+            tr["last_wall_act"] = last_activity_time
+            tr["last_act_mono"] = now_mono
+        tr["last_wall_now"] = now
+
+    mono_elapsed = max(0.0, now_mono - tr["base_mono"])
+    mono_inactive = max(0.0, now_mono - tr["last_act_mono"])
+    elapsed = mono_elapsed if (now < started_at or abs(wall_elapsed - mono_elapsed) > 60.0) else wall_elapsed
+    inactive_seconds = mono_inactive if (now < last_activity_time or abs(wall_inactive - mono_inactive) > 60.0) else wall_inactive
+
+    if pid:
+        if not detached_pid_alive(pid):
+            return True, f"프로세스 비정상 종료 (PID {pid} 부재)", pid, elapsed, inactive_seconds
+    elif elapsed >= 30.0:
+        return True, "실행 프로세스(PID) 부재 고아 세션", pid, elapsed, inactive_seconds
+
+    if max_inactive_seconds > 0 and inactive_seconds >= max_inactive_seconds:
+        return True, f"15분 무응답 타임아웃 (최근 비활동 {int(inactive_seconds)}초)", pid, elapsed, inactive_seconds
+
+    if max_elapsed_seconds > 0 and elapsed >= max_elapsed_seconds:
+        return True, f"최대 실행 시간 초과 ({int(elapsed)}초 경과)", pid, elapsed, inactive_seconds
+
+    return False, "", pid, elapsed, inactive_seconds
+
+
+async def _reap_single_zombie_room(
+    room_id: str,
+    snap: dict[str, Any] | None,
+    matching_jobs: list[tuple[str, dict[str, Any]]],
+    *,
+    pid: int | None,
+    elapsed: float,
+    inactive_seconds: float,
+    reap_reason: str,
+    now: float,
+    current_chat_db: Any,
+    current_broadcast: Any,
+    kill_job_fn: Any,
+) -> None:
+    """좀비 판정된 단일 방의 프로세스·런타임·DB·태스크 원장·브로드캐스트를 정리한다."""
+    job_id, job_rec = matching_jobs[0] if matching_jobs else (None, None)
+    logger.warning(
+        "[zombie_reaper] 고아 세션 능동 회수: room=%s, pid=%s, elapsed=%.1fs, inactive=%.1fs, reason=%s",
+        room_id, pid, elapsed, inactive_seconds, reap_reason,
+    )
+
+    task_id = (snap.get("taskId") if snap else None) or (job_rec.get("task_id") if job_rec else None)
+    task_rec = master_tasks.get_task(task_id) if task_id else None
+    effective_job_id = job_id or (snap.get("jobId") if isinstance(snap, dict) else None)
+    stream_txt = (snap.get("streamText") if snap else "") or ""
+    is_user_aborted = (
+        is_job_user_cancelled(effective_job_id, room_key=room_id)
+        or (task_rec and _is_task_rec_aborted(task_rec))
+        or is_user_cancelled_reply_text(stream_txt)
+    )
+    consume_job_cancel_reason(effective_job_id, room_key=room_id)
+
+    if pid and detached_pid_alive(pid):
+        try:
+            kill_job_fn(pid)
+        except Exception:
+            pass
+
+    _active_agent_pids.pop(room_id, None)
+    _room_live_snapshots.pop(room_id, None)
+    _room_live_feeds.pop(room_id, None)
+    _zombie_mono_tracker.pop(room_id, None)
+    watch_task = _active_watch_tasks.pop(room_id, None)
+    if watch_task and not watch_task.done():
+        # watch_task가 서버 종료(detach)로 오인해 failed 상태를 덮어쓰지 않도록 전용 사유를 먼저 기록한다.
+        mark_job_cancelled(effective_job_id, "zombie_reaped", room_key=room_id)
+        watch_task.cancel()
+
+    for j_id, rec in matching_jobs:
+        _remove_web_job(j_id)
+        if rec:
+            _remove_job_files(rec.get("out_file"), rec.get("err_file"))
+
+    asst_msg_id = (snap.get("asstMsgId") if snap else None) or (job_rec.get("msg_id") if job_rec else None)
+    steps = snap.get("steps") if snap else None
+    notice_text = f"⚠️ 비정상 종료 감지 및 자동 회수되었습니다. ({reap_reason})"
+
+    if current_chat_db:
+        if not asst_msg_id:
+            try:
+                msgs = _fetch_latest_messages(current_chat_db, room_id, limit=3)
+                for m in reversed(msgs):
+                    if m.get("role") in ("assistant", "agent") and not str(m.get("text") or "").strip():
+                        asst_msg_id = m.get("id")
+                        break
+            except Exception:
+                pass
+
+        if asst_msg_id:
+            try:
+                final_txt = f"{stream_txt}\n\n{notice_text}".strip() if stream_txt else notice_text
+                current_chat_db.update_message(
+                    asst_msg_id,
+                    text=final_txt,
+                    steps=steps if steps else None,
+                    created_at=now,
+                    update_preview=True,
+                )
+            except Exception as db_err:
+                logger.warning("[zombie_reaper] DB 메시지 회수 갱신 실패 (%s): %s", asst_msg_id, db_err)
+
+        if hasattr(current_chat_db, "update_room_status"):
+            try:
+                current_chat_db.update_room_status(room_id, "failed", active_job_id=None, run_updated_at=now)
+            except Exception:
+                pass
+
+    if is_user_aborted:
+        if task_id:
+            try:
+                master_tasks.update_task(
+                    task_id,
+                    status="cancelled",
+                    user_cancelled=True,
+                    user_confirmed=True,
+                    reviewed=True,
+                    finishedAt=now,
+                    error="사용자에 의해 취소된 작업 회수",
+                )
+            except Exception:
+                pass
+    elif task_id:
+        try:
+            master_tasks.update_task(
+                task_id,
+                status="failed",
+                finishedAt=now,
+                error=notice_text,
+            )
+            await _notify_master_agent(
+                room_id,
+                task_id,
+                notice_text,
+                is_success=False,
+                silent_notification=True,
+            )
+        except Exception:
+            pass
+
+    try:
+        await current_broadcast({
+            "type": "error",
+            "roomId": room_id,
+            "message": notice_text,
+            "notifyLevel": "silent",
+            "silentNotification": True,
+        })
+        await current_broadcast({
+            "type": "active_runs",
+            "activeRuns": build_active_runs_payload(),
+        })
+    except Exception:
+        pass
+
+    poke_master_supervisor()
+
+
 async def reap_zombie_sessions(
     max_inactive_seconds: float = 900.0,
     max_elapsed_seconds: float = 1800.0,
@@ -524,235 +739,52 @@ async def reap_zombie_sessions(
     current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
     kill_job_fn = _get_mod_attr("kill_job", kill_job)
 
-    # 점검 대상 방 식별 (메모리 스냅샷, 활성 PID, 영속 job 레코드)
     jobs_data = _load_web_jobs()
-    candidate_rooms = set(_room_live_snapshots.keys()) | set(_active_agent_pids.keys())
+    jobs_by_room: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for j_id, rec in jobs_data.items():
         r_id = rec.get("room_id")
         if r_id:
-            candidate_rooms.add(r_id)
+            jobs_by_room.setdefault(r_id, []).append((j_id, rec))
+    for entries in jobs_by_room.values():
+        entries.sort(key=lambda item: float(item[1].get("started_at") or 0.0), reverse=True)
 
+    candidate_rooms = set(_room_live_snapshots.keys()) | set(_active_agent_pids.keys()) | set(jobs_by_room.keys())
     for stale_rid in list(_zombie_mono_tracker.keys()):
         if stale_rid not in candidate_rooms:
             _zombie_mono_tracker.pop(stale_rid, None)
 
     reaped_rooms: list[str] = []
-
     for room_id in list(candidate_rooms):
         snap = _room_live_snapshots.get(room_id)
-        job_id = None
-        job_rec = None
-        for j_id, rec in jobs_data.items():
-            if rec.get("room_id") == room_id:
-                job_id = j_id
-                job_rec = rec
-                break
+        matching_jobs = jobs_by_room.get(room_id, [])
+        job_id, job_rec = matching_jobs[0] if matching_jobs else (None, None)
 
-        pid = _active_agent_pids.get(room_id) or (snap.get("pid") if snap else None) or (job_rec.get("pid") if job_rec else None)
-        started_at = float(
-            (snap.get("startTimestamp") if snap else None)
-            or (snap.get("startedAt", 0) / 1000.0 if snap and snap.get("startedAt") else None)
-            or (job_rec.get("started_at") if job_rec else None)
-            or now
+        is_zombie, reap_reason, pid, elapsed, inactive_seconds = _evaluate_zombie_status(
+            room_id,
+            snap,
+            job_id,
+            job_rec,
+            now=now,
+            now_mono=now_mono,
+            max_inactive_seconds=max_inactive_seconds,
+            max_elapsed_seconds=max_elapsed_seconds,
         )
-        wall_elapsed = max(0.0, now - started_at)
-
-        # 활동 시각(activity) 추정: 파일 mtime 또는 스냅샷 타임스탬프
-        last_activity_time = started_at
-        out_file = job_rec.get("out_file") if job_rec else None
-        if out_file and os.path.exists(out_file):
-            try:
-                last_activity_time = max(last_activity_time, os.path.getmtime(out_file))
-            except OSError:
-                pass
-
-        session_id = (snap.get("sessionId") if snap else None) or (job_rec.get("session_id") if job_rec else None)
-        if session_id:
-            transcript_path = get_agy_transcript_path(session_id)
-            if transcript_path and os.path.exists(transcript_path):
-                try:
-                    last_activity_time = max(last_activity_time, os.path.getmtime(transcript_path))
-                except OSError:
-                    pass
-
-        wall_inactive = max(0.0, now - last_activity_time)
-
-        # wall-clock 점프(NTP 역행/급점프) 방어: monotonic 기준 경과·비활동 추적
-        track_key = f"{job_id or ''}:{pid or ''}:{int(started_at)}"
-        tr = _zombie_mono_tracker.get(room_id)
-        if tr is None or tr.get("key") != track_key:
-            tr = {
-                "key": track_key,
-                "base_mono": now_mono - wall_elapsed,
-                "last_act_mono": now_mono - wall_inactive,
-                "last_wall_act": last_activity_time,
-                "last_wall_now": now,
-            }
-            _zombie_mono_tracker[room_id] = tr
-        else:
-            if last_activity_time > tr["last_wall_act"] + 0.001:
-                tr["last_wall_act"] = last_activity_time
-                tr["last_act_mono"] = now_mono
-            tr["last_wall_now"] = now
-
-        mono_elapsed = max(0.0, now_mono - tr["base_mono"])
-        mono_inactive = max(0.0, now_mono - tr["last_act_mono"])
-        # wall-clock이 monotonic과 크게 어긋나면(역행 또는 급점프 > 60초) monotonic 값을 신뢰한다.
-        if now < started_at or abs(wall_elapsed - mono_elapsed) > 60.0:
-            elapsed = mono_elapsed
-        else:
-            elapsed = wall_elapsed
-        if now < last_activity_time or abs(wall_inactive - mono_inactive) > 60.0:
-            inactive_seconds = mono_inactive
-        else:
-            inactive_seconds = wall_inactive
-
-        is_zombie = False
-        reap_reason = ""
-
-        # 판정 1: 프로세스 사망
-        if pid:
-            if not detached_pid_alive(pid):
-                is_zombie = True
-                reap_reason = f"프로세스 비정상 종료 (PID {pid} 부재)"
-        else:
-            # PID가 전혀 없는데 스냅샷만 30초 이상 남아있는 경우
-            if elapsed >= 30.0:
-                is_zombie = True
-                reap_reason = "실행 프로세스(PID) 부재 고아 세션"
-
-        # 판정 2: 무응답 비활동 타임아웃 (15분)
-        if not is_zombie and max_inactive_seconds > 0 and inactive_seconds >= max_inactive_seconds:
-            is_zombie = True
-            reap_reason = f"15분 무응답 타임아웃 (최근 비활동 {int(inactive_seconds)}초)"
-
-        # 판정 3: 최대 실행 시간 초과 (30분)
-        if not is_zombie and max_elapsed_seconds > 0 and elapsed >= max_elapsed_seconds:
-            is_zombie = True
-            reap_reason = f"최대 실행 시간 초과 ({int(elapsed)}초 경과)"
-
         if not is_zombie:
             continue
 
-        # 회수(Reap) 절차 수행
-        logger.warning(
-            "[zombie_reaper] 고아 세션 능동 회수: room=%s, pid=%s, elapsed=%.1fs, inactive=%.1fs, reason=%s",
-            room_id, pid, elapsed, inactive_seconds, reap_reason,
+        await _reap_single_zombie_room(
+            room_id,
+            snap,
+            matching_jobs,
+            pid=pid,
+            elapsed=elapsed,
+            inactive_seconds=inactive_seconds,
+            reap_reason=reap_reason,
+            now=now,
+            current_chat_db=current_chat_db,
+            current_broadcast=current_broadcast,
+            kill_job_fn=kill_job_fn,
         )
-
-        if pid and detached_pid_alive(pid):
-            try:
-                kill_job_fn(pid)
-            except Exception:
-                pass
-
-        _active_agent_pids.pop(room_id, None)
-        _room_live_snapshots.pop(room_id, None)
-        _room_live_feeds.pop(room_id, None)
-        _zombie_mono_tracker.pop(room_id, None)
-        watch_task = _active_watch_tasks.pop(room_id, None)
-        if watch_task and not watch_task.done():
-            watch_task.cancel()
-
-        if job_id:
-            _remove_web_job(job_id)
-            if job_rec:
-                _remove_job_files(job_rec.get("out_file"), job_rec.get("err_file"))
-
-        # DB 메시지 정리
-        asst_msg_id = (snap.get("asstMsgId") if snap else None) or (job_rec.get("msg_id") if job_rec else None)
-        stream_txt = (snap.get("streamText") if snap else "") or ""
-        steps = snap.get("steps") if snap else None
-        notice_text = f"⚠️ 비정상 종료 감지 및 자동 회수되었습니다. ({reap_reason})"
-
-        if current_chat_db:
-            if not asst_msg_id:
-                try:
-                    msgs = _fetch_latest_messages(current_chat_db, room_id, limit=3)
-                    for m in reversed(msgs):
-                        if m.get("role") in ("assistant", "agent") and not str(m.get("text") or "").strip():
-                            asst_msg_id = m.get("id")
-                            break
-                except Exception:
-                    pass
-
-            if asst_msg_id:
-                try:
-                    final_txt = f"{stream_txt}\n\n{notice_text}".strip() if stream_txt else notice_text
-                    current_chat_db.update_message(
-                        asst_msg_id,
-                        text=final_txt,
-                        steps=steps if steps else None,
-                        created_at=now,
-                        update_preview=True,
-                    )
-                except Exception as db_err:
-                    logger.warning("[zombie_reaper] DB 메시지 회수 갱신 실패 (%s): %s", asst_msg_id, db_err)
-
-            if hasattr(current_chat_db, "update_room_status"):
-                try:
-                    current_chat_db.update_room_status(room_id, "failed", active_job_id=None, run_updated_at=now)
-                except Exception:
-                    pass
-
-        task_id = (snap.get("taskId") if snap else None) or (job_rec.get("task_id") if job_rec else None)
-        task_rec = master_tasks.get_task(task_id) if task_id else None
-        effective_job_id = job_id or (snap.get("jobId") if isinstance(snap, dict) else None)
-        is_user_aborted = (
-            is_job_user_cancelled(effective_job_id, room_key=room_id)
-            or (task_rec and _is_task_rec_aborted(task_rec))
-            or is_user_cancelled_reply_text(stream_txt)
-        )
-        consume_job_cancel_reason(effective_job_id, room_key=room_id)
-        if is_user_aborted:
-            if task_id:
-                try:
-                    master_tasks.update_task(
-                        task_id,
-                        status="cancelled",
-                        user_cancelled=True,
-                        user_confirmed=True,
-                        reviewed=True,
-                        finishedAt=now,
-                        error="사용자에 의해 취소된 작업 회수",
-                    )
-                except Exception:
-                    pass
-        elif task_id:
-            try:
-                master_tasks.update_task(
-                    task_id,
-                    status="failed",
-                    finishedAt=now,
-                    error=notice_text,
-                )
-                await _notify_master_agent(
-                    room_id,
-                    task_id,
-                    notice_text,
-                    is_success=False,
-                    silent_notification=True,
-                )
-            except Exception:
-                pass
-
-        try:
-            await current_broadcast({
-                "type": "error",
-                "roomId": room_id,
-                "message": notice_text,
-                "notifyLevel": "silent",
-                "silentNotification": True,
-            })
-            await current_broadcast({
-                "type": "active_runs",
-                "activeRuns": build_active_runs_payload(),
-            })
-        except Exception:
-            pass
-
-        poke_master_supervisor()
-
         reaped_rooms.append(room_id)
 
     return reaped_rooms

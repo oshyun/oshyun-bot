@@ -3747,7 +3747,12 @@ class TestWebCrashRecovery(unittest.TestCase):
 
     def test_status_payload_contains_model_supported_efforts(self):
         """status 페이로드의 availableModels 각 항목이 모델별 실제 supportedEfforts를 포함하는지 검증."""
-        payload = web_server.build_status_payload()
+        import bot.engine.agy_models as agy_models
+
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(agy_models, "DEFAULT_AGY_MODELS_CACHE_FILE", os.path.join(td, "missing_agy_models_cache.json")), \
+             patch.object(agy_models, "_cached_state", None):
+            payload = web_server.build_status_payload()
         self.assertIn("availableModels", payload)
         models = payload["availableModels"]
         self.assertTrue(len(models) > 0)

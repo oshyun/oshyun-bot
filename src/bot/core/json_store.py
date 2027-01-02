@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 
 
 def read_json(path: str, default, *, expect_type: type | None = None):
@@ -23,9 +24,19 @@ def read_json(path: str, default, *, expect_type: type | None = None):
 
 
 def write_json_atomic(path: str, data, *, indent: int | None = None) -> None:
-    """원자적 저장(tmp 쓰기 → replace). 부모 폴더가 없으면 만든다."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=indent)
-    os.replace(tmp, path)
+    """원자적 저장(고유 tmp 쓰기 → replace). 부모 폴더가 없으면 만든다."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=indent)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise

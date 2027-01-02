@@ -91,9 +91,9 @@ function _buildThreadAndOpenRoomActionsHtml(childRoomId, label, closeAllResponse
   const safeLabel = escapeHtml(label || '하위 작업');
   const closePrefix = closeAllResponses ? "closeModal('modal-all-responses'); " : '';
   const openRoomBtn = closeAllResponses
-    ? `<button type="button" class="consolidated-open-room-link" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom('${safeId}');" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button>`
+    ? `<button type="button" class="consolidated-open-room-link" data-room-id="${safeId}" onclick="event.stopPropagation(); if (typeof openOriginalSubRoom === 'function') openOriginalSubRoom(this.dataset.roomId);" title="심화 작업 전용: 원본 하위 대화방으로 직접 진입">원본 방 열기</button>`
     : '';
-  return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip('${safeId}', '${safeLabel}');">스레드 ↗</button>${openRoomBtn}</span>`;
+  return `<span class="consolidated-section-actions"><button type="button" class="consolidated-thread-link" data-room-id="${safeId}" data-label="${safeLabel}" onclick="event.stopPropagation(); ${closePrefix}if (typeof openSubSessionChip === 'function') openSubSessionChip(this.dataset.roomId, this.dataset.label);">스레드 ↗</button>${openRoomBtn}</span>`;
 }
 
 function _buildSlotLivePreviewHtml(childRoomId, slotTaskId = '', bypassStepObj = null) {

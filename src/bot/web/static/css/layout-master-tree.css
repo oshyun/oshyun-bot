@@ -292,11 +292,6 @@
   transition: background .12s ease, border-color .12s ease, color .12s ease, transform .2s cubic-bezier(0.16, 1, 0.3, 1);
   min-width: 0;
 }
-.sb-tree-item.is-child-item {
-  min-height: 34px;
-  padding: 5px 8px;
-  border-radius: 7px;
-}
 .sb-tree-main {
   flex: 1;
   min-width: 0;
@@ -468,9 +463,6 @@
 }
 .core-agent-text {
   display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1;
-}
-.core-agent-top {
-  display: flex; align-items: center; gap: 6px; min-width: 0;
 }
 .core-agent-title {
   font-size: calc(13.5px * var(--ui-scale, 1)); font-weight: 650; color: var(--text);

@@ -435,11 +435,6 @@ async def handle_orchestrator_archive_session(request: web.Request) -> web.Respo
 
 
 from bot.web.orchestrator_events_api import (  # noqa: F401
-    _TASK_EVENT_IDEMPOTENCY_TTL,
-    _build_task_event_ledger_fields,
-    _build_task_event_prompt,
-    _claim_task_event_idempotency,
-    _record_notify_memory,
     _seen_task_event_keys,
     handle_orchestrator_notify,
     handle_task_events_callback,

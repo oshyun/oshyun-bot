@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 import uuid
 from typing import Any
@@ -13,11 +14,15 @@ from aiohttp import web
 from bot.core.bot_logger import vault_log
 from bot.core.paths import ATTACHED_FILES_DIR
 
+_FORCE_DOWNLOAD_EXTS = frozenset({".html", ".htm", ".svg", ".xml", ".xhtml", ".js", ".mjs"})
+_SAFE_EXT_RE = re.compile(r"^\.[a-z0-9]{1,10}$")
+
 
 def _build_safe_attachment_path(raw_filename: str) -> tuple[str, str, str]:
     """업로드 파일의 안전한 저장명과 절대 경로를 생성한다."""
     clean_name = os.path.basename(str(raw_filename or "image.png").strip()) or "image.png"
-    ext = os.path.splitext(clean_name)[1].lower() or ".png"
+    raw_ext = os.path.splitext(clean_name)[1].lower()
+    ext = raw_ext if _SAFE_EXT_RE.match(raw_ext) else ".png"
     safe_name = f"{int(time.time())}_{uuid.uuid4().hex[:12]}{ext}"
     return clean_name, safe_name, os.path.join(ATTACHED_FILES_DIR, safe_name)
 
@@ -44,7 +49,11 @@ async def handle_get_attachment(request: web.Request) -> web.Response:
     file_path = os.path.join(ATTACHED_FILES_DIR, safe_name)
     if not os.path.isfile(file_path):
         return web.Response(status=404, text="파일을 찾을 수 없습니다.")
-    return web.FileResponse(file_path)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    ext = os.path.splitext(safe_name)[1].lower()
+    if ext in _FORCE_DOWNLOAD_EXTS:
+        headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
+    return web.FileResponse(file_path, headers=headers)
 
 
 async def handle_api_upload(request: web.Request) -> web.Response:

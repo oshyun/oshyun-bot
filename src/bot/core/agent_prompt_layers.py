@@ -97,8 +97,8 @@ def build_agent_prompt_preview(
     all_agents_for_preview = dict(all_agents_map)
     all_agents_for_preview[cfg["id"]] = cfg
 
-    common_md = _read_repo_instruction("common")
-    web_md = _read_repo_instruction("web")
+    common_md = _read_custom_instruction("common") or _read_repo_instruction("common")
+    web_md = _read_custom_instruction("web") or _read_repo_instruction("web")
     agent_sys_md = build_agent_runtime_instruction(cfg, agents_map=all_agents_for_preview)
     descendant_experts = get_descendant_experts(cfg["id"], agents_map=all_agents_for_preview)
     routing_section = build_dynamic_routing_section(cfg["id"], agents_map=all_agents_for_preview)

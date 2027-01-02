@@ -36,7 +36,6 @@ class TestChildAgentBubbleNavigation(unittest.TestCase):
         self.assertIn(".msg.is-child-navigable", css_text)
         self.assertIn(".is-child-clickable", css_text)
         self.assertIn(".child-nav-hint", css_text)
-        self.assertIn(".child-room-badge", css_text)
         self.assertIn("cursor: pointer", css_text)
 
     def test_frontend_node_vm_navigation(self):

@@ -223,6 +223,7 @@ async def get_agy_usage_data(timeout: int = 30) -> tuple[dict | None, str]:
         "--project",
         "oshyun-bot",
     ]
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -230,12 +231,21 @@ async def get_agy_usage_data(timeout: int = 30) -> tuple[dict | None, str]:
             stderr=asyncio.subprocess.PIPE,
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.CancelledError:
+        if proc is not None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except (ProcessLookupError, OSError):
+                pass
+        raise
     except asyncio.TimeoutError:
-        try:
-            proc.kill()
-            await proc.wait()
-        except OSError:
-            pass
+        if proc is not None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except (ProcessLookupError, OSError):
+                pass
         return None, f"⏱ AGY 사용량 조회 시간 초과 ({timeout}s)"
     except Exception as exc:
         return None, f"⚠️ AGY 사용량 조회 오류: {exc}"

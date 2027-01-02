@@ -178,12 +178,32 @@ async def handle_vault_get_file(request: web.Request) -> web.Response:
     })
 
 
+def _validate_vault_write_target(absolute_file_path: str, *, require_allowed_ext: bool = True) -> None:
+    """볼트 쓰기 대상이 볼트 루트·제외 폴더·디렉터리·비허용 확장자가 아닌지 검증한다."""
+    workdir = _get_workdir()
+    canonical_vault_root = os.path.realpath(workdir)
+    if absolute_file_path == canonical_vault_root:
+        raise web.HTTPBadRequest(text="볼트 루트 경로에는 직접 저장할 수 없습니다.")
+    rel = os.path.relpath(absolute_file_path, canonical_vault_root)
+    parts = rel.split(os.sep)
+    if any(part in EXCLUDED_DIR_NAMES for part in parts):
+        raise web.HTTPForbidden(text="시스템/보호 폴더에는 저장할 수 없습니다.")
+    if os.path.isdir(absolute_file_path):
+        raise web.HTTPBadRequest(text="디렉터리 경로에는 파일로 저장할 수 없습니다.")
+    if require_allowed_ext:
+        _, ext = os.path.splitext(absolute_file_path)
+        if ext.lower() not in ALLOWED_NOTE_EXTENSIONS:
+            raise web.HTTPBadRequest(text=f"허용되지 않는 파일 확장자입니다: {ext or '(없음)'}")
+
+
 async def handle_vault_save_file(request: web.Request) -> web.Response:
     """POST /api/vault/file — 마크다운 노트 내용 저장/업데이트."""
     try:
         payload = await request.json()
     except Exception:
         return web.json_response({"error": "유효하지 않은 JSON 요청입니다."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
 
     target_relative_path = str(payload.get("path") or "").strip()
     content_text = str(payload.get("content") or "")
@@ -192,6 +212,7 @@ async def handle_vault_save_file(request: web.Request) -> web.Response:
 
     try:
         absolute_file_path = _resolve_vault_absolute_path(target_relative_path)
+        _validate_vault_write_target(absolute_file_path, require_allowed_ext=True)
     except web.HTTPException as exc:
         return web.json_response({"error": exc.text}, status=exc.status_code)
 
@@ -239,6 +260,8 @@ async def handle_vault_create_file(request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         return web.json_response({"error": "유효하지 않은 JSON 요청입니다."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "JSON 객체 형식의 요청이 필요합니다."}, status=400)
 
     target_relative_path = str(payload.get("path") or "").strip()
     initial_content = str(payload.get("content") or "")

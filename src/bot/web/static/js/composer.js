@@ -788,12 +788,24 @@ async function sendUserMessage(textOverride, isVoiceTurn = false, options = {}) 
 
   let uploadedFiles = [];
   if (hasAttachments) {
+    if (window._composerUploadInFlight) {
+      showToast('첨부파일 업로드가 진행 중입니다…');
+      return;
+    }
+    window._composerUploadInFlight = true;
     try {
       showToast('사진/파일 업로드 중…');
       uploadedFiles = await uploadPendingAttachments();
     } catch (uploadErr) {
       console.error('[Upload Error]', uploadErr);
       showToast('첨부파일 업로드 실패: ' + (uploadErr.message || String(uploadErr)));
+      return;
+    } finally {
+      window._composerUploadInFlight = false;
+    }
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      showToast('연결이 끊어져 전송하지 못했습니다. 재연결 후 다시 시도해 주세요.');
+      connectWs();
       return;
     }
   }

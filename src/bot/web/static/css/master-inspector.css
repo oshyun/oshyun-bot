@@ -322,8 +322,8 @@
 }
 .msb-task-dot.is-running { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .msb-task-dot.is-queued { background: #d97706; }
-.msb-task-dot.is-done { background: #10b981; }
-.msb-task-dot.is-failed, .msb-task-dot.is-stalled { background: var(--danger, #e5484d); }
+.msb-task-dot.is-done { background: var(--accent); }
+.msb-task-dot.is-failed { background: var(--danger, #e5484d); }
 .msb-task-body {
   flex: 1;
   min-width: 0;
@@ -1005,23 +1005,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.thread-prompt-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: calc(11px * var(--ui-scale, 1));
-}
-.thread-prompt-badge {
-  font-weight: 700;
-  font-size: calc(10.5px * var(--ui-scale, 1));
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-.thread-prompt-time {
-  color: var(--text-3);
-  font-size: calc(10.5px * var(--ui-scale, 1));
 }
 .thread-prompt-body {
   font-size: calc(12.5px * var(--ui-scale, 1));

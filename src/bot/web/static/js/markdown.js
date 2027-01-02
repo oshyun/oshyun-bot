@@ -401,8 +401,7 @@ function buildPrettyLinkHtml(rawUrl, explicitLabel = '') {
     const decodedFile = decodeSafeUrlPart(fileParam).replace(/^\/+|\/+$/g, '');
     const displayLabel = cleanExplicit || decodedFile || 'Obsidian 노트';
     const targetFile = decodedFile || cleanUrl;
-    const jsTarget = targetFile.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    return `<button type="button" class="md-link-chip is-vault" onclick="onWikilinkClick('${escapeHtml(jsTarget)}')" title="${escapeHtml(targetFile)} (클릭 시 우측 사이드 패널에서 열람)">${ICONS.file}<span class="md-link-label">${escapeHtml(displayLabel)}</span><svg class="i ext-arrow" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>`;
+    return `<button type="button" class="md-link-chip is-vault" data-vault-target="${escapeHtml(targetFile)}" onclick="onWikilinkClick(this.dataset.vaultTarget)" title="${escapeHtml(targetFile)} (클릭 시 우측 사이드 패널에서 열람)">${ICONS.file}<span class="md-link-label">${escapeHtml(displayLabel)}</span><svg class="i ext-arrow" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>`;
   }
 
   const hostLower = parsedUrl.hostname.toLowerCase();
@@ -427,8 +426,7 @@ function buildPrettyLinkHtml(rawUrl, explicitLabel = '') {
     const metaHtml = metaText
       ? `<span class="md-link-meta">· ${escapeHtml(metaText)}</span>`
       : '';
-    const jsTarget = fullDisplayPath.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    return `<button type="button" class="md-link-chip is-vault" onclick="onWikilinkClick('${escapeHtml(jsTarget)}')" title="${escapeHtml(fullDisplayPath)} (클릭 시 우측 사이드 패널에서 열람)">${ICONS.file}<span class="md-link-label">${escapeHtml(displayLabel)}</span>${metaHtml}<svg class="i ext-arrow" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>`;
+    return `<button type="button" class="md-link-chip is-vault" data-vault-target="${escapeHtml(fullDisplayPath)}" onclick="onWikilinkClick(this.dataset.vaultTarget)" title="${escapeHtml(fullDisplayPath)} (클릭 시 우측 사이드 패널에서 열람)">${ICONS.file}<span class="md-link-label">${escapeHtml(displayLabel)}</span>${metaHtml}<svg class="i ext-arrow" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>`;
   }
 
   const host = parsedUrl.hostname.replace(/^www\./i, '');
@@ -629,8 +627,7 @@ function renderInline(str) {
   // 6. 위키링크 ([[노트명|별칭]])
   s = s.replace(/\[\[([^\]|]+)(?:\\?\|([^\]]+))?\]\]/g, (_, target, alias) => {
     const cleanTarget = String(target || '').split('#')[0].trim();
-    const jsEscaped = cleanTarget.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    return stashToken(`<span class="wikilink" onclick="onWikilinkClick('${escapeHtml(jsEscaped)}')">${escapeHtml(alias || target)}</span>`);
+    return stashToken(`<span class="wikilink" data-vault-target="${escapeHtml(cleanTarget)}" onclick="onWikilinkClick(this.dataset.vaultTarget)">${escapeHtml(alias || target)}</span>`);
   });
 
   // 6.25. 대괄호 대화방/채팅 세션 참조 ([방제목] 또는 [room:roomId]) 칩 변환

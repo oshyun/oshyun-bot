@@ -183,6 +183,100 @@ assert.deepStrictEqual(arr.map(x => x.id), [2, 5, 10, "temp"]);
         self.assertEqual([ev["type"] for ev in received], ["stream_delta"])
         self.assertEqual(received[0]["delta"], "안녕")
 
+    def test_sse_room_filter_blocks_roomless_events(self):
+        async def _run():
+            entry = register_sse_subscriber({"room-1"})
+            q, _ = entry
+            try:
+                await broadcast_ws_json({"type": "stream_delta", "delta": "roomless"})
+                await broadcast_ws_json({"type": "stream_delta", "roomId": "room-1", "delta": "ok"})
+                out = []
+                while not q.empty():
+                    out.append(q.get_nowait())
+                return out
+            finally:
+                unregister_sse_subscriber(entry)
+
+        received = asyncio.run(_run())
+        self.assertEqual([ev["delta"] for ev in received], ["ok"])
+
+    def test_auth_client_ip_ignores_spoofed_xff_from_non_loopback(self):
+        from bot.web.auth import _get_client_ip
+
+        req = mock.MagicMock()
+        req.remote = "203.0.113.5"
+        req.headers = {"X-Forwarded-For": "1.2.3.4"}
+        self.assertEqual(_get_client_ip(req), "203.0.113.5")
+
+        req_local = mock.MagicMock()
+        req_local.remote = "127.0.0.1"
+        req_local.headers = {"X-Forwarded-For": "198.51.100.7, 127.0.0.1"}
+        self.assertEqual(_get_client_ip(req_local), "198.51.100.7")
+
+    def test_system_handlers_rejects_arp_flag_injection(self):
+        from bot.web.system_handlers import get_mac_address_for_ip
+
+        with mock.patch("bot.web.system_handlers.subprocess.check_output") as mock_co:
+            res = get_mac_address_for_ip("-a")
+        mock_co.assert_not_called()
+        self.assertIn("외부망", res)
+
+    def test_gcal_parse_slash_dot_and_all_day_exclusive_end(self):
+        from datetime import datetime
+        from bot.google.gcal_manager import GoogleCalendarManager, parse_datetime_input
+
+        dt1, is_all1 = parse_datetime_input("2027/01/02 14:30")
+        self.assertFalse(is_all1)
+        self.assertEqual((dt1.year, dt1.month, dt1.day, dt1.hour, dt1.minute), (2027, 1, 2, 14, 30))
+
+        dt2, is_all2 = parse_datetime_input("2027.01.02 09:15")
+        self.assertFalse(is_all2)
+        self.assertEqual((dt2.year, dt2.month, dt2.day, dt2.hour, dt2.minute), (2027, 1, 2, 9, 15))
+
+        captured: list[dict] = []
+        fake_service = mock.MagicMock()
+        def _insert(calendarId, body):
+            captured.append(body)
+            m = mock.MagicMock()
+            m.execute.return_value = {"id": "ev-1", "summary": body["summary"], "start": body["start"], "end": body["end"]}
+            return m
+        fake_service.events.return_value.insert.side_effect = _insert
+
+        mgr = GoogleCalendarManager()
+        with mock.patch.object(mgr, "get_service", return_value=fake_service):
+            mgr.create_event("종일 테스트", "2027-01-02 10:00", all_day=True, sync_vault=False)
+            mgr.create_event("심야 테스트", "2027-01-02 23:30", end_time="2027-01-02", sync_vault=False)
+
+        self.assertEqual(captured[0]["start"], {"date": "2027-01-02"})
+        self.assertEqual(captured[0]["end"], {"date": "2027-01-03"})
+        self.assertIn("T00:30:00", captured[1]["end"]["dateTime"])
+
+    def test_google_oauth_callback_escapes_reflected_error(self):
+        from bot.web.google import handle_google_auth_callback
+
+        req = mock.MagicMock()
+        req.query = {"error": "<script>alert(1)</script>"}
+        resp = asyncio.run(handle_google_auth_callback(req))
+        self.assertEqual(resp.status, 400)
+        self.assertNotIn("<script>alert(1)</script>", resp.text)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", resp.text)
+
+    def test_vault_write_target_blocks_root_and_git_and_non_note_ext(self):
+        import tempfile
+        from aiohttp import web
+        from bot.web import vault as web_vault
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(web_vault, "_get_workdir", return_value=td):
+                with self.assertRaises(web.HTTPBadRequest):
+                    web_vault._validate_vault_write_target(os.path.realpath(td))
+                with self.assertRaises(web.HTTPForbidden):
+                    web_vault._validate_vault_write_target(os.path.join(os.path.realpath(td), ".git", "hooks", "post.md"))
+                with self.assertRaises(web.HTTPBadRequest):
+                    web_vault._validate_vault_write_target(os.path.join(os.path.realpath(td), "evil.sh"))
+                # 허용된 마크다운 파일은 통과
+                web_vault._validate_vault_write_target(os.path.join(os.path.realpath(td), "note.md"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -231,16 +231,6 @@ def ensure_orchestrator_room(
     )
 
 
-def ensure_core_orchestrator_room(
-    current_chat_db: Any = None,
-    *,
-    model: str | None = None,
-    effort: str | None = None,
-) -> dict[str, Any]:
-    """총괄 에이전트(`__core__`) 대화방이 chat_db 에 항상 존재하도록 보장한다."""
-    return ensure_orchestrator_room(CORE_ORCHESTRATOR_ROOM_ID, current_chat_db, model=model, effort=effort)
-
-
 def _resolve_agent_reset_meta(target_rid: str) -> tuple[str, str, str]:
     """대상 오케스트레이터 방 ID에 대한 (session_ns, memory_agent_id, display_name)을 해석한다."""
     cfg = agent_configs.get_agent_config(target_rid)

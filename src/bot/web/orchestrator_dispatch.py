@@ -805,12 +805,6 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
 
 from bot.web.orchestrator_fanout import handle_orchestrator_fanout  # noqa: E402, F401
 from bot.web.orchestrator_delegation import (  # noqa: E402, F401
-    _enrich_delegation_candidates_from_db,
-    _group_delegation_candidates,
-    _is_valid_subagent_room_id,
-    _normalize_subagent_title,
-    _parse_delegation_step,
-    _resolve_delegation_group_status,
     classify_turn_notification,
     extract_delegated_subagents,
 )

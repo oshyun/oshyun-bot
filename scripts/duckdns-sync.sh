@@ -12,8 +12,8 @@ if [ -f "$ROOT_DIR/.env" ]; then
     set +a
 fi
 
-DOMAIN="${DUCKDNS_DOMAIN:-}"
-TOKEN="${DUCKDNS_TOKEN:-}"
+DOMAIN="${DUCKDNS__DOMAIN:-${DUCKDNS_DOMAIN:-}}"
+TOKEN="${DUCKDNS__TOKEN:-${DUCKDNS_TOKEN:-}}"
 
 if [ -z "$DOMAIN" ]; then
     echo "[duckdns-sync] DUCKDNS_DOMAIN 이 설정되지 않았습니다 (.env 파일 확인 필요)." >&2

@@ -210,14 +210,6 @@ def build_agent_runtime_instruction(
     return "\n".join(sections)
 
 
-def build_custom_agent_instruction(
-    agent: dict[str, Any],
-    agents_map: dict[str, dict[str, Any]] | None = None,
-) -> str:
-    """커스텀/전문가 에이전트 런타임 지침 조립(통합 `build_agent_runtime_instruction` 호환 래퍼)."""
-    return build_agent_runtime_instruction(agent, agents_map=agents_map)
-
-
 def ensure_cosmetics_agent_directory() -> str:
     """스킨케어(화장품) 에이전트를 위한 볼트 하위 전용 디렉토리(`개인/스킨케어`)와 AGENTS.md를 보장한다."""
     cosmetics_dir = os.path.join(WORKDIR, "개인", "스킨케어")

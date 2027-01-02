@@ -531,7 +531,9 @@ class AGYEngine(BaseEngine):
         if valid_effort:
             cmd += ["--effort", valid_effort]
 
-        use_sandbox = True if sandbox is None else sandbox
+        from bot.engine.engine_sandbox import SANDBOX_ENABLED
+
+        use_sandbox = SANDBOX_ENABLED if sandbox is None else sandbox
         if use_sandbox and not is_agent_mode:
             cmd += ["--sandbox"]
         if extra_args:

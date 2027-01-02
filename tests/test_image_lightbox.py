@@ -48,7 +48,7 @@ class TestImageLightboxStatic(unittest.TestCase):
 
     def test_messages_passes_trigger_element(self):
         messages_js = (STATIC_DIR / "js" / "messages.js").read_text(encoding="utf-8")
-        self.assertIn("openImageLightbox('${escapeHtml(fileUrl)}', this)", messages_js)
+        self.assertIn("openImageLightbox(this.dataset.fileUrl, this)", messages_js)
 
 
 class TestImageLightboxBehavior(unittest.TestCase):
