@@ -432,10 +432,10 @@ async def _recover_web_jobs() -> None:
     # 복구 후 남은 활성 웹 작업 + 실행 중인 버닝 세션 ID를 보호하면서 오래된 고아 파일만 정리
     active_ids = set(_load_web_jobs().keys())
     try:
-        import bot.core.burn_todo as burn_todo
-        for t in burn_todo.list_all():
-            if t.get("status") == "running" and t.get("session_id"):
-                active_ids.add(str(t["session_id"]))
+        import bot.scheduler.burn_runner as burn_runner
+        active_job = burn_runner.get_active_burn_job()
+        if active_job and active_job.get("session_id"):
+            active_ids.add(str(active_job["session_id"]))
     except Exception:
         pass
     current_jobs_dir = _get_mod_attr("JOBS_DIR", JOBS_DIR)

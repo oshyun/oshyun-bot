@@ -1,4 +1,4 @@
-"""test_burn — burn_todo 및 burn_runner 핵심 로직 단위 테스트."""
+"""test_burn — burn_runner 상태·락·복구·자율개선 및 token-burning 스킬 단위 테스트."""
 
 import datetime
 import json
@@ -14,119 +14,49 @@ _SRC_DIR = os.path.join(
 )
 sys.path.insert(0, _SRC_DIR)
 
-import bot.core.burn_todo as burn_todo
 import bot.core.paths as paths
 import bot.scheduler.burn_runner as burn_runner
 from bot.scheduler.burn_runner import evaluate_burn_condition
 
 
-class TestBurnTodo(unittest.TestCase):
+class TestBurnStateAndAutonomousTask(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
-        self.orig_burn_file = paths.BURN_TODO_FILE
-        paths.BURN_TODO_FILE = os.path.join(self.test_dir, "test_burn_todo.json")
-        # reset module internal if needed
-        burn_todo.BURN_TODO_FILE = paths.BURN_TODO_FILE
+        self.orig_state_file = burn_runner.BURN_STATE_FILE
+        burn_runner.BURN_STATE_FILE = os.path.join(self.test_dir, "burn_state.json")
 
     def tearDown(self):
-        paths.BURN_TODO_FILE = self.orig_burn_file
-        burn_todo.BURN_TODO_FILE = self.orig_burn_file
+        burn_runner.BURN_STATE_FILE = self.orig_state_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
-    def test_init_defaults(self):
-        tasks = burn_todo.list_all()
-        self.assertGreaterEqual(len(tasks), 5)
-        first = tasks[0]
-        self.assertEqual(first["id"], "burn-test-suite")
-        self.assertEqual(first["status"], "pending")
+    def test_active_job_lock_and_history_in_burn_state(self):
+        self.assertFalse(burn_runner.is_burn_running())
+        self.assertIsNone(burn_runner.get_active_burn_job())
 
-    def test_add_and_remove(self):
-        added = burn_todo.add("새 작업 테스트", "테스트 프롬프트", priority=1)
-        self.assertIn("id", added)
-        self.assertEqual(added["title"], "새 작업 테스트")
+        burn_runner._set_active_burn_job({"id": "auto-1", "status": "running", "session_id": "burn-s1"})
+        self.assertTrue(burn_runner.is_burn_running())
+        self.assertEqual(burn_runner.get_active_burn_job()["session_id"], "burn-s1")
 
-        # get_next_pending should return this priority 1 item
-        pending = burn_todo.get_next_pending()
-        self.assertIsNotNone(pending)
-        self.assertEqual(pending["id"], added["id"])
+        burn_runner._set_active_burn_job(None)
+        self.assertFalse(burn_runner.is_burn_running())
 
-        # remove
-        ok = burn_todo.remove(added["id"])
-        self.assertTrue(ok)
-        self.assertIsNone(burn_todo.get_task(added["id"]))
+        for i in range(25):
+            burn_runner._append_burn_history({"id": f"h-{i}", "status": "completed"})
+        hist = burn_runner._get_burn_state()["history"]
+        self.assertEqual(len(hist), 20)
+        self.assertEqual(hist[-1]["id"], "h-24")
 
-    def test_update_and_reset(self):
-        tasks = burn_todo.list_all()
-        target_id = tasks[0]["id"]
+    def test_build_autonomous_burn_task_repo_and_custom(self):
+        t = burn_runner.build_autonomous_burn_task(iteration=2)
+        self.assertTrue(t["id"].startswith("auto-"))
+        self.assertEqual(t["workdir_type"], "repo")
+        self.assertIn("unittest", t["prompt"])
+        self.assertIn("#2", t["title"])
 
-        burn_todo.update_task(target_id, status="completed", result_summary="성공")
-        task = burn_todo.get_task(target_id)
-        self.assertEqual(task["status"], "completed")
-        self.assertEqual(task["result_summary"], "성공")
-
-        cnt = burn_todo.reset_all()
-        self.assertGreaterEqual(cnt, 1)
-        task_reset = burn_todo.get_task(target_id)
-        self.assertEqual(task_reset["status"], "pending")
-
-    def test_duplicate_prevention(self):
-        burn_todo.add("중복 테스트 과제", "고유 프롬프트 A", priority=1)
-        with self.assertRaises(burn_todo.DuplicateBurnTaskError):
-            burn_todo.add("  중복   테스트 과제 ", "다른 프롬프트 B", priority=2)
-        with self.assertRaises(burn_todo.DuplicateBurnTaskError):
-            burn_todo.add("다른 제목", "  고유   프롬프트 a ", priority=2)
-
-    def test_legacy_migration_and_stale_wt_cleanup(self):
-        legacy_items = [
-            {
-                "id": "burn-test-suite",
-                "title": "구 테스트",
-                "category": "test",
-                "workdir_type": "repo",
-                "prompt": "src/telegram-bot/ tg_format.py pytest 보강",
-                "priority": 1,
-                "status": "completed",
-                "repeatable": True,
-                "last_run": "20261028-1545",
-                "wt_path": "/nonexistent/oshyun-bot-wt-stale-1",
-            },
-            {
-                "id": "burn-custom-legacy",
-                "title": "커스텀 구경로",
-                "category": "custom",
-                "workdir_type": "vault",
-                "prompt": "스크래치패드.md 와 src/telegram-bot/ 정리",
-                "priority": 2,
-                "status": "completed",
-                "repeatable": True,
-                "last_run": "20261020-1000",
-                "wt_path": "/nonexistent/oshyun-bot-wt-stale-2",
-            },
-        ]
-        with open(paths.BURN_TODO_FILE, "w", encoding="utf-8") as f:
-            json.dump(legacy_items, f)
-
-        migrated = burn_todo.list_all()
-        by_id = {x["id"]: x for x in migrated}
-        self.assertNotIn("src/telegram-bot/", by_id["burn-test-suite"]["prompt"])
-        self.assertIn("src/bot/", by_id["burn-test-suite"]["prompt"])
-        self.assertIsNone(by_id["burn-test-suite"]["wt_path"])
-        self.assertIn("_bot/컨텍스트.md", by_id["burn-custom-legacy"]["prompt"])
-        self.assertIn("src/bot/", by_id["burn-custom-legacy"]["prompt"])
-        self.assertIsNone(by_id["burn-custom-legacy"]["wt_path"])
-
-    def test_repeatable_round_robin_avoids_priority1_starvation(self):
-        items = [
-            {"id": "p1-recent", "title": "P1 최근", "prompt": "p1", "priority": 1, "status": "completed", "repeatable": True, "last_run": "20270102-0900"},
-            {"id": "p5-oldest", "title": "P5 오래됨", "prompt": "p5", "priority": 5, "status": "completed", "repeatable": True, "last_run": "20261107-0340"},
-            {"id": "p2-mid", "title": "P2 중간", "prompt": "p2", "priority": 2, "status": "completed", "repeatable": True, "last_run": "20261201-0100"},
-        ]
-        with open(paths.BURN_TODO_FILE, "w", encoding="utf-8") as f:
-            json.dump(items, f)
-
-        nxt = burn_todo.get_next_pending()
-        self.assertIsNotNone(nxt)
-        self.assertEqual(nxt["id"], "p5-oldest")
+        t_custom = burn_runner.build_autonomous_burn_task(prompt="특정 파일 정리", title="커스텀", workdir_type="vault")
+        self.assertEqual(t_custom["title"], "커스텀")
+        self.assertEqual(t_custom["workdir_type"], "vault")
+        self.assertEqual(t_custom["prompt"], "특정 파일 정리")
 
 
 class TestBurnCondition(unittest.TestCase):
@@ -134,11 +64,8 @@ class TestBurnCondition(unittest.TestCase):
         from unittest.mock import patch
 
         self.test_dir = tempfile.mkdtemp()
-        self.orig_burn_file = paths.BURN_TODO_FILE
         self.orig_burn_state_file = paths.BURN_STATE_FILE
         self.orig_runner_state_file = burn_runner.BURN_STATE_FILE
-        paths.BURN_TODO_FILE = os.path.join(self.test_dir, "test_burn_todo.json")
-        burn_todo.BURN_TODO_FILE = paths.BURN_TODO_FILE
         paths.BURN_STATE_FILE = os.path.join(self.test_dir, "test_burn_state.json")
         burn_runner.BURN_STATE_FILE = paths.BURN_STATE_FILE
         self._env_patch = patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"})
@@ -146,8 +73,6 @@ class TestBurnCondition(unittest.TestCase):
 
     def tearDown(self):
         self._env_patch.stop()
-        paths.BURN_TODO_FILE = self.orig_burn_file
-        burn_todo.BURN_TODO_FILE = self.orig_burn_file
         paths.BURN_STATE_FILE = self.orig_burn_state_file
         burn_runner.BURN_STATE_FILE = self.orig_runner_state_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
@@ -333,9 +258,15 @@ class TestBurnCondition(unittest.TestCase):
         from unittest.mock import AsyncMock, patch
         from bot.scheduler.burn_runner import recover_stuck_burn_tasks
 
-        # 가상 태스크 추가 후 running 상태로 설정
-        added = burn_todo.add("중단된 작업", "프롬프트", priority=1)
-        burn_todo.update_task(added["id"], status="running")
+        burn_runner._set_active_burn_job({
+            "id": "auto-stuck",
+            "title": "중단된 작업",
+            "prompt": "프롬프트",
+            "status": "running",
+            "session_id": "burn-auto-stuck",
+            "pid": None,
+            "workdir_type": "repo",
+        })
 
         sent_messages = []
         async def mock_send_to_chat(bot, chat_id, text):
@@ -357,8 +288,7 @@ class TestBurnCondition(unittest.TestCase):
             mock_pipeline.assert_awaited_once()
 
         self.assertEqual(count, 1)
-        task = burn_todo.get_task(added["id"])
-        self.assertEqual(task["status"], "pending")
+        self.assertIsNone(burn_runner.get_active_burn_job())
         self.assertEqual(len(sent_messages), 1)
         self.assertIn("재트리거", sent_messages[0][1])
 
@@ -397,25 +327,21 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
 
         state: dict = {}
-        tasks = {"t1": {"id": "t1", "status": "pending"}}
         usage_iter = iter(usages)
 
         async def fake_usage():
             return next(usage_iter), ""
 
         async def fake_exec(task, **kw):
-            tasks["t1"]["status"] = task_statuses.pop(0)
+            st = task_statuses.pop(0)
             self.assertEqual(kw["model"], "gemini-4-neon")
-            return {}
+            return {"status": st}
 
         return state, [
             patch.object(burn_runner, "get_agy_usage_data", fake_usage),
             patch.object(burn_runner, "execute_burn_task", fake_exec),
             patch.object(burn_runner, "_get_burn_state", lambda: dict(state)),
             patch.object(burn_runner, "_save_burn_state", lambda s: state.update(s)),
-            patch.object(burn_runner.burn_todo, "list_all", lambda: list(tasks.values())),
-            patch.object(burn_runner.burn_todo, "get_next_pending", lambda: tasks["t1"]),
-            patch.object(burn_runner.burn_todo, "get_task", lambda tid: tasks.get(tid)),
         ]
 
     async def test_stops_at_floor_and_consecutive_failures(self):
@@ -487,10 +413,11 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
 
         tmp_dir = tempfile.mkdtemp()
-        orig_todo = burn_todo.BURN_TODO_FILE
-        burn_todo.BURN_TODO_FILE = os.path.join(tmp_dir, "burn_todo.json")
+        orig_state = burn_runner.BURN_STATE_FILE
+        burn_runner.BURN_STATE_FILE = os.path.join(tmp_dir, "burn_state.json")
         try:
-            task = burn_todo.add("실패 분기 검증", "테스트용 실패 과제", priority=1)
+            task = burn_runner.build_autonomous_burn_task(prompt="테스트용 실패 과제", title="실패 분기 검증")
+            burn_runner._set_active_burn_job({"id": task["id"], "status": "running", "session_id": "burn-fail"})
             sent = AsyncMock()
             with patch.object(burn_runner, "get_agy_usage_data", AsyncMock(return_value=(None, ""))):
                 res = await burn_runner._finish_burn_task(
@@ -506,12 +433,13 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(res["status"], "failed")
             self.assertIsNone(res["wt_path"])
-            saved = burn_todo.get_task(task["id"])
-            self.assertEqual(saved["status"], "failed")
-            self.assertIsNone(saved["wt_path"])
+            self.assertIsNone(burn_runner.get_active_burn_job())
+            hist = burn_runner._get_burn_state()["history"]
+            self.assertEqual(hist[-1]["status"], "failed")
+            self.assertIsNone(hist[-1]["wt_path"])
             self.assertIn("실패", sent.call_args.args[2])
         finally:
-            burn_todo.BURN_TODO_FILE = orig_todo
+            burn_runner.BURN_STATE_FILE = orig_state
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def test_detect_restart_target_and_sync_quota_cache(self):

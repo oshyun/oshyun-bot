@@ -110,8 +110,6 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
     r.add_delete("/api/schedules/{id}", h.handle_schedules_delete)
     r.add_post("/api/schedules/{id}/run", h.handle_schedules_run)
     r.add_get("/api/burn/status", h.handle_burn_status)
-    r.add_post("/api/burn/todo", h.handle_burn_todo_create)
-    r.add_delete("/api/burn/todo/{id}", h.handle_burn_todo_delete)
     r.add_post("/api/burn/run", h.handle_burn_run)
 
     # 세컨드브레인 볼트 파일 관리 엔드포인트

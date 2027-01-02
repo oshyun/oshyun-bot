@@ -15,7 +15,6 @@ from typing import Any
 from aiohttp import web
 
 import bot.scheduler.burn_runner as burn_runner
-import bot.core.burn_todo as burn_todo
 import bot.core.cron as cron_mod
 import bot.scheduler.scheduler as scheduler
 import bot.core.schedules as schedules
@@ -30,18 +29,6 @@ _NL_TO_CRON_PROMPT = (
     '{"cron": "분 시 일 월 요일", "prompt": "에이전트에게 시킬 작업", "description": "한국어 요약"}\n'
     "요청: "
 )
-
-_BURN_STATUS_LABELS = {
-    "pending": "대기",
-    "running": "실행 중",
-    "completed": "완료",
-    "failed": "실패",
-}
-
-_WORKDIR_LABELS = {
-    "repo": "코드 워크트리",
-    "vault": "Obsidian 볼트",
-}
 
 
 def _extract_json_obj(text: str) -> dict[str, Any] | None:
@@ -92,26 +79,6 @@ def _format_schedule_view(entry: dict[str, Any]) -> dict[str, Any]:
         "statusLabel": "활성" if enabled else "일시중지",
         "created": entry.get("created", ""),
         "updated": entry.get("updated", ""),
-    }
-
-
-def _format_burn_task_view(task: dict[str, Any]) -> dict[str, Any]:
-    """프론트엔드 렌더링용 토큰 버닝 TODO 뷰 모델을 생성한다."""
-    status = str(task.get("status") or "pending")
-    wt = str(task.get("workdir_type") or "repo")
-    return {
-        "id": task.get("id", ""),
-        "title": task.get("title", ""),
-        "prompt": task.get("prompt", ""),
-        "category": task.get("category") or "custom",
-        "workdirType": wt,
-        "workdirLabel": _WORKDIR_LABELS.get(wt, wt),
-        "priority": int(task.get("priority", 10)),
-        "status": status,
-        "statusLabel": _BURN_STATUS_LABELS.get(status, status),
-        "repeatable": bool(task.get("repeatable", False)),
-        "lastRun": task.get("last_run"),
-        "resultSummary": task.get("result_summary"),
     }
 
 
@@ -300,15 +267,13 @@ async def handle_schedules_run(request: web.Request) -> web.Response:
 
 
 async def handle_burn_status(_request: web.Request) -> web.Response:
-    """GET /api/burn/status — 주간 쿼터 조건 및 토큰 버닝 TODO 목록을 반환한다."""
+    """GET /api/burn/status — 주간 쿼터 조건 및 토큰 버닝 실행 상태/이력을 반환한다."""
     usage_data, _ = await burn_runner.get_agy_usage_data()
     eligible, reason, meta = burn_runner.evaluate_burn_condition(usage_data, force=False)
-    tasks = burn_todo.list_all()
-    is_running = any(t.get("status") == "running" for t in tasks)
-    has_pending = any(
-        t.get("status") == "pending" or (t.get("repeatable") and t.get("status") == "completed")
-        for t in tasks
-    )
+    active_job = burn_runner.get_active_burn_job()
+    is_running = active_job is not None
+    state = burn_runner._get_burn_state()
+    history = state.get("history") if isinstance(state.get("history"), list) else []
 
     hours_left = meta.get("hours_left")
     hours_label = f"{hours_left:.1f}시간 남음" if isinstance(hours_left, (int, float)) else "-"
@@ -329,67 +294,26 @@ async def handle_burn_status(_request: web.Request) -> web.Response:
         "recommendedModel": meta.get("recommended_model"),
         "recommendedEffort": meta.get("recommended_effort"),
         "isRunning": is_running,
-        "canRun": (not is_running) and has_pending,
-        "items": [_format_burn_task_view(t) for t in tasks],
+        "canRun": not is_running,
+        "activeJob": active_job,
+        "history": history[-10:],
     })
-
-
-async def handle_burn_todo_create(request: web.Request) -> web.Response:
-    """POST /api/burn/todo — 새 토큰 버닝 개선 과제를 추가한다."""
-    body = await _read_json_body(request)
-    title = str(body.get("title") or "").strip()
-    prompt = str(body.get("prompt") or "").strip()
-    workdir_type = str(body.get("workdirType") or "repo").strip()
-    if workdir_type not in ("repo", "vault"):
-        workdir_type = "repo"
-    try:
-        priority = int(body.get("priority", 10))
-    except (TypeError, ValueError):
-        priority = 10
-
-    if not title or not prompt:
-        return web.json_response(
-            {"status": "error", "error": "과제 제목과 실행 프롬프트를 모두 입력해 주세요."},
-            status=400,
-        )
-
-    try:
-        entry = burn_todo.add(
-            title,
-            prompt,
-            workdir_type=workdir_type,
-            priority=priority,
-            repeatable=bool(body.get("repeatable", False)),
-        )
-    except burn_todo.DuplicateBurnTaskError as exc:
-        return web.json_response({"status": "error", "error": str(exc)}, status=409)
-    await _broadcast_automation_update("burn")
-    return web.json_response({"status": "ok", "item": _format_burn_task_view(entry)})
-
-
-async def handle_burn_todo_delete(request: web.Request) -> web.Response:
-    """DELETE /api/burn/todo/{id} — 토큰 버닝 과제를 삭제한다."""
-    task_id = request.match_info.get("id", "").strip()
-    if not burn_todo.remove(task_id):
-        return web.json_response(
-            {"status": "error", "error": "해당 과제를 찾을 수 없습니다."},
-            status=404,
-        )
-    await _broadcast_automation_update("burn")
-    return web.json_response({"status": "ok"})
 
 
 async def handle_burn_run(request: web.Request) -> web.Response:
     """POST /api/burn/run — 토큰 버닝 개선 작업을 수동 즉시 실행한다."""
-    tasks = burn_todo.list_all()
-    if any(t.get("status") == "running" for t in tasks):
+    if burn_runner.is_burn_running():
         return web.json_response(
             {"status": "error", "error": "이미 실행 중인 토큰 버닝 작업이 있습니다."},
             status=409,
         )
 
     body = await _read_json_body(request)
-    task_id = str(body.get("taskId") or "").strip() or None
+    custom_prompt = str(body.get("prompt") or "").strip() or None
+    custom_title = str(body.get("title") or "").strip() or None
+    workdir_type = str(body.get("workdirType") or "repo").strip()
+    if workdir_type not in ("repo", "vault"):
+        workdir_type = "repo"
 
     from bot.web.server import _notify_web_chat
 
@@ -402,7 +326,7 @@ async def handle_burn_run(request: web.Request) -> web.Response:
         start_at = str(body.get("startAt") or "").strip()
         if start_at:
             try:
-                entry = burn_runner.schedule_burn_drain(start_at, model=model, floor_pct=floor_pct, task_id=task_id)
+                entry = burn_runner.schedule_burn_drain(start_at, model=model, floor_pct=floor_pct, prompt=custom_prompt)
             except ValueError:
                 return web.json_response({"status": "error", "error": "startAt 은 ISO8601 형식이어야 합니다."}, status=400)
             except RuntimeError as exc:
@@ -413,7 +337,7 @@ async def handle_burn_run(request: web.Request) -> web.Response:
             return web.json_response({"status": "error", "error": "토큰 버닝 기능이 비활성화되어 있습니다."}, status=403)
         started = burn_runner.start_burn_drain(
             bot=None, chat_id=0, send_to_chat=_notify_web_chat, vault_log=vault_log,
-            model=model, floor_pct=floor_pct, task_id=task_id,
+            model=model, floor_pct=floor_pct, prompt=custom_prompt,
         )
         if not started:
             return web.json_response({"status": "error", "error": "이미 드레인이 실행 중입니다."}, status=409)
@@ -426,7 +350,9 @@ async def handle_burn_run(request: web.Request) -> web.Response:
                 chat_id=0,
                 send_to_chat=_notify_web_chat,
                 force=True,
-                task_id=task_id,
+                prompt=custom_prompt,
+                title=custom_title,
+                workdir_type=workdir_type,
                 vault_log=vault_log,
             )
         finally:

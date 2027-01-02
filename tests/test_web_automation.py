@@ -17,8 +17,8 @@ _SRC_DIR = os.path.join(
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-import bot.core.burn_todo as burn_todo
 import bot.core.schedules as schedules
+import bot.scheduler.burn_runner as burn_runner
 import bot.web.server as web_server
 import bot.web.auth as web_auth
 
@@ -34,12 +34,12 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
         for p in self._patchers:
             p.start()
         self.orig_sched_file = schedules.SCHEDULES_FILE
-        self.orig_burn_file = burn_todo.BURN_TODO_FILE
+        self.orig_burn_state_file = burn_runner.BURN_STATE_FILE
         self.orig_sched_enabled = os.environ.get("WEB_SCHEDULER_ENABLED")
         self.orig_auth_required = web_auth.WEB_AUTH_REQUIRED
 
         schedules.SCHEDULES_FILE = os.path.join(self.test_dir, "schedules.json")
-        burn_todo.BURN_TODO_FILE = os.path.join(self.test_dir, "burn_todo.json")
+        burn_runner.BURN_STATE_FILE = os.path.join(self.test_dir, "burn_state.json")
         os.environ["WEB_SCHEDULER_ENABLED"] = "0"
         web_auth.WEB_AUTH_REQUIRED = False
 
@@ -50,7 +50,7 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
         for p in reversed(getattr(self, "_patchers", [])):
             p.stop()
         schedules.SCHEDULES_FILE = self.orig_sched_file
-        burn_todo.BURN_TODO_FILE = self.orig_burn_file
+        burn_runner.BURN_STATE_FILE = self.orig_burn_state_file
         web_auth.WEB_AUTH_REQUIRED = self.orig_auth_required
         if self.orig_sched_enabled is None:
             os.environ.pop("WEB_SCHEDULER_ENABLED", None)
@@ -189,7 +189,7 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
         not_found = await self.client.patch("/api/schedules/nonexistent", json={"cron": "0 8 * * *"})
         self.assertEqual(not_found.status, 404)
 
-    async def test_burn_status_and_todo_crud(self):
+    async def test_burn_status_uses_burn_state_without_todo(self):
         fake_usage = {"groups": [{"name": "Test Group", "buckets": []}]}
         with patch(
             'bot.web.automation.burn_runner.get_agy_usage_data',
@@ -199,8 +199,8 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
             'bot.web.automation.burn_runner.evaluate_burn_condition',
             return_value=(
                 False,
-                "리셋까지 10.0시간 남아있습니다.",
-                {"group_name": "Test Group", "weekly_pct": 85, "hours_left": 10.0},
+                "남은 시간당 평균 주간 토큰이 0.80%/h 미만입니다.",
+                {"group_name": "Test Group", "weekly_pct": 85, "hours_left": 10.0, "pct_per_hour": 0.8},
             ),
         ):
             resp = await self.client.get("/api/burn/status")
@@ -209,26 +209,9 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
             self.assertEqual(data["weeklyPct"], 85)
             self.assertEqual(data["hoursLeftLabel"], "10.0시간 남음")
             self.assertTrue(data["canRun"])
-            self.assertGreater(len(data["items"]), 0)
-
-        # 새 TODO 추가, 중복 차단(409) 및 삭제
-        resp = await self.client.post(
-            "/api/burn/todo",
-            json={"title": "테스트 과제", "prompt": "코드 점검", "workdirType": "repo"},
-        )
-        self.assertEqual(resp.status, 200)
-        item = (await resp.json())["item"]
-        self.assertEqual(item["workdirLabel"], "코드 워크트리")
-        self.assertEqual(item["statusLabel"], "대기")
-
-        dup_resp = await self.client.post(
-            "/api/burn/todo",
-            json={"title": "테스트 과제", "prompt": "다른 내용", "workdirType": "repo"},
-        )
-        self.assertEqual(dup_resp.status, 409)
-
-        resp = await self.client.delete(f"/api/burn/todo/{item['id']}")
-        self.assertEqual(resp.status, 200)
+            self.assertFalse(data["isRunning"])
+            self.assertIsNone(data["activeJob"])
+            self.assertEqual(data["history"], [])
 
 
 if __name__ == "__main__":

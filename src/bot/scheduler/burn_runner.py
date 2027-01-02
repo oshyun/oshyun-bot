@@ -12,9 +12,9 @@ import datetime
 import logging
 import os
 import time
+import uuid
 from typing import Any
 
-import bot.core.burn_todo as burn_todo
 from bot.engine.agent_engine import detached_pid_alive, format_token_usage, get_agy_usage_data, get_engine, get_model, get_supported_efforts, spawn_agent, watch_agent
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import BURN_STATE_FILE, JOBS_DIR, ROOT_DIR, WORKDIR
@@ -179,13 +179,74 @@ def _extract_quota_snapshot(
 def _get_burn_state() -> dict[str, Any]:
     return read_json(
         BURN_STATE_FILE,
-        {"last_burned_cycle": None, "last_run_at": None, "history": []},
+        {"last_burned_cycle": None, "last_run_at": None, "active_job": None, "history": []},
         expect_type=dict,
     )
 
 
 def _save_burn_state(state: dict[str, Any]) -> None:
     write_json_atomic(BURN_STATE_FILE, state, indent=2)
+
+
+def get_active_burn_job() -> dict[str, Any] | None:
+    """burn_state.json 에 기록된 현재 실행 중(running) 버닝 작업 상태를 반환한다."""
+    job = _get_burn_state().get("active_job")
+    if isinstance(job, dict) and job.get("status") == "running":
+        return job
+    return None
+
+
+def is_burn_running() -> bool:
+    """현재 실행 중인 토큰 버닝 작업이 있는지 여부를 반환한다."""
+    return get_active_burn_job() is not None
+
+
+def _set_active_burn_job(job: dict[str, Any] | None) -> None:
+    state = _get_burn_state()
+    state["active_job"] = job
+    _save_burn_state(state)
+
+
+def _append_burn_history(entry: dict[str, Any], *, max_items: int = 20) -> None:
+    state = _get_burn_state()
+    hist = list(state.get("history") or [])
+    hist.append(entry)
+    state["history"] = hist[-max_items:]
+    _save_burn_state(state)
+
+
+def build_autonomous_burn_task(
+    *,
+    prompt: str | None = None,
+    title: str | None = None,
+    workdir_type: str = "repo",
+    iteration: int = 1,
+) -> dict[str, Any]:
+    """burn_todo.json 없이 실측 기반으로 개선 주제를 자율 선정하는 버닝 작업 명세를 생성한다."""
+    clean_wt = workdir_type if workdir_type in ("repo", "vault") else "repo"
+    clean_prompt = str(prompt or "").strip()
+    if not clean_prompt:
+        if clean_wt == "vault":
+            clean_prompt = (
+                "Obsidian 볼트의 _bot/컨텍스트.md 인박스와 최근 수정 노트를 실측 점검하여 "
+                "가장 시급한 지식 정리·링크 복구·구조 개선 1건을 자율 선정해 수행하라."
+            )
+        else:
+            clean_prompt = (
+                "현재 코드베이스를 실측 점검하여 가장 가치가 높은 개선 과제 1건을 자율 선정·실행하라.\n"
+                "1) 먼저 `PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests` 로 실패·불안정 테스트가 있는지 확인하고 있으면 최우선 수정하라.\n"
+                "2) 테스트가 모두 통과하면 `git log -n 10 --oneline`과 비대 모듈(`wc -l`), 예외 처리, 데드코드, 테스트 커버리지 공백을 실측해 주어진 범위·파일 수 가드레일 안에서 가장 효과가 큰 개선을 선정하라.\n"
+                "3) 라이트 테마 토큰 준수·shell=True 금지 등 프로젝트 규칙을 지키고, 완료 후 단위 테스트 통과를 검증해 커밋하라."
+            )
+    clean_title = str(title or "").strip() or (
+        f"실측 기반 자율 개선 #{iteration}" if clean_wt == "repo" else f"볼트 자율 정돈 #{iteration}"
+    )
+    return {
+        "id": f"auto-{uuid.uuid4().hex[:6]}",
+        "title": clean_title,
+        "prompt": clean_prompt,
+        "workdir_type": clean_wt,
+    }
 
 
 _FALSY = frozenset({"0", "false", "off", "no"})
@@ -285,7 +346,7 @@ def evaluate_burn_condition(
         )
 
     # 5. 진행 중 작업 및 티어별 동적 쿨다운 검사 (잔여량이 적을수록 실행 빈도 자동 감소)
-    if any(t.get("status") == "running" for t in burn_todo.list_all()):
+    if is_burn_running():
         return False, "이미 실행 중인 토큰 버닝 작업이 있습니다.", meta
 
     profile = compute_burn_profile(
@@ -620,15 +681,20 @@ async def _finish_burn_task(
         if failed
         else f"브랜치 {branch_name} ({commit_hash}){deploy_tag} - {token_str}"
     )
-    burn_todo.update_task(
-        task_id,
-        status=final_status,
-        pid=None,
-        wt_path=effective_wt_path,
-        token_usage=token_usage,
-        cost=cost,
-        result_summary=summary_text,
-    )
+    _set_active_burn_job(None)
+    _append_burn_history({
+        "id": task_id,
+        "title": title,
+        "status": final_status,
+        "session_id": session_id,
+        "branch_name": branch_name,
+        "wt_path": effective_wt_path,
+        "finished_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "summary": summary_text,
+        "token_usage": token_usage,
+        "cost": cost,
+        "deploy": deploy_info,
+    })
 
     # 4. 결과 리포트 전송
     header_line = (
@@ -773,7 +839,17 @@ async def execute_burn_task(
         _, add_err = await add_proc.communicate()
         if add_proc.returncode != 0:
             err_msg = add_err.decode("utf-8", "replace").strip()
-            burn_todo.update_task(task_id, status="failed", result_summary=f"워크트리 생성 실패: {err_msg}")
+            _set_active_burn_job(None)
+            _append_burn_history({
+                "id": task_id,
+                "title": title,
+                "status": "failed",
+                "session_id": session_id,
+                "branch_name": branch_name,
+                "wt_path": None,
+                "finished_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "summary": f"워크트리 생성 실패: {err_msg}",
+            })
             await send_to_chat(
                 bot,
                 chat_id,
@@ -818,19 +894,20 @@ async def execute_burn_task(
         sandbox=(workdir_type != "repo"),
     )
 
-    burn_todo.update_task(
-        task_id,
-        status="running",
-        session_id=session_id,
-        pid=proc.pid,
-        out_file=out_file,
-        err_file=err_file,
-        branch_name=branch_name,
-        wt_path=wt_path,
-        workdir_type=workdir_type,
-        started_at=datetime.datetime.now().astimezone().isoformat(),
-        last_run=timestamp_slug,
-    )
+    _set_active_burn_job({
+        "id": task_id,
+        "title": title,
+        "prompt": prompt,
+        "status": "running",
+        "session_id": session_id,
+        "pid": proc.pid,
+        "out_file": out_file,
+        "err_file": err_file,
+        "branch_name": branch_name,
+        "wt_path": wt_path,
+        "workdir_type": workdir_type,
+        "started_at": datetime.datetime.now().astimezone().isoformat(),
+    })
 
     # 4. 사용자 알림: 버닝 작업 시작 (세션 ID 및 자동 강도 명시)
     quota_line = (
@@ -898,11 +975,13 @@ async def run_auto_burn_pipeline(
     chat_id: int,
     send_to_chat,
     force: bool = False,
-    task_id: str | None = None,
+    prompt: str | None = None,
+    title: str | None = None,
+    workdir_type: str = "repo",
     vault_log=None,
 ) -> bool:
-    """토큰 버닝 파이프라인 전체를 검사하고 조건 충족 시 작업을 실행한다."""
-    usage_data, raw_str = await get_agy_usage_data()
+    """토큰 버닝 파이프라인 전체를 검사하고 조건 충족 시 실측 기반 자율 개선 작업을 실행한다."""
+    usage_data, _ = await get_agy_usage_data()
     should_burn, reason, meta = evaluate_burn_condition(usage_data, force=force)
 
     if not should_burn:
@@ -911,22 +990,7 @@ async def run_auto_burn_pipeline(
             await send_to_chat(bot, chat_id, f"ℹ️ 토큰 버닝을 시작할 수 없습니다: {reason}")
         return False
 
-    # 작업 선택
-    task = None
-    if task_id:
-        task = burn_todo.get_task(task_id)
-    if not task:
-        task = burn_todo.get_next_pending()
-
-    if not task:
-        logger.info("실행할 대기 중인 토큰 버닝 작업이 없습니다.")
-        if force:
-            await send_to_chat(
-                bot,
-                chat_id,
-                "ℹ️ 대기 중인(pending) 버닝 작업이 없습니다. `/burn todo` 로 작업을 확인하거나 추가하세요.",
-            )
-        return False
+    task = build_autonomous_burn_task(prompt=prompt, title=title, workdir_type=workdir_type)
 
     # 최근 실행 시각 갱신 (force 가 아닐 때만 쿨다운 상태 기록)
     if not force:
@@ -957,191 +1021,191 @@ async def recover_stuck_burn_tasks(
     send_to_chat,
     vault_log=None,
 ) -> int:
-    """봇 재시작 시 running 상태인 작업을 감지하여,
+    """봇 재시작 시 burn_state.json 의 active_job(running)을 감지하여,
     1) 기존 세션 프로세스가 살아있으면 watch_agent 로 모니터링을 재개하고,
-    2) 프로세스가 실행되고 있지 않으면 작업을 자동으로 즉시 다시 트리거한다.
+    2) 프로세스가 실행되고 있지 않으면 커밋 보존 완료 또는 자동 재트리거한다.
     """
     if not is_burn_enabled():
         return 0
-    running_tasks = [t for t in burn_todo.list_all() if t.get("status") == "running"]
-    if not running_tasks:
+    active_job = get_active_burn_job()
+    if not active_job:
         return 0
 
-    recovered_count = 0
+    t = dict(active_job)
+    tid = t.get("id", "auto")
+    title = t.get("title", tid)
+    session_id = t.get("session_id", "미부여")
+    pid = t.get("pid")
+    out_file = t.get("out_file")
+    err_file = t.get("err_file")
+    wt_path = t.get("wt_path")
+    branch_name = t.get("branch_name")
+    workdir_type = t.get("workdir_type", "repo")
 
-    for t in running_tasks:
-        tid = t["id"]
-        title = t.get("title", tid)
-        session_id = t.get("session_id", "미부여")
-        pid = t.get("pid")
-        out_file = t.get("out_file")
-        err_file = t.get("err_file")
-        wt_path = t.get("wt_path")
-        branch_name = t.get("branch_name")
-        workdir_type = t.get("workdir_type", "repo")
+    logger.warning(
+        "중단/미완료 토큰 버닝 작업 감지: [%s] %s (세션: %s, PID: %s)",
+        tid, title, session_id, pid,
+    )
 
-        logger.warning(
-            "중단/미완료 토큰 버닝 작업 감지: [%s] %s (세션: %s, PID: %s)",
-            tid, title, session_id, pid,
+    is_alive = detached_pid_alive(pid) if pid else False
+
+    # 경우 1: 기존 세션으로 여전히 실행 중인 프로세스가 있는 경우 -> 모니터링 재개
+    if is_alive and out_file and os.path.exists(out_file):
+        logger.info("기존 세션 프로세스 생존 확인 (PID: %s) — 모니터링 재개", pid)
+        msg = (
+            f"🏃 **[토큰 버닝 모니터링 재개]** 재시작 전 실행 중이던 작업이 백그라운드에서 계속 실행 중입니다.\n"
+            f"• **과제**: {title}\n"
+            f"• **세션 ID**: `{session_id}` (PID: `{pid}`)\n"
+            f"• 완료 시 결과를 이어서 보고합니다."
         )
+        await send_to_chat(bot, chat_id, msg)
 
-        is_alive = detached_pid_alive(pid) if pid else False
-
-        # 경우 1: 기존 세션으로 여전히 실행 중인 프로세스가 있는 경우 -> 모니터링 재개
-        if is_alive and out_file and os.path.exists(out_file):
-            logger.info("기존 세션 프로세스 생존 확인 (PID: %s) — 모니터링 재개", pid)
-            msg = (
-                f"🏃 **[토큰 버닝 모니터링 재개]** 재시작 전 실행 중이던 작업이 백그라운드에서 계속 실행 중입니다.\n"
-                f"• **과제**: {title}\n"
-                f"• **세션 ID**: `{session_id}` (PID: `{pid}`)\n"
-                f"• 완료 시 결과를 이어서 보고합니다."
-            )
-            await send_to_chat(bot, chat_id, msg)
-
-            async def _resume_watcher(
-                curr_task=t,
-                curr_out_file=out_file,
-                curr_pid=pid,
-                curr_err_file=err_file,
-                curr_workdir_type=workdir_type,
-                curr_branch_name=branch_name,
-                curr_wt_path=wt_path,
-            ):
-                run_res = None
-                resume_start_ts = time.time()
-                raw_started = curr_task.get("started_at")
-                if isinstance(raw_started, (int, float)) and float(raw_started) > 0:
-                    resume_start_ts = min(resume_start_ts, float(raw_started))
-                elif isinstance(raw_started, str) and raw_started.strip():
-                    try:
-                        parsed_dt = datetime.datetime.fromisoformat(raw_started.strip().replace("Z", "+00:00"))
-                        if parsed_dt.tzinfo is None:
-                            parsed_dt = parsed_dt.replace(tzinfo=datetime.timezone.utc)
-                        resume_start_ts = min(resume_start_ts, parsed_dt.timestamp())
-                    except Exception:
-                        pass
-                run_failed = False
+        async def _resume_watcher(
+            curr_task=t,
+            curr_out_file=out_file,
+            curr_pid=pid,
+            curr_err_file=err_file,
+            curr_workdir_type=workdir_type,
+            curr_branch_name=branch_name,
+            curr_wt_path=wt_path,
+        ):
+            run_res = None
+            resume_start_ts = time.time()
+            raw_started = curr_task.get("started_at")
+            if isinstance(raw_started, (int, float)) and float(raw_started) > 0:
+                resume_start_ts = min(resume_start_ts, float(raw_started))
+            elif isinstance(raw_started, str) and raw_started.strip():
                 try:
-                    run_res = await watch_agent(
-                        curr_out_file,
-                        pid=curr_pid,
-                        start_ts=resume_start_ts,
-                        timeout=DEFAULT_BURN_TIMEOUT,
-                        err_file=curr_err_file,
-                    )
-                    agent_output = run_res.get("result", "") if isinstance(run_res, dict) else ""
-                    if isinstance(run_res, dict) and (
-                        run_res.get("is_error")
-                        or (run_res.get("returncode") not in (None, 0))
-                        or bool(run_res.get("error"))
-                    ):
-                        run_failed = True
-                except Exception as exc:
-                    agent_output = f"재개 감시 중 오류 발생: {exc}"
-                    run_failed = True
-
-                await _finish_burn_task(
-                    curr_task,
-                    bot=bot,
-                    chat_id=chat_id,
-                    send_to_chat=send_to_chat,
-                    agent_output=agent_output,
-                    workdir_type=curr_workdir_type,
-                    branch_name=curr_branch_name,
-                    wt_path=curr_wt_path,
-                    token_usage=run_res.get("usage") if isinstance(run_res, dict) else None,
-                    cost=run_res.get("cost") if isinstance(run_res, dict) else None,
-                    vault_log=vault_log,
-                    failed=run_failed,
+                    parsed_dt = datetime.datetime.fromisoformat(raw_started.strip().replace("Z", "+00:00"))
+                    if parsed_dt.tzinfo is None:
+                        parsed_dt = parsed_dt.replace(tzinfo=datetime.timezone.utc)
+                    resume_start_ts = min(resume_start_ts, parsed_dt.timestamp())
+                except Exception:
+                    pass
+            run_failed = False
+            try:
+                run_res = await watch_agent(
+                    curr_out_file,
+                    pid=curr_pid,
+                    start_ts=resume_start_ts,
+                    timeout=DEFAULT_BURN_TIMEOUT,
+                    err_file=curr_err_file,
                 )
+                agent_output = run_res.get("result", "") if isinstance(run_res, dict) else ""
+                if isinstance(run_res, dict) and (
+                    run_res.get("is_error")
+                    or (run_res.get("returncode") not in (None, 0))
+                    or bool(run_res.get("error"))
+                ):
+                    run_failed = True
+            except Exception as exc:
+                agent_output = f"재개 감시 중 오류 발생: {exc}"
+                run_failed = True
 
-            asyncio.create_task(_resume_watcher())
-            recovered_count += 1
-            continue
+            await _finish_burn_task(
+                curr_task,
+                bot=bot,
+                chat_id=chat_id,
+                send_to_chat=send_to_chat,
+                agent_output=agent_output,
+                workdir_type=curr_workdir_type,
+                branch_name=curr_branch_name,
+                wt_path=curr_wt_path,
+                token_usage=run_res.get("usage") if isinstance(run_res, dict) else None,
+                cost=run_res.get("cost") if isinstance(run_res, dict) else None,
+                vault_log=vault_log,
+                failed=run_failed,
+            )
 
-        # 경우 2: 기존 세션으로 실행되고 있는 게 없는 경우 -> 커밋 확인 또는 자동 재트리거
-        has_commit = False
-        commit_hash = ""
+        asyncio.create_task(_resume_watcher())
+        if vault_log:
+            vault_log("🔄 버닝 복구/재개", f"{title} (세션: {session_id})")
+        return 1
+
+    # 경우 2: 기존 세션으로 실행되고 있는 게 없는 경우 -> 커밋 확인 또는 자동 재트리거
+    has_commit = False
+    commit_hash = ""
+    if wt_path and os.path.exists(wt_path):
+        c_proc = await asyncio.create_subprocess_exec(
+            "git", "-C", wt_path, "log", "origin/main..HEAD", "--oneline",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        c_out, _ = await c_proc.communicate()
+        commits = c_out.decode("utf-8", "replace").strip()
+        if commits:
+            has_commit = True
+            commit_hash = commits.splitlines()[0]
+
+    if has_commit and branch_name:
+        summary = f"브랜치 {branch_name} ({commit_hash}) - 재시작 전 커밋 보존됨"
+        _set_active_burn_job(None)
+        _append_burn_history({
+            "id": tid,
+            "title": title,
+            "status": "completed",
+            "session_id": session_id,
+            "branch_name": branch_name,
+            "wt_path": wt_path if os.path.exists(wt_path) else None,
+            "finished_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "summary": summary,
+        })
+        msg = (
+            f"ℹ️ **[토큰 버닝 복구]** 재시작 전 커밋 완료된 작업이 발견되어 완료 처리되었습니다.\n"
+            f"• **과제**: {title}\n"
+            f"• **세션 ID**: `{session_id}`\n"
+            f"• **보존 브랜치**: `{branch_name}` (`{commit_hash}`)"
+        )
+        await send_to_chat(bot, chat_id, msg)
+    else:
         if wt_path and os.path.exists(wt_path):
-            c_proc = await asyncio.create_subprocess_exec(
-                "git", "-C", wt_path, "log", "origin/main..HEAD", "--oneline",
+            rm_proc = await asyncio.create_subprocess_exec(
+                "git", "-C", ROOT_DIR, "worktree", "remove", "--force", wt_path,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
-            c_out, _ = await c_proc.communicate()
-            commits = c_out.decode("utf-8", "replace").strip()
-            if commits:
-                has_commit = True
-                commit_hash = commits.splitlines()[0]
-
-        if has_commit and branch_name:
-            # 이미 커밋이 완료된 상태에서 재시작된 경우: completed 처리
-            summary = f"브랜치 {branch_name} ({commit_hash}) - 재시작 전 커밋 보존됨"
-            burn_todo.update_task(tid, status="completed", pid=None, result_summary=summary)
-            msg = (
-                f"ℹ️ **[토큰 버닝 복구]** 재시작 전 커밋 완료된 작업이 발견되어 완료 처리되었습니다.\n"
-                f"• **과제**: {title}\n"
-                f"• **세션 ID**: `{session_id}`\n"
-                f"• **보존 브랜치**: `{branch_name}` (`{commit_hash}`)"
-            )
-            await send_to_chat(bot, chat_id, msg)
-        else:
-            # 커밋 없이 프로세스가 죽은 경우: 자동 재트리거!
-            # 기존 워크트리 정리
-            if wt_path and os.path.exists(wt_path):
-                rm_proc = await asyncio.create_subprocess_exec(
-                    "git", "-C", ROOT_DIR, "worktree", "remove", "--force", wt_path,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            _, rm_err = await rm_proc.communicate()
+            if rm_proc.returncode != 0:
+                logger.warning(
+                    "[burn_runner] git worktree remove 실패 (rc=%s): %s",
+                    rm_proc.returncode,
+                    rm_err.decode("utf-8", "replace").strip(),
                 )
-                _, rm_err = await rm_proc.communicate()
-                if rm_proc.returncode != 0:
-                    logger.warning(
-                        "[burn_runner] git worktree remove 실패 (rc=%s): %s",
-                        rm_proc.returncode,
-                        rm_err.decode("utf-8", "replace").strip(),
-                    )
-            if branch_name:
-                br_proc = await asyncio.create_subprocess_exec(
-                    "git", "-C", ROOT_DIR, "branch", "-D", branch_name,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        if branch_name:
+            br_proc = await asyncio.create_subprocess_exec(
+                "git", "-C", ROOT_DIR, "branch", "-D", branch_name,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            _, br_err = await br_proc.communicate()
+            if br_proc.returncode != 0:
+                logger.warning(
+                    "[burn_runner] git branch -D 실패 (rc=%s): %s",
+                    br_proc.returncode,
+                    br_err.decode("utf-8", "replace").strip(),
                 )
-                _, br_err = await br_proc.communicate()
-                if br_proc.returncode != 0:
-                    logger.warning(
-                        "[burn_runner] git branch -D 실패 (rc=%s): %s",
-                        br_proc.returncode,
-                        br_err.decode("utf-8", "replace").strip(),
-                    )
 
-            burn_todo.update_task(
-                tid,
-                status="pending",
-                pid=None,
-                result_summary=f"세션 {session_id} 비정상 종료로 자동 재트리거됨",
+        _set_active_burn_job(None)
+        msg = (
+            f"🔄 **[토큰 버닝 자동 재트리거]** 기존 세션(`{session_id}`, PID: `{pid or 'N/A'}`)으로 실행 중인 프로세스가 없어, **작업을 자동으로 다시 시작(트리거)합니다.**\n"
+            f"• **과제**: {title}"
+        )
+        await send_to_chat(bot, chat_id, msg)
+
+        asyncio.create_task(
+            run_auto_burn_pipeline(
+                bot=bot,
+                chat_id=chat_id,
+                send_to_chat=send_to_chat,
+                force=True,
+                prompt=t.get("prompt"),
+                title=title,
+                workdir_type=workdir_type,
+                vault_log=vault_log,
             )
+        )
 
-            msg = (
-                f"🔄 **[토큰 버닝 자동 재트리거]** 기존 세션(`{session_id}`, PID: `{pid or 'N/A'}`)으로 실행 중인 프로세스가 없어, **작업을 자동으로 다시 시작(트리거)합니다.**\n"
-                f"• **과제**: {title}"
-            )
-            await send_to_chat(bot, chat_id, msg)
+    if vault_log:
+        vault_log("🔄 버닝 복구/재트리거", f"{title} (세션: {session_id})")
 
-            # 즉시 자동 재트리거!
-            asyncio.create_task(
-                run_auto_burn_pipeline(
-                    bot=bot,
-                    chat_id=chat_id,
-                    send_to_chat=send_to_chat,
-                    force=True,
-                    task_id=tid,
-                    vault_log=vault_log,
-                )
-            )
-
-        recovered_count += 1
-        if vault_log:
-            vault_log("🔄 버닝 복구/재트리거", f"{title} (세션: {session_id})")
-
-    return recovered_count
+    return 1
 
 
 # ─── 드레인 모드: 주간 잔여 쿼터가 floor 이하가 될 때까지 개선 작업을 연속 실행 ───
@@ -1196,9 +1260,9 @@ async def run_burn_drain(
     floor_pct: int = DRAIN_FLOOR_PCT,
     vault_log=None,
     max_iterations: int = DRAIN_MAX_ITERATIONS,
-    task_id: str | None = None,
+    prompt: str | None = None,
 ) -> str:
-    """주간 잔여 쿼터가 floor_pct 이하가 되거나 중단 사유가 생길 때까지 버닝 작업을 연속 실행한다.
+    """주간 잔여 쿼터가 floor_pct 이하가 되거나 중단 사유가 생길 때까지 자율 개선 작업을 연속 실행한다.
 
     반환값: 종료 사유 문자열.
     """
@@ -1207,7 +1271,7 @@ async def run_burn_drain(
     now_iso = lambda: datetime.datetime.now().astimezone().isoformat(timespec="seconds")  # noqa: E731
     _mark_drain(
         active=True, started_at=now_iso(), finished_at=None, floor_pct=floor, model=eff_model,
-        task_id=task_id, iterations=0, stopped_reason=None,
+        prompt=prompt, iterations=0, stopped_reason=None,
     )
     iterations = failures = waits = 0
     reason = "max_iterations"
@@ -1224,7 +1288,7 @@ async def run_burn_drain(
             break
 
         five_pct = _extract_bucket_pct(usage, weekly=False)
-        busy = any(t.get("status") == "running" for t in burn_todo.list_all())
+        busy = is_burn_running()
         if busy or (five_pct is not None and five_pct < DRAIN_5H_MIN_PCT):
             waits += 1
             if waits > DRAIN_MAX_WAITS:
@@ -1233,18 +1297,14 @@ async def run_burn_drain(
             await asyncio.sleep(DRAIN_WAIT_SEC if not busy else 60)
             continue
 
-        task = burn_todo.get_task(task_id) if task_id else burn_todo.get_next_pending()
-        if not task:
-            reason = "no_task"
-            break
         iterations += 1
+        task = build_autonomous_burn_task(prompt=prompt, iteration=iterations)
         ok = False
         try:
-            await execute_burn_task(
+            res = await execute_burn_task(
                 task, bot=bot, chat_id=chat_id, send_to_chat=send_to_chat, model=eff_model, vault_log=vault_log,
             )
-            after = burn_todo.get_task(task["id"])
-            ok = bool(after and after.get("status") == "completed")
+            ok = isinstance(res, dict) and res.get("status") == "completed"
         except Exception:
             logger.exception("[burn_drain] 작업 실행 예외: %s", task.get("id"))
         failures = 0 if ok else failures + 1
@@ -1273,7 +1333,7 @@ def start_burn_drain(**kwargs: Any) -> bool:
 
 
 def schedule_burn_drain(
-    start_at: str, *, model: str | None = None, floor_pct: int = DRAIN_FLOOR_PCT, task_id: str | None = None,
+    start_at: str, *, model: str | None = None, floor_pct: int = DRAIN_FLOOR_PCT, prompt: str | None = None,
 ) -> dict[str, Any]:
     """start_at(ISO8601) 시각 이후 스케줄러 루프가 드레인을 자동 기동하도록 예약한다."""
     if not is_burn_enabled():
@@ -1282,7 +1342,7 @@ def schedule_burn_drain(
     state = _get_burn_state()
     entry = {
         "start_at": start_at, "model": model or DRAIN_MODEL_DEFAULT,
-        "floor_pct": int(floor_pct), "task_id": task_id, "fired": False,
+        "floor_pct": int(floor_pct), "prompt": prompt, "fired": False,
     }
     state["drain_schedule"] = entry
     _save_burn_state(state)
@@ -1318,5 +1378,5 @@ async def maybe_start_scheduled_drain(*, bot, chat_id: int, send_to_chat, vault_
     return start_burn_drain(
         bot=bot, chat_id=chat_id, send_to_chat=send_to_chat, vault_log=vault_log,
         model=params.get("model"), floor_pct=params.get("floor_pct", DRAIN_FLOOR_PCT),
-        task_id=params.get("task_id"),
+        prompt=params.get("prompt"),
     )
