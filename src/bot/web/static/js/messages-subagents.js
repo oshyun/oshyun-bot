@@ -737,7 +737,6 @@ function buildSlotBodyDom(m, meta, isNested = false) {
         startedAt: inlineStartMs,
         createdAt: m && m.createdAt,
         livePreviewHtml,
-        showHint: !hasLiveStream,
       });
     } else {
       slotCard.innerHTML = `

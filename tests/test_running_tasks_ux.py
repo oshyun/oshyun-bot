@@ -39,7 +39,6 @@ class TestRunningTasksUX(unittest.TestCase):
         for token in (
             ".topbar-running-pill",
             ".rt-inline-card",
-            ".rt-inline-hint",
             ".rt-now-card",
             ".rt-process-header",
             ".rt-timeline",
@@ -53,6 +52,7 @@ class TestRunningTasksUX(unittest.TestCase):
             self.assertIn(token, css)
         for dark_hex in ("#18181b", "#09090b", "#121215", "#161B26", "#161b26"):
             self.assertNotIn(dark_hex, css)
+        self.assertNotIn(".rt-inline-hint", css)
 
     def test_thread_panel_contains_three_card_architecture(self):
         with open(self.thread_js_path, "r", encoding="utf-8") as f:
@@ -149,8 +149,9 @@ process.stdout.write(JSON.stringify(out));
         self.assertEqual(data["phaseDone"], "작업을 마쳤어요.")
         self.assertEqual(data["phaseError"], "작업이 중단되었어요.")
         self.assertEqual([e["roomId"] for e in data["entries"]], ["room-b", "room-a"])
-        self.assertIn("그동안 다른 얘기 하셔도 돼요", data["cardHtml"])
         self.assertIn("rt-inline-card", data["cardHtml"])
+        self.assertNotIn("그동안 다른 얘기 하셔도 돼요", data["cardHtml"])
+        self.assertNotIn("rt-inline-hint", data["cardHtml"])
         self.assertNotIn("그동안 다른 얘기 하셔도 돼요", data["cardNoHintHtml"])
 
     def test_thread_sheet_drag_css_and_gesture_conflict_guards(self):
