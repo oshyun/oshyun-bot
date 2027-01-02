@@ -413,6 +413,12 @@ async def delete_rooms_and_sessions(
         active_clear_fn=active_clear_fn,
         server_mod=server_mod,
     )
+    if deletable_keys:
+        try:
+            from bot.web.fanout_coordinator import trigger_ready_batch_aggregations
+            await trigger_ready_batch_aggregations()
+        except Exception as batch_exc:
+            logger.debug("[rooms_lifecycle] 삭제 후 배치 집계 Wake-up 생략: %s", batch_exc)
 
     del_result = _delete_session_files_safe(active_del_files_fn, session_id, norm_sids)
 
