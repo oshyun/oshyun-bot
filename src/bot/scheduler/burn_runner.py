@@ -30,15 +30,11 @@ DEFAULT_BURN_MODEL = os.getenv("BURN_MODEL", "gemini-4-neon")
 MIN_WEEKLY_PCT_PER_HOUR = float(os.getenv("BURN_MIN_PCT_PER_HOUR", "1.0"))
 WEEKLY_SAFETY_FLOOR_PCT = int(os.getenv("BURN_WEEKLY_SAFETY_FLOOR_PCT", "10"))
 FIVE_HOUR_SAFETY_FLOOR_PCT = int(os.getenv("BURN_5H_SAFETY_FLOOR_PCT", "15"))
-# BURN_COOLDOWN_SECONDS 를 명시 지정하면 티어별 동적 쿨다운 대신 해당 값을 사용
-_ENV_COOLDOWN_OVERRIDE = os.getenv("BURN_COOLDOWN_SECONDS")
-BURN_COOLDOWN_SECONDS = int(_ENV_COOLDOWN_OVERRIDE) if _ENV_COOLDOWN_OVERRIDE is not None else 0
 
 _INTENSITY_CONFIG: dict[str, dict[str, Any]] = {
     "light": {
-        "label": "경량 범위(저빈도)",
-        "timeout": 600,           # 10분
-        "cooldown_seconds": 10800,  # 3시간
+        "label": "경량 범위",
+        "timeout": 600,   # 10분
         "max_tasks": 1,
         "max_files": 1,
         "scope_directive": (
@@ -48,9 +44,8 @@ _INTENSITY_CONFIG: dict[str, dict[str, Any]] = {
         ),
     },
     "medium": {
-        "label": "표준 범위(중빈도)",
-        "timeout": 1500,          # 25분
-        "cooldown_seconds": 5400,  # 1시간 30분
+        "label": "표준 범위",
+        "timeout": 1500,  # 25분
         "max_tasks": 1,
         "max_files": 3,
         "scope_directive": (
@@ -60,9 +55,8 @@ _INTENSITY_CONFIG: dict[str, dict[str, Any]] = {
         ),
     },
     "heavy": {
-        "label": "심층 범위(고빈도)",
+        "label": "심층 범위",
         "timeout": DEFAULT_BURN_TIMEOUT,  # 60분
-        "cooldown_seconds": 3000,         # 50분 (매시 정각 허용)
         "max_tasks": 2,
         "max_files": 10,
         "scope_directive": (
@@ -111,14 +105,12 @@ def compute_burn_profile(
     effort = _pick_top_effort(supported_efforts)
     base_timeout = int(cfg["timeout"])
     timeout = min(int(default_timeout), base_timeout) if default_timeout > 0 else base_timeout
-    cooldown_sec = BURN_COOLDOWN_SECONDS if BURN_COOLDOWN_SECONDS > 0 else int(cfg["cooldown_seconds"])
     return {
         "intensity": tier,
         "label": cfg["label"],
         "model": DEFAULT_BURN_MODEL,
         "effort": effort,
         "timeout": timeout,
-        "cooldown_seconds": cooldown_sec,
         "max_tasks": int(cfg["max_tasks"]),
         "max_files": int(cfg["max_files"]),
         "scope_directive": cfg["scope_directive"],
@@ -524,7 +516,7 @@ def evaluate_burn_condition(
             meta,
         )
 
-    # 5. 진행 중 작업 및 티어별 동적 쿨다운 검사 (잔여량이 적을수록 실행 빈도 자동 감소)
+    # 5. 원자적 락 및 진행 중 작업 검사 (이중 실행 완전 차단 — 별도 쿨다운 없음)
     if is_burn_running():
         return False, "이미 실행 중인 토큰 버닝 작업이 있습니다.", meta
 
@@ -538,33 +530,12 @@ def evaluate_burn_condition(
     meta["recommended_model"] = profile["model"]
     meta["recommended_effort"] = profile["effort"]
     meta["recommended_timeout"] = profile["timeout"]
-    meta["cooldown_seconds"] = profile["cooldown_seconds"]
     meta["max_tasks"] = profile["max_tasks"]
     meta["max_files"] = profile["max_files"]
 
-    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
-    state = _get_burn_state()
-    last_run_raw = state.get("last_run_at")
-    cooldown_sec = int(profile["cooldown_seconds"])
-    if last_run_raw and cooldown_sec > 0:
-        try:
-            last_dt = datetime.datetime.fromisoformat(str(last_run_raw).strip().replace("Z", "+00:00"))
-            if last_dt.tzinfo is None:
-                last_dt = last_dt.replace(tzinfo=datetime.timezone.utc)
-            elapsed = (now - last_dt.astimezone(datetime.timezone.utc)).total_seconds()
-            if 0 <= elapsed < cooldown_sec:
-                remain_min = max(1, int((cooldown_sec - elapsed + 59) // 60))
-                return (
-                    False,
-                    f"직전 버닝 실행 후 동적 쿨다운({cooldown_sec // 60}분 · {profile['label']}) 중입니다 (약 {remain_min}분 후 재점검).",
-                    meta,
-                )
-        except Exception:
-            pass
-
     return (
         True,
-        f"남은 시간당 평균 {pct_per_hour:.2f}%/h (잔여 {weekly_pct}% / {hours_left:.1f}h) · {profile['label']} (최대 {profile['max_files']}파일 · 쿨다운 {cooldown_sec // 60}분) 조건 충족!",
+        f"남은 시간당 평균 {pct_per_hour:.2f}%/h (잔여 {weekly_pct}% / {hours_left:.1f}h) · {profile['label']} (최대 {profile['max_files']}파일) 조건 충족!",
         meta,
     )
 

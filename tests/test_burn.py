@@ -236,43 +236,38 @@ class TestBurnCondition(unittest.TestCase):
         self.assertFalse(should_burn)
         self.assertIn("안전 하한선", reason)
 
-    def test_compute_burn_profile_keeps_top_quality_and_scales_scope_and_cooldown(self):
-        # 잔여량 적음(18%) -> 모델/에포트는 최상위(high) 유지, 대신 light 범위(1파일·10분·3시간 쿨다운)로 조절
+    def test_compute_burn_profile_keeps_top_quality_and_scales_scope(self):
+        # 잔여량 적음(18%) -> 모델/에포트는 최상위(high) 유지, 대신 light 범위(1파일·10분)로 조절
         p_light = burn_runner.compute_burn_profile(18, five_h_pct=80, pct_per_hour=2.0, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_light["intensity"], "light")
         self.assertEqual(p_light["model"], burn_runner.DEFAULT_BURN_MODEL)
         self.assertEqual(p_light["effort"], "high")
         self.assertEqual(p_light["timeout"], 600)
         self.assertEqual(p_light["max_files"], 1)
-        self.assertEqual(p_light["cooldown_seconds"], 10800)
 
-        # 잔여량 중간(40%) -> 최상위 에포트 유지, medium 범위(3파일·25분·90분 쿨다운)
+        # 잔여량 중간(40%) -> 최상위 에포트 유지, medium 범위(3파일·25분)
         p_med = burn_runner.compute_burn_profile(40, five_h_pct=80, pct_per_hour=2.0, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_med["intensity"], "medium")
         self.assertEqual(p_med["effort"], "high")
         self.assertEqual(p_med["timeout"], 1500)
         self.assertEqual(p_med["max_files"], 3)
-        self.assertEqual(p_med["cooldown_seconds"], 5400)
 
-        # 잔여량 충분(75%, 5h 80%, 3.5%/h) -> 최상위 에포트 유지, heavy 범위(10파일·60분·50분 쿨다운)
+        # 잔여량 충분(75%, 5h 80%, 3.5%/h) -> 최상위 에포트 유지, heavy 범위(10파일·60분)
         p_heavy = burn_runner.compute_burn_profile(75, five_h_pct=80, pct_per_hour=3.5, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_heavy["intensity"], "heavy")
         self.assertEqual(p_heavy["effort"], "high")
         self.assertEqual(p_heavy["timeout"], 3600)
         self.assertEqual(p_heavy["max_files"], 10)
-        self.assertEqual(p_heavy["cooldown_seconds"], 3000)
 
-        # 주간 잔여 충분해도 5시간 한도 낮으면(25%) 에포트는 유지하되 범위·빈도만 light로 축소
+        # 주간 잔여 충분해도 5시간 한도 낮으면(25%) 에포트는 유지하되 범위만 light로 축소
         p_5h_cap = burn_runner.compute_burn_profile(75, five_h_pct=25, pct_per_hour=3.5, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_5h_cap["intensity"], "light")
         self.assertEqual(p_5h_cap["effort"], "high")
         self.assertEqual(p_5h_cap["max_files"], 1)
-        self.assertEqual(p_5h_cap["cooldown_seconds"], 10800)
 
-    def test_burn_cooldown_scales_dynamically_with_remaining_quota(self):
+    def test_no_cooldown_only_lock_and_quota_gate_execution(self):
         now = datetime.datetime(2027, 1, 2, 14, 0, 0, tzinfo=datetime.timezone.utc)
         reset_time = (now + datetime.timedelta(hours=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        # 잔여 40% (medium -> 90분 쿨다운)
         mock_usage = {
             "command": {
                 "data": {
@@ -288,17 +283,21 @@ class TestBurnCondition(unittest.TestCase):
                 }
             }
         }
-        # 60분 경과 -> medium 쿨다운(90분) 내이므로 보류
-        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=60)).isoformat()})
-        ok, reason, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
-        self.assertFalse(ok)
-        self.assertIn("쿨다운", reason)
+        # 직전 실행이 5분 전이어도 락이 없고 쿼터 조건 충족 시 즉시 허용 (쿨다운 없음)
+        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=5)).isoformat()})
+        ok, reason, meta = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["recommended_effort"], "high")
 
-        # 95분 경과 -> medium 쿨다운(90분) 통과하여 실행 가능
-        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=95)).isoformat()})
-        ok2, reason2, meta2 = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
-        self.assertTrue(ok2, reason2)
-        self.assertEqual(meta2["recommended_effort"], "high")
+        # 원자적 락 보유 중이면 즉시 차단
+        locked, lmeta = burn_runner.acquire_burn_lock(owner="active-run")
+        self.assertTrue(locked)
+        try:
+            ok2, reason2, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
+            self.assertFalse(ok2)
+            self.assertIn("이미 실행 중", reason2)
+        finally:
+            burn_runner.release_burn_lock(lmeta["owner"])
 
     def test_recover_stuck_tasks(self):
         import asyncio
@@ -611,17 +610,11 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.assertEqual(meta["weekly_pct"], 55.0)
         self.assertEqual(meta["intensity"], "medium")
 
-        # 쿨다운 내 재실행 차단 (ignore_cooldown=True이면 반복 루프 내부에서 허용)
+        # 직전 실행 직후에도 쿨다운 없이 쿼터 조건 충족 시 허용
         with open(state_file, "w", encoding="utf-8") as f:
-            json.dump({"last_run_at": (now - datetime.timedelta(minutes=15)).isoformat()}, f)
-        ok, reason, _ = self.skill.evaluate_cached_condition(quota_ok, burn_state_file=state_file, now_utc=now)
-        self.assertFalse(ok)
-        self.assertIn("쿨다운", reason)
-
-        ok_loop, _, _ = self.skill.evaluate_cached_condition(
-            quota_ok, burn_state_file=state_file, ignore_cooldown=True, now_utc=now
-        )
-        self.assertTrue(ok_loop)
+            json.dump({"last_run_at": (now - datetime.timedelta(minutes=5)).isoformat()}, f)
+        ok_no_cd, _, _ = self.skill.evaluate_cached_condition(quota_ok, burn_state_file=state_file, now_utc=now)
+        self.assertTrue(ok_no_cd)
 
         ok, _, _ = self.skill.evaluate_cached_condition(None, burn_state_file=state_file, force=True, now_utc=now)
         self.assertTrue(ok)
@@ -639,7 +632,7 @@ class TestTokenBurnSkill(unittest.TestCase):
         with open(lock_file, "w", encoding="utf-8") as f:
             json.dump({"owner": "dead-proc", "pid": 99999999, "acquired_at": 1.0, "max_ttl": 3600}, f)
         ok_stale, _, _ = self.skill.evaluate_cached_condition(
-            quota_ok, burn_state_file=state_file, lock_file=lock_file, ignore_cooldown=True, now_utc=now
+            quota_ok, burn_state_file=state_file, lock_file=lock_file, now_utc=now
         )
         self.assertTrue(ok_stale)
 

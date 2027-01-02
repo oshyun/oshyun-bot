@@ -291,7 +291,6 @@ async def handle_burn_status(_request: web.Request) -> web.Response:
         "intensity": meta.get("intensity"),
         "intensityLabel": meta.get("intensity_label"),
         "maxFiles": meta.get("max_files"),
-        "cooldownMinutes": (int(meta["cooldown_seconds"]) // 60) if isinstance(meta.get("cooldown_seconds"), (int, float)) else None,
         "recommendedModel": meta.get("recommended_model"),
         "recommendedEffort": meta.get("recommended_effort"),
         "isRunning": is_running,
