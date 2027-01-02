@@ -609,7 +609,6 @@ let _slashCommandsLoadedAt = 0;
 let _slashCommandsPromise = null;
 const SLASH_COMMANDS_TTL_MS = 60000;
 let _slashMenuIndex = 0;
-let _slashMenuForceAll = false;
 
 async function fetchSlashCommands(force = false) {
   const now = Date.now();
@@ -634,11 +633,8 @@ async function fetchSlashCommands(force = false) {
   return _slashCommandsPromise;
 }
 
-function getMatchingSlashCommands(typed, forceAll = _slashMenuForceAll) {
+function getMatchingSlashCommands(typed) {
   const s = (typed || '').trimStart();
-  if (forceAll && !s.startsWith('/')) {
-    return _slashCommands.slice();
-  }
   if (!s.startsWith('/') || /\s/.test(s)) return [];
   const q = s.toLowerCase();
   if (q === '/') return _slashCommands.slice();
@@ -659,13 +655,6 @@ function getMatchingSlashCommands(typed, forceAll = _slashMenuForceAll) {
   return prefixMatches.concat(subMatches);
 }
 
-function _setSlashButtonState(isOpen) {
-  const btn = document.getElementById('btn-slash');
-  if (!btn) return;
-  btn.classList.toggle('is-active', Boolean(isOpen));
-  btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-}
-
 function hideSlashCommandMenu() {
   const menu = document.getElementById('slash-command-menu');
   if (menu) {
@@ -673,8 +662,6 @@ function hideSlashCommandMenu() {
     menu.innerHTML = '';
   }
   _slashMenuIndex = 0;
-  _slashMenuForceAll = false;
-  _setSlashButtonState(false);
 }
 
 function _moveChatInputCursorToEnd(input) {
@@ -734,7 +721,6 @@ function _renderSlashCommandMenu(matches) {
     </div>`;
   }).join('');
   menu.style.display = 'flex';
-  _setSlashButtonState(true);
   const activeEl = menu.querySelector('.slash-command-item.active');
   if (activeEl && typeof activeEl.scrollIntoView === 'function') {
     activeEl.scrollIntoView({ block: 'nearest' });
@@ -746,10 +732,6 @@ function updateSlashCommandMenu() {
   const input = document.getElementById('chat-input');
   if (!menu || !input) return;
   const typed = getRawChatInputTypedText(input);
-  const s = (typed || '').trimStart();
-  if (s.startsWith('/') && _slashMenuForceAll) {
-    _slashMenuForceAll = false;
-  }
   const matches = getMatchingSlashCommands(typed);
   if (!matches.length) {
     hideSlashCommandMenu();
@@ -759,35 +741,11 @@ function updateSlashCommandMenu() {
   if (!_slashCommandsLoadedAt || (Date.now() - _slashCommandsLoadedAt) >= SLASH_COMMANDS_TTL_MS) {
     fetchSlashCommands().then(() => {
       const stillMatches = getMatchingSlashCommands(getRawChatInputTypedText(input));
-      if (stillMatches.length && (menu.style.display !== 'none' || getRawChatInputTypedText(input).trimStart().startsWith('/') || _slashMenuForceAll)) {
+      if (stillMatches.length && (menu.style.display !== 'none' || getRawChatInputTypedText(input).trimStart().startsWith('/'))) {
         _renderSlashCommandMenu(stillMatches);
       }
     });
   }
-}
-
-function toggleSlashCommandMenu() {
-  const menu = document.getElementById('slash-command-menu');
-  const input = document.getElementById('chat-input');
-  if (!menu || !input) return;
-  const isOpen = menu.style.display !== 'none' && menu.style.display !== '';
-  if (isOpen) {
-    hideSlashCommandMenu();
-    return;
-  }
-  const raw = getRawChatInputTypedText(input);
-  if (!raw.trim()) {
-    _slashMenuForceAll = false;
-    setChatInputText('/');
-    updateSendButtonState();
-    if (typeof focusChatInput === 'function') focusChatInput();
-    _moveChatInputCursorToEnd(input);
-  } else {
-    _slashMenuForceAll = !raw.trimStart().startsWith('/');
-    if (typeof focusChatInput === 'function') focusChatInput();
-  }
-  _slashMenuIndex = 0;
-  updateSlashCommandMenu();
 }
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -795,7 +753,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     const menu = document.getElementById('slash-command-menu');
     if (!menu || menu.style.display === 'none' || menu.style.display === '') return;
     if (menu.contains(e.target)) return;
-    if (e.target.closest && e.target.closest('#btn-slash, #chat-input')) return;
+    if (e.target.closest && e.target.closest('#chat-input')) return;
     hideSlashCommandMenu();
   });
 }

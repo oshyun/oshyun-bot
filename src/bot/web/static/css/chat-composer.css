@@ -56,7 +56,12 @@
   bottom: calc(100% + 6px);
   max-height: min(320px, 42vh);
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
   background: var(--bg-card, var(--bg));
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -67,12 +72,24 @@
   flex-direction: column;
   gap: 2px;
 }
+.slash-command-menu::-webkit-scrollbar {
+  width: 6px;
+}
+.slash-command-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+.slash-command-menu::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
 .slash-command-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 12px;
   padding: 8px 12px;
+  min-height: 36px;
   border-radius: 8px;
   cursor: pointer;
   color: var(--text);
@@ -130,18 +147,6 @@
   font-size: 12px;
   color: var(--text-3);
   text-align: center;
-}
-.composer .slash-trigger-btn {
-  font-size: 16px;
-  font-weight: 700;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--text-2);
-  flex-shrink: 0;
-}
-.composer .slash-trigger-btn:hover,
-.composer .slash-trigger-btn.is-active {
-  color: var(--accent, #10B981);
-  background: var(--accent-soft);
 }
 .composer {
   max-width: var(--thread-w); margin: 0 auto;

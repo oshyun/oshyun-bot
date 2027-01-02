@@ -137,20 +137,21 @@ class TestSkillsApi(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_frontend_slash_button_and_dynamic_fetch_contract(self) -> None:
+    def test_frontend_slash_popup_scroll_and_dynamic_fetch_contract(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         html = (repo_root / "src/bot/web/static/index.html").read_text(encoding="utf-8")
         js = (repo_root / "src/bot/web/static/js/composer.js").read_text(encoding="utf-8")
         css = (repo_root / "src/bot/web/static/css/chat-composer.css").read_text(encoding="utf-8")
 
-        self.assertIn('id="btn-slash"', html)
-        self.assertIn("toggleSlashCommandMenu()", html)
+        self.assertNotIn('id="btn-slash"', html)
+        self.assertNotIn("toggleSlashCommandMenu", html)
+        self.assertNotIn(".slash-trigger-btn", css)
         self.assertIn("/api/skills", js)
-        self.assertIn("function toggleSlashCommandMenu()", js)
         self.assertIn("function fetchSlashCommands(", js)
         self.assertIn("data-cmd=", js)
-        self.assertIn(".slash-trigger-btn", css)
         self.assertIn("overflow-y: auto;", css)
+        self.assertIn("flex-shrink: 0;", css)
+        self.assertIn("max-height: min(320px, 42vh);", css)
 
 
 if __name__ == "__main__":

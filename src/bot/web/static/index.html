@@ -87,7 +87,7 @@
   <link rel="stylesheet" href="/css/chat.css?v=58">
   <link rel="stylesheet" href="/css/chat-search.css?v=1">
   <link rel="stylesheet" href="/css/a2ui.css?v=5">
-  <link rel="stylesheet" href="/css/chat-composer.css?v=11">
+  <link rel="stylesheet" href="/css/chat-composer.css?v=12">
   <link rel="stylesheet" href="/css/chat-turns.css?v=12">
   <link rel="stylesheet" href="/css/views-modals.css?v=31">
   <link rel="stylesheet" href="/css/responsive.css?v=33">
@@ -540,7 +540,6 @@
                 <button type="button" id="btn-mic" class="icon-btn" aria-label="음성 입력" onpointerdown="event.preventDefault()" onclick="toggleVoiceRecording()" title="음성으로 입력">
                   <svg class="i" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                 </button>
-                <button type="button" id="btn-slash" class="icon-btn slash-trigger-btn" aria-label="스킬·슬래시 커맨드" aria-expanded="false" aria-controls="slash-command-menu" onpointerdown="event.preventDefault()" onclick="toggleSlashCommandMenu()" title="스킬·슬래시 커맨드 (/)">/</button>
                 <div id="chat-input" class="chat-input" contenteditable="true" role="textbox" aria-multiline="true" aria-label="메시지 입력" data-placeholder="무엇이든 물어보세요" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" enterkeyhint="send" onkeydown="handleInputKeyDown(event)" oninput="onChatInput()" onfocus="onChatInputFocusChange(true)" onblur="onChatInputFocusChange(false)"></div>
                 <button type="button" id="btn-send" class="send-btn" onpointerdown="event.preventDefault()" onclick="onSendButtonClick()" title="전송" aria-label="전송" disabled></button>
               </div>
@@ -1933,7 +1932,7 @@
   <script src="/js/a2ui.js?v=6"></script>
   <script src="/js/markdown.js?v=30"></script>
   <script src="/js/image-lightbox.js?v=1"></script>
-  <script src="/js/composer.js?v=47"></script>
+  <script src="/js/composer.js?v=48"></script>
   <script src="/js/prompt-suggestions.js?v=4"></script>
   <script src="/js/rooms-ui.js?v=45"></script>
   <script src="/js/room-config-bar.js?v=1"></script>
