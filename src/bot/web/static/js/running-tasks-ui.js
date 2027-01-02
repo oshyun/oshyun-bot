@@ -121,7 +121,6 @@ function buildRunningTaskInlineCardHtml(opts = {}) {
   const startMs = opts.startedAt || getTaskStartMs(roomId, opts.createdAt);
   const elapsedStr = startMs > 0 ? formatTaskElapsed(startMs) : '0:00';
   const livePreviewHtml = opts.livePreviewHtml || '';
-  const showHint = opts.showHint !== false;
   const dotCls = isQueued ? 'rt-pulse-dot is-queued' : 'rt-pulse-dot';
 
   return `
@@ -142,12 +141,6 @@ function buildRunningTaskInlineCardHtml(opts = {}) {
         <svg class="i rt-inline-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       </div>
       <div class="slot-live-preview-body"${roomId ? ` data-child-room-id="${esc(roomId)}"` : ''}>${livePreviewHtml}</div>
-      ${showHint ? `
-        <div class="rt-inline-hint">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>그동안 다른 얘기 하셔도 돼요</span>
-        </div>
-      ` : ''}
     </div>
   `;
 }

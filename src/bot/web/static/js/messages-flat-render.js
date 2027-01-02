@@ -225,7 +225,6 @@ function _buildPendingSlotSectionDom(pendingItem, room) {
       startedAt: taskStartMs,
       createdAt: info.m && info.m.createdAt,
       livePreviewHtml,
-      showHint: !hasLiveStream,
     });
   } else {
     slotCard.innerHTML = `
