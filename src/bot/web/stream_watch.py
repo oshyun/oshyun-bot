@@ -853,7 +853,8 @@ async def _watch_and_finish_web_job(
     )
 
     async def _on_progress_callback(feed_text: str) -> None:
-        elapsed_seconds = int(time.time() - started_at)
+        now_ts = time.time()
+        elapsed_seconds = int(now_ts - started_at)
         clean_feed = resolve_progress_feed(
             feed_text,
             steps,
@@ -864,6 +865,7 @@ async def _watch_and_finish_web_job(
         _room_live_feeds[room_id] = clean_feed
         if room_id in _room_live_snapshots:
             _room_live_snapshots[room_id]["feed"] = clean_feed
+            _room_live_snapshots[room_id]["lastActivityTime"] = now_ts
         try:
             await current_broadcast({
                 "type": "progress",
@@ -882,7 +884,7 @@ async def _watch_and_finish_web_job(
                     task_id,
                     feed=clean_feed[:200],
                     stepCount=visible_step_count,
-                    lastActivityAt=time.time(),
+                    lastActivityAt=now_ts,
                 )
             except Exception as task_err:
                 logger.debug("[web_jobs] 재부착 태스크 원장 갱신 경고 (task=%s): %s", task_id, task_err)

@@ -713,6 +713,62 @@ async def _recover_startup_placeholders() -> int:
     return fixed_count
 
 
+def _coerce_epoch_sec(raw: Any) -> float | None:
+    """epoch 초(또는 ms) 숫자를 초 단위 float 로 안전 정규화한다."""
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0.0:
+        return None
+    return val / 1000.0 if val > 1e12 else val
+
+
+def _collect_last_activity_time(
+    started_at: float,
+    snap: dict[str, Any] | None,
+    job_rec: dict[str, Any] | None,
+) -> float:
+    """방 소속의 모든 실제 활동 신호(로그·에러로그·트랜스크립트·메모리 스냅샷·태스크 원장) 최신 시각을 수집한다."""
+    last_activity_time = started_at
+
+    if job_rec:
+        for file_key in ("out_file", "err_file"):
+            path = job_rec.get(file_key)
+            if path and os.path.exists(path):
+                try:
+                    last_activity_time = max(last_activity_time, os.path.getmtime(path))
+                except OSError as exc:
+                    logger.debug("[zombie_reaper] %s mtime 조회 실패 (%s): %s", file_key, path, exc)
+
+    session_id = (snap.get("sessionId") if snap else None) or (job_rec.get("session_id") if job_rec else None)
+    if session_id:
+        transcript_path = get_agy_transcript_path(session_id)
+        if transcript_path and os.path.exists(transcript_path):
+            try:
+                last_activity_time = max(last_activity_time, os.path.getmtime(transcript_path))
+            except OSError as exc:
+                logger.debug("[zombie_reaper] transcript mtime 조회 실패 (%s): %s", transcript_path, exc)
+
+    if snap:
+        snap_act = _coerce_epoch_sec(snap.get("lastActivityTime"))
+        if snap_act is not None:
+            last_activity_time = max(last_activity_time, snap_act)
+
+    task_id = (snap.get("taskId") if snap else None) or (job_rec.get("task_id") if job_rec else None)
+    if task_id:
+        try:
+            task_rec = master_tasks.get_task(task_id)
+            if isinstance(task_rec, dict):
+                task_act = _coerce_epoch_sec(task_rec.get("lastActivityAt"))
+                if task_act is not None:
+                    last_activity_time = max(last_activity_time, task_act)
+        except Exception as exc:
+            logger.debug("[zombie_reaper] task lastActivityAt 조회 실패 (task=%s): %s", task_id, exc)
+
+    return last_activity_time
+
+
 def _evaluate_zombie_status(
     room_id: str,
     snap: dict[str, Any] | None,
@@ -723,8 +779,14 @@ def _evaluate_zombie_status(
     now_mono: float,
     max_inactive_seconds: float,
     max_elapsed_seconds: float,
+    max_active_elapsed_seconds: float | None = None,
+    active_progress_window_seconds: float = 180.0,
 ) -> tuple[bool, str, int | None, float, float]:
-    """단일 방의 좀비(프로세스 사망·무응답·최대시간 초과) 여부를 평가한다."""
+    """단일 방의 좀비(프로세스 사망·무응답·최대시간 초과) 여부를 평가한다.
+
+    최근 active_progress_window_seconds 내 실제 활동이 이어지는 정상 장기 작업은
+    max_elapsed_seconds 를 넘더라도 max_active_elapsed_seconds 하드 캡까지 유예한다.
+    """
     pid = (
         _active_agent_pids.get(room_id)
         or (snap.get("pid") if snap else None)
@@ -737,24 +799,7 @@ def _evaluate_zombie_status(
         or now
     )
     wall_elapsed = max(0.0, now - started_at)
-
-    last_activity_time = started_at
-    out_file = job_rec.get("out_file") if job_rec else None
-    if out_file and os.path.exists(out_file):
-        try:
-            last_activity_time = max(last_activity_time, os.path.getmtime(out_file))
-        except OSError as exc:
-            logger.debug("[zombie_reaper] out_file mtime 조회 실패 (%s): %s", out_file, exc)
-
-    session_id = (snap.get("sessionId") if snap else None) or (job_rec.get("session_id") if job_rec else None)
-    if session_id:
-        transcript_path = get_agy_transcript_path(session_id)
-        if transcript_path and os.path.exists(transcript_path):
-            try:
-                last_activity_time = max(last_activity_time, os.path.getmtime(transcript_path))
-            except OSError as exc:
-                logger.debug("[zombie_reaper] transcript mtime 조회 실패 (%s): %s", transcript_path, exc)
-
+    last_activity_time = _collect_last_activity_time(started_at, snap, job_rec)
     wall_inactive = max(0.0, now - last_activity_time)
 
     # wall-clock 점프(NTP 역행/급점프) 방어: monotonic 기준 경과·비활동 추적
@@ -793,7 +838,28 @@ def _evaluate_zombie_status(
         return True, f"{timeout_mins}분 무응답 타임아웃 (최근 비활동 {int(inactive_seconds)}초)", pid, elapsed, inactive_seconds
 
     if max_elapsed_seconds > 0 and elapsed >= max_elapsed_seconds:
-        return True, f"최대 실행 시간 초과 ({int(elapsed)}초 경과)", pid, elapsed, inactive_seconds
+        effective_active_cap = (
+            max(max_elapsed_seconds, float(max_active_elapsed_seconds))
+            if max_active_elapsed_seconds is not None and max_active_elapsed_seconds > 0
+            else max_elapsed_seconds
+        )
+        active_window = (
+            min(active_progress_window_seconds, max_inactive_seconds / 2.0)
+            if max_inactive_seconds > 0
+            else active_progress_window_seconds
+        )
+        is_actively_progressing = active_window > 0 and inactive_seconds < active_window
+        if not is_actively_progressing:
+            return True, f"최대 실행 시간 초과 ({int(elapsed)}초 경과)", pid, elapsed, inactive_seconds
+        if elapsed >= effective_active_cap:
+            return True, f"활성 최대 실행 시간 초과 ({int(elapsed)}초 경과)", pid, elapsed, inactive_seconds
+        logger.debug(
+            "[zombie_reaper] 활성 진행 감지 — 최대 실행 유예: room=%s, elapsed=%.1fs, inactive=%.1fs, active_cap=%.1fs",
+            room_id,
+            elapsed,
+            inactive_seconds,
+            effective_active_cap,
+        )
 
     return False, "", pid, elapsed, inactive_seconds
 
@@ -952,12 +1018,15 @@ async def _reap_single_zombie_room(
 async def reap_zombie_sessions(
     max_inactive_seconds: float = 900.0,
     max_elapsed_seconds: float = 1800.0,
+    *,
+    max_active_elapsed_seconds: float | None = None,
+    active_progress_window_seconds: float = 180.0,
 ) -> list[str]:
     """비정상 종료되거나 타임아웃된 고아(Zombie) 세션을 능동 감지하여 회수(Reap)한다.
 
     1. 프로세스 사망: PID가 기록되었으나 detached_pid_alive(pid)가 False인 경우
-    2. 무응답 타임아웃: 최근 max_inactive_seconds (기본 15분) 동안 스트림/로그/트랜스크립트 갱신이 전혀 없는 경우
-    3. 최대 실행시간 초과: 총 경과 시간이 max_elapsed_seconds (기본 30분)를 초과한 경우
+    2. 무응답 타임아웃: 최근 max_inactive_seconds (기본 15분) 동안 로그/에러로그/트랜스크립트/메모리/태스크 갱신이 없는 경우
+    3. 최대 실행시간 초과: 기본 max_elapsed_seconds (30분) 초과 (단, 최근 활성 진행 중인 정상 장기 작업은 max_active_elapsed_seconds 까지 유예)
     """
     now = time.time()
     now_mono = time.monotonic()
@@ -994,6 +1063,8 @@ async def reap_zombie_sessions(
             now_mono=now_mono,
             max_inactive_seconds=max_inactive_seconds,
             max_elapsed_seconds=max_elapsed_seconds,
+            max_active_elapsed_seconds=max_active_elapsed_seconds,
+            active_progress_window_seconds=active_progress_window_seconds,
         )
         if not is_zombie:
             continue
@@ -1020,13 +1091,21 @@ async def run_zombie_reaper_loop(
     interval: float = 60.0,
     max_inactive_seconds: float = 900.0,
     max_elapsed_seconds: float = 1800.0,
+    max_active_elapsed_seconds: float | None = 3600.0,
+    active_progress_window_seconds: float = 180.0,
 ) -> None:
     """주기적으로 고아 세션을 감지하여 회수하는 백그라운드 루프."""
+    eff_active_cap = (
+        max(max_elapsed_seconds, float(max_active_elapsed_seconds))
+        if max_active_elapsed_seconds is not None and max_active_elapsed_seconds > 0
+        else max_elapsed_seconds
+    )
     logger.info(
-        "[zombie_reaper] 고아 세션 능동 회수 루프 가동 (주기: %.0f초, 무응답 한계: %.0f초, 최대 실행: %.0f초)",
+        "[zombie_reaper] 고아 세션 능동 회수 루프 가동 (주기: %.0f초, 무응답 한계: %.0f초, 최대 실행: %.0f초, 활성 상한: %.0f초)",
         interval,
         max_inactive_seconds,
         max_elapsed_seconds,
+        eff_active_cap,
     )
     while not is_shutting_down():
         try:
@@ -1036,6 +1115,8 @@ async def run_zombie_reaper_loop(
             reaped = await reap_zombie_sessions(
                 max_inactive_seconds=max_inactive_seconds,
                 max_elapsed_seconds=max_elapsed_seconds,
+                max_active_elapsed_seconds=max_active_elapsed_seconds,
+                active_progress_window_seconds=active_progress_window_seconds,
             )
             if reaped:
                 logger.info("[zombie_reaper] 고아 세션 %d건 능동 회수 완료: %s", len(reaped), reaped)

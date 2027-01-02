@@ -285,6 +285,132 @@ class TestZombieSessionReaper(unittest.IsolatedAsyncioTestCase):
         _, kwargs = mock_db.update_message.call_args
         self.assertIn("5분 무응답 타임아웃", kwargs.get("text", ""))
 
+    async def test_live_activity_signals_prevent_false_inactive_reap(self) -> None:
+        """out_file/transcript가 조용해도 snap.lastActivityTime·err_file·task.lastActivityAt이 최신이면 오탐 회수하지 않는다."""
+        import tempfile
+
+        now = time.time()
+        start_ts = now - 1200.0  # 20분 전 시작 (> 900s 무응답 한계)
+
+        # 1) snap["lastActivityTime"] 최신 -> 유지
+        room_snap = "test-room-snap-act"
+        web_execution._room_live_snapshots[room_snap] = {
+            "roomId": room_snap,
+            "pid": 11111,
+            "startTimestamp": start_ts,
+            "startedAt": int(start_ts * 1000),
+            "lastActivityTime": now - 30.0,
+        }
+        web_execution._active_agent_pids[room_snap] = 11111
+
+        # 2) task_rec["lastActivityAt"] 최신 -> 유지
+        room_task = "test-room-task-act"
+        web_execution._room_live_snapshots[room_task] = {
+            "roomId": room_task,
+            "taskId": "mt-live-act",
+            "pid": 22222,
+            "startTimestamp": start_ts,
+            "startedAt": int(start_ts * 1000),
+        }
+        web_execution._active_agent_pids[room_task] = 22222
+
+        # 3) err_file mtime 최신 -> 유지
+        room_err = "test-room-err-act"
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            err_path = tf.name
+        try:
+            os.utime(err_path, (now - 10.0, now - 10.0))
+            web_execution._room_live_snapshots[room_err] = {
+                "roomId": room_err,
+                "pid": 33333,
+                "startTimestamp": start_ts,
+                "startedAt": int(start_ts * 1000),
+            }
+            web_execution._active_agent_pids[room_err] = 33333
+            with patch(
+                "bot.web.execution._load_web_jobs",
+                return_value={"job-err": {"room_id": room_err, "err_file": err_path, "started_at": start_ts}},
+            ), patch("bot.web.execution.detached_pid_alive", return_value=True), patch(
+                "bot.master.master_tasks.get_task",
+                side_effect=lambda tid: {"id": tid, "lastActivityAt": now - 20.0} if tid == "mt-live-act" else None,
+            ):
+                reaped = await web_execution.reap_zombie_sessions(
+                    max_inactive_seconds=900,
+                    max_elapsed_seconds=1800,
+                    max_active_elapsed_seconds=3600,
+                )
+        finally:
+            try:
+                os.unlink(err_path)
+            except OSError:
+                pass
+
+        self.assertEqual(reaped, [])
+        self.assertIn(room_snap, web_execution._room_live_snapshots)
+        self.assertIn(room_task, web_execution._room_live_snapshots)
+        self.assertIn(room_err, web_execution._room_live_snapshots)
+
+    async def test_active_elapsed_grace_and_hard_cap(self) -> None:
+        """활성 진행 중인 장기 작업은 30m(1800s)를 유예받고 60m(3600s) 하드 캡에서는 회수된다."""
+        now = time.time()
+        mock_db = MagicMock()
+        mock_kill = MagicMock()
+
+        # 2000s 경과 + 20s 전 활동 -> 유예 (미회수)
+        room_grace = "test-room-active-grace"
+        web_execution._room_live_snapshots[room_grace] = {
+            "roomId": room_grace,
+            "asstMsgId": 201,
+            "pid": 44444,
+            "startTimestamp": now - 2000.0,
+            "startedAt": int((now - 2000.0) * 1000),
+            "lastActivityTime": now - 20.0,
+        }
+        web_execution._active_agent_pids[room_grace] = 44444
+
+        # 3700s 경과 + 10s 전 활동 -> 하드 캡 초과 (회수)
+        room_cap = "test-room-active-hard-cap"
+        web_execution._room_live_snapshots[room_cap] = {
+            "roomId": room_cap,
+            "asstMsgId": 202,
+            "pid": 55555,
+            "startTimestamp": now - 3700.0,
+            "startedAt": int((now - 3700.0) * 1000),
+            "lastActivityTime": now - 10.0,
+        }
+        web_execution._active_agent_pids[room_cap] = 55555
+
+        # 2000s 경과 + 300s 전 활동 (> 180s 활성 창) -> 즉시 회수
+        room_stale = "test-room-stale-past-elapsed"
+        web_execution._room_live_snapshots[room_stale] = {
+            "roomId": room_stale,
+            "asstMsgId": 203,
+            "pid": 66666,
+            "startTimestamp": now - 2000.0,
+            "startedAt": int((now - 2000.0) * 1000),
+            "lastActivityTime": now - 300.0,
+        }
+        web_execution._active_agent_pids[room_stale] = 66666
+
+        with patch("bot.web.execution._get_mod_attr") as mock_attr, \
+             patch("bot.web.execution.detached_pid_alive", return_value=True):
+            mock_attr.side_effect = lambda name, fb: mock_db if name == "chat_db" else (mock_kill if name == "kill_job" else fb)
+            reaped = await web_execution.reap_zombie_sessions(
+                max_inactive_seconds=900,
+                max_elapsed_seconds=1800,
+                max_active_elapsed_seconds=3600,
+                active_progress_window_seconds=180,
+            )
+
+        self.assertNotIn(room_grace, reaped)
+        self.assertIn(room_grace, web_execution._room_live_snapshots)
+        self.assertIn(room_cap, reaped)
+        self.assertIn(room_stale, reaped)
+
+        texts_by_msg = {c.args[0]: c.kwargs.get("text", "") for c in mock_db.update_message.call_args_list}
+        self.assertIn("활성 최대 실행 시간 초과", texts_by_msg[202])
+        self.assertIn("최대 실행 시간 초과", texts_by_msg[203])
+
 
 if __name__ == "__main__":
     unittest.main()

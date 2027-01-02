@@ -348,7 +348,8 @@ async def _handle_turn_watch_cancelled(rt: _TurnRuntime) -> None:
 def _build_progress_callback(rt: _TurnRuntime) -> Callable[[str], Any]:
     """watch_agent 진행상황 콜백을 생성한다."""
     async def on_progress_callback(progress_feed: str) -> None:
-        elapsed_secs = int(time.time() - rt.start_timestamp)
+        now_ts = time.time()
+        elapsed_secs = int(now_ts - rt.start_timestamp)
         clean_feed = resolve_progress_feed(
             progress_feed,
             rt.collected_steps,
@@ -358,12 +359,13 @@ def _build_progress_callback(rt: _TurnRuntime) -> Callable[[str], Any]:
         visible_step_count = len(rt.collected_steps) if rt.is_dev_task else 0
         _room_live_feeds[rt.room_key] = clean_feed
         rt.live_snapshot["feed"] = clean_feed
+        rt.live_snapshot["lastActivityTime"] = now_ts
         if rt.task_id:
             master_tasks.update_task(
                 rt.task_id,
                 feed=clean_feed,
                 stepCount=visible_step_count,
-                lastActivityAt=time.time(),
+                lastActivityAt=now_ts,
             )
         poke_master_supervisor()
         progress_payload: dict[str, Any] = {
@@ -401,14 +403,16 @@ async def _execute_retry_turn(
     if model_override is not None:
         rt.live_snapshot["model"] = model_override
     visible_feed = feed_msg if rt.is_dev_task else format_simple_loading_feed(feed_msg, is_streaming=False)
+    retry_now_ts = time.time()
     _room_live_feeds[rt.room_key] = visible_feed
     rt.live_snapshot["feed"] = visible_feed
+    rt.live_snapshot["lastActivityTime"] = retry_now_ts
     if rt.task_id:
         master_tasks.update_task(
             rt.task_id,
             feed=visible_feed,
             stepCount=0,
-            lastActivityAt=time.time(),
+            lastActivityAt=retry_now_ts,
         )
     progress_payload: dict[str, Any] = {
         "type": "progress",

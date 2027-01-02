@@ -173,6 +173,8 @@ def create_web_app(static_dir: str | None = None) -> web.Application:
                     interval=float(os.getenv("ZOMBIE_REAPER_INTERVAL", "60.0")),
                     max_inactive_seconds=float(os.getenv("ZOMBIE_MAX_INACTIVE_SECONDS", "900.0")),
                     max_elapsed_seconds=float(os.getenv("ZOMBIE_MAX_ELAPSED_SECONDS", "1800.0")),
+                    max_active_elapsed_seconds=float(os.getenv("ZOMBIE_MAX_ACTIVE_ELAPSED_SECONDS", "3600.0")),
+                    active_progress_window_seconds=float(os.getenv("ZOMBIE_ACTIVE_PROGRESS_WINDOW_SECONDS", "180.0")),
                 )
             )
             web_runtime_state._zombie_reaper_task = _zombie_reaper_task
