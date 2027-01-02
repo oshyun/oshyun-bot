@@ -161,8 +161,10 @@ process.stdout.write(JSON.stringify(out));
             "#thread-slide-panel.is-dragging",
             "touch-action: none;",
             "env(safe-area-inset-top",
+            "min-height: 0;",
         ):
             self.assertIn(token, css)
+        self.assertNotIn("min-height: var(--app-height, 100dvh);", css)
 
         gestures_path = os.path.join(self.static_dir, "js", "gestures.js")
         with open(gestures_path, "r", encoding="utf-8") as f:
@@ -278,6 +280,7 @@ const outcomes = {
   fullDragDownDirectClose: sandbox.evaluateThreadSheetDragOutcome({ wasFullscreen: true, dy: 280, velocityY: 0.1, startHeight: 844, viewportHeight: 844 }),
   fullDragDownSnap: sandbox.evaluateThreadSheetDragOutcome({ wasFullscreen: true, dy: 15, velocityY: 0.05, startHeight: 844, viewportHeight: 844 }),
 };
+const fullImmediateFrame = sandbox.computeThreadSheetDragFrame({ wasFullscreen: true, dy: 12, startHeight: 844, viewportHeight: 844 });
 
 // 2) DOM 터치 시뮬레이션
 sandbox.initThreadSheetDragGesture();
@@ -305,6 +308,17 @@ const upRes = swipe(handle, 195, 200, 195, 90);
 const afterUpFullscreen = panel.classList.contains('is-fullscreen');
 const afterUpOpen = panel.classList.contains('open');
 
+// 2a-2) 전체화면 상태에서 핸들 6px만 아래로 당겨도 즉시 1:1 translate3d 추종
+panel.dispatch('touchstart', { touches: [{ clientX: 195, clientY: 30 }], target: handle });
+panel.dispatch('touchmove', {
+  touches: [{ clientX: 195, clientY: 36 }],
+  cancelable: true,
+  preventDefault: () => {},
+});
+const fullSmallMoveDragging = panel.classList.contains('is-dragging');
+const fullSmallMoveTransform = panel.style.transform;
+panel.dispatch('touchcancel', {});
+
 // 2b) 전체화면에서 핸들 아래로 드래그(중간) -> 일반 시트 복귀 (닫히지 않음)
 const collapseRes = swipe(handle, 195, 40, 195, 130);
 const afterCollapseFullscreen = panel.classList.contains('is-fullscreen');
@@ -329,9 +343,12 @@ const afterBodyDownOpen = panel.classList.contains('open');
 
 process.stdout.write(JSON.stringify({
   outcomes,
+  fullImmediateFrame,
   upRes,
   afterUpFullscreen,
   afterUpOpen,
+  fullSmallMoveDragging,
+  fullSmallMoveTransform,
   collapseRes,
   afterCollapseFullscreen,
   afterCollapseOpen,
@@ -359,11 +376,14 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(data["outcomes"]["fullDragDownCollapse"], "normal")
         self.assertEqual(data["outcomes"]["fullDragDownDirectClose"], "close")
         self.assertEqual(data["outcomes"]["fullDragDownSnap"], "fullscreen")
+        self.assertEqual(data["fullImmediateFrame"]["transform"], "translate3d(0, 12px, 0)")
 
         self.assertTrue(data["upRes"]["wasDragging"])
         self.assertTrue(data["upRes"]["prevented"])
         self.assertTrue(data["afterUpFullscreen"])
         self.assertTrue(data["afterUpOpen"])
+        self.assertTrue(data["fullSmallMoveDragging"])
+        self.assertEqual(data["fullSmallMoveTransform"], "translate3d(0, 6px, 0)")
 
         self.assertTrue(data["collapseRes"]["wasDragging"])
         self.assertFalse(data["afterCollapseFullscreen"])

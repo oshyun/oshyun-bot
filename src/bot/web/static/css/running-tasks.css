@@ -349,7 +349,7 @@
   #thread-slide-panel.is-fullscreen {
     height: var(--app-height, 100dvh);
     max-height: var(--app-height, 100dvh);
-    min-height: var(--app-height, 100dvh);
+    min-height: 0;
     border-top: none;
     border-radius: 0;
     padding-top: env(safe-area-inset-top, 0px);

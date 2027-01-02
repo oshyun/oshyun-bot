@@ -391,6 +391,8 @@ function closeThreadPanel(options = {}) {
 }
 
 // ─── 태스크 상세 바텀 시트 드래그 제스처 (아래로 닫기 · 위로 전체화면 확장) ───
+const THREAD_SHEET_HANDLE_DEADZONE_PX = 2;
+const THREAD_SHEET_HEADER_DEADZONE_PX = 6;
 const THREAD_SHEET_DRAG_DEADZONE_PX = 8;
 const THREAD_SHEET_DRAG_ANGLE_RATIO = 1.2;
 
@@ -447,26 +449,13 @@ function computeThreadSheetDragFrame({ wasFullscreen, dy, startHeight, viewportH
     };
   }
 
-  const collapseSpan = Math.max(80, vh - normalMaxHeight);
-  if (dy <= collapseSpan) {
-    const nextH = Math.max(Math.round(normalMaxHeight), Math.round(vh - dy));
-    const ratio = Math.max(0, Math.min(1, dy / collapseSpan));
-    const radius = Math.round(22 * ratio);
-    return {
-      transform: 'translate3d(0, 0, 0)',
-      height: `${nextH}px`,
-      maxHeight: `${nextH}px`,
-      borderRadius: `${radius}px ${radius}px 0 0`,
-    };
-  }
-
-  const extraY = Math.round(dy - collapseSpan);
-  const normalH = Math.round(normalMaxHeight);
+  const radiusRatio = Math.max(0, Math.min(1, dy / 48));
+  const radius = Math.round(22 * radiusRatio);
   return {
-    transform: `translate3d(0, ${extraY}px, 0)`,
-    height: `${normalH}px`,
-    maxHeight: `${normalH}px`,
-    borderRadius: '22px 22px 0 0',
+    transform: `translate3d(0, ${Math.round(dy)}px, 0)`,
+    height: `${vh}px`,
+    maxHeight: `${vh}px`,
+    borderRadius: `${radius}px ${radius}px 0 0`,
   };
 }
 
@@ -495,9 +484,9 @@ function evaluateThreadSheetDragOutcome({ wasFullscreen, dy, velocityY, startHei
   if (dy > 0) {
     const collapseSpan = Math.max(80, vh - normalMaxHeight);
     const directCloseThreshold = collapseSpan + Math.min(120, Math.max(72, normalMaxHeight * 0.22));
-    if (dy >= directCloseThreshold || (dy >= collapseSpan + 40 && vy >= 0.65)) return 'close';
-    const collapseThreshold = Math.min(72, Math.max(44, collapseSpan * 0.35));
-    if (dy >= collapseThreshold || (dy >= 28 && vy >= 0.45)) return 'normal';
+    if (dy >= directCloseThreshold || (dy >= collapseSpan + 36 && vy >= 0.65)) return 'close';
+    const collapseThreshold = Math.min(64, Math.max(40, collapseSpan * 0.35));
+    if (dy >= collapseThreshold || (dy >= 24 && vy >= 0.4)) return 'normal';
     return 'fullscreen';
   }
   return 'fullscreen';
@@ -527,6 +516,7 @@ function initThreadSheetDragGesture() {
   let eligible = false;
   let isDragging = false;
   let axisLock = null; // null | 'x' | 'y'
+  let startedInHandle = false;
   let startedInBody = false;
   let bodyCanScroll = false;
   let wasFullscreen = false;
@@ -612,6 +602,7 @@ function initThreadSheetDragGesture() {
       return false;
     }
 
+    startedInHandle = inHandle;
     startedInBody = inBody;
     bodyCanScroll = Boolean(bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 2);
     wasFullscreen = panel.classList.contains('is-fullscreen');
@@ -634,12 +625,15 @@ function initThreadSheetDragGesture() {
     const absDy = Math.abs(dy);
 
     if (!axisLock) {
-      if (absDx >= THREAD_SHEET_DRAG_DEADZONE_PX && absDx > absDy * 1.15) {
+      const deadzone = startedInHandle
+        ? THREAD_SHEET_HANDLE_DEADZONE_PX
+        : (startedInBody ? THREAD_SHEET_DRAG_DEADZONE_PX : THREAD_SHEET_HEADER_DEADZONE_PX);
+      if (!startedInHandle && absDx >= THREAD_SHEET_DRAG_DEADZONE_PX && absDx > absDy * 1.15) {
         axisLock = 'x';
         eligible = false;
         return;
       }
-      if (absDy >= THREAD_SHEET_DRAG_DEADZONE_PX && absDy > absDx * THREAD_SHEET_DRAG_ANGLE_RATIO) {
+      if (absDy >= deadzone && (startedInHandle ? absDy >= absDx : absDy > absDx * THREAD_SHEET_DRAG_ANGLE_RATIO)) {
         if (startedInBody) {
           if (bodyEl && bodyEl.scrollTop > 1) {
             eligible = false;
