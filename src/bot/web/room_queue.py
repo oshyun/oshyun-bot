@@ -22,9 +22,28 @@ import bot.master.master_tasks as master_tasks
 
 
 
-from bot.web.runtime_state import CORE_ORCHESTRATOR_ROOM_ID, _active_agent_pids, _active_watch_tasks, _get_mod_attr, _room_live_feeds, _room_live_snapshots, _room_queues, _room_session_ids, _room_workers, _steered_rooms, _user_cancelled_rooms, broadcast_ws_json, clear_room_live_runtime, mark_job_cancelled, poke_master_supervisor
+from bot.web.runtime_state import (
+    CORE_ORCHESTRATOR_ROOM_ID,
+    _active_agent_pids,
+    _active_watch_tasks,
+    _get_mod_attr,
+    _room_live_feeds,
+    _room_live_snapshots,
+    _room_queues,
+    _room_session_ids,
+    _room_workers,
+    _steered_rooms,
+    _user_cancelled_rooms,
+    broadcast_ws_json,
+    clear_room_live_runtime,
+    is_shutting_down,
+    mark_job_cancelled,
+    poke_master_supervisor,
+)
 
 _room_queue_locks: dict[str, asyncio.Lock] = {}
+_draining_watch_tasks: dict[str, asyncio.Task[Any]] = {}
+_DRAINING_TASK_TIMEOUT_SECONDS = 2.0
 
 _NEGATED_STEER_RE = re.compile(
     r"(?:취소|중단|멈추|바꾸|끄|정지)하지\s*말|don['’]?t\s+(?:stop|cancel|abort)|do\s+not\s+(?:stop|cancel|abort)",
@@ -51,8 +70,96 @@ def _mark_room_failed_in_db(room_key: str) -> None:
         _cdb = _get_mod_attr("chat_db", _chat_db_mod)
         if _cdb and hasattr(_cdb, "update_room_status"):
             _cdb.update_room_status(room_key, "failed", active_job_id=None, run_updated_at=time.time())
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[room_queue] 방(%s) failed 상태 DB 갱신 경고: %s", room_key, exc)
+
+
+def _track_draining_task(room_key: str, task: asyncio.Task[Any]) -> None:
+    """취소 신호가 전달된 기존 watch 태스크가 정리를 마칠 때까지 새 턴 시작과 겹치지 않게 추적한다."""
+    if task.done():
+        return
+    _draining_watch_tasks[room_key] = task
+
+    def _on_done(done_task: asyncio.Task[Any], rk: str = room_key) -> None:
+        if _draining_watch_tasks.get(rk) is done_task:
+            _draining_watch_tasks.pop(rk, None)
+
+    try:
+        task.add_done_callback(_on_done)
+    except Exception as exc:
+        logger.debug("[room_queue] draining 태스크 콜백 등록 생략 (room=%s): %s", room_key, exc)
+
+
+def _cancel_task_and_slot(
+    task_id: str | None,
+    room_key: str,
+    *,
+    reason: str,
+    status: str = "cancelled",
+) -> None:
+    """태스크 원장과 발주처 슬롯 메시지를 취소/전환 상태로 안전하게 영속화한다."""
+    if not task_id:
+        return
+    try:
+        from bot.web.agent_reporting import cancel_slot_message_for_task
+
+        if status == "cancelled":
+            cancel_slot_message_for_task(task_id, room_key, reason=reason)
+        else:
+            cancel_slot_message_for_task(task_id, room_key, reason=reason, status=status)
+    except Exception as exc:
+        logger.debug("[room_queue] 슬롯 취소 폴백 -> master_tasks 직접 갱신 (task=%s): %s", task_id, exc)
+        fields: dict[str, Any] = {
+            "status": status,
+            "user_confirmed": True,
+            "reviewed": True,
+            "error": reason,
+            "finishedAt": time.time(),
+        }
+        if status != "superseded":
+            fields["user_cancelled"] = True
+        try:
+            master_tasks.update_task(task_id, **fields)
+        except Exception as task_exc:
+            logger.debug("[room_queue] 태스크(%s) 상태 폴백 갱신 경고: %s", task_id, task_exc)
+
+
+def _cleanup_orphan_web_jobs(
+    room_key: str,
+    *,
+    kill_job_fn: Any,
+    skip_pid: int | None = None,
+    skip_task_id: str | None = None,
+    reason: str = "사용자에 의해 작업이 취소되었습니다.",
+    status: str = "cancelled",
+) -> bool:
+    """watch_task 가 없는 상태에서 web_jobs.json 에 남아있는 고아/재부착 직전 프로세스·슬롯을 정리한다."""
+    cleaned = False
+    try:
+        from bot.web.job_recovery import _load_web_jobs, _remove_web_job
+
+        load_jobs_fn = _get_mod_attr("_load_web_jobs", _load_web_jobs)
+        remove_job_fn = _get_mod_attr("_remove_web_job", _remove_web_job)
+        jobs_data = load_jobs_fn()
+        if not isinstance(jobs_data, dict):
+            return False
+        for jid, jrec in list(jobs_data.items()):
+            if not isinstance(jrec, dict):
+                continue
+            if str(jrec.get("room_id") or "").strip() != room_key:
+                continue
+            j_pid = jrec.get("pid")
+            if j_pid and j_pid != skip_pid:
+                kill_job_fn(j_pid)
+                cleaned = True
+            j_tid = jrec.get("task_id")
+            if j_tid and j_tid != skip_task_id:
+                _cancel_task_and_slot(str(j_tid), room_key, reason=reason, status=status)
+            remove_job_fn(jid)
+            cleaned = True
+    except Exception as exc:
+        logger.debug("[room_queue] 고아 web_jobs 정리 경고 (room=%s): %s", room_key, exc)
+    return cleaned
 
 
 def _get_room_queue_lock(room_key: str) -> asyncio.Lock:
@@ -100,6 +207,72 @@ def resolve_dispatch_delivery_mode(
 
 
 
+def _cancel_active_turn_for_room(
+    r_key: str,
+    *,
+    kill_job_fn: Any,
+    clear_queue: bool = True,
+    reason: str = "사용자에 의해 작업이 취소되었습니다.",
+) -> bool:
+    """단일 대화방의 실행 중 에이전트(및 선택적으로 대기열)를 중단하고 런타임·원장·고아 작업을 정리한다."""
+    was_running = False
+    if clear_queue:
+        q = _room_queues.get(r_key)
+        if q is not None:
+            while not q.empty():
+                try:
+                    item = q.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                try:
+                    fut = item.get("result_future") if isinstance(item, dict) else None
+                    if fut is not None and not fut.done():
+                        fut.set_exception(asyncio.CancelledError("작업이 취소되었습니다."))
+                    queued_tid = item.get("task_id") if isinstance(item, dict) else None
+                    if queued_tid:
+                        _cancel_task_and_slot(str(queued_tid), r_key, reason="대기열에서 취소됨")
+                    was_running = True
+                finally:
+                    q.task_done()
+
+    snap = _room_live_snapshots.get(r_key)
+    snap_tid = snap.get("taskId") if isinstance(snap, dict) else None
+    snap_jid = str(snap.get("jobId") or "").strip() if isinstance(snap, dict) else ""
+    if snap_tid:
+        _cancel_task_and_slot(str(snap_tid), r_key, reason=reason)
+
+    pid = _active_agent_pids.pop(r_key, None)
+    if pid is not None:
+        kill_job_fn(pid)
+        was_running = True
+    task = _active_watch_tasks.pop(r_key, None)
+    has_live_task = task is not None and not task.done()
+    if has_live_task:
+        mark_job_cancelled(snap_jid or None, "user_cancel", room_key=r_key)
+        _track_draining_task(r_key, task)
+        task.cancel()
+        was_running = True
+    else:
+        # 실행 중인 watch_task가 없으면 후속 새 턴을 오염시킬 수 있는 stale 취소 플래그를 남기지 않는다.
+        _user_cancelled_rooms.discard(r_key)
+    _room_live_feeds.pop(r_key, None)
+    if _room_live_snapshots.pop(r_key, None) is not None:
+        was_running = True
+
+    if not has_live_task:
+        _mark_room_failed_in_db(r_key)
+        if _cleanup_orphan_web_jobs(
+            r_key,
+            kill_job_fn=kill_job_fn,
+            skip_pid=pid,
+            skip_task_id=str(snap_tid) if snap_tid else None,
+            reason=reason,
+            status="cancelled",
+        ):
+            was_running = True
+    return was_running
+
+
 def cancel_active_run(target_room_id: str | None = None) -> bool:
     """특정 대화방(또는 전체 대화방)의 진행 중 에이전트 프로세스 및 대기열을 즉시 중단한다."""
     was_running = False
@@ -115,100 +288,8 @@ def cancel_active_run(target_room_id: str | None = None) -> bool:
         )
     kill_job_fn = _get_mod_attr("kill_job", kill_job)
     for r_key in target_keys:
-        q = _room_queues.get(r_key)
-        if q is not None:
-            while not q.empty():
-                try:
-                    item = q.get_nowait()
-                    fut = item.get("result_future") if isinstance(item, dict) else None
-                    if fut is not None and not fut.done():
-                        fut.set_exception(asyncio.CancelledError("작업이 취소되었습니다."))
-                    queued_tid = item.get("task_id") if isinstance(item, dict) else None
-                    if queued_tid:
-                        try:
-                            from bot.web.agent_reporting import cancel_slot_message_for_task
-                            cancel_slot_message_for_task(queued_tid, r_key, reason="대기열에서 취소됨")
-                        except Exception:
-                            master_tasks.update_task(
-                                queued_tid,
-                                status="cancelled",
-                                user_cancelled=True,
-                                user_confirmed=True,
-                                reviewed=True,
-                                error="대기열에서 취소됨",
-                                finishedAt=time.time(),
-                            )
-                    q.task_done()
-                    was_running = True
-                except Exception:
-                    break
-
-        snap = _room_live_snapshots.get(r_key)
-        snap_tid = snap.get("taskId") if isinstance(snap, dict) else None
-        snap_jid = str(snap.get("jobId") or "").strip() if isinstance(snap, dict) else ""
-        if snap_tid:
-            try:
-                from bot.web.agent_reporting import cancel_slot_message_for_task
-                cancel_slot_message_for_task(snap_tid, r_key, reason="사용자에 의해 작업이 취소되었습니다.")
-            except Exception:
-                master_tasks.update_task(
-                    snap_tid,
-                    status="cancelled",
-                    user_cancelled=True,
-                    user_confirmed=True,
-                    reviewed=True,
-                    error="사용자에 의해 작업이 취소되었습니다.",
-                    finishedAt=time.time(),
-                )
-
-        pid = _active_agent_pids.pop(r_key, None)
-        if pid is not None:
-            kill_job_fn(pid)
+        if _cancel_active_turn_for_room(r_key, kill_job_fn=kill_job_fn, clear_queue=True):
             was_running = True
-        task = _active_watch_tasks.pop(r_key, None)
-        has_live_task = task is not None and not task.done()
-        if has_live_task:
-            mark_job_cancelled(snap_jid or None, "user_cancel", room_key=r_key)
-            task.cancel()
-            was_running = True
-        else:
-            # 실행 중인 watch_task가 없으면 후속 새 턴을 오염시킬 수 있는 stale 취소 플래그를 남기지 않는다.
-            _user_cancelled_rooms.discard(r_key)
-        _room_live_feeds.pop(r_key, None)
-        if _room_live_snapshots.pop(r_key, None) is not None:
-            was_running = True
-
-        # watch_task 가 없으나 web_jobs.json 에 남아있는 고아/재부착 직전 프로세스도 함께 종료 정리
-        if not has_live_task:
-            _mark_room_failed_in_db(r_key)
-            try:
-                from bot.web.job_recovery import _load_web_jobs, _remove_web_job
-                load_jobs_fn = _get_mod_attr("_load_web_jobs", _load_web_jobs)
-                remove_job_fn = _get_mod_attr("_remove_web_job", _remove_web_job)
-                jobs_data = load_jobs_fn()
-                for jid, jrec in list(jobs_data.items()):
-                    if not isinstance(jrec, dict):
-                        continue
-                    if str(jrec.get("room_id") or "").strip() == r_key:
-                        j_pid = jrec.get("pid")
-                        if j_pid and j_pid != pid:
-                            kill_job_fn(j_pid)
-                            was_running = True
-                        j_tid = jrec.get("task_id")
-                        if j_tid and j_tid != snap_tid:
-                            master_tasks.update_task(
-                                j_tid,
-                                status="cancelled",
-                                user_cancelled=True,
-                                user_confirmed=True,
-                                reviewed=True,
-                                error="사용자에 의해 작업이 취소되었습니다.",
-                                finishedAt=time.time(),
-                            )
-                        remove_job_fn(jid)
-                        was_running = True
-            except Exception:
-                pass
     if was_running:
         poke_master_supervisor()
     return was_running
@@ -319,32 +400,103 @@ def interrupt_active_run_for_steer(
     snap_tid = snap.get("taskId") if isinstance(snap, dict) else None
     snap_jid = str(snap.get("jobId") or "").strip() if isinstance(snap, dict) else ""
     if snap_tid:
-        try:
-            from bot.web.agent_reporting import cancel_slot_message_for_task
-            cancel_slot_message_for_task(snap_tid, r_key, reason=reason, status="superseded")
-        except Exception:
-            master_tasks.update_task(
-                snap_tid,
-                status="superseded",
-                user_confirmed=True,
-                reviewed=True,
-                error=reason,
-                finishedAt=time.time(),
-            )
+        _cancel_task_and_slot(str(snap_tid), r_key, reason=reason, status="superseded")
 
+    kill_job_fn = _get_mod_attr("kill_job", kill_job)
     pid = _active_agent_pids.pop(r_key, None)
     if pid is not None:
-        kill_job_fn = _get_mod_attr("kill_job", kill_job)
         kill_job_fn(pid)
     task = _active_watch_tasks.pop(r_key, None)
-    if task is not None and not task.done():
+    has_live_task = task is not None and not task.done()
+    if has_live_task:
         mark_job_cancelled(snap_jid or None, "steer", room_key=r_key)
+        _track_draining_task(r_key, task)
         task.cancel()
     else:
         _steered_rooms.discard(r_key)
     _room_live_feeds.pop(r_key, None)
     _room_live_snapshots.pop(r_key, None)
+    if not has_live_task:
+        _cleanup_orphan_web_jobs(
+            r_key,
+            kill_job_fn=kill_job_fn,
+            skip_pid=pid,
+            skip_task_id=str(snap_tid) if snap_tid else None,
+            reason=reason,
+            status="superseded",
+        )
     return snap_tid
+
+
+async def _await_pending_room_task(r_key: str) -> None:
+    """기존 실행 중이거나 취소 정리 중인 비-워커 watch 태스크가 종료될 때까지 안전하게 대기한다."""
+    existing_watch = _active_watch_tasks.get(r_key)
+    if existing_watch is not None and not existing_watch.done():
+        try:
+            await asyncio.shield(existing_watch)
+        except asyncio.CancelledError:
+            if not existing_watch.done() or is_shutting_down():
+                raise
+        except Exception as exc:
+            logger.debug("[room_queue] 기존 watch 태스크 대기 중 예외 무시 (room=%s): %s", r_key, exc)
+
+    draining = _draining_watch_tasks.get(r_key)
+    if draining is not None:
+        if draining.done():
+            _draining_watch_tasks.pop(r_key, None)
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(draining), timeout=_DRAINING_TASK_TIMEOUT_SECONDS)
+        except asyncio.CancelledError:
+            if not draining.done() or is_shutting_down():
+                raise
+        except asyncio.TimeoutError:
+            logger.warning("[room_queue] 취소 정리 태스크 대기 타임아웃 (room=%s)", r_key)
+        except Exception as exc:
+            logger.debug("[room_queue] 취소 정리 태스크 예외 무시 (room=%s): %s", r_key, exc)
+        finally:
+            if _draining_watch_tasks.get(r_key) is draining and draining.done():
+                _draining_watch_tasks.pop(r_key, None)
+
+
+def _preempt_master_patrol_if_needed(room_key: str) -> None:
+    """코어 방에 일반 요청 도착 시 대기·실행 중인 배경 점검(patrol)만 양보 취소하고 비-점검 대기열은 보존한다."""
+    patrol_cancel_reason = "사용자 요청으로 배경 점검이 양보(취소)되었습니다."
+    q_existing = _room_queues.get(room_key)
+    if q_existing is not None and not q_existing.empty():
+        preserved: list[Any] = []
+        while not q_existing.empty():
+            try:
+                item_peek = q_existing.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            try:
+                if isinstance(item_peek, dict) and item_peek.get("channel") == MASTER_PATROL_CHANNEL:
+                    p_fut = item_peek.get("result_future")
+                    if p_fut is not None and not p_fut.done():
+                        p_fut.set_exception(asyncio.CancelledError(patrol_cancel_reason))
+                    p_tid = item_peek.get("task_id")
+                    if p_tid:
+                        _cancel_task_and_slot(str(p_tid), room_key, reason=patrol_cancel_reason)
+                else:
+                    preserved.append(item_peek)
+            finally:
+                q_existing.task_done()
+        for p_item in preserved:
+            q_existing.put_nowait(p_item)
+
+    cur_snap = _room_live_snapshots.get(room_key)
+    if isinstance(cur_snap, dict) and cur_snap.get("channel") == MASTER_PATROL_CHANNEL:
+        logger.info("[orchestrator] 사용자 요청 도착 — 실행 중인 배경 정기 점검 턴을 즉시 양보(선점)합니다.")
+        kill_job_fn = _get_mod_attr("kill_job", kill_job)
+        if _cancel_active_turn_for_room(
+            room_key,
+            kill_job_fn=kill_job_fn,
+            clear_queue=False,
+            reason=patrol_cancel_reason,
+        ):
+            poke_master_supervisor()
+
 
 async def run_room_worker(r_key: str) -> None:
     from bot.web.turn_execution import execute_chat_turn  # 순환 import 회피 지연 임포트
@@ -353,16 +505,15 @@ async def run_room_worker(r_key: str) -> None:
     if q is None:
         return
     try:
-        while True:
-            existing_watch = _active_watch_tasks.get(r_key)
-            if existing_watch is not None and not existing_watch.done():
-                try:
-                    await asyncio.shield(existing_watch)
-                except (asyncio.CancelledError, Exception):
-                    pass
+        while not is_shutting_down():
+            await _await_pending_room_task(r_key)
+            if is_shutting_down():
+                break
             item = await q.get()
             fut: asyncio.Future | None = item.get("result_future")
             try:
+                if _draining_watch_tasks.get(r_key) is not None:
+                    await _await_pending_room_task(r_key)
                 effective_is_new_session = bool(item.get("is_new_session", False))
                 if effective_is_new_session and item.get("channel", "web") == "web" and r_key != "__default__":
                     try:
@@ -370,8 +521,8 @@ async def run_room_worker(r_key: str) -> None:
                         existing_msgs = _chat_db_mod.get_messages(r_key, limit=1)
                         if existing_msgs:
                             effective_is_new_session = False
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("[room_queue] 기존 메시지 조회 생략 (room=%s): %s", r_key, exc)
                 effective_session_id = None if effective_is_new_session else (
                     _room_session_ids.get(r_key) or item.get("client_session_id")
                 )
@@ -404,12 +555,24 @@ async def run_room_worker(r_key: str) -> None:
                 )
                 _active_watch_tasks[r_key] = turn_task
                 try:
-                    turn_result = await turn_task
+                    turn_result = await asyncio.shield(turn_task)
                     if fut is not None and not fut.done():
                         fut.set_result(turn_result)
                 except asyncio.CancelledError:
+                    if not turn_task.done():
+                        # 워커 자체가 취소됨(종료/detach 등): 내부 턴에도 취소를 전파하고 워커를 종료한다.
+                        turn_task.cancel()
+                        try:
+                            await turn_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+                        if fut is not None and not fut.done():
+                            fut.set_exception(asyncio.CancelledError("작업이 취소되었습니다."))
+                        raise
                     if fut is not None and not fut.done():
                         fut.set_exception(asyncio.CancelledError("작업이 취소되었습니다."))
+                    if is_shutting_down():
+                        raise
                 except Exception as turn_err:
                     logger.exception("[voice-web] 턴 실행 오류: %s", turn_err)
                     clear_room_live_runtime(r_key, task=turn_task)
@@ -425,8 +588,8 @@ async def run_room_worker(r_key: str) -> None:
                             _status_fn = _get_mod_attr("build_status_payload", None)
                             if _status_fn:
                                 await _bcast(_status_fn())
-                    except Exception:
-                        pass
+                    except Exception as bcast_err:
+                        logger.debug("[room_queue] 오류 상태 브로드캐스트 경고 (room=%s): %s", r_key, bcast_err)
                     if fut is not None and not fut.done():
                         fut.set_exception(turn_err)
                 finally:
@@ -436,7 +599,8 @@ async def run_room_worker(r_key: str) -> None:
     except asyncio.CancelledError:
         pass
     finally:
-        _room_workers.pop(r_key, None)
+        if _room_workers.get(r_key) is asyncio.current_task():
+            _room_workers.pop(r_key, None)
 
 def is_room_busy(room_id: str | None) -> bool:
     """해당 대화방이 현재 턴을 실행 중이거나 대기열에 보류 중인 턴이 있는지 반환한다."""
@@ -496,28 +660,7 @@ async def enqueue_room_turn(
         if record_room_activity is not None:
             record_room_activity(room_key)
         if room_key == CORE_ORCHESTRATOR_ROOM_ID and channel != MASTER_PATROL_CHANNEL:
-            q_existing = _room_queues.get(room_key)
-            if q_existing is not None and not q_existing.empty():
-                preserved = []
-                while not q_existing.empty():
-                    try:
-                        item_peek = q_existing.get_nowait()
-                        if item_peek.get("channel") == MASTER_PATROL_CHANNEL:
-                            p_fut = item_peek.get("result_future")
-                            if p_fut is not None and not p_fut.done():
-                                p_fut.set_exception(asyncio.CancelledError("사용자 요청으로 배경 점검이 양보(취소)되었습니다."))
-                            q_existing.task_done()
-                        else:
-                            preserved.append(item_peek)
-                    except Exception:
-                        break
-                for p_item in preserved:
-                    q_existing.put_nowait(p_item)
-
-            cur_snap = _room_live_snapshots.get(room_key)
-            if cur_snap and cur_snap.get("channel") == MASTER_PATROL_CHANNEL:
-                logger.info("[orchestrator] 사용자 요청 도착 — 실행 중인 배경 정기 점검 턴을 즉시 양보(선점)합니다.")
-                cancel_active_run(room_key)
+            _preempt_master_patrol_if_needed(room_key)
 
         if room_key not in _room_queues:
             _room_queues[room_key] = asyncio.Queue()
@@ -558,52 +701,64 @@ async def enqueue_room_turn(
         }
 
         current_broadcast = _get_mod_attr("broadcast_ws_json", broadcast_ws_json)
-        if resolved_mode == "steer" and is_already_running:
-            superseded_task_id = interrupt_active_run_for_steer(room_key)
-            preserved_items = []
-            while not q.empty():
-                try:
-                    preserved_items.append(q.get_nowait())
-                    q.task_done()
-                except Exception:
-                    break
-            await q.put(queue_item)
-            for p_item in preserved_items:
-                await q.put(p_item)
+        enqueued = False
+        try:
+            if resolved_mode == "steer" and is_already_running:
+                superseded_task_id = interrupt_active_run_for_steer(room_key)
+                preserved_items = []
+                while not q.empty():
+                    try:
+                        preserved_items.append(q.get_nowait())
+                        q.task_done()
+                    except asyncio.QueueEmpty:
+                        break
+                await q.put(queue_item)
+                enqueued = True
+                for p_item in preserved_items:
+                    await q.put(p_item)
 
-            steered_payload: dict[str, Any] = {
-                "type": "steered",
-                "roomId": room_id,
-                "supersededTaskId": superseded_task_id,
-                "taskId": task_id,
-                "text": user_text,
-                "channel": channel,
-                "clientMsgId": resolved_client_msg_id,
-                "userMsgId": user_msg_id,
-                "createdAt": queue_item["queued_at"],
-                **build_superseded_slot_fields(superseded_task_id),
-            }
-            await current_broadcast(steered_payload)
-        else:
-            await q.put(queue_item)
-            if is_already_running:
-                await current_broadcast(
-                    {
-                        "type": "queued",
+                if current_broadcast:
+                    steered_payload: dict[str, Any] = {
+                        "type": "steered",
                         "roomId": room_id,
+                        "supersededTaskId": superseded_task_id,
+                        "taskId": task_id,
                         "text": user_text,
                         "channel": channel,
                         "clientMsgId": resolved_client_msg_id,
                         "userMsgId": user_msg_id,
-                        "queueSize": q.qsize(),
-                        "position": q.qsize(),
                         "createdAt": queue_item["queued_at"],
+                        **build_superseded_slot_fields(superseded_task_id),
                     }
-                )
-
-        worker = _room_workers.get(room_key)
-        if worker is None or worker.done():
-            _room_workers[room_key] = asyncio.create_task(run_room_worker(room_key))
+                    try:
+                        await current_broadcast(steered_payload)
+                    except Exception as bcast_err:
+                        logger.warning("[room_queue] steered 이벤트 브로드캐스트 실패 (room=%s): %s", room_key, bcast_err)
+            else:
+                await q.put(queue_item)
+                enqueued = True
+                if is_already_running and current_broadcast:
+                    try:
+                        await current_broadcast(
+                            {
+                                "type": "queued",
+                                "roomId": room_id,
+                                "text": user_text,
+                                "channel": channel,
+                                "clientMsgId": resolved_client_msg_id,
+                                "userMsgId": user_msg_id,
+                                "queueSize": q.qsize(),
+                                "position": q.qsize(),
+                                "createdAt": queue_item["queued_at"],
+                            }
+                        )
+                    except Exception as bcast_err:
+                        logger.warning("[room_queue] queued 이벤트 브로드캐스트 실패 (room=%s): %s", room_key, bcast_err)
+        finally:
+            if enqueued:
+                worker = _room_workers.get(room_key)
+                if worker is None or worker.done():
+                    _room_workers[room_key] = asyncio.create_task(run_room_worker(room_key))
 
     return {
         "already_running": is_already_running,
