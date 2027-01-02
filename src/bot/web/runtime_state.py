@@ -16,7 +16,9 @@ stale-None 타이밍 함정 회피). web_execution facade 의 __setattr__ 전달
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import math
 import os
 import sys
 import time
@@ -67,6 +69,39 @@ def _is_orchestrator_room_id(room_id: str | None) -> bool:
         return False
 
 
+def _resolve_direct_parent_agent(
+    room_id: str,
+    chat_db: Any,
+    master_tasks: Any,
+) -> str:
+    """room_id 의 직계 부모 에이전트 ID를 DB·태스크·에이전트 설정 순으로 조회한다."""
+    if chat_db is not None:
+        try:
+            room_rec = chat_db.get_room(room_id)
+            if isinstance(room_rec, dict):
+                parent = str(room_rec.get("parentAgentId") or room_rec.get("parent_agent_id") or "").strip()
+                if parent:
+                    return parent
+        except Exception as exc:
+            logger.debug("[runtime_state] 룸 부모 조회 실패 (%s): %s", room_id, exc)
+    if master_tasks is not None and hasattr(master_tasks, "get_task_by_room"):
+        try:
+            task_rec = master_tasks.get_task_by_room(room_id)
+            if isinstance(task_rec, dict):
+                parent = str(task_rec.get("parentAgentId") or "").strip()
+                if parent:
+                    return parent
+        except Exception as exc:
+            logger.debug("[runtime_state] 태스크 부모 조회 실패 (%s): %s", room_id, exc)
+    try:
+        cfg = agent_configs.get_agent_config(room_id)
+        if isinstance(cfg, dict):
+            return str(cfg.get("parentAgentId") or "").strip()
+    except Exception as exc:
+        logger.debug("[runtime_state] 에이전트 설정 부모 조회 실패 (%s): %s", room_id, exc)
+    return ""
+
+
 def is_dev_task_room(room_id: str | None, *, parent_agent_id: str | None = None) -> bool:
     """해당 룸이 개발 에이전트(__expert_coding__) 또는 그 하위 코딩 세션인지 판별한다."""
     clean_room = str(room_id or "").strip()
@@ -89,29 +124,7 @@ def is_dev_task_room(room_id: str | None, *, parent_agent_id: str | None = None)
     if clean_room:
         visited.add(clean_room)
 
-    cur_parent = clean_parent
-    if not cur_parent and clean_room:
-        if chat_db is not None:
-            try:
-                room_rec = chat_db.get_room(clean_room)
-                if isinstance(room_rec, dict):
-                    cur_parent = str(room_rec.get("parentAgentId") or room_rec.get("parent_agent_id") or "").strip()
-            except Exception:
-                pass
-        if not cur_parent and master_tasks is not None:
-            try:
-                task_rec = master_tasks.get_task_by_room(clean_room) if hasattr(master_tasks, "get_task_by_room") else None
-                if isinstance(task_rec, dict):
-                    cur_parent = str(task_rec.get("parentAgentId") or "").strip()
-            except Exception:
-                pass
-        if not cur_parent:
-            try:
-                cfg = agent_configs.get_agent_config(clean_room)
-                if isinstance(cfg, dict):
-                    cur_parent = str(cfg.get("parentAgentId") or "").strip()
-            except Exception:
-                pass
+    cur_parent = clean_parent or (_resolve_direct_parent_agent(clean_room, chat_db, master_tasks) if clean_room else "")
 
     while cur_parent and cur_parent not in visited:
         if cur_parent == EXPERT_CODING_ROOM_ID:
@@ -122,15 +135,15 @@ def is_dev_task_room(room_id: str | None, *, parent_agent_id: str | None = None)
             cfg = agent_configs.get_agent_config(cur_parent)
             if isinstance(cfg, dict):
                 next_parent = str(cfg.get("parentAgentId") or "").strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[runtime_state] 상위 에이전트 설정 조회 실패 (%s): %s", cur_parent, exc)
         if not next_parent and chat_db is not None:
             try:
                 p_room = chat_db.get_room(cur_parent)
                 if isinstance(p_room, dict):
                     next_parent = str(p_room.get("parentAgentId") or p_room.get("parent_agent_id") or "").strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[runtime_state] 상위 룸 부모 조회 실패 (%s): %s", cur_parent, exc)
         cur_parent = next_parent
 
     return False
@@ -188,9 +201,11 @@ def resolve_progress_feed(
 WEB_PORT = int(os.getenv("WEB_PORT", os.getenv("VOICE_WEB_PORT", "8765")).strip() or "8765")
 
 _connected_websockets: set[web.WebSocketResponse] = set()
-_ws_send_queues: dict[Any, asyncio.Queue[str]] = {}
+_ws_send_queues: dict[Any, asyncio.Queue[tuple[str, asyncio.Future | None]]] = {}
 _ws_writer_tasks: dict[Any, asyncio.Task[Any]] = {}
+_ws_closing_tasks: set[asyncio.Task[Any]] = set()
 _WS_SEND_QUEUE_MAXSIZE = 256
+_CANCELLED_JOBS_MAXSIZE = 512
 # SSE 실시간 스트림 구독자 목록: (asyncio.Queue[dict], 허용 room_id 집합 또는 None=전체)
 _sse_subscribers: set[tuple[asyncio.Queue[dict[str, Any]], frozenset[str] | None]] = set()
 _SSE_STREAM_EVENT_TYPES: frozenset[str] = frozenset({
@@ -229,7 +244,7 @@ def unregister_sse_subscriber(
     _sse_subscribers.discard(entry)
 _active_watch_tasks: dict[str, asyncio.Task] = {}
 _active_agent_pids: dict[str, int] = {}
-_last_chat_requests: dict[str, tuple[str, float]] = {}
+_last_chat_requests: dict[str, tuple[Any, ...]] = {}
 _room_queues: dict[str, asyncio.Queue] = {}
 _room_workers: dict[str, asyncio.Task] = {}
 _room_session_ids: dict[str, str | None] = {}
@@ -254,7 +269,11 @@ def mark_job_cancelled(
     clean_jid = str(job_id or "").strip()
     clean_reason = str(reason or "user_cancel").strip() or "user_cancel"
     if clean_jid:
+        _cancelled_jobs.pop(clean_jid, None)
         _cancelled_jobs[clean_jid] = clean_reason
+        while len(_cancelled_jobs) > _CANCELLED_JOBS_MAXSIZE:
+            oldest_key = next(iter(_cancelled_jobs))
+            _cancelled_jobs.pop(oldest_key, None)
     elif room_key:
         if clean_reason == "steer":
             _steered_rooms.add(room_key)
@@ -464,6 +483,56 @@ def _sync_global_session_if_needed(
     ):
         current_set_session(resolved_session_id, ns=session_namespace)
 
+def _safe_float(value: Any, default: float) -> float:
+    """유한 숫자 변환 실패 시 기본값을 반환한다."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return parsed if math.isfinite(parsed) else default
+
+
+def _safe_int(value: Any, default: int) -> int:
+    """정수 변환 실패 시 기본값을 반환한다."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _serialize_queued_items(q: asyncio.Queue | None) -> list[dict[str, Any]]:
+    """대기열 큐의 항목(텍스트·첨부 전용 포함)을 연속된 queuePos 로 직렬화한다."""
+    if q is None or q.empty():
+        return []
+    raw_q = getattr(q, "_queue", None)
+    if not raw_q:
+        return []
+    queued_items: list[dict[str, Any]] = []
+    for item in list(raw_q):
+        if not isinstance(item, dict):
+            continue
+        user_text = str(item.get("user_text") or "").strip()
+        attached_files = item.get("attached_files") if isinstance(item.get("attached_files"), list) else []
+        attachments = item.get("attachments") if isinstance(item.get("attachments"), list) else []
+        att_count = max(len(attached_files), len(attachments))
+        if not user_text and att_count <= 0:
+            continue
+        display_text = user_text or (f"[첨부 파일 {att_count}개]" if att_count > 1 else "[첨부 파일]")
+        queued_items.append({
+            "text": display_text,
+            "channel": item.get("channel") or "web",
+            "queuePos": len(queued_items) + 1,
+            "clientMsgId": item.get("client_msg_id"),
+            "userMsgId": item.get("user_msg_id"),
+            "createdAt": item.get("queued_at"),
+        })
+    return queued_items
+
+
 def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
     """특정 대화방 키(r_key)의 현재 진행 중 응답 스냅샷 및 대기열 상태를 직렬화한다."""
     snap = _room_live_snapshots.get(r_key)
@@ -477,21 +546,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             ):
                 snap = s
                 break
-    q = _room_queues.get(r_key)
-    queued_items: list[dict[str, Any]] = []
-    if q is not None and not q.empty():
-        raw_q = getattr(q, "_queue", None)
-        if raw_q:
-            for idx, item in enumerate(list(raw_q), start=1):
-                if isinstance(item, dict) and item.get("user_text"):
-                    queued_items.append({
-                        "text": item["user_text"],
-                        "channel": item.get("channel") or "web",
-                        "queuePos": idx,
-                        "clientMsgId": item.get("client_msg_id"),
-                        "userMsgId": item.get("user_msg_id"),
-                        "createdAt": item.get("queued_at"),
-                    })
+    queued_items = _serialize_queued_items(_room_queues.get(r_key))
     is_running = (
         snap is not None
         or (r_key in _active_watch_tasks and not _active_watch_tasks[r_key].done())
@@ -502,7 +557,9 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
 
     now_ts = time.time()
     if snap is not None:
-        start_ts = float(snap.get("startTimestamp") or now_ts)
+        start_ts = _safe_float(snap.get("startTimestamp"), now_ts)
+        if start_ts <= 0:
+            start_ts = now_ts
         target_room_id = snap.get("roomId") or r_key
         is_dev = is_dev_task_room(target_room_id)
         raw_feed = snap.get("feed") or _room_live_feeds.get(r_key) or "생각하는 중…"
@@ -522,7 +579,7 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             "engine": snap.get("engine") or get_engine(),
             "model": snap.get("model") or get_model(),
             "effort": snap.get("effort") or get_effort(),
-            "startedAt": int(snap.get("startedAt") or int(start_ts * 1000)),
+            "startedAt": _safe_int(snap.get("startedAt"), int(start_ts * 1000)),
             "userCreatedAt": snap.get("userCreatedAt"),
             "elapsedSeconds": max(0, int(now_ts - start_ts)),
             "lastActivityTime": snap.get("lastActivityTime"),
@@ -638,9 +695,49 @@ def build_active_runs_payload() -> list[dict[str, Any]]:
             active_runs.append(entry)
     return active_runs
 
+async def _close_evicted_ws(
+    ws: Any,
+    *,
+    code: int = 1013,
+    message: bytes = b"slow consumer",
+) -> None:
+    """송신 오류·백프레셔로 퇴출된 소켓을 닫아 클라이언트가 즉시 재연결하도록 유도한다."""
+    close_fn = getattr(ws, "close", None)
+    if not callable(close_fn) or getattr(ws, "closed", False):
+        return
+    try:
+        try:
+            res = close_fn(code=code, message=message)
+        except TypeError:
+            res = close_fn()
+        if inspect.isawaitable(res):
+            await asyncio.wait_for(res, timeout=1.0)
+    except Exception as exc:
+        logger.debug("[ws] 퇴출 소켓 종료 실패: %s", exc)
+
+
+def _schedule_evicted_ws_close(
+    ws: Any,
+    *,
+    code: int = 1013,
+    message: bytes = b"slow consumer",
+) -> None:
+    """퇴출된 WebSocket 의 비동기 종료 태스크를 이벤트 루프에 안전하게 등록한다."""
+    if getattr(ws, "closed", False) or not callable(getattr(ws, "close", None)):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_close_evicted_ws(ws, code=code, message=message))
+    _ws_closing_tasks.add(task)
+    task.add_done_callback(_ws_closing_tasks.discard)
+
+
 async def _ws_writer_loop(ws: Any, q: asyncio.Queue[tuple[str, asyncio.Future | None]]) -> None:
     """단일 WebSocket 연결의 송신 큐를 FIFO 순서대로 직렬 전송한다."""
     should_discard = False
+    send_failed = False
     try:
         while True:
             payload_str, done_fut = await q.get()
@@ -653,8 +750,10 @@ async def _ws_writer_loop(ws: Any, q: asyncio.Queue[tuple[str, asyncio.Future | 
                 await ws.send_str(payload_str)
                 if done_fut is not None and not done_fut.done():
                     done_fut.set_result(True)
-            except Exception:
+            except Exception as exc:
+                logger.debug("[ws] 송신 실패로 클라이언트 연결 퇴출: %s", exc)
                 should_discard = True
+                send_failed = True
                 if done_fut is not None and not done_fut.done():
                     done_fut.set_result(False)
                 break
@@ -677,6 +776,8 @@ async def _ws_writer_loop(ws: Any, q: asyncio.Queue[tuple[str, asyncio.Future | 
             _ws_send_queues.pop(ws, None)
         if should_discard:
             _connected_websockets.discard(ws)
+            if send_failed:
+                _schedule_evicted_ws_close(ws, code=1011, message=b"send failed")
 
 
 def _prune_stale_ws_writers() -> None:
@@ -697,8 +798,8 @@ async def broadcast_ws_json(message_dict: dict) -> None:
     try:
         from bot.web.push import schedule_push_for_ws_payload
         schedule_push_for_ws_payload(payload)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[ws] 푸시 스케줄링 실패(브로드캐스트 계속): %s", exc)
 
     # SSE 구독자에게 실시간 스트림 이벤트만 non-blocking fan-out (master_graph 등 대용량 메타 제외)
     if _sse_subscribers and str(payload.get("type") or "") in _SSE_STREAM_EVENT_TYPES:
@@ -723,6 +824,7 @@ async def broadcast_ws_json(message_dict: dict) -> None:
         return
     payload_str = json.dumps(payload, ensure_ascii=False)
     stale: list[Any] = []
+    backpressured: list[Any] = []
     done_futs: list[asyncio.Future] = []
     loop = asyncio.get_running_loop()
     for ws in list(_connected_websockets):
@@ -734,6 +836,8 @@ async def broadcast_ws_json(message_dict: dict) -> None:
         if writer is not None and (writer.done() or writer.get_loop() is not loop):
             writer = None
             q = None
+        elif q is not None and getattr(q, "_loop", loop) is not loop:
+            q = None
         if q is None:
             q = asyncio.Queue(maxsize=_WS_SEND_QUEUE_MAXSIZE)
             _ws_send_queues[ws] = q
@@ -744,11 +848,15 @@ async def broadcast_ws_json(message_dict: dict) -> None:
             q.put_nowait((payload_str, fut))
             done_futs.append(fut)
         except asyncio.QueueFull:
+            logger.warning("[ws] 송신 큐 포화(%d건)로 느린 클라이언트 연결 퇴출", _WS_SEND_QUEUE_MAXSIZE)
             if not fut.done():
                 fut.set_result(False)
             stale.append(ws)
+            backpressured.append(ws)
     for ws in stale:
         unregister_websocket(ws)
+    for ws in backpressured:
+        _schedule_evicted_ws_close(ws, code=1013, message=b"slow consumer")
     if done_futs:
         await asyncio.gather(
             *(asyncio.wait_for(asyncio.shield(f), timeout=0.05) for f in done_futs),
