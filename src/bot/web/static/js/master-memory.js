@@ -129,7 +129,7 @@ function renderMsbMemoryAgentTabs() {
   wrap.innerHTML = baseTabs.map(t => {
     const isActive = (t.scope === currentMsbAgent);
     const safeScope = escapeHtml(t.scope);
-    return `<button type="button" class="btn sm tab ${isActive ? 'active' : ''}" data-agent="${safeScope}" onclick="switchMsbMemoryAgent('${safeScope}')" style="flex:1;min-width:72px;font-size:11px;padding:4px 6px;display:inline-flex;align-items:center;justify-content:center;gap:5px;">${t.icon}<span>${escapeHtml(t.label)}</span></button>`;
+    return `<button type="button" class="btn sm tab ${isActive ? 'active' : ''}" data-agent="${safeScope}" onclick="switchMsbMemoryAgent('${safeScope}')">${t.icon}<span>${escapeHtml(t.label)}</span></button>`;
   }).join('');
 }
 
@@ -204,7 +204,7 @@ function renderMsbQuickTasks() {
   if (!listEl) return;
   const tasks = Array.isArray(latestMasterTasks) ? latestMasterTasks.slice(0, 10) : [];
   if (tasks.length === 0) {
-    listEl.innerHTML = '<div class="msb-empty">진행 중이거나 최근 위임된 작업이 없습니다.</div>';
+    listEl.innerHTML = '<div class="msb-empty">진행 중인 작업이 없습니다.</div>';
     return;
   }
   const statusMap = {
@@ -264,14 +264,14 @@ function renderMsbQuickVault(treeOverride = null) {
   const q = (document.getElementById('msb-vault-search-input')?.value || '').trim().toLowerCase();
   const files = typeof flattenVaultFiles === 'function' ? flattenVaultFiles(tree) : [];
   if (!files.length) {
-    listEl.innerHTML = '<div class="msb-empty">표시할 볼트 노트가 없습니다.</div>';
+    listEl.innerHTML = '<div class="msb-empty">노트가 없습니다.</div>';
     return;
   }
   const matched = q
     ? files.filter(f => (f.name && f.name.toLowerCase().includes(q)) || (f.path && f.path.toLowerCase().includes(q))).slice(0, 40)
     : files.slice(0, 30);
   if (!matched.length) {
-    listEl.innerHTML = '<div class="msb-empty">일치하는 노트가 없습니다.</div>';
+    listEl.innerHTML = '<div class="msb-empty">검색 결과가 없습니다.</div>';
     return;
   }
   listEl.innerHTML = matched.map(item => {

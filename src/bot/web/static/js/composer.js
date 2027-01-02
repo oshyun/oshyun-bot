@@ -487,14 +487,14 @@ function updateMasterRouteBanner(roomId) {
   const shortTitle = rawTitle.length > 22 ? `${rawTitle.slice(0, 22)}…` : rawTitle;
   if (txt) {
     txt.textContent = shortTitle
-      ? `이 대화(${shortTitle})에 대해 마스터 에이전트에게 작업을 요청합니다.`
-      : '이 대화에 대해 마스터 에이전트에게 작업을 요청합니다.';
+      ? `${shortTitle} · 마스터에게 요청`
+      : '이 대화에 대해 마스터에게 요청합니다.';
   }
   if (banner) {
     banner.style.display = 'flex';
   }
   if (typeof setChatInputPlaceholder === 'function') {
-    setChatInputPlaceholder('이 대화에 대해 마스터에게 작업 요청하기…');
+    setChatInputPlaceholder('마스터에게 작업 요청…');
   }
 }
 

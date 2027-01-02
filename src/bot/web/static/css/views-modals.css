@@ -7,22 +7,22 @@
   touch-action: pan-y;
   overscroll-behavior-y: contain;
 }
-.page { max-width: 880px; margin: 0 auto; padding: 28px 28px 64px; }
+.page { max-width: 880px; margin: 0 auto; padding: 20px 24px 48px; }
 .page.narrow { max-width: 680px; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-.page-head h1 { font-size: calc(26px * var(--ui-scale, 1)); font-weight: 700; letter-spacing: -0.5px; line-height: 1.25; }
-.page-head p { color: var(--text-2); font-size: calc(14px * var(--ui-scale, 1)); margin-top: 4px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.page-head h1 { font-size: calc(22px * var(--ui-scale, 1)); font-weight: 700; letter-spacing: -0.4px; line-height: 1.25; }
+.page-head p { color: var(--text-2); font-size: calc(13.5px * var(--ui-scale, 1)); margin-top: 4px; }
 
 /* ═══ 설정 ═══ */
 .settings-tabs-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 4px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 11px;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
@@ -53,10 +53,10 @@
 }
 .settings-tab-panel { display: none; }
 .settings-tab-panel.active { display: block; }
-.settings-group { margin-bottom: 28px; }
-.settings-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px 8px; }
+.settings-group { margin-bottom: 20px; }
+.settings-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px 6px; }
 .settings-group-head .settings-group-title { margin: 0; }
-.settings-group-title { font-size: calc(13px * var(--ui-scale, 1)); font-weight: 600; color: var(--text-3); margin: 0 4px 8px; }
+.settings-group-title { font-size: calc(12.5px * var(--ui-scale, 1)); font-weight: 600; color: var(--text-3); margin: 0 4px 6px; }
 .btn.sm { padding: 4px 10px; font-size: calc(12px * var(--ui-scale, 1)); }
 
 /* ═══ 모델 사용량 공용 리스트 (설정 & 모달 공유) ═══ */
@@ -80,7 +80,7 @@
 .usage-bucket-reset { font-size: calc(11.5px * var(--ui-scale, 1)); color: var(--text-3); }
 .usage-meta-row { padding: 10px 16px; background: var(--bg-subtle); border-top: 1px solid var(--border); font-size: calc(11.5px * var(--ui-scale, 1)); color: var(--text-3); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .settings-card { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-elevated); }
-.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 15px; border-bottom: 1px solid var(--border); }
 .setting-row:last-child { border-bottom: none; }
 .setting-label { font-size: calc(14px * var(--ui-scale, 1)); font-weight: 500; }
 .setting-desc { font-size: calc(12px * var(--ui-scale, 1)); color: var(--text-3); margin-top: 1px; line-height: 1.45; }
@@ -648,10 +648,10 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
     flex-direction: column;
   }
 }
-.modal-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px 20px; }
-.modal-title { font-size: calc(16px * var(--ui-scale, 1)); font-weight: 650; }
-.modal-body { padding: 8px 20px 16px; overflow-y: auto; }
-.modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
+.modal-header { display: flex; align-items: center; justify-content: space-between; padding: 13px 14px 8px 18px; }
+.modal-title { font-size: calc(15.5px * var(--ui-scale, 1)); font-weight: 650; }
+.modal-body { padding: 8px 18px 14px; overflow-y: auto; }
+.modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 14px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
 .field { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
 .field label { font-size: calc(13px * var(--ui-scale, 1)); font-weight: 500; color: var(--text-2); }
 .field .input, .field .select { width: 100%; max-width: none; }

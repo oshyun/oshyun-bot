@@ -300,12 +300,12 @@ function updateRoomConfigBar() {
 
   // 3. Segmented 추론 강도 버튼 동적 렌더링 및 설명 갱신
   const effortDescMap = {
-    '': `기본값 (${roomDefaultEffort.toUpperCase()})`,
-    low: '빠른 응답 · 일상 대화',
-    medium: '균형 잡힌 사고 · 일반 리서치',
-    high: '심층 추론 · 정밀 설계 & 디버깅',
-    xhigh: '고강도 추론 · 심화 논리 분석',
-    max: '최대 추론 · 복잡한 난제 해결'
+    '': `기본 (${roomDefaultEffort.toUpperCase()})`,
+    low: '빠름',
+    medium: '균형',
+    high: '심층',
+    xhigh: '고강도',
+    max: '최대'
   };
 
   if (!supportedEfforts || supportedEfforts.length === 0) {

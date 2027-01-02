@@ -1,18 +1,18 @@
 /* 입력창 */
-.composer-wrap { padding: 4px 24px 14px; padding-bottom: max(14px, env(safe-area-inset-bottom)); flex-shrink: 0; position: relative; }
+.composer-wrap { padding: 4px 20px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); flex-shrink: 0; position: relative; }
 .master-route-banner {
   max-width: var(--thread-w);
-  margin: 0 auto 6px;
+  margin: 0 auto 5px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px 6px 12px;
-  border-radius: 12px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 10px;
   background: var(--accent-soft, #ECFDF5);
-  border: 1px solid var(--border, #E6E6E9);
+  border: 1px solid var(--border, #ECEEF2);
   color: var(--text-2);
-  font-size: calc(12.5px * var(--ui-scale, 1));
+  font-size: calc(12px * var(--ui-scale, 1));
   transition: border-color .16s ease, background-color .16s ease, color .16s ease;
 }
 .master-route-banner.is-active {
@@ -449,10 +449,10 @@ body.app-ready #sb-initial-skeleton {
 /* 시간대(KST)별 예상 프롬프트 칩 */
 .time-prompt-chips {
   max-width: var(--thread-w);
-  margin: 0 auto 6px;
+  margin: 0 auto 5px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 .time-prompt-chips[hidden] {
@@ -460,11 +460,11 @@ body.app-ready #sb-initial-skeleton {
 }
 .time-prompt-badge {
   flex-shrink: 0;
-  padding: 4px 8px;
+  padding: 3px 6px;
   border-radius: 999px;
-  background: var(--accent-soft, #ECFDF5);
-  border: 1px solid var(--border);
-  color: var(--accent-text, var(--accent));
+  background: transparent;
+  border: none;
+  color: var(--text-3);
   font-size: calc(11px * var(--ui-scale, 1));
   font-weight: 600;
   line-height: 1.2;
@@ -473,21 +473,21 @@ body.app-ready #sb-initial-skeleton {
 .time-prompt-scroll {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   flex-wrap: nowrap;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 0;
+  padding: 1px 0;
 }
 .time-prompt-scroll::-webkit-scrollbar {
   display: none;
 }
 .time-prompt-chip {
   flex-shrink: 0;
-  padding: 5px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--bg-subtle);

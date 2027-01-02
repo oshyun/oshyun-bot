@@ -619,11 +619,11 @@ function setAgentAvatarStatus(state, snippet) {
     if (snippetEl) {
       snippetEl.innerText = activeBurnJob && runningCount === 1
         ? '토큰 버닝 실행 중'
-        : `${runningCount}개 세션 실행 중`;
+        : `${runningCount}개 실행 중`;
     }
   } else {
     if (dot) dot.className = 'status-dot idle';
-    if (snippetEl) snippetEl.innerText = '대기 중';
+    if (snippetEl) snippetEl.innerText = '';
   }
 }
 

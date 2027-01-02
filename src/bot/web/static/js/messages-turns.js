@@ -280,28 +280,27 @@ function _renderEmptyRoomView(container, room) {
     </button>
   `).join('');
   let emptyTitle = '무엇을 도와드릴까요?';
-  let emptyDesc = '옵시디언 볼트의 노트·일정·할 일을 읽고 답변합니다';
+  let emptyDesc = '볼트·일정·할 일을 확인하고 답변합니다';
   const roomAgentCfg = getAgentConfigById(room.id);
   if (isCore) {
-    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '마스터 에이전트';
-    emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || '모든 채팅방(AGY 세션)의 대화를 열람·요약하고 특정 세션에 작업을 지시하거나 새 세션을 생성합니다';
+    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '마스터';
+    emptyDesc = '무엇이든 요청하면 알맞은 전문가에게 맡깁니다';
   } else if (isVault) {
-    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '세컨브레인 에이전트';
-    emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'Obsidian 볼트 지식·5대 도메인(건강, 할일, 식재료, 금융, 차량) 동기화를 전담합니다';
+    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '세컨브레인';
+    emptyDesc = '볼트 노트·일정·생활 도메인 관리';
   } else if (isCoding) {
-    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '봇개발 에이전트';
-    emptyDesc = (roomAgentCfg && roomAgentCfg.roleDescription) || 'oshyun-bot 소스코드 개발·단위 테스트·토큰버닝·리팩토링을 전담합니다';
+    emptyTitle = (roomAgentCfg && roomAgentCfg.name) || '봇개발';
+    emptyDesc = 'oshyun-bot 개발·테스트·배포';
   } else if (roomAgentCfg) {
     emptyTitle = roomAgentCfg.name || room.id;
-    emptyDesc = roomAgentCfg.roleDescription || '사용자 정의 전문 에이전트입니다';
+    emptyDesc = roomAgentCfg.roleDescription || '';
   }
   container.innerHTML = `
     <div class="empty-state ${isCore ? 'is-master-empty' : ''}">
       <div class="empty-logo">${ICONS.spark}</div>
-      ${isCore ? '<div class="empty-master-pill">통합 오케스트레이터 허브</div>' : ''}
       ${isCore ? '<h2 class="mobile-greeting">무엇을 도와드릴까요?</h2>' : ''}
       <h2>${escapeHtml(emptyTitle)}</h2>
-      <p>${escapeHtml(emptyDesc)}</p>
+      ${emptyDesc ? `<p>${escapeHtml(emptyDesc)}</p>` : ''}
       <div class="suggestions">${cards}</div>
     </div>
   `;

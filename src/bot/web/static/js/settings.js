@@ -138,14 +138,14 @@ function renderTopbarSettingsManager() {
   container.innerHTML = '';
 
   const TOPBAR_ITEM_DESCS = {
-    title: '대화방 제목 및 음성 상태 표시등',
-    usage: '모바일 상단바 실시간 사용량 게이지',
-    workdir: '현재 에이전트 작업 경로 표시 및 전환',
-    model: '현재 방의 모델·추론 강도 설정',
-    'agent-config': '에이전트 프롬프트·모델 상세 설정',
-    shortcut: '홈 화면 바로가기 링크 생성',
-    cli: '현재 방 세션 CLI 실행 명령 복사',
-    memory: '작업·볼트·메모리 열기 · 모바일에서는 대화 탐색과 본문 크기 조절',
+    title: '방 제목 · 음성 상태',
+    usage: '모바일 사용량 게이지',
+    workdir: '작업 폴더 경로',
+    model: '방별 모델 · 추론 강도',
+    'agent-config': '에이전트 지침 설정',
+    shortcut: '홈 화면 바로가기',
+    cli: 'CLI 이어하기 복사',
+    memory: '대화 · 작업 · 볼트 · 메모리',
   };
 
   config.forEach((item, index) => {

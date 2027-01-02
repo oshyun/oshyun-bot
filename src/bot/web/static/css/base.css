@@ -190,5 +190,9 @@ svg.i { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: currentCo
 .btn.accent { background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 550; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
 .btn.danger { color: var(--danger); }
+.btn.danger-solid { background: var(--danger); color: #FFFFFF; border-color: var(--danger); font-weight: 550; }
+@media (hover: hover) and (pointer: fine) {
+  body:not(.kb-typing) .btn.danger-solid:hover { opacity: 0.92; background: var(--danger); border-color: var(--danger); color: #FFFFFF; }
+}
 .btn.sm { height: 30px; padding: 0 10px; font-size: calc(12.5px * var(--ui-scale, 1)); }
 .btn svg.i { width: 15px; height: 15px; }

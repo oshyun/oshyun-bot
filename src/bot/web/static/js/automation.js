@@ -226,7 +226,7 @@
         <span class="auto-title">스케줄 (${filtered.length}건${filterAgentId ? ` / 전체 ${items.length}건` : ''})</span>
         <span style="flex:1"></span>
         <button class="auto-btn auto-refresh" onclick="loadAutomationData()" aria-label="스케줄 새로고침">${ICONS.refresh}<span>새로고침</span></button>
-        <button class="auto-btn primary" onclick="toggleScheduleForm()">${showScheduleForm ? '닫기' : '+ 새 스케줄'}</button>
+        <button class="auto-btn accent" onclick="toggleScheduleForm()">${showScheduleForm ? '닫기' : '+ 새 스케줄'}</button>
       </div>
       ${renderAgentFilterBar(items)}
       ${showScheduleForm ? renderScheduleForm() : ''}
@@ -237,7 +237,7 @@
             <div class="auto-row auto-info">
               <span class="auto-badge ${item.enabled ? 'on' : ''}">${esc(item.statusLabel)}</span>
               <div class="auto-meta">
-                <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? `마스터 → ${esc(item.targetAgentLabel || getAgentLabel(item.targetAgent))}` : '마스터 자율 위임'}</span>
+                <span class="auto-badge">${item.targetAgent && item.targetAgent !== '__core__' ? esc(item.targetAgentLabel || getAgentLabel(item.targetAgent)) : '자율 위임'}</span>
                 <span class="auto-mono">${esc(item.cron)}</span>
                 ${item.model ? `<span class="auto-badge">${esc(item.model)}</span>` : ''}
                 ${item.effort ? `<span class="auto-badge">${esc(item.effort)}</span>` : ''}
@@ -245,7 +245,7 @@
               <div class="auto-actions">
                 <button class="auto-btn" onclick="openEditScheduleModal('${esc(item.id)}')">수정</button>
                 <button class="auto-btn auto-toggle-btn" onclick="toggleScheduleEnabled('${esc(item.id)}', ${!item.enabled})">${item.enabled ? '일시중지' : '활성화'}</button>
-                <button class="auto-btn" onclick="runScheduleNow('${esc(item.id)}')">▶ 실행</button>
+                <button class="auto-btn" onclick="runScheduleNow('${esc(item.id)}')">실행</button>
                 <button class="auto-btn danger" onclick="deleteScheduleItem('${esc(item.id)}')">삭제</button>
               </div>
             </div>
@@ -274,12 +274,11 @@
           <textarea id="auto-prompt-input" class="auto-textarea" rows="3" placeholder="에이전트 실행 프롬프트"></textarea>
         `}
         <div class="auto-field-group">
-          <label class="auto-field-label" for="auto-target-agent">추천 에이전트</label>
+          <label class="auto-field-label" for="auto-target-agent">담당 에이전트</label>
           <select id="auto-target-agent" class="auto-select">${buildAgentOptionsHtml(filterAgentId || '__core__')}</select>
-          <span class="auto-field-hint">마스터가 작업을 맡기고 결과를 마스터 대화에 알려드립니다.</span>
         </div>
         <div class="auto-row" style="justify-content: flex-end;">
-          <button class="auto-btn primary" onclick="submitNewSchedule()">등록</button>
+          <button class="auto-btn accent" onclick="submitNewSchedule()">등록</button>
         </div>
       </div>
     `;
@@ -305,16 +304,15 @@
             <div class="auto-presets">
               ${CRON_PRESETS.map(p => `<button type="button" class="auto-preset-chip" onclick="applyEditCronPreset('${esc(p.cron)}')">${esc(p.label)} (${esc(p.cron)})</button>`).join('')}
             </div>
-            <span class="auto-field-hint">5필드 cron 형식: 분(0-59) 시(0-23) 일(1-31) 월(1-12) 요일(0-6, 0=일)</span>
+            <span class="auto-field-hint">분 시 일 월 요일 (예: 0 8 * * *)</span>
           </div>
           <div class="auto-field-group">
             <label class="auto-field-label" for="edit-sched-prompt">실행 프롬프트</label>
             <textarea id="edit-sched-prompt" class="auto-textarea" rows="4" placeholder="에이전트에게 시킬 작업 지시">${esc(item.prompt)}</textarea>
           </div>
           <div class="auto-field-group">
-            <label class="auto-field-label" for="edit-sched-target-agent">추천 에이전트</label>
+            <label class="auto-field-label" for="edit-sched-target-agent">담당 에이전트</label>
             <select id="edit-sched-target-agent" class="auto-select">${buildAgentOptionsHtml(item.targetAgent || '__core__')}</select>
-            <span class="auto-field-hint">마스터가 작업을 맡기고 결과를 마스터 대화에 알려드립니다.</span>
           </div>
           <div class="auto-grid-2">
             <div class="auto-field-group">
@@ -332,7 +330,7 @@
           </label>
           <div class="auto-row" style="justify-content: flex-end; margin-top: 4px;">
             <button type="button" class="auto-btn" onclick="closeEditScheduleModal()">취소</button>
-            <button type="button" id="btn-save-edit-sched" class="auto-btn primary" onclick="submitEditSchedule('${esc(item.id)}')">저장</button>
+            <button type="button" id="btn-save-edit-sched" class="auto-btn accent" onclick="submitEditSchedule('${esc(item.id)}')">저장</button>
           </div>
         </div>
       </div>

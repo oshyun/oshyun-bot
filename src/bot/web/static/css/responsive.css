@@ -18,10 +18,10 @@
     flex-shrink: 0;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    margin: 2px 0 10px;
-    padding: 4px;
-    border-radius: 14px;
+    gap: 3px;
+    margin: 2px 0 8px;
+    padding: 3px;
+    border-radius: 12px;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
   }
@@ -30,12 +30,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 2px;
     height: auto;
-    min-height: 50px;
-    padding: 6px 4px;
+    min-height: 44px;
+    padding: 5px 4px;
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: 9px;
     background: transparent;
     color: var(--text-2);
     font-size: calc(11.5px * var(--ui-scale));
@@ -101,11 +101,11 @@
   .drawer-close-btn.sb-close { display: inline-flex; }
   .drawer-backdrop { display: block; position: fixed; inset: 0; background: var(--drawer-scrim); backdrop-filter: none !important; -webkit-backdrop-filter: none !important; z-index: 40; opacity: 0; pointer-events: none; transition: opacity .2s; }
   .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
-  .sb-top { padding: 2px 4px 10px; }
-  .sb-rooms-toolbar { padding: 2px 0 8px; }
-  .sb-search-box, .sb-select-btn { min-height: 40px; border-radius: 11px; }
-  .sb-select-btn { min-width: 40px; justify-content: center; }
-  .core-agent-slot.master-root-slot { min-height: 54px; padding: 8px 12px; gap: 11px; border-radius: 14px; }
+  .sb-top { padding: 2px 4px 6px; }
+  .sb-rooms-toolbar { padding: 2px 0 6px; }
+  .sb-search-box, .sb-select-btn { min-height: 38px; border-radius: 10px; }
+  .sb-select-btn { min-width: 38px; justify-content: center; }
+  .core-agent-slot.master-root-slot { min-height: 46px; padding: 7px 11px; gap: 10px; border-radius: 12px; }
   .core-agent-icon { width: 34px; height: 34px; border-radius: 10px; }
   .core-agent-icon svg.i { width: 18px; height: 18px; }
   .core-agent-title, .sb-tree-title { font-size: var(--ui-font-size); }
@@ -253,7 +253,7 @@
     box-shadow: none;
     margin: 0 0 15px;
   }
-  .empty-state .empty-logo svg, .is-master-empty .empty-master-pill,
+  .empty-state .empty-logo svg,
   .is-master-empty h2:not(.mobile-greeting), .is-master-empty p { display: none; }
   .empty-state .mobile-greeting {
     display: block;
@@ -288,7 +288,7 @@
   .is-master-empty .s-title { color: var(--text-2); font-size: calc(12.5px * var(--ui-scale)); font-weight: 400; }
 
   /* 대화 본문 */
-  .thread, .thread.is-flat-timeline { padding: 16px var(--mobile-gutter) 26px; gap: 20px; }
+  .thread, .thread.is-flat-timeline { padding: 12px var(--mobile-gutter) 20px; gap: 16px; }
   .chat-date-divider { margin-bottom: 0; }
   .chat-date-divider span { padding: 0; background: none; border: none; }
   .thread.is-flat-timeline .msg.user .bubble {
@@ -348,32 +348,32 @@
 
   /* 설정 */
   .page-scroll { background: var(--bg-subtle); }
-  .page { padding: 0 14px 36px; }
+  .page { padding: 0 12px 28px; }
   #view-settings .page-head { display: none; }
   .settings-tabs-bar {
     position: sticky;
     top: 0;
     z-index: 2;
     gap: 0;
-    padding: 0 12px;
-    margin: 0 -14px 20px;
+    padding: 0 10px;
+    margin: 0 -12px 14px;
     border: 0;
     border-bottom: 1px solid var(--border);
     border-radius: 0;
     background: var(--bg);
   }
   .settings-tab-btn {
-    padding: 10px 4px;
+    padding: 8px 4px;
     border-radius: 0;
     border: none;
-    min-height: 46px;
+    min-height: 42px;
     color: var(--text-3);
     font-size: var(--ui-font-size);
   }
   .settings-tab-btn.active { box-shadow: inset 0 -3px var(--accent); }
   .settings-group-title { color: var(--text-2); font-weight: 650; }
-  .settings-card { border-radius: 18px; }
-  .setting-row { scroll-margin-top: 56px; flex-direction: column; align-items: stretch; gap: 12px; padding: 16px; }
+  .settings-card { border-radius: 16px; }
+  .setting-row { scroll-margin-top: 52px; flex-direction: column; align-items: stretch; gap: 8px; padding: 13px 14px; }
   .setting-label { font-weight: 650; font-size: calc(15px * var(--ui-scale)); }
   .setting-desc { margin-top: 4px; font-size: calc(13px * var(--ui-scale)); word-break: keep-all; overflow-wrap: anywhere; }
   .setting-row .ctrl { width: 100%; flex-wrap: wrap; }

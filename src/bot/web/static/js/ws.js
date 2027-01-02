@@ -323,8 +323,8 @@ function updateComposerStatusBar(state, label) {
   if (isVoiceRecording || state === 'listening') {
     const isManualVoice = (typeof getVoiceSendMode === 'function') ? getVoiceSendMode() === 'manual' : true;
     const defaultLabel = isManualVoice
-      ? '음성 누적 중… "전송" 말하기 또는 전송 버튼'
-      : '음성 인식 중… 말씀이 끝나면 자동 전송됩니다';
+      ? '음성 입력 중 · "전송" 또는 버튼'
+      : '듣는 중 · 말 끝나면 자동 전송';
     bar.classList.add('show');
     bar.classList.remove('queued-mode');
     content.innerHTML = `<span class="voice-wave"><span></span><span></span><span></span><span></span></span><span>${escapeHtml(label || defaultLabel)}</span>`;
@@ -333,15 +333,15 @@ function updateComposerStatusBar(state, label) {
   } else if (state === 'speaking' || (currentAudio && !currentAudio.paused)) {
     bar.classList.add('show');
     bar.classList.remove('queued-mode');
-    const qSuffix = queuedCount > 0 ? ` · 대기열 ${queuedCount}건 대기 중` : '';
-    content.innerHTML = `${ICONS.volume}<span>${escapeHtml((label || '음성으로 답변을 읽는 중…') + qSuffix)}</span>`;
+    const qSuffix = queuedCount > 0 ? ` · 대기 ${queuedCount}건` : '';
+    content.innerHTML = `${ICONS.volume}<span>${escapeHtml((label || '답변 읽는 중…') + qSuffix)}</span>`;
     actionBtn.innerText = '중지';
     actionBtn.style.display = 'inline-flex';
   } else if (queuedCount > 0) {
     bar.classList.add('show');
     bar.classList.add('queued-mode');
-    content.innerHTML = `<span class="queue-pulse-dot"></span><span>대기열 <strong>${queuedCount}건</strong> 대기 중 · 현재 답변 완료 후 순차 실행됩니다</span>`;
-    actionBtn.innerText = '대기 취소';
+    content.innerHTML = `<span class="queue-pulse-dot"></span><span>대기 <strong>${queuedCount}건</strong> · 순차 실행</span>`;
+    actionBtn.innerText = '취소';
     actionBtn.style.display = 'inline-flex';
   } else {
     bar.classList.remove('show');

@@ -894,9 +894,9 @@ function renderThreadPanelBody() {
           : ((live && live.feed) || '답변을 준비하고 있어요…');
       }
     } else if (isError) {
-      detailLine = '실행 중 중단되거나 오류가 발생했습니다.';
+      detailLine = '중단 또는 오류가 발생했습니다.';
     } else {
-      detailLine = remainingMsgs.length > 0 ? '아래에서 완료된 결과를 확인할 수 있습니다.' : '작업이 완료되었습니다.';
+      detailLine = '';
     }
 
     const nowCardCls = isRunning ? 'is-running' : (isError ? 'is-error' : 'is-done');
@@ -935,15 +935,7 @@ function renderThreadPanelBody() {
       <div class="rt-tl-node">
         <span class="rt-tl-marker"><span class="rt-tl-hollow"></span></span>
         <div class="rt-tl-content">
-          <div class="rt-tl-text">마스터가 일을 맡겼어요${promptTime ? `<span class="rt-tl-time">${escapeHtml(promptTime)}</span>` : ''}</div>
-        </div>
-      </div>
-    `);
-    timelineNodes.push(`
-      <div class="rt-tl-node">
-        <span class="rt-tl-marker"><span class="rt-tl-hollow"></span></span>
-        <div class="rt-tl-content">
-          <div class="rt-tl-text">일을 시작했어요</div>
+          <div class="rt-tl-text">작업 시작${promptTime ? `<span class="rt-tl-time">${escapeHtml(promptTime)}</span>` : ''}</div>
         </div>
       </div>
     `);

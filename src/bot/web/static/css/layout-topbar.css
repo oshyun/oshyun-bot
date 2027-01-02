@@ -729,10 +729,6 @@
   color: var(--accent);
   stroke-width: 2.2;
 }
-.popover-subtitle {
-  font-size: calc(11px * var(--ui-scale, 1));
-  color: var(--text-3);
-}
 .popover-section {
   display: flex;
   flex-direction: column;

@@ -79,23 +79,23 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/automation.css?v=28">
-  <link rel="stylesheet" href="/css/base.css?v=28">
-  <link rel="stylesheet" href="/css/layout.css?v=38">
-  <link rel="stylesheet" href="/css/layout-master-tree.css?v=9">
-  <link rel="stylesheet" href="/css/layout-topbar.css?v=4">
-  <link rel="stylesheet" href="/css/chat.css?v=58">
+  <link rel="stylesheet" href="/css/automation.css?v=29">
+  <link rel="stylesheet" href="/css/base.css?v=29">
+  <link rel="stylesheet" href="/css/layout.css?v=39">
+  <link rel="stylesheet" href="/css/layout-master-tree.css?v=10">
+  <link rel="stylesheet" href="/css/layout-topbar.css?v=5">
+  <link rel="stylesheet" href="/css/chat.css?v=59">
   <link rel="stylesheet" href="/css/chat-search.css?v=1">
-  <link rel="stylesheet" href="/css/a2ui.css?v=5">
-  <link rel="stylesheet" href="/css/chat-composer.css?v=13">
-  <link rel="stylesheet" href="/css/chat-turns.css?v=12">
-  <link rel="stylesheet" href="/css/views-modals.css?v=31">
-  <link rel="stylesheet" href="/css/responsive.css?v=33">
-  <link rel="stylesheet" href="/css/master-inspector.css?v=31">
-  <link rel="stylesheet" href="/css/prompts-center.css?v=24">
-  <link rel="stylesheet" href="/css/mobile-native.css?v=9">
+  <link rel="stylesheet" href="/css/a2ui.css?v=6">
+  <link rel="stylesheet" href="/css/chat-composer.css?v=14">
+  <link rel="stylesheet" href="/css/chat-turns.css?v=13">
+  <link rel="stylesheet" href="/css/views-modals.css?v=32">
+  <link rel="stylesheet" href="/css/responsive.css?v=34">
+  <link rel="stylesheet" href="/css/master-inspector.css?v=32">
+  <link rel="stylesheet" href="/css/prompts-center.css?v=25">
+  <link rel="stylesheet" href="/css/mobile-native.css?v=10">
   <link rel="stylesheet" href="/css/user-nav-rail.css?v=2">
-  <link rel="stylesheet" href="/css/running-tasks.css?v=3">
+  <link rel="stylesheet" href="/css/running-tasks.css?v=4">
 </head>
 <body>
   <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeRoomDrawer()"></div>
@@ -144,9 +144,8 @@
             <div class="core-agent-body">
               <div class="core-agent-text">
                 <span class="core-agent-title" id="core-agent-title">마스터</span>
-                <span class="core-agent-role">메인 대화</span>
               </div>
-              <div class="core-agent-sub" id="core-agent-sub">대기</div>
+              <div class="core-agent-sub" id="core-agent-sub"></div>
             </div>
           </div>
           <button type="button" class="core-agent-reset-btn" id="btn-core-agent-reset" onclick="resetCoreOrchestratorRoom(event, '__core__')" title="마스터 에이전트 대화 및 세션 초기화" aria-label="마스터 대화 초기화">
@@ -248,7 +247,7 @@
         <span class="status-dot" id="avatar-status-dot"></span>
         <div class="sb-footer-text">
           <span class="sb-agent" id="avatar-agent-name">AGY</span>
-          <span class="sb-snippet" id="avatar-status-snippet">대기 중</span>
+          <span class="sb-snippet" id="avatar-status-snippet"></span>
         </div>
         <button type="button" class="avatar-usage-badge" id="avatar-usage-badge" style="display:none;" onclick="event.stopPropagation(); openAllUsageModal()" title="클릭하여 전체 모델 사용량 확인"></button>
       </div>
@@ -361,7 +360,6 @@
               <svg class="i" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
               <span>대화방 AI 설정</span>
             </div>
-            <span class="popover-subtitle">이 대화방에만 독립 적용됩니다</span>
           </div>
 
           <div class="popover-section">
@@ -375,33 +373,23 @@
 
           <div class="popover-section">
             <div class="popover-label-row">
-              <label class="popover-label">추론 강도 (Effort)</label>
+              <label class="popover-label">추론 강도</label>
               <span class="popover-effort-desc" id="popover-effort-desc">균형</span>
             </div>
             <div class="effort-segmented-bar" id="effort-segmented-bar">
               <!-- 모델별 실제 지원 단계(Low, Medium, High 등)에 따라 동적 렌더링 -->
             </div>
             <div class="effort-unsupported-note" id="effort-unsupported-note" style="display:none; font-size:12px; color:var(--text-muted); padding:4px 0;">
-              선택한 모델은 추론 강도 조절을 지원하지 않습니다.
+              추론 강도 조절을 지원하지 않는 모델입니다.
             </div>
           </div>
 
           <div class="popover-section" id="popover-section-workdir">
             <div class="popover-label-row">
-              <label class="popover-label">작업 디렉토리 (Workdir)</label>
+              <label class="popover-label">작업 폴더</label>
               <button type="button" class="popover-copy-workdir-btn" onclick="copyCurrentRoomWorkdir()" title="작업 디렉토리 경로 복사">복사</button>
             </div>
             <div class="popover-workdir-box" id="popover-room-workdir">(기본 작업 디렉토리)</div>
-          </div>
-
-          <div class="popover-section" id="popover-section-shortcut">
-            <div class="popover-label-row">
-              <label class="popover-label">홈 화면 바로가기 (PWA 딥링크)</label>
-            </div>
-            <button type="button" class="btn" style="width:100%;font-size:12px;padding:7px 10px;display:flex;align-items:center;justify-content:center;gap:6px;" onclick="closeRoomConfigPopover();openRoomShortcutModal();" title="이 대화방 홈 화면 바로가기 추가">
-              <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--accent);"><rect x="5" y="2" width="14" height="20" rx="3" ry="3"/><line x1="12" y1="18" x2="12.01" y2="18"/><polyline points="9 8 12 5 15 8"/><line x1="12" y1="5" x2="12" y2="13"/></svg>
-              <span>홈 화면 바로가기 추가</span>
-            </button>
           </div>
 
           <div class="popover-footer" id="popover-footer-actions" style="display:none;">
@@ -507,9 +495,8 @@
               <div id="user-nav-track" class="user-nav-track"></div>
             </nav>
             <div class="composer-wrap">
-              <button type="button" id="btn-scroll-bottom" class="scroll-bottom-btn" onclick="scrollToBottomIfNear(true, true)">
+              <button type="button" id="btn-scroll-bottom" class="scroll-bottom-btn" onclick="scrollToBottomIfNear(true, true)" title="맨 아래로" aria-label="맨 아래로">
                 <svg class="i" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
-                <span>맨 아래로</span>
               </button>
               <div id="composer-status-bar" class="composer-status">
                 <div class="composer-status-left" id="composer-status-content"></div>
@@ -579,15 +566,15 @@
                   <span>편집</span>
                 </button>
               </div>
-              <button type="button" class="btn sm ghost" onclick="askCurrentFileToAI()" id="btn-ask-file" disabled>
+              <button type="button" class="btn sm ghost" onclick="askCurrentFileToAI()" id="btn-ask-file" disabled title="AI에게 이 노트 질문하기">
                 <svg class="i" viewBox="0 0 16 16" stroke-width="1.5"><circle cx="8" cy="2" r="0.8"/><line x1="8" y1="2.9" x2="8" y2="5"/><rect x="2.5" y="5" width="11" height="8.5" rx="1.5"/><circle cx="6" cy="9" r="0.8"/><circle cx="10" cy="9" r="0.8"/><line x1="5.5" y1="13.5" x2="5.5" y2="15"/><line x1="10.5" y1="13.5" x2="10.5" y2="15"/></svg>
-                AI에게 질문
+                질문
               </button>
               <button type="button" class="btn sm accent" onclick="saveCurrentVaultFile()" id="btn-save-file" disabled>저장</button>
             </div>
             <div class="editor-empty" id="editor-empty">
               <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-              <span>왼쪽에서 노트를 선택하세요</span>
+              <span>노트를 선택하세요</span>
             </div>
             <div id="vault-preview" class="vault-preview md" style="display:none;"></div>
             <textarea id="vault-editor" class="markdown-textarea" style="display:none;" spellcheck="false" oninput="onVaultEditorInput()"></textarea>
@@ -620,8 +607,8 @@
               <div class="settings-card">
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">UI 전체 크기 (폰트)</div>
-                    <div class="setting-desc">사이드바, 대화방 목록, 헤더, 버튼, 설정 화면 등 인터페이스 전반의 글자 크기를 조절합니다. (9px ~ 18px)</div>
+                    <div class="setting-label">UI 글자 크기</div>
+                    <div class="setting-desc">메뉴·헤더·버튼 크기 (9~18px)</div>
                   </div>
                   <div class="ctrl font-size-ctrl">
                     <span class="font-size-bound">9</span>
@@ -633,8 +620,8 @@
                 </div>
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">채팅방 본문 폰트</div>
-                    <div class="setting-desc">대화 타임라인, 말풍선, 마크다운 본문, 코드블록 및 입력창 글자 크기를 조절합니다. (9px ~ 22px · 모바일 두 손가락 핀치 제스처 지원)</div>
+                    <div class="setting-label">대화 본문 크기</div>
+                    <div class="setting-desc">말풍선·본문·입력창 크기 (9~22px · 핀치 줌)</div>
                   </div>
                   <div class="ctrl font-size-ctrl">
                     <span class="font-size-bound">9</span>
@@ -646,20 +633,20 @@
                 </div>
                 <div class="font-size-preview" aria-hidden="true">
                   <div class="font-size-preview-head">
-                    <span class="font-size-preview-label">글자 크기 미리보기</span>
-                    <button type="button" class="btn sm ghost" id="btn-all-font-size-reset" onclick="resetAllFontSizes()" title="UI와 채팅방 글자 크기를 모두 기본값으로 초기화">전체 기본값 복원</button>
+                    <span class="font-size-preview-label">미리보기</span>
+                    <button type="button" class="btn sm ghost" id="btn-all-font-size-reset" onclick="resetAllFontSizes()" title="UI와 채팅방 글자 크기를 모두 기본값으로 초기화">전체 기본값</button>
                   </div>
                   <div class="font-size-preview-ui">
-                    <span>메뉴와 버튼 크기 예시</span>
-                    <span class="preview-chip">UI 배지</span>
+                    <span>메뉴·버튼 크기</span>
+                    <span class="preview-chip">UI</span>
                   </div>
-                  <div class="msg user"><div class="bubble">글자 크기 미리보기 메시지입니다.</div></div>
-                  <div class="msg assistant"><div class="md"><p>슬라이더를 움직이면 UI와 대화 본문 크기가 <code>실시간</code>으로 반영됩니다.</p></div></div>
+                  <div class="msg user"><div class="bubble">글자 크기 미리보기</div></div>
+                  <div class="msg assistant"><div class="md"><p>슬라이더 조절 시 <code>실시간</code> 반영됩니다.</p></div></div>
                 </div>
                 <div class="setting-row">
                   <div>
                     <div class="setting-label">당겨서 새로고침 거리</div>
-                    <div class="setting-desc">모바일 터치 환경에서 화면 상단·하단을 당겨 새로고침할 때 필요한 드래그 거리를 조절합니다. (100px ~ 540px · 기본 160px)</div>
+                    <div class="setting-desc">모바일 새로고침 드래그 거리 (기본 160px)</div>
                   </div>
                   <div class="ctrl font-size-ctrl">
                     <span class="font-size-bound">100</span>
@@ -672,23 +659,23 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-label">모바일 키보드 자동 표시</div>
-                    <div class="setting-desc">모바일에서 대화방을 누르거나 전환할 때 키보드를 자동으로 올릴지 설정합니다. 끄면 화면을 가리지 않고 대화 내용을 먼저 볼 수 있습니다.</div>
+                    <div class="setting-desc">대화방 진입 시 키보드 자동 열기</div>
                   </div>
                   <div class="ctrl">
                     <select id="select-mobile-autofocus" class="select" onchange="onMobileAutofocusChange()">
-                      <option value="false" selected>사용 안 함 (추천 · 화면 가림 방지)</option>
-                      <option value="true">항상 올림 (자동 포커스)</option>
+                      <option value="false" selected>사용 안 함 (권장)</option>
+                      <option value="true">항상 열기</option>
                     </select>
                   </div>
                 </div>
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">주입된 전체 프롬프트 (Raw Prompt) 표시</div>
-                    <div class="setting-desc">사용자 질문 앞뒤로 주입되는 시스템 지침, 메모리 맥락, 런타임 메타데이터 등 전체 원문을 사용자 말풍선 하단 아코디언에서 투명하게 확인합니다.</div>
+                    <div class="setting-label">주입된 프롬프트 (Raw Prompt) 표시</div>
+                    <div class="setting-desc">질문 하단에 시스템 지침 원문 표시</div>
                   </div>
                   <div class="ctrl">
                     <select id="select-show-raw-prompt" class="select" onchange="onShowRawPromptChange()">
-                      <option value="false" selected>숨김 (기본값)</option>
+                      <option value="false" selected>숨김 (기본)</option>
                       <option value="true">항상 표시</option>
                     </select>
                   </div>
@@ -696,10 +683,10 @@
                 <div class="setting-row topbar-items-setting-row" id="setting-row-topbar-items">
                   <div style="flex:1; min-width:0;">
                     <div class="setting-label-row">
-                      <div class="setting-label">상단 헤더(Topbar) 표시 및 순서</div>
-                      <button type="button" class="btn sm ghost" id="btn-reset-topbar-items" onclick="resetTopbarPreferences()" title="상단 헤더 표시 및 순서를 기본값으로 초기화">기본값 복원</button>
+                      <div class="setting-label">상단 헤더 표시 및 순서</div>
+                      <button type="button" class="btn sm ghost" id="btn-reset-topbar-items" onclick="resetTopbarPreferences()" title="상단 헤더 표시 및 순서를 기본값으로 초기화">기본값</button>
                     </div>
-                    <div class="setting-desc">상단 헤더에 노출할 항목을 켜고 끄거나, 위/아래(▲/▼) 버튼 또는 드래그하여 원하는 순서로 배치합니다.</div>
+                    <div class="setting-desc">표시 항목 선택 및 순서 변경</div>
                     <div class="topbar-items-manager" id="topbar-items-manager">
                       <!-- 자바스크립트로 동적 렌더링 -->
                     </div>
@@ -713,14 +700,14 @@
               <div class="settings-card">
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">브라우저 및 시스템 알림</div>
-                    <div class="setting-desc">에이전트 답변이 완료되었을 때 브라우저/기기 알림을 표시합니다. (백그라운드 또는 다른 창 작업 시 유용)</div>
+                    <div class="setting-label">브라우저 알림</div>
+                    <div class="setting-desc">답변 완료 시 알림 표시</div>
                   </div>
                   <div class="ctrl">
                     <select id="select-notification-mode" class="select" onchange="onNotificationModeChange()">
-                      <option value="background">다른 탭/백그라운드일 때만 (권장)</option>
-                      <option value="always">항상 알림 받기</option>
-                      <option value="off">알림 끄기</option>
+                      <option value="background">백그라운드일 때만 (권장)</option>
+                      <option value="always">항상</option>
+                      <option value="off">끄기</option>
                     </select>
                   </div>
                 </div>
@@ -731,18 +718,18 @@
                   </div>
                   <div class="ctrl" style="display:flex; gap:8px; align-items:center;">
                     <button type="button" class="btn sm" id="btn-request-notification" onclick="requestNotificationPermissionManual()">권한 허용</button>
-                    <button type="button" class="btn sm ghost" id="btn-test-notification" onclick="testNotificationManual()">테스트 알림</button>
+                    <button type="button" class="btn sm ghost" id="btn-test-notification" onclick="testNotificationManual()">테스트</button>
                   </div>
                 </div>
                 <div class="setting-row">
                   <div>
                     <div class="setting-label">알림 효과음</div>
-                    <div class="setting-desc">답변 완료 알림 시 짧은 안내 차임 벨소리를 함께 재생합니다.</div>
+                    <div class="setting-desc">알림 시 차임벨 재생</div>
                   </div>
                   <div class="ctrl">
                     <select id="select-notification-sound" class="select" onchange="onNotificationSoundChange()">
-                      <option value="true">소리 켜기 (맑은 차임 벨)</option>
-                      <option value="false">무음 (소리 끔)</option>
+                      <option value="true">켜기</option>
+                      <option value="false">무음</option>
                     </select>
                   </div>
                 </div>
@@ -821,15 +808,14 @@
             <div class="settings-tab-panel" data-settings-tab="agent">
             <div class="settings-group" id="settings-group-expert-profiles">
               <div class="settings-group-head">
-                <div class="settings-group-title">전문가 설정 프로필</div>
+                <div class="settings-group-title">전문가 프로필</div>
                 <button type="button" class="btn sm accent" onclick="openAgentConfigModal(null)">+ 새 전문가</button>
               </div>
-              <div class="settings-desc" style="margin:-4px 0 10px;color:var(--text-3);font-size:12.5px;">하위 에이전트는 별도 대화방이 아니라 마스터가 위임할 도메인별 지침·메모리·정기작업 프로필입니다.</div>
               <div class="expert-profiles-grid" id="settings-expert-profiles-grid"></div>
             </div>
 
             <div class="settings-group">
-              <div class="settings-group-title">에이전트 및 프롬프트 체계</div>
+              <div class="settings-group-title">기본 모델 · 지침</div>
               <!-- 시스템 프롬프트 & 인스트럭션 센터 바로가기 배너 -->
               <div class="settings-prompts-banner-card" onclick="openPromptsCenterModal()" style="cursor:pointer;" title="시스템 프롬프트 & 인스트럭션 센터 열기">
                 <div class="settings-prompts-banner-left">
@@ -837,8 +823,8 @@
                     <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
                   </div>
                   <div>
-                    <div class="settings-prompts-banner-title">시스템 프롬프트 &amp; 인스트럭션 센터</div>
-                    <div class="settings-prompts-banner-desc">공통 시스템 지침, 채널별 기본 원칙 및 에이전트별 런타임 지침을 투명하게 확인하고 수정합니다</div>
+                    <div class="settings-prompts-banner-title">시스템 프롬프트 센터</div>
+                    <div class="settings-prompts-banner-desc">공통·채널·에이전트 지침 조회 및 수정</div>
                   </div>
                 </div>
                 <button type="button" class="btn sm" onclick="event.stopPropagation(); openPromptsCenterModal()">열기</button>
@@ -846,22 +832,16 @@
 
               <div class="settings-card">
                 <div class="setting-row">
-                  <div><div class="setting-label">실행 엔진</div><div class="setting-desc">AGY 단일 엔진 체계로 고정 실행됩니다</div></div>
-                  <div class="ctrl">
-                    <span class="agent-preview-badge" style="background:var(--bg-subtle);color:var(--text);border:1px solid var(--border);padding:4px 10px;border-radius:8px;font-size:12px;font-weight:600;">AGY (Google Antigravity)</span>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div><div class="setting-label">모델</div></div>
+                  <div><div class="setting-label">기본 모델</div></div>
                   <div class="ctrl"><select id="select-model" class="select" onchange="saveSettings()"></select></div>
                 </div>
                 <div class="setting-row">
-                  <div><div class="setting-label">추론 강도</div><div class="setting-desc">높을수록 깊게 생각하지만 느려집니다</div></div>
+                  <div><div class="setting-label">추론 강도</div><div class="setting-desc">높을수록 깊게 추론하지만 느려짐</div></div>
                   <div class="ctrl">
                     <select id="select-effort" class="select" onchange="saveSettings()">
-                      <option value="low">Low · 빠른 응답</option>
+                      <option value="low">Low · 빠름</option>
                       <option value="medium">Medium · 균형</option>
-                      <option value="high">High · 심층 추론</option>
+                      <option value="high">High · 심층</option>
                     </select>
                   </div>
                 </div>
@@ -872,11 +852,11 @@
               <div class="settings-group-title">음성</div>
               <div class="settings-card">
                 <div class="setting-row">
-                  <div><div class="setting-label">답변 낭독 (TTS)</div><div class="setting-desc">답변을 음성으로 읽어줄 시점</div></div>
+                  <div><div class="setting-label">답변 낭독 (TTS)</div></div>
                   <div class="ctrl">
                     <select id="select-tts-mode" class="select" onchange="onTtsModeChange()">
                       <option value="off" selected>사용 안 함</option>
-                      <option value="voice_only">음성으로 질문했을 때만</option>
+                      <option value="voice_only">음성 질문 시만</option>
                       <option value="always">항상</option>
                     </select>
                   </div>
@@ -891,24 +871,24 @@
                   </div>
                 </div>
                 <div class="setting-row" id="voice-send-mode-group">
-                  <div><div class="setting-label">음성 전송 방식</div><div class="setting-desc">수동 모드는 말을 멈춰도 누적되며 '전송' 말하기 또는 버튼으로 보냅니다</div></div>
+                  <div><div class="setting-label">음성 전송 방식</div><div class="setting-desc">수동: '전송' 말하기/버튼 · 자동: 침묵 감지</div></div>
                   <div class="ctrl">
                     <select id="select-voice-send-mode" class="select" onchange="onVoiceSendModeChange()">
-                      <option value="manual" selected>수동 전송 · '전송' 말하기/버튼</option>
-                      <option value="auto">자동 전송 · 말 끝 침묵 감지</option>
+                      <option value="manual" selected>수동 전송</option>
+                      <option value="auto">자동 전송</option>
                     </select>
                   </div>
                 </div>
                 <div class="setting-row" id="stt-timeout-group">
-                  <div><div class="setting-label">말 끝 감지 대기</div><div class="setting-desc">말을 멈춘 뒤 자동 전송까지 기다리는 시간</div></div>
+                  <div><div class="setting-label">말 끝 감지 대기</div><div class="setting-desc">자동 전송 대기 시간</div></div>
                   <div class="ctrl">
                     <select id="select-stt-timeout" class="select" onchange="onSttTimeoutChange()">
-                      <option value="1500">1.5초 · 빠르게</option>
+                      <option value="1500">1.5초</option>
                       <option value="2000">2초</option>
                       <option value="2500">2.5초</option>
-                      <option value="3000" selected>3초 · 기본</option>
+                      <option value="3000" selected>3초 (기본)</option>
                       <option value="4000">4초</option>
-                      <option value="5000">5초 · 여유롭게</option>
+                      <option value="5000">5초</option>
                     </select>
                   </div>
                 </div>
@@ -919,7 +899,7 @@
             <!-- 탭 3: 연동 · 데이터 -->
             <div class="settings-tab-panel" data-settings-tab="integrations">
             <div class="settings-group" id="settings-group-google">
-              <div class="settings-group-title">구글 서비스 연동 (Gmail / Calendar)</div>
+              <div class="settings-group-title">Google 연동 (Gmail / Calendar)</div>
               <div class="settings-card">
                 <div class="setting-row">
                   <div>
@@ -928,47 +908,45 @@
                   </div>
                   <div class="ctrl" id="google-auth-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button type="button" class="btn accent" id="btn-google-auth-connect" onclick="startGoogleAuth()">구글 계정 연동</button>
-                    <button type="button" class="btn accent" id="btn-google-auth-reauth" style="display:none;" onclick="startGoogleAuth()">권한 갱신 (재인증)</button>
+                    <button type="button" class="btn accent" id="btn-google-auth-reauth" style="display:none;" onclick="startGoogleAuth()">권한 갱신</button>
                     <button type="button" class="btn danger" id="btn-google-auth-disconnect" style="display:none;" onclick="disconnectGoogleAuth()">연동 해제</button>
                   </div>
                 </div>
 
                 <div class="setting-row" id="row-gmail-sync" style="display:none;">
                   <div>
-                    <div class="setting-label">Gmail 볼트 동기화</div>
-                    <div class="setting-desc" id="gmail-sync-status-desc">최근 메일을 볼트(_bot/메일.md)에 동기화합니다</div>
+                    <div class="setting-label">Gmail 동기화</div>
+                    <div class="setting-desc" id="gmail-sync-status-desc">최근 메일을 볼트에 동기화</div>
                   </div>
                   <div class="ctrl" style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button type="button" class="btn" id="btn-gmail-sync-now" onclick="syncGmailNow()">지금 메일 수신</button>
-                    <button type="button" class="btn" id="btn-gmail-add-schedule" onclick="addGmailSchedulePreset()">정기 스케줄 등록</button>
+                    <button type="button" class="btn" id="btn-gmail-sync-now" onclick="syncGmailNow()">지금 수신</button>
+                    <button type="button" class="btn" id="btn-gmail-add-schedule" onclick="addGmailSchedulePreset()">스케줄 등록</button>
                   </div>
                 </div>
 
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">고급 설정 (수동 코드 / 자격증명)</div>
-                    <div class="setting-desc">직접 인증 코드를 입력하거나 OAuth credentials.json을 등록합니다</div>
+                    <div class="setting-label">고급 설정</div>
+                    <div class="setting-desc">수동 인증 코드 · OAuth 자격증명</div>
                   </div>
                   <div class="ctrl">
-                    <button type="button" class="btn" id="btn-toggle-google-adv" onclick="toggleGoogleAdvancedSettings()">설정 열기</button>
+                    <button type="button" class="btn" id="btn-toggle-google-adv" onclick="toggleGoogleAdvancedSettings()">열기</button>
                   </div>
                 </div>
 
-                <div id="google-advanced-settings" style="display:none; padding:14px 16px; background:var(--bg-subtle); border:1px solid var(--border); border-radius:var(--radius-sm); margin-top:10px;">
-                  <div style="margin-bottom:14px;">
-                    <div style="font-weight:600; color:var(--text); margin-bottom:4px;">🔑 수동 인증 코드 입력</div>
-                    <div style="color:var(--text-2); font-size:12px; margin-bottom:8px;">리다이렉트가 동작하지 않거나 다른 기기에서 인증한 경우 코드를 붙여넣으세요.</div>
+                <div id="google-advanced-settings" style="display:none; padding:12px 14px; background:var(--bg-subtle); border-top:1px solid var(--border);">
+                  <div style="margin-bottom:12px;">
+                    <div style="font-weight:600; color:var(--text); font-size:13px; margin-bottom:6px;">수동 인증 코드</div>
                     <div style="display:flex; gap:6px;">
-                      <input type="text" id="input-google-auth-code" class="input" placeholder="4/0A... 인증 코드 입력" style="flex:1;">
-                      <button type="button" class="btn" onclick="submitGoogleAuthCode()">코드 등록</button>
+                      <input type="text" id="input-google-auth-code" class="input" placeholder="4/0A... 인증 코드" style="flex:1;">
+                      <button type="button" class="btn" onclick="submitGoogleAuthCode()">등록</button>
                     </div>
                   </div>
                   <div>
-                    <div style="font-weight:600; color:var(--text); margin-bottom:4px;">📄 OAuth 클라이언트 자격증명(credentials.json) 등록</div>
-                    <div style="color:var(--text-2); font-size:12px; margin-bottom:8px;">Google Cloud Console에서 발급받은 클라이언트 JSON 전체를 붙여넣으세요.</div>
+                    <div style="font-weight:600; color:var(--text); font-size:13px; margin-bottom:6px;">OAuth credentials.json</div>
                     <textarea id="textarea-google-credentials" class="input" rows="3" placeholder='{"installed": {"client_id": "...", "client_secret": "..."}}' style="width:100%; font-family:var(--mono); font-size:11px;"></textarea>
-                    <div style="text-align:right; margin-top:8px;">
-                      <button type="button" class="btn" onclick="saveGoogleCredentialsJson()">자격증명 저장</button>
+                    <div style="text-align:right; margin-top:6px;">
+                      <button type="button" class="btn" onclick="saveGoogleCredentialsJson()">저장</button>
                     </div>
                   </div>
                 </div>
@@ -976,24 +954,24 @@
             </div>
 
             <div class="settings-group">
-              <div class="settings-group-title">데이터 및 동기화</div>
+              <div class="settings-group-title">데이터 · 동기화</div>
               <div class="settings-card">
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">대화방 서버 동기화</div>
-                    <div class="setting-desc">모바일 등 다른 기기에서 삭제/변경된 대화방 목록을 즉시 동기화합니다</div>
+                    <div class="setting-label">대화방 동기화</div>
+                    <div class="setting-desc">다른 기기 변경 내역 즉시 반영</div>
                   </div>
                   <div class="ctrl">
-                    <button type="button" class="btn" onclick="syncRoomsWithServer()">지금 동기화</button>
+                    <button type="button" class="btn" onclick="syncRoomsWithServer()">동기화</button>
                   </div>
                 </div>
                 <div class="setting-row">
                   <div>
-                    <div class="setting-label">로컬 대화 캐시 초기화</div>
-                    <div class="setting-desc">브라우저 로컬 저장소를 비우고 서버의 최신 상태로 새로고침합니다</div>
+                    <div class="setting-label">로컬 캐시 초기화</div>
+                    <div class="setting-desc">브라우저 캐시 삭제 후 다시 로드</div>
                   </div>
                   <div class="ctrl">
-                    <button type="button" class="btn danger" onclick="resetLocalChatCacheAndSync()">캐시 초기화</button>
+                    <button type="button" class="btn danger" onclick="resetLocalChatCacheAndSync()">초기화</button>
                   </div>
                 </div>
               </div>
@@ -1046,7 +1024,7 @@
                   <b>공유기 게이트웨이 IP로 표시되는 이유</b> — 로컬 Wi-Fi 환경에서 접속 시 공유기 헤어핀 NAT(SNAT)로 인해 게이트웨이 IP로 식별될 수 있습니다.
                 </div>
                 <div class="setting-row">
-                  <div><div class="setting-label">세션</div><div class="setting-desc">HMAC 서명 쿠키로 인증되어 있습니다</div></div>
+                  <div><div class="setting-label">세션</div><div class="setting-desc">현재 기기 로그인 상태</div></div>
                   <div class="ctrl">
                     <form method="POST" action="/logout"><button type="submit" class="btn danger">로그아웃</button></form>
                   </div>
@@ -1121,33 +1099,18 @@
           <!-- 우측 패널 — 빠른 도구 & 실시간 백그라운드 작업 -->
           <div class="msb-panel-pane active" id="msb-panel-workspace" data-panel-pane="workspace">
             <div class="msb-section">
-              <div class="msb-pane-head">
-                <span class="msb-section-title">빠른 이동 · 도구</span>
-              </div>
               <div class="msb-quick-actions">
-                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('vault');">
-                  <svg class="i" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                  <span>볼트</span>
-                </button>
-                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('automation');">
-                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-                  <span>자동화</span>
-                </button>
                 <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); if (typeof openPromptsCenterModal === 'function') openPromptsCenterModal();">
                   <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
                   <span>프롬프트</span>
                 </button>
                 <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); if (typeof openExpertProfilesHub === 'function') openExpertProfilesHub();">
                   <svg class="i" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-                  <span>전문가 프로필</span>
+                  <span>전문가</span>
                 </button>
                 <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); if (typeof openAllUsageModal === 'function') openAllUsageModal();">
                   <svg class="i" viewBox="0 0 24 24"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
                   <span>사용량</span>
-                </button>
-                <button type="button" class="msb-quick-action-btn" onclick="toggleMasterSidebar(false, { skipHistoryBack: true }); switchView('settings');">
-                  <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                  <span>설정 · 폰트</span>
                 </button>
               </div>
             </div>
@@ -1158,7 +1121,7 @@
                 <button type="button" class="btn xs ghost" onclick="loadMasterTasksFromServer()" title="작업 목록 새로고침">새로고침</button>
               </div>
               <div id="msb-quick-tasks-list" class="msb-list">
-                <div class="msb-empty">진행 중이거나 최근 위임된 작업이 없습니다.</div>
+                <div class="msb-empty">진행 중인 작업이 없습니다.</div>
               </div>
             </div>
           </div>
@@ -1184,17 +1147,17 @@
           <div class="msb-panel-pane" id="msb-panel-memory" data-panel-pane="memory">
           <div class="msb-section" id="msb-memory-section">
             <!-- 에이전트 메모리 스코프 탭 -->
-            <div class="msb-agent-tabs" id="msb-agent-tabs" style="display:flex;gap:4px;margin-bottom:10px;background:var(--bg-card);padding:3px;border-radius:8px;border:1px solid var(--border);">
-              <button type="button" class="btn sm tab active" data-agent="master" onclick="switchMsbMemoryAgent('master')" style="flex:1;font-size:11px;padding:4px 6px;display:inline-flex;align-items:center;justify-content:center;gap:5px;">
-                <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+            <div class="msb-agent-tabs" id="msb-agent-tabs">
+              <button type="button" class="btn sm tab active" data-agent="master" onclick="switchMsbMemoryAgent('master')">
+                <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
                 <span>마스터</span>
               </button>
-              <button type="button" class="btn sm tab" data-agent="second_brain" onclick="switchMsbMemoryAgent('second_brain')" style="flex:1;font-size:11px;padding:4px 6px;display:inline-flex;align-items:center;justify-content:center;gap:5px;">
-                <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>
+              <button type="button" class="btn sm tab" data-agent="second_brain" onclick="switchMsbMemoryAgent('second_brain')">
+                <svg class="i" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04"/></svg>
                 <span>세컨브레인</span>
               </button>
-              <button type="button" class="btn sm tab" data-agent="bot_dev" onclick="switchMsbMemoryAgent('bot_dev')" style="flex:1;font-size:11px;padding:4px 6px;display:inline-flex;align-items:center;justify-content:center;gap:5px;">
-                <svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <button type="button" class="btn sm tab" data-agent="bot_dev" onclick="switchMsbMemoryAgent('bot_dev')">
+                <svg class="i" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
                 <span>봇개발</span>
               </button>
             </div>
@@ -1355,7 +1318,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn ghost" onclick="closeRenameRoomModal()">취소</button>
-        <button type="button" class="btn primary" onclick="submitRenameRoom()">변경</button>
+        <button type="button" class="btn accent" onclick="submitRenameRoom()">변경</button>
       </div>
     </div>
   </div>
@@ -1392,7 +1355,7 @@
         <!-- 딥링크 URL 복사 영역 -->
         <div class="shortcut-url-box">
           <input type="text" id="shortcut-modal-url" class="input shortcut-url-input" readonly onclick="this.select()">
-          <button type="button" class="btn primary" id="btn-shortcut-copy-url" onclick="copyRoomShortcutUrl()" title="링크 복사">링크 복사</button>
+          <button type="button" class="btn accent" id="btn-shortcut-copy-url" onclick="copyRoomShortcutUrl()" title="링크 복사">복사</button>
         </div>
 
         <!-- 주요 원클릭 액션 버튼들 -->
@@ -1452,7 +1415,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn primary" onclick="closeRoomShortcutModal()">확인</button>
+        <button type="button" class="btn" onclick="closeRoomShortcutModal()">닫기</button>
       </div>
     </div>
   </div>
@@ -1470,7 +1433,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn ghost" onclick="closeConfirmModal()">취소</button>
-        <button type="button" class="btn primary" id="modal-confirm-ok" style="background:var(--danger);border-color:var(--danger);color:#fff;">삭제</button>
+        <button type="button" class="btn danger-solid" id="modal-confirm-ok">삭제</button>
       </div>
     </div>
   </div>
@@ -1500,7 +1463,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn ghost" onclick="openUsageInSettings()">설정에서 보기</button>
-        <button type="button" class="btn primary js-usage-refresh-btn" onclick="refreshAllModelsUsage()">새로고침</button>
+        <button type="button" class="btn accent js-usage-refresh-btn" onclick="refreshAllModelsUsage()">새로고침</button>
       </div>
     </div>
   </div>
@@ -1532,7 +1495,6 @@
             <div id="agent-cfg-modal-subtitle" class="agent-cfg-subtitle">
               <span class="agent-cfg-id-badge">__core__</span>
               <span class="agent-cfg-type-pill builtin">기본 에이전트</span>
-              <span class="agent-cfg-sub-desc">하위 세션 스폰 시 결합되는 프롬프트와 동작 정책을 투명하게 제어합니다</span>
             </div>
           </div>
         </div>
@@ -1787,7 +1749,7 @@
         </div>
         <div style="display:flex;gap:8px;">
           <button type="button" class="btn ghost" onclick="closeAgentConfigModal()">닫기</button>
-          <button type="button" class="btn primary" id="btn-agent-cfg-save" onclick="saveAgentConfigModal()">설정 저장</button>
+          <button type="button" class="btn accent" id="btn-agent-cfg-save" onclick="saveAgentConfigModal()">저장</button>
         </div>
       </div>
     </div>
@@ -1798,10 +1760,12 @@
     <div class="modal-card prompts-center-modal-card">
       <div class="prompts-center-header">
         <div class="prompts-center-head-left">
-          <div class="prompts-center-icon-badge">⚡</div>
+          <div class="prompts-center-icon-badge" aria-hidden="true">
+            <svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
           <div>
-            <div class="prompts-center-title">시스템 프롬프트 &amp; 인스트럭션 센터</div>
-            <div class="prompts-center-subtitle">공통 시스템 지침, 채널별 기본 원칙 및 에이전트 런타임 프롬프트를 투명하게 검사하고 수정합니다</div>
+            <div class="prompts-center-title">시스템 프롬프트 센터</div>
+            <div class="prompts-center-subtitle">공통·채널·에이전트 지침 조회 및 수정</div>
           </div>
         </div>
         <button type="button" class="icon-btn" onclick="closePromptsCenterModal()" aria-label="프롬프트 센터 닫기"><svg class="i" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
@@ -1829,15 +1793,15 @@
           <div class="prompt-tabs-bar">
             <button type="button" class="prompt-tab-btn active" id="tab-prompt-edit" onclick="switchPromptTab('edit')">
               <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              <span>인스트럭션 편집 (Edit)</span>
+              <span>편집</span>
             </button>
             <button type="button" class="prompt-tab-btn" id="tab-prompt-assembled" onclick="switchPromptTab('assembled')">
               <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              <span>최종 조립 투명 조회 (Assembled Preview)</span>
+              <span>조립 미리보기</span>
             </button>
             <button type="button" class="prompt-tab-btn" id="tab-prompt-default" onclick="switchPromptTab('default')">
               <svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-              <span>리포 기본 원본 (Default Reference)</span>
+              <span>기본 원본</span>
             </button>
           </div>
 
@@ -1917,28 +1881,28 @@
   <script src="/js/core.js?v=37"></script>
   <script src="/js/long-press.js?v=1"></script>
   <script src="/js/core-preferences.js?v=4"></script>
-  <script src="/js/rooms-sync.js?v=50"></script>
-  <script src="/js/rooms-history.js?v=3"></script>
+  <script src="/js/rooms-sync.js?v=51"></script>
+  <script src="/js/rooms-history.js?v=4"></script>
   <script src="/js/rooms-selection.js?v=1"></script>
   <script src="/js/usage-quota.js?v=1"></script>
   <script src="/js/toast-clipboard.js?v=1"></script>
   <script src="/js/agent-config-modal.js?v=3"></script>
-  <script src="/js/master-memory.js?v=43"></script>
+  <script src="/js/master-memory.js?v=44"></script>
   <script src="/js/master-memory-dnd.js?v=2"></script>
   <script src="/js/ws-chips.js?v=1"></script>
-  <script src="/js/ws-live-state.js?v=3"></script>
-  <script src="/js/ws.js?v=45"></script>
+  <script src="/js/ws-live-state.js?v=4"></script>
+  <script src="/js/ws.js?v=46"></script>
   <script src="/js/ws-turn-events.js?v=3"></script>
   <script src="/js/a2ui.js?v=6"></script>
   <script src="/js/markdown.js?v=30"></script>
   <script src="/js/image-lightbox.js?v=1"></script>
-  <script src="/js/composer.js?v=49"></script>
+  <script src="/js/composer.js?v=50"></script>
   <script src="/js/prompt-suggestions.js?v=5"></script>
   <script src="/js/rooms-ui.js?v=45"></script>
-  <script src="/js/room-config-bar.js?v=1"></script>
+  <script src="/js/room-config-bar.js?v=2"></script>
   <script src="/js/topbar-customizer.js?v=4"></script>
   <script src="/js/running-tasks-ui.js?v=2"></script>
-  <script src="/js/thread-panel.js?v=4"></script>
+  <script src="/js/thread-panel.js?v=5"></script>
   <script src="/js/pwa-shortcut-modal.js?v=1"></script>
   <script src="/js/messages-subagent-parse.js?v=1"></script>
   <script src="/js/messages-subagents.js?v=6"></script>
@@ -1949,7 +1913,7 @@
   <script src="/js/messages-flat-timeline.js?v=4"></script>
   <script src="/js/messages-flat-render.js?v=3"></script>
   <script src="/js/messages-turn-groups.js?v=1"></script>
-  <script src="/js/messages-turns.js?v=10"></script>
+  <script src="/js/messages-turns.js?v=11"></script>
   <script src="/js/chat-search.js?v=6"></script>
   <script src="/js/gestures.js?v=37"></script>
   <script src="/js/gestures-viewport.js?v=1"></script>
@@ -1957,10 +1921,10 @@
   <script src="/js/vault.js?v=28"></script>
   <script src="/js/settings-notifications.js?v=8"></script>
   <script src="/js/settings-google.js?v=2"></script>
-  <script src="/js/settings.js?v=35"></script>
+  <script src="/js/settings.js?v=36"></script>
   <script src="/js/prompts-center.js?v=28"></script>
   <script src="/js/init.js?v=37"></script>
-  <script src="/js/automation.js?v=31"></script>
+  <script src="/js/automation.js?v=32"></script>
   <script src="/js/resizer.js?v=25"></script>
 </body>
 </html>

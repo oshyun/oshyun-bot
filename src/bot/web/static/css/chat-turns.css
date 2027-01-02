@@ -727,26 +727,27 @@
    (모던 클린 라이트 테마 토큰 SSOT 준수 — 다크 하드코딩 금지)
    ═══════════════════════════════════════════════════════════════ */
 .thread.is-flat-timeline {
-  gap: 14px;
-  padding: 14px 12px 24px;
+  gap: 16px;
+  padding: 16px 20px 28px;
 }
 
 .thread.is-flat-timeline .msg.user .bubble {
-  border-radius: 16px 16px 4px 16px;
+  border-radius: 18px 18px 4px 18px;
 }
 
 .thread.is-flat-timeline .msg.assistant > .md,
 .thread.is-flat-timeline .msg.assistant > .sub-agent-md {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 4px 16px 16px 16px;
-  padding: 11px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+  line-height: 1.66;
 }
 
 .thread.is-flat-timeline .msg.assistant.is-delegation-ack > .md,
 .thread.is-flat-timeline .msg.assistant.is-delegation-ack > .sub-agent-md {
-  opacity: 0.85;
-  padding: 7px 12px;
+  opacity: 0.82;
+  padding: 2px 0 2px 10px;
   font-size: calc(13px * var(--ui-scale, 1));
 }
 

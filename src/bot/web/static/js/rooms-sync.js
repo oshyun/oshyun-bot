@@ -113,7 +113,7 @@ function _formatAgentSlotSubMeta(roomId, isRunning) {
   if (isRunning) {
     return { text: '작업 중', title };
   }
-  return { text: relTime || '대기', title };
+  return { text: relTime || '', title };
 }
 
 const SIDEBAR_AGENT_FILTER_STORAGE_KEY = 'oshyun_sidebar_agent_filter';
@@ -283,7 +283,6 @@ function updateCoreAgentSlotUi() {
           <div class="core-agent-body">
             <div class="core-agent-text">
               <span class="core-agent-title" id="core-agent-title">${escapeHtml(pinnedAgent.name || pinnedAgent.id)}</span>
-              <span class="core-agent-role">메인 대화</span>
             </div>
             <div class="core-agent-sub ${isRunning ? 'is-live' : ''}" id="core-agent-sub"${meta.title ? ` title="${escapeHtml(meta.title)}"` : ''}>${escapeHtml(meta.text)}</div>
           </div>
