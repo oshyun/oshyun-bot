@@ -455,7 +455,8 @@ def _strip_prompt_noise(text: str) -> str:
 _RE_QA_TURN = re.compile(r"^Q:\s*(.+?)\s*(?:→|->)\s*A:\s*(.+)$", re.DOTALL)
 _RE_LEADING_BRACKET_TAG = re.compile(r"^(\[[^\]]+\])\s*(.*)$", re.DOTALL)
 _RE_EXTRA_META_TAG = re.compile(
-    r"^\[(?:완료|진행중|실패|완료응답|후속대화(?:#\d+)?|보고:[^\]]+|위임:[^\]]+"
+    r"^\[(?:(?:완료|진행중|실패|완료응답|후속대화(?:#\d+)?)(?:\|[^\]]*)?"
+    r"|보고:[^\]]+|위임:[^\]]+|디스패치:[^\]]+|(?:성공|실패)\s*보고\s*[·|][^\]]+"
     r"|COMPLETED:[^\]]+|FAILED:[^\]]+|PARTIAL_SUCCESS:[^\]]+|INTERIM_REPORT:[^\]]+)\]\s*"
 )
 _CATEGORY_ALIASES: dict[str, str] = {
@@ -550,13 +551,12 @@ def strip_memory_meta_tags(text: str) -> str:
     s = str(text or "").strip()
     if not s:
         return ""
-    # 앞부분 대괄호 메타태그 제거 (단, 의미 있는 도메인 태그 [세컨브레인]/[스킨케어] 등은 마지막에 정규화)
+    # 앞부분 대괄호 메타태그 제거 (단, 의미 있는 도메인 태그 [세컨브레인]/[스킨케어] 등은 보존)
     while True:
-        m = _RE_PROMPT_TAG.match(s)
-        if not m:
+        m = _RE_PROMPT_TAG.match(s) or _RE_EXTRA_META_TAG.match(s)
+        if not m or m.end() <= 0:
             break
         s = s[m.end() :].strip()
-    s = _RE_EXTRA_META_TAG.sub("", s)
     qa_m = _RE_QA_TURN.match(s)
     if qa_m:
         q_part = qa_m.group(1).strip()
