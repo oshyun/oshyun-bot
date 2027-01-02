@@ -8,6 +8,12 @@ const _followupPromptCache = new Map(); // key -> { label, suggestions }
 const _followupFetchInFlight = new Map(); // key -> Promise
 const FOLLOWUP_CACHE_MAX = 30;
 const FOLLOWUP_MAX_TEXT_LEN = 2000;
+const PINNED_ERROR_AUDIT_CHIP = {
+  id: 'pinned-error-audit',
+  title: '오류·누락 조사',
+  prompt: '방금 응답이나 직전 작업에서 오류·누락이 있었어. 실제 원인(근본 원인)을 조사해서 설명하고, 재발 방지 대책(지침·코드·검증 보완)까지 반영해줘.',
+  tooltip: '직전 오류·누락의 원인 조사 및 재발 방지 반영 요청',
+};
 let _renderedPromptChipSig = '';
 
 function getTimePromptSuggestions() {
@@ -106,8 +112,6 @@ function _getActivePromptChipData() {
 }
 
 function _shouldShowTimePromptChips() {
-  const active = _getActivePromptChipData();
-  if (!active || !active.items.length) return false;
   if (_isCurrentRoomEmptyForPrompts()) return false;
   if (typeof isVoiceRecording !== 'undefined' && isVoiceRecording) return false;
   if (typeof getChatInputText === 'function' && getChatInputText().trim().length > 0) return false;
@@ -122,23 +126,19 @@ function renderTimePromptChips() {
   const wrap = document.getElementById('time-prompt-chips');
   if (!wrap) return;
   const active = _getActivePromptChipData();
-  if (!active || !active.items.length) {
-    _renderedPromptChipSig = '';
-    wrap.innerHTML = '';
-    wrap.hidden = true;
-    return;
-  }
-  const renderSig = `${active.mode}:${active.label}:${active.items.map(it => `${it.id || it.title || ''}:${it.source || ''}`).join('|')}`;
+  const isFollowup = Boolean(active && active.mode === 'followup');
+  const label = active ? active.label : '';
+  const items = active && Array.isArray(active.items) ? active.items : [];
+  const renderSig = `${active ? active.mode : 'pinned'}:${label}:${items.map(it => `${it.id || it.title || ''}:${it.source || ''}`).join('|')}`;
   if (renderSig === _renderedPromptChipSig) {
     wrap.hidden = !_shouldShowTimePromptChips();
     return;
   }
   _renderedPromptChipSig = renderSig;
-  const isFollowup = active.mode === 'followup';
-  const badgeHtml = (!isFollowup && active.label)
-    ? `<span class="time-prompt-badge" aria-hidden="true">${escapeHtml(active.label)}</span>`
+  const badgeHtml = (!isFollowup && label)
+    ? `<span class="time-prompt-badge" aria-hidden="true">${escapeHtml(label)}</span>`
     : '';
-  const chipsHtml = active.items.map((it, idx) => {
+  const chipsHtml = items.map((it, idx) => {
     const isAction = isFollowup && (it.source === 'a2ui' || it.source === 'context');
     const chipClass = isFollowup
       ? (isAction ? 'time-prompt-chip time-prompt-chip--followup time-prompt-chip--action' : 'time-prompt-chip time-prompt-chip--followup')
@@ -153,8 +153,19 @@ function renderTimePromptChips() {
     >${escapeHtml(it.title || it.tag || '추천')}</button>
   `;
   }).join('');
-  wrap.innerHTML = `${badgeHtml}<div class="time-prompt-scroll" role="list">${chipsHtml}</div>`;
-  wrap.setAttribute('aria-label', isFollowup ? '직전 대화 기반 추천 액션' : '시간대별 추천 프롬프트');
+  const auditBtnHtml = `
+    <button
+      type="button"
+      class="time-prompt-chip time-prompt-chip--audit"
+      onpointerdown="event.preventDefault()"
+      onclick="onPinnedErrorAuditClick()"
+      title="${escapeHtml(PINNED_ERROR_AUDIT_CHIP.tooltip)}"
+      aria-label="${escapeHtml(PINNED_ERROR_AUDIT_CHIP.tooltip)}"
+    ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>${escapeHtml(PINNED_ERROR_AUDIT_CHIP.title)}</span></button>
+  `;
+  const scrollHtml = chipsHtml ? `<div class="time-prompt-scroll" role="list">${chipsHtml}</div>` : '';
+  wrap.innerHTML = `${badgeHtml}${scrollHtml}${auditBtnHtml}`;
+  wrap.setAttribute('aria-label', isFollowup ? '직전 대화 기반 추천 액션 및 오류 조사' : '시간대별 추천 프롬프트 및 오류 조사');
   wrap.hidden = !_shouldShowTimePromptChips();
 }
 
@@ -217,6 +228,13 @@ function onTimePromptChipClick(idx) {
   // 모바일 키보드 자동 노출 방지를 위해 입력창 focus 없이 즉시 전송
   if (typeof sendUserMessage === 'function') {
     sendUserMessage(prompt, false);
+  }
+  updateTimePromptChipsVisibility();
+}
+
+function onPinnedErrorAuditClick() {
+  if (typeof sendUserMessage === 'function') {
+    sendUserMessage(PINNED_ERROR_AUDIT_CHIP.prompt, false);
   }
   updateTimePromptChipsVisibility();
 }

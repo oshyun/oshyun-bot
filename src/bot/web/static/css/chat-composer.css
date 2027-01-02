@@ -520,6 +520,24 @@ body.app-ready #sb-initial-skeleton {
   background: var(--accent-soft, #ECFDF5);
   color: var(--accent-text, var(--accent));
 }
+.time-prompt-chip--audit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-card, var(--bg));
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--border));
+  color: color-mix(in srgb, var(--warning) 82%, var(--text));
+}
+.time-prompt-chip--audit:hover {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, var(--bg-card, var(--bg)));
+  color: color-mix(in srgb, var(--warning) 88%, var(--text));
+}
+.time-prompt-chip--audit .i {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
 .time-prompt-chip:active {
   transform: scale(0.98);
 }
