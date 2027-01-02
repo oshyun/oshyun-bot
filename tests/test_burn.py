@@ -937,6 +937,7 @@ class TestTokenBurnSkill(unittest.TestCase):
             cmd = self.skill._build_detached_cmd(args)
         self.assertEqual(cmd[0], "/fake/.venv/bin/python3")
         self.assertEqual(cmd[1], "-u")
+        self.assertIn("--foreground", cmd)
         self.assertIn("--force", cmd)
         self.assertIn("--force-refresh", cmd)
         self.assertIn("--once", cmd)
@@ -993,6 +994,186 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.assertEqual(rc, 0)
         # 하트비트 갱신 -> 실행 -> 락 해제 -> all 재시작 순서 보장
         self.assertEqual(events, ["refresh:own-1", "exec", "release:own-1", "restart:all"])
+
+    def test_main_defaults_to_detached_and_respects_foreground(self):
+        from unittest.mock import patch
+
+        with patch.object(sys, "argv", ["burn_check_and_run.py", "--force"]), \
+             patch.object(self.skill, "evaluate_cached_condition", return_value=(True, "ok", {})), \
+             patch.object(self.skill, "_spawn_detached_burn", return_value=0) as mock_detach, \
+             patch.object(self.skill, "_run_burn_loop", return_value=0) as mock_fg:
+            rc = self.skill.main()
+        self.assertEqual(rc, 0)
+        mock_detach.assert_called_once()
+        mock_fg.assert_not_called()
+
+        with patch.object(sys, "argv", ["burn_check_and_run.py", "--force", "--foreground"]), \
+             patch.object(self.skill, "evaluate_cached_condition", return_value=(True, "ok", {})), \
+             patch.object(self.skill, "_spawn_detached_burn", return_value=0) as mock_detach2, \
+             patch.object(self.skill, "_run_burn_loop", return_value=0) as mock_fg2:
+            rc2 = self.skill.main()
+        self.assertEqual(rc2, 0)
+        mock_detach2.assert_not_called()
+        mock_fg2.assert_called_once()
+
+    def test_evaluate_cached_condition_blocks_live_active_job_even_without_lock(self):
+        now = datetime.datetime(2026, 11, 18, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        state_file = os.path.join(self.test_dir, "burn_state_live_job.json")
+        lock_file = os.path.join(self.test_dir, "burn_missing.lock")
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(
+                {"active_job": {"id": "auto-1", "status": "running", "session_id": "burn-live", "pid": os.getpid()}},
+                f,
+            )
+        ok, reason, _ = self.skill.evaluate_cached_condition(
+            None, burn_state_file=state_file, lock_file=lock_file, force=True, now_utc=now
+        )
+        self.assertFalse(ok)
+        self.assertIn("burn-live", reason)
+
+    def test_run_burn_loop_waits_for_web_restart_and_releases_lock_on_sigterm(self):
+        import signal
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        import bot.scheduler.burn_runner as burn_runner
+
+        restart_calls: list[tuple[str, bool]] = []
+        released: list[str] = []
+
+        async def _fake_exec_web(*_args, **_kwargs):
+            return {"status": "completed", "pending_restart": "web"}
+
+        async def _fake_restart(target, **kwargs):
+            restart_calls.append((str(target), bool(kwargs.get("detached"))))
+            return True
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(burn_runner, "acquire_burn_lock", return_value=(True, {"owner": "own-web", "pid": os.getpid()})))
+            stack.enter_context(patch.object(burn_runner, "refresh_burn_lock", return_value=True))
+            stack.enter_context(patch.object(burn_runner, "release_burn_lock", side_effect=lambda o: released.append(o) or True))
+            stack.enter_context(patch.object(burn_runner, "execute_burn_task", side_effect=_fake_exec_web))
+            stack.enter_context(patch.object(burn_runner, "_trigger_service_restart", side_effect=_fake_restart))
+            stack.enter_context(patch.object(burn_runner, "_get_burn_state", return_value={}))
+            stack.enter_context(patch.object(burn_runner, "_save_burn_state"))
+            stack.enter_context(patch.object(self.skill, "load_quota_data", return_value=({}, "refreshed")))
+            rc = self.skill._run_burn_loop(
+                force=True, prompt=None, title="웹재시작", workdir_type="repo", initial_meta={}, once=True
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(restart_calls, [("web", False)])
+        self.assertEqual(released, ["own-web"])
+
+        # SIGTERM 수신 시에도 finally가 실행되어 원자적 락이 반드시 해제되어야 함
+        released_sig: list[str] = []
+
+        async def _fake_exec_sigterm(*_args, **_kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return {"status": "completed"}
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(burn_runner, "acquire_burn_lock", return_value=(True, {"owner": "own-sig", "pid": os.getpid()})))
+            stack.enter_context(patch.object(burn_runner, "refresh_burn_lock", return_value=True))
+            stack.enter_context(patch.object(burn_runner, "release_burn_lock", side_effect=lambda o: released_sig.append(o) or True))
+            stack.enter_context(patch.object(burn_runner, "execute_burn_task", side_effect=_fake_exec_sigterm))
+            stack.enter_context(patch.object(burn_runner, "_get_burn_state", return_value={}))
+            stack.enter_context(patch.object(burn_runner, "_save_burn_state"))
+            with self.assertRaises(SystemExit) as cm:
+                self.skill._run_burn_loop(
+                    force=True, prompt=None, title="시그널", workdir_type="repo", initial_meta={}, once=True
+                )
+        self.assertEqual(cm.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(released_sig, ["own-sig"])
+
+
+class TestBurnRecoveryAndTimeoutHardening(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        self.orig_state = burn_runner.BURN_STATE_FILE
+        self.orig_lock = burn_runner.BURN_LOCK_FILE
+        burn_runner.BURN_STATE_FILE = os.path.join(self.tmp_dir, "burn_state.json")
+        burn_runner.BURN_LOCK_FILE = os.path.join(self.tmp_dir, "burn.lock")
+
+    def tearDown(self):
+        burn_runner.BURN_STATE_FILE = self.orig_state
+        burn_runner.BURN_LOCK_FILE = self.orig_lock
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_is_agent_run_failed_detects_timeout_and_interrupted(self):
+        self.assertTrue(burn_runner._is_agent_run_failed({"result": "⏱ 시간 초과(600s)로 중단했습니다.", "interrupted": False}, "⏱ 시간 초과(600s)로 중단했습니다."))
+        self.assertTrue(burn_runner._is_agent_run_failed({"result": "부분 출력", "interrupted": True}, "부분 출력"))
+        self.assertFalse(burn_runner._is_agent_run_failed({"result": "정상 완료", "returncode": 0, "interrupted": False}, "정상 완료"))
+
+    def test_is_burn_running_ignores_dead_active_job_pid_when_unlocked(self):
+        from unittest.mock import patch
+
+        burn_runner._set_active_burn_job({"id": "auto-dead", "status": "running", "session_id": "s-dead", "pid": -305099999})
+        with patch.object(burn_runner, "detached_pid_alive", return_value=False):
+            self.assertFalse(burn_runner.is_burn_running())
+        with patch.object(burn_runner, "detached_pid_alive", return_value=True):
+            self.assertTrue(burn_runner.is_burn_running())
+
+    async def test_recover_skips_when_live_burn_lock_held(self):
+        from unittest.mock import AsyncMock, patch
+
+        burn_runner._set_active_burn_job({"id": "auto-live", "status": "running", "session_id": "burn-s-live", "pid": -305000001})
+        ok, meta = burn_runner.acquire_burn_lock(owner="cli-owner")
+        self.assertTrue(ok)
+        sent = AsyncMock()
+        try:
+            with patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"}):
+                count = await burn_runner.recover_stuck_burn_tasks(bot=None, chat_id=0, send_to_chat=sent)
+            self.assertEqual(count, 0)
+            sent.assert_not_awaited()
+            self.assertIsNotNone(burn_runner.get_active_burn_job())
+        finally:
+            burn_runner.release_burn_lock(meta["owner"])
+
+    async def test_recover_live_job_acquires_lock_and_releases_before_restart(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        out_file = os.path.join(self.tmp_dir, "burn-live.jsonl")
+        with open(out_file, "w", encoding="utf-8") as f:
+            f.write("{}\n")
+
+        burn_runner._set_active_burn_job({
+            "id": "auto-rec",
+            "title": "복구 대상",
+            "status": "running",
+            "session_id": "burn-rec-1",
+            "pid": -305000002,
+            "out_file": out_file,
+            "workdir_type": "repo",
+            "branch_name": "auto-burn-rec",
+            "wt_path": None,
+        })
+        events: list[tuple[str, bool]] = []
+
+        async def _fake_watch(*_args, **_kwargs):
+            events.append(("watch", burn_runner.get_burn_lock_status()["locked"]))
+            return {"result": "완료", "returncode": 0}
+
+        async def _fake_finish(*_args, **kwargs):
+            self.assertTrue(kwargs.get("defer_self_restart"))
+            events.append(("finish", burn_runner.get_burn_lock_status()["locked"]))
+            return {"status": "completed", "pending_restart": "web"}
+
+        async def _fake_restart(target, **_kwargs):
+            events.append((f"restart:{target}", burn_runner.get_burn_lock_status()["locked"]))
+            return True
+
+        with patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"}), \
+             patch.object(burn_runner, "detached_pid_alive", return_value=True), \
+             patch.object(burn_runner, "watch_agent", side_effect=_fake_watch), \
+             patch.object(burn_runner, "_finish_burn_task", side_effect=_fake_finish), \
+             patch.object(burn_runner, "_trigger_service_restart", side_effect=_fake_restart):
+            count = await burn_runner.recover_stuck_burn_tasks(bot=None, chat_id=0, send_to_chat=AsyncMock())
+            self.assertEqual(count, 1)
+            # 백그라운드 _resume_watcher 태스크 완료 대기
+            await asyncio.sleep(0.05)
+
+        self.assertEqual(events, [("watch", True), ("finish", True), ("restart:web", False)])
+        self.assertFalse(burn_runner.get_burn_lock_status()["locked"])
 
 
 if __name__ == "__main__":

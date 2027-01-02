@@ -42,22 +42,48 @@ from bot.scheduler.burn_state import (
     acquire_burn_lock,
     build_autonomous_burn_task,
     get_active_burn_job,
+    get_burn_lock_status,
     is_burn_enabled,
+    refresh_burn_lock,
     release_burn_lock,
 )
 
 logger = logging.getLogger("oshyun-bot.burn_runner")
 
+_LOCK_HEARTBEAT_INTERVAL_SEC = 60.0
+
+
+async def _lock_heartbeat_loop(owner: str, interval_sec: float = _LOCK_HEARTBEAT_INTERVAL_SEC) -> None:
+    """장시간 버닝 실행 중 원자적 락 TTL 만료로 오인 회수되지 않도록 주기적으로 하트비트를 갱신한다."""
+    sleep_sec = max(1.0, float(interval_sec))
+    while True:
+        await asyncio.sleep(sleep_sec)
+        try:
+            refresh_burn_lock(owner)
+        except Exception as exc:
+            logger.debug("[burn_lock] 하트비트 갱신 예외: %s", exc)
+
+
+async def _stop_heartbeat_task(task: asyncio.Task[Any] | None) -> None:
+    if task is None or task.done():
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
 
 def _is_agent_run_failed(run_res: Any, agent_output: str) -> bool:
-    """에이전트 실행 결과와 출력 텍스트에서 실패 여부를 일관되게 판별한다."""
+    """에이전트 실행 결과와 출력 텍스트에서 실패·중단·시간초과 여부를 일관되게 판별한다."""
     if isinstance(run_res, dict) and (
         run_res.get("is_error")
+        or run_res.get("interrupted")
         or (run_res.get("returncode") not in (None, 0))
         or bool(run_res.get("error"))
     ):
         return True
-    return str(agent_output or "").startswith(("⚠️", "실행 중 예외"))
+    return str(agent_output or "").startswith(("⚠️", "⏱", "실행 중 예외"))
 
 
 def _build_wrapped_burn_prompt(
@@ -125,6 +151,11 @@ async def execute_burn_task(
         active_lock_owner = str(lock_meta["owner"])
 
     result: dict[str, Any] = {}
+    heartbeat_task: asyncio.Task[Any] | None = (
+        asyncio.create_task(_lock_heartbeat_loop(active_lock_owner))
+        if active_lock_owner
+        else None
+    )
     try:
         result = await _execute_burn_task_locked(
             task,
@@ -143,6 +174,7 @@ async def execute_burn_task(
             force=force,
         )
     finally:
+        await _stop_heartbeat_task(heartbeat_task)
         if acquired_here and active_lock_owner:
             release_burn_lock(active_lock_owner)
 
@@ -409,6 +441,15 @@ async def recover_stuck_burn_tasks(
     if not active_job:
         return 0
 
+    lock_status = get_burn_lock_status()
+    if lock_status.get("locked"):
+        logger.info(
+            "[burn_runner] 활성 원자적 락 보유 프로세스(PID=%s, owner=%s)가 이미 실행 중 — 중복 복구 생략",
+            lock_status.get("pid"),
+            lock_status.get("owner"),
+        )
+        return 0
+
     t = dict(active_job)
     tid = t.get("id", "auto")
     title = t.get("title", tid)
@@ -427,8 +468,14 @@ async def recover_stuck_burn_tasks(
 
     is_alive = detached_pid_alive(pid) if pid else False
 
-    # 경우 1: 기존 세션으로 여전히 실행 중인 프로세스가 있는 경우 -> 모니터링 재개
+    # 경우 1: 기존 세션으로 여전히 실행 중인 프로세스가 있는 경우 -> 원자적 락 획득 후 모니터링 재개
     if is_alive and out_file and os.path.exists(out_file):
+        ok_lock, lock_meta = acquire_burn_lock(session_id=f"burn-recover-{session_id}")
+        if not ok_lock:
+            logger.info("[burn_runner] 복구 워처 락 경합으로 양보: %s", lock_meta)
+            return 0
+        recover_lock_owner = str(lock_meta["owner"])
+
         logger.info("기존 세션 프로세스 생존 확인 (PID: %s) — 모니터링 재개", pid)
         msg = (
             f"🏃 **[토큰 버닝 모니터링 재개]** 재시작 전 실행 중이던 작업이 백그라운드에서 계속 실행 중입니다.\n"
@@ -436,7 +483,11 @@ async def recover_stuck_burn_tasks(
             f"• **세션 ID**: `{session_id}` (PID: `{pid}`)\n"
             f"• 완료 시 결과를 이어서 보고합니다."
         )
-        await send_to_chat(bot, chat_id, msg)
+        try:
+            await send_to_chat(bot, chat_id, msg)
+        except Exception:
+            release_burn_lock(recover_lock_owner)
+            raise
 
         async def _resume_watcher(
             curr_task=t,
@@ -446,93 +497,115 @@ async def recover_stuck_burn_tasks(
             curr_workdir_type=workdir_type,
             curr_branch_name=branch_name,
             curr_wt_path=wt_path,
+            curr_lock_owner=recover_lock_owner,
         ):
             run_res = None
             resume_start_ts = _parse_resume_start_ts(curr_task.get("started_at"))
             run_failed = False
+            finish_res: dict[str, Any] = {}
+            hb_task = asyncio.create_task(_lock_heartbeat_loop(curr_lock_owner))
             try:
-                run_res = await watch_agent(
-                    curr_out_file,
-                    pid=curr_pid,
-                    start_ts=resume_start_ts,
-                    timeout=DEFAULT_BURN_TIMEOUT,
-                    err_file=curr_err_file,
-                )
-                agent_output = run_res.get("result", "") if isinstance(run_res, dict) else ""
-                run_failed = _is_agent_run_failed(run_res, agent_output)
-            except Exception as exc:
-                agent_output = f"재개 감시 중 오류 발생: {exc}"
-                run_failed = True
+                try:
+                    run_res = await watch_agent(
+                        curr_out_file,
+                        pid=curr_pid,
+                        start_ts=resume_start_ts,
+                        timeout=DEFAULT_BURN_TIMEOUT,
+                        err_file=curr_err_file,
+                    )
+                    agent_output = run_res.get("result", "") if isinstance(run_res, dict) else ""
+                    run_failed = _is_agent_run_failed(run_res, agent_output)
+                except Exception as exc:
+                    agent_output = f"재개 감시 중 오류 발생: {exc}"
+                    run_failed = True
 
-            await _finish_burn_task(
-                curr_task,
-                bot=bot,
-                chat_id=chat_id,
-                send_to_chat=send_to_chat,
-                agent_output=agent_output,
-                workdir_type=curr_workdir_type,
-                branch_name=curr_branch_name,
-                wt_path=curr_wt_path,
-                token_usage=run_res.get("usage") if isinstance(run_res, dict) else None,
-                cost=run_res.get("cost") if isinstance(run_res, dict) else None,
-                vault_log=vault_log,
-                failed=run_failed,
-                defer_self_restart=False,
-            )
+                finish_res = await _finish_burn_task(
+                    curr_task,
+                    bot=bot,
+                    chat_id=chat_id,
+                    send_to_chat=send_to_chat,
+                    agent_output=agent_output,
+                    workdir_type=curr_workdir_type,
+                    branch_name=curr_branch_name,
+                    wt_path=curr_wt_path,
+                    token_usage=run_res.get("usage") if isinstance(run_res, dict) else None,
+                    cost=run_res.get("cost") if isinstance(run_res, dict) else None,
+                    vault_log=vault_log,
+                    failed=run_failed,
+                    defer_self_restart=True,
+                )
+            finally:
+                await _stop_heartbeat_task(hb_task)
+                release_burn_lock(curr_lock_owner)
+
+            pending_restart = finish_res.get("pending_restart") if isinstance(finish_res, dict) else None
+            if pending_restart:
+                await _trigger_service_restart(str(pending_restart), repo_root=ROOT_DIR, detached=True)
 
         asyncio.create_task(_resume_watcher())
         if vault_log:
             vault_log("🔄 버닝 복구/재개", f"{title} (세션: {session_id})")
         return 1
 
-    # 경우 2: 기존 세션으로 실행되고 있는 게 없는 경우 -> 커밋 확인 또는 자동 재트리거
-    has_commit = False
-    commit_hash = ""
-    if wt_path and os.path.exists(wt_path):
-        rc_log, commits, _ = await _run_exec(["git", "-C", wt_path, "log", "main..HEAD", "--oneline"])
-        if rc_log != 0:
-            _, commits, _ = await _run_exec(["git", "-C", wt_path, "log", "origin/main..HEAD", "--oneline"])
-        if commits:
-            has_commit = True
-            commit_hash = commits.splitlines()[0]
-
-    if has_commit and branch_name:
-        summary = f"브랜치 {branch_name} ({commit_hash}) - 재시작 전 커밋 보존됨"
-        _set_active_burn_job(None)
-        _append_burn_history({
-            "id": tid,
-            "title": title,
-            "status": "completed",
-            "session_id": session_id,
-            "branch_name": branch_name,
-            "wt_path": wt_path if os.path.exists(wt_path) else None,
-            "finished_at": _now_iso(),
-            "summary": summary,
-        })
-        msg = (
-            f"ℹ️ **[토큰 버닝 복구]** 재시작 전 커밋 완료된 작업이 발견되어 완료 처리되었습니다.\n"
-            f"• **과제**: {title}\n"
-            f"• **세션 ID**: `{session_id}`\n"
-            f"• **보존 브랜치**: `{branch_name}` (`{commit_hash}`)"
-        )
-        await send_to_chat(bot, chat_id, msg)
-    else:
+    # 경우 2: 기존 세션으로 실행되고 있는 게 없는 경우 -> 락 보호 하에 커밋 보존 완료 또는 자동 재트리거
+    ok_lock, lock_meta = acquire_burn_lock(session_id=f"burn-recover-cleanup-{session_id}")
+    if not ok_lock:
+        logger.info("[burn_runner] 고아 작업 정리 락 경합으로 양보: %s", lock_meta)
+        return 0
+    cleanup_lock_owner = str(lock_meta["owner"])
+    should_retrigger = False
+    try:
+        has_commit = False
+        commit_hash = ""
         if wt_path and os.path.exists(wt_path):
-            rc_rm, _, rm_err = await _run_exec(["git", "-C", ROOT_DIR, "worktree", "remove", "--force", wt_path])
-            if rc_rm != 0:
-                logger.warning("[burn_runner] git worktree remove 실패 (rc=%s): %s", rc_rm, rm_err)
-        if branch_name:
-            rc_br, _, br_err = await _run_exec(["git", "-C", ROOT_DIR, "branch", "-D", branch_name])
-            if rc_br != 0:
-                logger.warning("[burn_runner] git branch -D 실패 (rc=%s): %s", rc_br, br_err)
+            rc_log, commits, _ = await _run_exec(["git", "-C", wt_path, "log", "main..HEAD", "--oneline"])
+            if rc_log != 0:
+                _, commits, _ = await _run_exec(["git", "-C", wt_path, "log", "origin/main..HEAD", "--oneline"])
+            if commits:
+                has_commit = True
+                commit_hash = commits.splitlines()[0]
 
-        _set_active_burn_job(None)
-        msg = (
-            f"🔄 **[토큰 버닝 자동 재트리거]** 기존 세션(`{session_id}`, PID: `{pid or 'N/A'}`)으로 실행 중인 프로세스가 없어, **작업을 자동으로 다시 시작(트리거)합니다.**\n"
-            f"• **과제**: {title}"
-        )
-        await send_to_chat(bot, chat_id, msg)
+        if has_commit and branch_name:
+            summary = f"브랜치 {branch_name} ({commit_hash}) - 재시작 전 커밋 보존됨"
+            _set_active_burn_job(None)
+            _append_burn_history({
+                "id": tid,
+                "title": title,
+                "status": "completed",
+                "session_id": session_id,
+                "branch_name": branch_name,
+                "wt_path": wt_path if os.path.exists(wt_path) else None,
+                "finished_at": _now_iso(),
+                "summary": summary,
+            })
+            msg = (
+                f"ℹ️ **[토큰 버닝 복구]** 재시작 전 커밋 완료된 작업이 발견되어 완료 처리되었습니다.\n"
+                f"• **과제**: {title}\n"
+                f"• **세션 ID**: `{session_id}`\n"
+                f"• **보존 브랜치**: `{branch_name}` (`{commit_hash}`)"
+            )
+            await send_to_chat(bot, chat_id, msg)
+        else:
+            if wt_path and os.path.exists(wt_path):
+                rc_rm, _, rm_err = await _run_exec(["git", "-C", ROOT_DIR, "worktree", "remove", "--force", wt_path])
+                if rc_rm != 0:
+                    logger.warning("[burn_runner] git worktree remove 실패 (rc=%s): %s", rc_rm, rm_err)
+            if branch_name:
+                rc_br, _, br_err = await _run_exec(["git", "-C", ROOT_DIR, "branch", "-D", branch_name])
+                if rc_br != 0:
+                    logger.warning("[burn_runner] git branch -D 실패 (rc=%s): %s", rc_br, br_err)
 
+            _set_active_burn_job(None)
+            msg = (
+                f"🔄 **[토큰 버닝 자동 재트리거]** 기존 세션(`{session_id}`, PID: `{pid or 'N/A'}`)으로 실행 중인 프로세스가 없어, **작업을 자동으로 다시 시작(트리거)합니다.**\n"
+                f"• **과제**: {title}"
+            )
+            await send_to_chat(bot, chat_id, msg)
+            should_retrigger = True
+    finally:
+        release_burn_lock(cleanup_lock_owner)
+
+    if should_retrigger:
         asyncio.create_task(
             run_auto_burn_pipeline(
                 bot=bot,

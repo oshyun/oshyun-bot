@@ -12,6 +12,7 @@ from typing import Any
 
 from bot.core.json_store import read_json, write_json_atomic
 from bot.core.paths import BURN_LOCK_FILE, BURN_STATE_FILE
+from bot.engine.agent_engine import detached_pid_alive
 
 logger = logging.getLogger("oshyun-bot.burn_runner")
 
@@ -264,10 +265,16 @@ def get_active_burn_job() -> dict[str, Any] | None:
 
 
 def is_burn_running() -> bool:
-    """현재 실행 중인 토큰 버닝 작업(active_job 또는 활성 원자적 락)이 있는지 여부를 반환한다."""
-    if get_active_burn_job() is not None:
+    """현재 실행 중인 토큰 버닝 작업(활성 원자적 락 또는 생존 중인 active_job)이 있는지 여부를 반환한다."""
+    if get_burn_lock_status().get("locked"):
         return True
-    return bool(get_burn_lock_status().get("locked"))
+    active_job = get_active_burn_job()
+    if active_job is None:
+        return False
+    pid = active_job.get("pid")
+    if pid is None:
+        return True
+    return bool(detached_pid_alive(pid))
 
 
 def _set_active_burn_job(job: dict[str, Any] | None) -> None:
