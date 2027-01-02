@@ -49,18 +49,27 @@ def _event_feed_lines(ev: dict) -> list[str]:
     agy 의 에이전트 루프(생각 → 도구 호출 → 결과 → …)를 turn 단위로 노출해
     사용자가 '지금 무엇을 하는 중인지' 답답하지 않게 보도록 한다.
     """
+    if not isinstance(ev, dict):
+        return []
+
     # 1. assistant 이벤트 (type="assistant", content 블록 호환 포맷)
     if ev.get("type") == "assistant":
+        msg = ev.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            return []
         lines: list[str] = []
-        for block in ev.get("message", {}).get("content", []):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
             block_type = block.get("type")
             if block_type == "thinking":
                 txt = block.get("thinking") or ""
-                if txt.strip():
+                if isinstance(txt, str) and txt.strip():
                     lines.append("🤔 " + txt + "\n")
             elif block_type == "text":
                 txt = block.get("text") or ""
-                if txt.strip():
+                if isinstance(txt, str) and txt.strip():
                     lines.append("💬 " + txt)
             elif block_type == "tool_use":
                 lines.append("🔧 " + _tool_label(block))
@@ -68,14 +77,18 @@ def _event_feed_lines(ev: dict) -> list[str]:
 
     # 2. AGY 이벤트 (event="step_update")
     if ev.get("event") == "step_update":
-        su = ev.get("step_update", {})
+        su = ev.get("step_update")
+        if not isinstance(su, dict):
+            return []
         st = su.get("step_type")
         state = su.get("state")
         lines = []
         if st == "tool" and state == "ACTIVE":
             tool_name = su.get("tool_name") or "도구"
-            tool_info = su.get("tool_info") or {}
-            params = tool_info.get("parameters") or {}
+            tool_info = su.get("tool_info")
+            params = tool_info.get("parameters") if isinstance(tool_info, dict) else None
+            if not isinstance(params, dict):
+                params = {}
             hint = (
                 params.get("CommandLine")
                 or params.get("Path")
@@ -201,6 +214,8 @@ def extract_agy_transcript_final_response(
                     obj = json.loads(line_str)
                 except Exception:
                     continue
+                if not isinstance(obj, dict):
+                    continue
 
                 ev_type = obj.get("type")
                 step_idx = obj.get("step_index")
@@ -249,9 +264,11 @@ def _parse_stream(
         if not line:
             continue
         try:
-            events.append(json.loads(line))
+            parsed_ev = json.loads(line)
         except json.JSONDecodeError:
-            pass
+            continue
+        if isinstance(parsed_ev, dict):
+            events.append(parsed_ev)
 
     if not events:
         return {
@@ -289,15 +306,21 @@ def _parse_stream(
             session_id = ev.get("session_id") or session_id
         elif t == "assistant":
             # 텍스트 블록에서 응답 추출
-            for block in ev.get("message", {}).get("content", []):
-                if block.get("type") == "text":
-                    result_text = block.get("text", "")
+            msg = ev.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        result_text = block.get("text", "")
         elif t == "result":
             result_event = ev
             session_id = ev.get("session_id") or session_id
-            model_usage = ev.get("modelUsage") or {}
+            raw_model_usage = ev.get("modelUsage")
+            model_usage = raw_model_usage if isinstance(raw_model_usage, dict) else {}
             actual_model = next(iter(model_usage), None)
             mu = model_usage.get(actual_model, {}) if actual_model else {}
+            if not isinstance(mu, dict):
+                mu = {}
             token_usage = ev.get("usage") or mu or {}
             cost = _calc_cost(actual_model, mu) if actual_model else (ev.get("total_cost_usd") or 0.0)
             if result_text is None:
@@ -307,11 +330,13 @@ def _parse_stream(
         event_name = ev.get("event")
         if event_name == "init":
             session_id = ev.get("conversation_id") or session_id
-            init_info = ev.get("init") or {}
-            if init_info.get("model"):
+            init_info = ev.get("init")
+            if isinstance(init_info, dict) and init_info.get("model"):
                 actual_model = strip_agy_effort_suffix(str(init_info.get("model")))
         elif event_name == "step_update":
-            su = ev.get("step_update") or {}
+            su = ev.get("step_update")
+            if not isinstance(su, dict):
+                continue
             if su.get("conversation_id") and not session_id:
                 session_id = su.get("conversation_id")
             st = su.get("step_type")

@@ -28,18 +28,20 @@ logger = logging.getLogger("oshyun-bot.agent_engine")
 
 _PROGRESS_EMIT_INTERVAL = 1.5
 _POLL_INTERVAL = 0.05
+_STREAM_READ_CHUNK_SIZE = 65536
 
 
-def _resolve_safe_workdir(workdir: str, *, expert_coding: bool = False, warn: bool = False) -> str:
-    """유효한 작업 디렉토리를 해석하고 존재하지 않으면 ROOT_DIR/WORKDIR 로 안전 폴백한다."""
-    resolved = os.path.realpath(workdir)
-    if os.path.isdir(resolved):
+def _resolve_safe_workdir(workdir: str | None, *, expert_coding: bool = False, warn: bool = False) -> str:
+    """유효한 작업 디렉토리를 해석하고 비어 있거나 존재하지 않으면 ROOT_DIR/WORKDIR 로 안전 폴백한다."""
+    cleaned = str(workdir or "").strip()
+    resolved = os.path.realpath(cleaned) if cleaned else ""
+    if resolved and os.path.isdir(resolved):
         return resolved
     from bot.core.paths import ROOT_DIR, WORKDIR
     if warn:
         logger.warning(
-            "[agent_engine] 지정된 workdir 경로가 존재하지 않습니다: %s (안전 폴백 적용)",
-            resolved,
+            "[agent_engine] 지정된 workdir 경로가 유효하지 않습니다: %s (안전 폴백 적용)",
+            resolved or "(empty)",
         )
     fallback = ROOT_DIR if expert_coding else WORKDIR
     if not (fallback and os.path.isdir(fallback)):
@@ -47,6 +49,90 @@ def _resolve_safe_workdir(workdir: str, *, expert_coding: bool = False, warn: bo
     if fallback and os.path.isdir(fallback):
         return os.path.realpath(fallback)
     return resolved
+
+
+def _ensure_parent_dirs(*paths: str | None) -> None:
+    """출력·오류 파일의 부모 디렉토리가 명시된 경우에만 안전하게 생성한다."""
+    for path in paths:
+        if not path:
+            continue
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+
+
+def _make_timeout_result(
+    timeout: int,
+    *,
+    session_id: str | None = None,
+    include_interrupted: bool = False,
+) -> dict[str, Any]:
+    """실행 시간 초과 시 반환할 표준 결과 딕셔너리를 조립한다."""
+    res: dict[str, Any] = {
+        "result": f"⏱ 시간 초과({timeout}s)로 중단했습니다.",
+        "session_id": session_id,
+        "cost": None,
+        "model": None,
+    }
+    if include_interrupted:
+        res["interrupted"] = False
+    return res
+
+
+def _read_filtered_stderr(err_file: str | None) -> str:
+    """stderr 파일에서 무해한 로그를 제외한 오류 메시지를 읽는다."""
+    if not err_file:
+        return ""
+    try:
+        with open(err_file, encoding="utf-8", errors="replace") as err_handle:
+            return _filter_stderr(err_handle.read().strip())
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        logger.debug("[agent_engine] stderr 파일 읽기 실패 (%s): %s", err_file, exc)
+        return ""
+
+
+def _extract_feed_lines_safe(ev: dict[str, Any]) -> list[str]:
+    """stream-json 이벤트에서 진행 피드 줄을 추출하되 비정상 스키마 예외를 격리한다."""
+    try:
+        return _event_feed_lines(ev)
+    except Exception as exc:
+        logger.debug("[agent_engine] stream-json 진행 피드 파싱 무시: %s", exc)
+        return []
+
+
+async def _emit_progress_safe(on_progress: ProgressCb | None, text: str) -> None:
+    """진행 콜백 예외가 감시·실행 루프를 중단시키지 않도록 안전하게 호출한다."""
+    if on_progress is None:
+        return
+    try:
+        maybe_coro = on_progress(text)
+        if inspect.isawaitable(maybe_coro):
+            await maybe_coro
+    except Exception as exc:
+        logger.warning("[agent_engine] on_progress 콜백 실행 실패: %s", exc)
+
+
+class _ProgressFeedEmitter:
+    """stream-json 이벤트를 진행 피드로 누적하고 지정 주기로 안전하게 콜백을 호출한다."""
+
+    def __init__(self, on_progress: ProgressCb | None) -> None:
+        self._on_progress = on_progress
+        self._feed: list[str] = []
+        self._last_emit: float | None = None
+
+    async def handle_event(self, ev: dict[str, Any]) -> None:
+        if self._on_progress is None:
+            return
+        new_lines = _extract_feed_lines_safe(ev)
+        if not new_lines:
+            return
+        self._feed.extend(new_lines)
+        now = time.monotonic()
+        if self._last_emit is None or (now - self._last_emit) >= _PROGRESS_EMIT_INTERVAL:
+            self._last_emit = now
+            await _emit_progress_safe(self._on_progress, "\n".join(self._feed[-30:]))
 
 
 def _build_invocation(
@@ -136,8 +222,12 @@ def detached_pid_alive(pid: int | None) -> bool:
         return False
     from bot.engine.acp_daemon import get_acp_job_status_sync, is_acp_job_handle
     if is_acp_job_handle(num_pid):
-        alive, _ = get_acp_job_status_sync(num_pid)
-        return bool(alive)
+        try:
+            alive, rc = get_acp_job_status_sync(num_pid)
+        except Exception as exc:
+            logger.debug("[agent_engine] ACP job 상태 조회 실패(handle=%s): %s", num_pid, exc)
+            return False
+        return alive is True and rc is None
     if num_pid < 0:
         return False
     try:
@@ -158,7 +248,10 @@ def kill_job(pid: int | None) -> None:
         return
     from bot.engine.acp_daemon import cancel_acp_job_sync, is_acp_job_handle
     if is_acp_job_handle(num_pid):
-        cancel_acp_job_sync(num_pid)
+        try:
+            cancel_acp_job_sync(num_pid)
+        except Exception as exc:
+            logger.warning("[agent_engine] ACP job 취소 요청 실패(handle=%s): %s", num_pid, exc)
         return
     if num_pid < 0:
         return
@@ -312,7 +405,7 @@ def spawn_agent(
         expert_coding=expert_coding,
         agent_id=agent_id,
     )
-    os.makedirs(os.path.dirname(out_file), exist_ok=True)
+    _ensure_parent_dirs(out_file, err_file)
 
     # 초고성능 경로: 상주 ACP 사이드카 데몬 소켓이 살아 있고 일반 턴이면 즉시 발주
     from bot.core.paths import get_acp_socket_path
@@ -393,9 +486,60 @@ async def _reap(proc: subprocess.Popen | None) -> None:
     if proc is None:
         return
     for _ in range(20):
-        if proc.poll() is not None:
+        try:
+            if proc.poll() is not None:
+                return
+        except Exception as exc:
+            logger.debug("[agent_engine] 프로세스 poll 회수 중 오류 무시: %s", exc)
             return
         await asyncio.sleep(0.1)
+
+
+def _build_watch_result(
+    out_lines: list[str],
+    *,
+    done: bool,
+    timed_out: bool,
+    timeout: int,
+    err_file: str | None,
+    session_id: str | None,
+) -> dict[str, Any]:
+    """watch_agent 루프 종료 후 최종 결과(정상/타임아웃/중단)를 조립한다."""
+    if timed_out:
+        return _make_timeout_result(timeout, session_id=session_id, include_interrupted=True)
+
+    out = "\n".join(out_lines)
+    if not done:
+        parsed = (
+            _parse_stream(
+                out, fallback_session_id=session_id, fallback_model=get_model
+            )
+            if out.strip()
+            else None
+        )
+        if parsed and parsed.get("result") not in (
+            None,
+            "",
+            _EMPTY_OUTPUT_TEXT,
+            _NO_RESULT_TEXT,
+        ):
+            parsed["interrupted"] = True
+            return parsed
+        err = _read_filtered_stderr(err_file)
+        msg = f"⚠️ {get_engine()} 오류:\n{err}" if err else "⚠️ 응답이 중단되었습니다."
+        return {
+            "result": msg,
+            "session_id": (parsed or {}).get("session_id") or session_id,
+            "cost": None,
+            "model": None,
+            "interrupted": True,
+        }
+
+    parsed = _parse_stream(
+        out, fallback_session_id=session_id, fallback_model=get_model
+    )
+    parsed["interrupted"] = False
+    return parsed
 
 
 async def watch_agent(
@@ -420,9 +564,9 @@ async def watch_agent(
             except Exception as exc:
                 logger.warning("[agent_engine] on_complete 훅 실행 실패: %s", exc)
         return result
+
     out_lines: list[str] = []
-    feed: list[str] = []
-    last_emit = 0.0
+    progress_emitter = _ProgressFeedEmitter(on_progress)
     buf = b""
     offset = 0
     done = False
@@ -436,11 +580,14 @@ async def watch_agent(
                 chunk = file_handle.read()
         except FileNotFoundError:
             return b""
+        except OSError as exc:
+            logger.debug("[agent_engine] 출력 파일 읽기 오류 (%s): %s", out_file, exc)
+            return b""
         offset += len(chunk)
         return chunk
 
     async def _consume(raw: bytes) -> None:
-        nonlocal done, last_emit
+        nonlocal done
         line = raw.decode("utf-8", "replace").strip()
         if not line:
             return
@@ -449,30 +596,37 @@ async def watch_agent(
             ev = json.loads(line)
         except json.JSONDecodeError:
             return
+        if not isinstance(ev, dict):
+            return
         if ev.get("type") == "result" or ev.get("event") == "result":
             done = True
-        if on_progress is not None:
-            new = _event_feed_lines(ev)
-            if new:
-                feed.extend(new)
-                now = time.monotonic()
-                if now - last_emit >= _PROGRESS_EMIT_INTERVAL:
-                    last_emit = now
-                    await on_progress("\n".join(feed[-30:]))
+        await progress_emitter.handle_event(ev)
 
     from bot.engine.acp_daemon import get_acp_job_status_sync, is_acp_job_handle
 
     start_mono = time.monotonic()
-    initial_elapsed = max(0.0, time.time() - float(start_ts))
+    start_ts_val = float(start_ts) if start_ts else 0.0
+    initial_elapsed = max(0.0, time.time() - start_ts_val) if start_ts_val > 0 else 0.0
     unknown_status_streak = 0
     max_unknown_streak = 3
+
+    def _is_timed_out() -> bool:
+        return bool(timeout and timeout > 0 and ((time.monotonic() - start_mono) + initial_elapsed) > timeout)
 
     def _alive_state() -> str:
         """'alive' | 'dead' | 'unknown' 상태를 반환한다."""
         if proc is not None:
-            return "alive" if proc.poll() is None else "dead"
+            try:
+                return "alive" if proc.poll() is None else "dead"
+            except Exception as exc:
+                logger.debug("[agent_engine] proc.poll 조회 실패: %s", exc)
+                return "unknown"
         if is_acp_job_handle(pid):
-            alive, rc = get_acp_job_status_sync(pid)
+            try:
+                alive, rc = get_acp_job_status_sync(pid)
+            except Exception as exc:
+                logger.debug("[agent_engine] ACP 상태 조회 실패(handle=%s): %s", pid, exc)
+                return "unknown"
             if alive is None and rc is None:
                 return "unknown"
             return "alive" if (alive is True and rc is None) else "dead"
@@ -493,6 +647,16 @@ async def watch_agent(
                     break
             continue
         state = _alive_state()
+        if state == "dead":
+            if dead_confirmed:
+                break
+            dead_confirmed = True
+            await asyncio.sleep(0.1)
+            continue
+        if _is_timed_out():
+            timed_out = True
+            kill_job(pid)
+            break
         if state == "unknown":
             unknown_status_streak += 1
             if unknown_status_streak >= max_unknown_streak:
@@ -500,69 +664,103 @@ async def watch_agent(
             await asyncio.sleep(_POLL_INTERVAL)
             continue
         unknown_status_streak = 0
-        if state == "dead":
-            if dead_confirmed:
-                break
-            dead_confirmed = True
-            await asyncio.sleep(0.1)
-            continue
-        if timeout and timeout > 0 and ((time.monotonic() - start_mono) + initial_elapsed) > timeout:
-            timed_out = True
-            kill_job(pid)
-            break
         await asyncio.sleep(_POLL_INTERVAL)
 
-    if not timed_out and buf.strip():
+    if not timed_out and not done and buf.strip():
         await _consume(buf)
 
     await _reap(proc)
-    if timed_out:
-        return await _emit_complete({
-            "result": f"⏱ 시간 초과({timeout}s)로 중단했습니다.",
-            "session_id": None,
-            "cost": None,
-            "model": None,
-            "interrupted": False,
-        })
-
-    out = "\n".join(out_lines)
-    if not done:
-        parsed = (
-            _parse_stream(
-                out, fallback_session_id=session_id, fallback_model=get_model
-            )
-            if out.strip()
-            else None
+    return await _emit_complete(
+        _build_watch_result(
+            out_lines,
+            done=done,
+            timed_out=timed_out,
+            timeout=timeout,
+            err_file=err_file,
+            session_id=session_id,
         )
-        if parsed and parsed.get("result") not in (
-            None,
-            "",
-            _EMPTY_OUTPUT_TEXT,
-            _NO_RESULT_TEXT,
-        ):
-            parsed["interrupted"] = True
-            return await _emit_complete(parsed)
-        err = ""
-        if err_file:
-            try:
-                with open(err_file, encoding="utf-8", errors="replace") as err_handle:
-                    err = _filter_stderr(err_handle.read().strip())
-            except OSError:
-                pass
-        msg = f"⚠️ {get_engine()} 오류:\n{err}" if err else "⚠️ 응답이 중단되었습니다."
-        return await _emit_complete({
-            "result": msg,
-            "session_id": (parsed or {}).get("session_id"),
-            "cost": None,
-            "model": None,
-            "interrupted": True,
-        })
-
-    parsed = _parse_stream(
-        out, fallback_session_id=session_id, fallback_model=get_model
     )
-    parsed["interrupted"] = False
-    return await _emit_complete(parsed)
+
+
+async def _terminate_async_proc(proc: Any) -> None:
+    """비동기 CLI 프로세스(및 독립 세션 프로세스 그룹)를 강제 종료하고 회수한다."""
+    raw_pid = getattr(proc, "pid", None)
+    if isinstance(raw_pid, int) and raw_pid > 0 and raw_pid != os.getpid():
+        try:
+            if os.getpgid(raw_pid) == raw_pid:
+                os.killpg(raw_pid, signal.SIGKILL)
+        except (OSError, TypeError, ValueError):
+            pass
+    try:
+        proc.kill()
+    except (ProcessLookupError, OSError):
+        pass
+    try:
+        await proc.wait()
+    except Exception as exc:
+        logger.debug("[agent_engine] 종료 프로세스 wait 무시: %s", exc)
+
+
+async def _cancel_and_drain_task(task: asyncio.Task[Any]) -> None:
+    """보조 비동기 태스크를 취소하고 예외 없이 정리한다."""
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
+async def _read_async_stream_bytes(stream: Any) -> bytes:
+    """StreamReader 에서는 청크 단위 read 로 라인 길이 한계를 피하며 전체 바이트를 읽는다."""
+    chunks: list[bytes] = []
+    if isinstance(stream, asyncio.StreamReader):
+        while True:
+            chunk = await stream.read(_STREAM_READ_CHUNK_SIZE)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    else:
+        async for chunk in stream:
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _read_async_stream_lines(
+    stream: Any,
+    *,
+    on_line: Callable[[str], Any] | None = None,
+) -> list[str]:
+    """stdout 스트림을 줄 단위로 읽어 리스트로 수집한다(StreamReader 대용량 라인 안전 처리)."""
+    lines: list[str] = []
+
+    async def _handle_raw_line(raw: bytes) -> None:
+        if not raw.strip():
+            return
+        text = raw.decode("utf-8", "replace")
+        lines.append(text if text.endswith("\n") else text + "\n")
+        if on_line is not None:
+            maybe_coro = on_line(text.strip())
+            if inspect.isawaitable(maybe_coro):
+                await maybe_coro
+
+    if isinstance(stream, asyncio.StreamReader):
+        buf = b""
+        while True:
+            chunk = await stream.read(_STREAM_READ_CHUNK_SIZE)
+            if not chunk:
+                break
+            buf += chunk
+            parts = buf.split(b"\n")
+            buf = parts.pop()
+            for part in parts:
+                await _handle_raw_line(part)
+        if buf.strip():
+            await _handle_raw_line(buf)
+    else:
+        async for raw in stream:
+            await _handle_raw_line(raw)
+    return lines
 
 
 async def _run_cli_invocation(
@@ -570,6 +768,7 @@ async def _run_cli_invocation(
     *,
     session_id: str | None,
     timeout: int = 0,
+    on_progress: ProgressCb | None = None,
 ) -> dict[str, Any]:
     """CLI `agy -p` 인보케이션을 실행하고 stream-json 결과를 파싱한다."""
     proc = await asyncio.create_subprocess_exec(
@@ -580,63 +779,48 @@ async def _run_cli_invocation(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         limit=16 * 1024 * 1024,
+        start_new_session=True,
     )
-    out_lines: list[str] = []
-    stderr_chunks: list[bytes] = []
+    progress_emitter = _ProgressFeedEmitter(on_progress)
 
-    async def _drain_stderr() -> None:
-        assert proc.stderr is not None
-        async for chunk in proc.stderr:
-            stderr_chunks.append(chunk)
+    async def _on_stdout_line(line: str) -> None:
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            return
+        if isinstance(ev, dict):
+            await progress_emitter.handle_event(ev)
 
-    async def _read_stdout() -> None:
-        assert proc.stdout is not None
-        async for raw in proc.stdout:
-            if not raw.strip():
-                continue
-            out_lines.append(raw.decode("utf-8", "replace"))
+    assert proc.stdout is not None
+    assert proc.stderr is not None
+    stderr_task = asyncio.create_task(_read_async_stream_bytes(proc.stderr))
 
-    stderr_task = asyncio.create_task(_drain_stderr())
+    async def _collect_process_output() -> tuple[list[str], bytes]:
+        lines = await _read_async_stream_lines(
+            proc.stdout,
+            on_line=_on_stdout_line if on_progress is not None else None,
+        )
+        await proc.wait()
+        collected_err = await stderr_task
+        return lines, collected_err
+
     try:
         if timeout and timeout > 0:
-            await asyncio.wait_for(_read_stdout(), timeout=timeout)
+            out_lines, err_bytes = await asyncio.wait_for(_collect_process_output(), timeout=timeout)
         else:
-            await _read_stdout()
+            out_lines, err_bytes = await _collect_process_output()
     except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-        await proc.wait()
-        stderr_task.cancel()
-        try:
-            await stderr_task
-        except (asyncio.CancelledError, Exception):
-            pass
-        return {
-            "result": f"⏱ 시간 초과({timeout}s)로 중단했습니다.",
-            "session_id": session_id,
-            "cost": None,
-            "model": None,
-        }
-    except asyncio.CancelledError:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-        await proc.wait()
-        stderr_task.cancel()
-        try:
-            await stderr_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await _terminate_async_proc(proc)
+        await _cancel_and_drain_task(stderr_task)
+        return _make_timeout_result(timeout, session_id=session_id)
+    except BaseException:
+        await _terminate_async_proc(proc)
+        await _cancel_and_drain_task(stderr_task)
         raise
 
-    await proc.wait()
-    await stderr_task
     rc = int(proc.returncode or 0)
     out = "".join(out_lines)
-    err = b"".join(stderr_chunks).decode("utf-8", "replace")
+    err = err_bytes.decode("utf-8", "replace")
 
     if rc != 0:
         clean_err = _filter_stderr(err)
@@ -706,6 +890,8 @@ async def run_agent(
                 add_dirs=add_dirs,
             )
             return await run_acp_daemon_turn(spec, timeout=timeout)
+        except asyncio.TimeoutError:
+            return _make_timeout_result(timeout, session_id=session_id)
         except Exception as daemon_err:
             logger.warning("[agent_engine] 상주 ACP 사이드카 실행 실패 — 기본 경로로 폴백합니다: %s", daemon_err)
 
@@ -730,12 +916,7 @@ async def run_agent(
         try:
             return await run_acp_turn(invocation, timeout=timeout, on_progress=on_progress)
         except asyncio.TimeoutError:
-            return {
-                "result": f"⏱ 시간 초과({timeout}s)로 중단했습니다.",
-                "session_id": session_id,
-                "cost": None,
-                "model": None,
-            }
+            return _make_timeout_result(timeout, session_id=session_id)
         except ACPTransportError as acp_err:
             if os.getenv("AGY_ACP_FALLBACK_CLI", "1").strip().lower() in ("0", "false", "no"):
                 return {
@@ -747,4 +928,9 @@ async def run_agent(
             logger.warning("[agent_engine] ACP 실행 실패 — CLI 모드로 안전 폴백합니다: %s", acp_err)
             invocation = _build_invocation(effective_prompt, session_id, **build_kwargs, force_cli=True)
 
-    return await _run_cli_invocation(invocation, session_id=session_id, timeout=timeout)
+    return await _run_cli_invocation(
+        invocation,
+        session_id=session_id,
+        timeout=timeout,
+        on_progress=on_progress,
+    )
