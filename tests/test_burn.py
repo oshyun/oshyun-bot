@@ -514,6 +514,63 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
             burn_todo.BURN_TODO_FILE = orig_todo
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_detect_restart_target_and_sync_quota_cache(self):
+        self.assertIsNone(burn_runner._detect_restart_target([]))
+        self.assertIsNone(burn_runner._detect_restart_target(["tests/test_burn.py", "docs/README.md"]))
+        self.assertEqual(burn_runner._detect_restart_target(["src/bot/web/server.py"]), "web")
+        self.assertEqual(burn_runner._detect_restart_target(["src/bot/google/calendar_sync.py"]), "cal")
+        self.assertEqual(burn_runner._detect_restart_target(["src/bot/engine/acp_daemon.py"]), "all")
+
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            cache_path = os.path.join(tmp_dir, "agy_quota_cache.json")
+            usage_with_reset = {
+                "command": {"data": {"groups": [{"name": "Gemini Models", "buckets": [
+                    {"window": "weekly", "name": "weekly", "remaining_fraction": 0.64, "reset_time": "2027-01-03T00:00:00Z"},
+                    {"window": "5h", "name": "five hour", "remaining_fraction": 0.72, "reset_time": "2027-01-02T05:00:00Z"},
+                ]}]}}
+            }
+            ok = burn_runner._sync_quota_cache_file(usage_with_reset, cache_file=cache_path)
+            self.assertTrue(ok)
+            with open(cache_path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            self.assertEqual(saved["data"]["Gemini Models"]["weekly"]["pct"], 64.0)
+            self.assertEqual(saved["data"]["Gemini Models"]["five hour"]["pct"], 72.0)
+            # reset_time 없는 불완전 데이터는 캐시를 덮어쓰지 않음
+            self.assertFalse(burn_runner._sync_quota_cache_file(_drain_usage(0.10, 0.10), cache_file=cache_path))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    async def test_finalize_and_deploy_repo_worktree_merges_pushes_and_restarts(self):
+        from unittest.mock import AsyncMock, patch
+
+        cmds: list[list[str]] = []
+
+        async def fake_run_exec(cmd, *, cwd=None):
+            cmds.append(list(cmd))
+            if "rev-list" in cmd:
+                return 0, "1", ""
+            if "diff" in cmd and "--name-only" in cmd:
+                return 0, "src/bot/scheduler/burn_runner.py\n", ""
+            return 0, "", ""
+
+        with patch.object(burn_runner, "_run_exec", side_effect=fake_run_exec), \
+             patch.object(os.path, "exists", return_value=True):
+            info = await burn_runner._finalize_and_deploy_repo_worktree(
+                title="테스트",
+                branch_name="auto-burn-test",
+                wt_path="/tmp/wt-auto-burn-test",
+                repo_root="/tmp/repo",
+            )
+        self.assertTrue(info["merged"])
+        self.assertTrue(info["pushed"])
+        self.assertTrue(info["worktree_removed"])
+        self.assertEqual(info["restarted"], "web")
+        self.assertIsNone(info["error"])
+        self.assertTrue(any("merge" in c and "auto-burn-test" in c for c in cmds))
+        self.assertTrue(any("push" in c and "origin" in c and "main" in c for c in cmds))
+        self.assertTrue(any(c[-1] == "web" and "restart.sh" in c[0] for c in cmds))
+
 
 class TestTokenBurnSkill(unittest.TestCase):
     def setUp(self):
@@ -578,15 +635,48 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.assertEqual(meta["weekly_pct"], 55.0)
         self.assertEqual(meta["intensity"], "medium")
 
-        # 쿨다운 내 재실행 차단
+        # 쿨다운 내 재실행 차단 (ignore_cooldown=True이면 반복 루프 내부에서 허용)
         with open(state_file, "w", encoding="utf-8") as f:
             json.dump({"last_run_at": (now - datetime.timedelta(minutes=15)).isoformat()}, f)
         ok, reason, _ = self.skill.evaluate_cached_condition(quota_ok, burn_state_file=state_file, now_utc=now)
         self.assertFalse(ok)
         self.assertIn("쿨다운", reason)
 
+        ok_loop, _, _ = self.skill.evaluate_cached_condition(
+            quota_ok, burn_state_file=state_file, ignore_cooldown=True, now_utc=now
+        )
+        self.assertTrue(ok_loop)
+
         ok, _, _ = self.skill.evaluate_cached_condition(None, burn_state_file=state_file, force=True, now_utc=now)
         self.assertTrue(ok)
+
+    def test_load_quota_data_force_refresh_bypasses_fresh_cache(self):
+        from unittest.mock import MagicMock, patch
+
+        cache_file = os.path.join(self.test_dir, "quota_cache.json")
+        self.skill._save_cached_quota(
+            {"Gemini Models": {"Weekly Limit Remaining": {"pct": 90.0, "window": "weekly", "reset_time": "2027-01-03T00:00:00Z"}}},
+            cache_file=cache_file,
+        )
+        # 일반 조회는 캐시 히트
+        data, src = self.skill.load_quota_data(cache_file=cache_file, allow_refresh=True, force_refresh=False)
+        self.assertTrue(src.startswith("cache"))
+        self.assertEqual(data["Gemini Models"]["Weekly Limit Remaining"]["pct"], 90.0)
+
+        # force_refresh=True는 캐시 무시하고 agy /usage 재조회 후 캐시 덮어쓰기
+        fake_proc = MagicMock(
+            returncode=0,
+            stdout=json.dumps({
+                "command": {"data": {"groups": [{"name": "Gemini Models", "buckets": [
+                    {"name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.42, "reset_time": "2027-01-03T00:00:00Z"}
+                ]}]}}
+            }),
+        )
+        with patch.object(self.skill.subprocess, "run", return_value=fake_proc) as mock_run:
+            data2, src2 = self.skill.load_quota_data(cache_file=cache_file, allow_refresh=True, force_refresh=True)
+        self.assertEqual(src2, "refreshed")
+        self.assertEqual(data2["Gemini Models"]["Weekly Limit Remaining"]["pct"], 42.0)
+        mock_run.assert_called_once()
 
 
 if __name__ == "__main__":

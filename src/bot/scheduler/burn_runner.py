@@ -329,6 +329,180 @@ def evaluate_burn_condition(
     )
 
 
+DEFAULT_QUOTA_CACHE_FILE = os.path.expanduser("~/.cache/agy_quota_cache.json")
+QUOTA_CACHE_TTL_SECONDS = 300
+
+
+def _sync_quota_cache_file(
+    usage_data: dict[str, Any] | None,
+    *,
+    cache_file: str = DEFAULT_QUOTA_CACHE_FILE,
+) -> bool:
+    """AGY 사용량 응답을 ~/.cache/agy_quota_cache.json 에 원자적으로 동기화한다."""
+    if not isinstance(usage_data, dict):
+        return False
+    groups = usage_data.get("command", {}).get("data", {}).get("groups", [])
+    if not groups:
+        return False
+    result: dict[str, Any] = {}
+    has_reset_time = False
+    for g in groups:
+        g_name = g.get("name", "Unknown")
+        buckets: dict[str, Any] = {}
+        for b in g.get("buckets", []):
+            b_name = b.get("name", b.get("id", "bucket"))
+            frac = b.get("remaining_fraction", 1.0)
+            rt = b.get("reset_time") or ""
+            if rt:
+                has_reset_time = True
+            buckets[b_name] = {
+                "pct": round(float(frac) * 100, 1),
+                "window": b.get("window", ""),
+                "reset_time": rt,
+            }
+        result[g_name] = buckets
+    if not result or not has_reset_time:
+        return False
+    try:
+        os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+        payload = {
+            "timestamp": time.time(),
+            "cached_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+            "ttl": QUOTA_CACHE_TTL_SECONDS,
+            "data": result,
+        }
+        write_json_atomic(cache_file, payload, indent=2)
+        return True
+    except Exception as exc:
+        logger.warning("[burn_runner] 쿼터 캐시 동기화 실패: %s", exc)
+        return False
+
+
+def _detect_restart_target(changed_files: list[str]) -> str | None:
+    """변경된 파일 목록을 분석해 필요한 서비스 재시작 대상을 결정한다."""
+    if not changed_files:
+        return None
+    if any(
+        f.endswith(("acp_daemon.py", "agy_acp.py")) or "/acp_daemon.py" in f or "/agy_acp.py" in f
+        for f in changed_files
+    ):
+        return "all"
+    needs_cal = any("calendar_sync" in f or "gcal" in f for f in changed_files)
+    needs_web = any(
+        f.startswith("src/bot/") and not f.startswith("src/bot/google/")
+        for f in changed_files
+    )
+    if needs_web:
+        return "web"
+    if needs_cal:
+        return "cal"
+    return None
+
+
+async def _run_exec(cmd: list[str], *, cwd: str | None = None) -> tuple[int, str, str]:
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        cwd=cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate()
+    return (
+        int(proc.returncode or 0),
+        out.decode("utf-8", "replace").strip(),
+        err.decode("utf-8", "replace").strip(),
+    )
+
+
+async def _finalize_and_deploy_repo_worktree(
+    *,
+    title: str,
+    branch_name: str,
+    wt_path: str,
+    repo_root: str = ROOT_DIR,
+) -> dict[str, Any]:
+    """완료된 워크트리 변경을 main에 병합, 워크트리 제거, origin/main 푸시 및 서비스 재시작/OTA 배포까지 완결한다."""
+    info: dict[str, Any] = {
+        "merged": False,
+        "pushed": False,
+        "restarted": None,
+        "ota_published": False,
+        "worktree_removed": False,
+        "changed_files": [],
+        "error": None,
+    }
+
+    rc_cnt, cnt_out, _ = await _run_exec(["git", "-C", wt_path, "rev-list", "--count", "main..HEAD"])
+    ahead = int(cnt_out) if rc_cnt == 0 and cnt_out.isdigit() else 0
+    if ahead == 0:
+        # 변경 커밋이 없으면 빈 워크트리/브랜치만 정리
+        rc_rm, _, _ = await _run_exec(["git", "-C", repo_root, "worktree", "remove", "--force", wt_path])
+        await _run_exec(["git", "-C", repo_root, "branch", "-D", branch_name])
+        info["worktree_removed"] = rc_rm == 0
+        return info
+
+    _, files_out, _ = await _run_exec(["git", "-C", wt_path, "diff", "--name-only", "main..HEAD"])
+    changed_files = [ln.strip() for ln in files_out.splitlines() if ln.strip()]
+    info["changed_files"] = changed_files
+
+    # android/ 변경 시 OTA APK 자동 빌드·동기화 검증 및 버전 커밋
+    if any(f.startswith("android/") for f in changed_files):
+        pub_script = os.path.join(wt_path, "scripts", "publish_apk.sh")
+        chk_script = os.path.join(wt_path, "scripts", "check_ota_sync.sh")
+        if os.path.exists(pub_script):
+            rc_pub, _, err_pub = await _run_exec(
+                [pub_script, "--bump", "patch", "--notes", f"auto-burn: {title}"],
+                cwd=wt_path,
+            )
+            if rc_pub != 0:
+                info["error"] = f"OTA APK 배포 실패: {err_pub[:200]}"
+                return info
+            if os.path.exists(chk_script):
+                rc_chk, _, err_chk = await _run_exec([chk_script], cwd=wt_path)
+                if rc_chk != 0:
+                    info["error"] = f"OTA 정합성 검증 실패: {err_chk[:200]}"
+                    return info
+            # version.properties 변경분 커밋
+            _, st_out, _ = await _run_exec(["git", "-C", wt_path, "status", "--porcelain", "android/version.properties"])
+            if st_out:
+                await _run_exec(["git", "-C", wt_path, "add", "android/version.properties"])
+                await _run_exec(["git", "-C", wt_path, "commit", "-m", f"chore(android): auto-burn OTA 버전 반영 ({title})"])
+            info["ota_published"] = True
+
+    # main 병합 (충돌 시 main 보호를 위해 즉시 merge --abort)
+    rc_merge, _, err_merge = await _run_exec(["git", "-C", repo_root, "merge", "--no-edit", branch_name])
+    if rc_merge != 0:
+        await _run_exec(["git", "-C", repo_root, "merge", "--abort"])
+        info["error"] = f"main 병합 충돌/실패: {err_merge[:200]}"
+        return info
+    info["merged"] = True
+
+    # 워크트리 및 머지된 브랜치 정리
+    rc_rm, _, _ = await _run_exec(["git", "-C", repo_root, "worktree", "remove", "--force", wt_path])
+    await _run_exec(["git", "-C", repo_root, "branch", "-d", branch_name])
+    info["worktree_removed"] = rc_rm == 0
+
+    # 원격 푸시
+    rc_push, _, err_push = await _run_exec(["git", "-C", repo_root, "push", "origin", "main"])
+    if rc_push != 0:
+        info["error"] = f"git push origin main 실패: {err_push[:200]}"
+        return info
+    info["pushed"] = True
+
+    # 필요한 서비스 재시작
+    restart_target = _detect_restart_target(changed_files)
+    if restart_target:
+        restart_script = os.path.join(repo_root, "scripts", "restart.sh")
+        if os.path.exists(restart_script):
+            cmd = [restart_script] if restart_target == "all" else [restart_script, restart_target]
+            rc_rst, _, err_rst = await _run_exec(cmd, cwd=repo_root)
+            if rc_rst == 0:
+                info["restarted"] = restart_target
+            else:
+                logger.warning("[burn_runner] 서비스 재시작(%s) 실패: %s", restart_target, err_rst)
+    return info
+
+
 def _extract_weekly_pct(usage_data: dict[str, Any] | None) -> int | None:
     """AGY 쿼터 데이터에서 주간 한도 잔여율(%)을 추출한다."""
     pct = _extract_bucket_pct(usage_data, weekly=True)
@@ -359,14 +533,16 @@ async def _finish_burn_task(
     diff_summary = ""
     commit_hash = ""
 
-    # 완료 시점 쿼터 잔여율 조회
+    # 완료 시점 쿼터 잔여율 조회 및 캐시 파일 동기화
     final_usage_data, _ = await get_agy_usage_data()
+    _sync_quota_cache_file(final_usage_data)
     final_weekly_pct = _extract_weekly_pct(final_usage_data)
 
     wt_exists = bool(wt_path and os.path.exists(wt_path))
     effective_wt_path = wt_path if wt_exists else None
+    deploy_info: dict[str, Any] | None = None
 
-    # 1. repo 작업인 경우 커밋 및 diff 확인 (실패 시 강제 자동 커밋 생략)
+    # 1. repo 작업인 경우 커밋, diff 확인 후 main 병합·푸시·서비스 재시작까지 완결
     if workdir_type == "repo" and wt_exists and wt_path:
         if not failed:
             # 혹시 에이전트가 커밋을 빼먹었을 경우 자동 커밋
@@ -416,13 +592,33 @@ async def _finish_burn_task(
         r_out, _ = await rev_proc.communicate()
         commit_hash = r_out.decode("utf-8", "replace").strip()
 
+        # 성공 시 main 병합 → 워크트리 제거 → git push origin main → 필요한 서비스 재시작/OTA 배포
+        if not failed and branch_name:
+            deploy_info = await _finalize_and_deploy_repo_worktree(
+                title=title,
+                branch_name=branch_name,
+                wt_path=wt_path,
+            )
+            if deploy_info.get("worktree_removed"):
+                effective_wt_path = None
+            if deploy_info.get("error"):
+                logger.warning("[burn_runner] 자동 머지/배포 오류: %s", deploy_info["error"])
+
     # 2. 토큰 사용량 포맷팅
     token_str = format_token_usage(token_usage)
 
     # 3. 상태 갱신 (실패 여부 반영 및 삭제된 stale wt_path 정리)
     final_status = "failed" if failed else "completed"
+    deploy_tag = ""
+    if deploy_info:
+        if deploy_info.get("merged") and deploy_info.get("pushed"):
+            deploy_tag = " [main 병합·푸시 완료]"
+        elif deploy_info.get("error"):
+            deploy_tag = f" [배포 보류: {deploy_info['error'][:80]}]"
     summary_text = (
-        f"실패 - {agent_output[:160]}" if failed else f"브랜치 {branch_name} ({commit_hash}) - {token_str}"
+        f"실패 - {agent_output[:160]}"
+        if failed
+        else f"브랜치 {branch_name} ({commit_hash}){deploy_tag} - {token_str}"
     )
     burn_todo.update_task(
         task_id,
@@ -455,16 +651,25 @@ async def _finish_burn_task(
         report_lines.append(f"• 📊 **주간 쿼터 잔여**: **{final_weekly_pct}%**")
 
     if workdir_type == "repo":
-        report_lines.append(f"• **생성 브랜치**: `{branch_name}` (`{commit_hash}`)")
+        report_lines.append(f"• **브랜치/커밋**: `{branch_name}` (`{commit_hash}`)")
+        if deploy_info:
+            deploy_parts: list[str] = []
+            if deploy_info.get("merged"):
+                deploy_parts.append("main 병합 완료")
+            if deploy_info.get("pushed"):
+                deploy_parts.append("origin/main 푸시 완료")
+            if deploy_info.get("ota_published"):
+                deploy_parts.append("Android OTA 배포 완료")
+            if deploy_info.get("restarted"):
+                deploy_parts.append(f"서비스 재시작({deploy_info['restarted']})")
+            if deploy_info.get("error"):
+                deploy_parts.append(f"⚠️ {deploy_info['error']}")
+            if deploy_parts:
+                report_lines.append(f"• 🚀 **배포 상태**: {' · '.join(deploy_parts)}")
         if effective_wt_path:
             report_lines.append(f"• **워크트리 경로**: `{effective_wt_path}`")
         if diff_summary:
             report_lines.append(f"• **변경 통계**:\n```\n{diff_summary}\n```")
-        if not failed and effective_wt_path:
-            report_lines.append(
-                "\n💡 **적용 방법**: 내용 검토 후 마음에 들면 `main`에 merge 하고 워크트리를 제거하세요:\n"
-                f"`git merge {branch_name} && git worktree remove {effective_wt_path}`\n"
-            )
     else:
         report_lines.append("• **볼트 작업 실패**\n" if failed else "• **볼트 작업 완료**\n")
 
@@ -482,6 +687,7 @@ async def _finish_burn_task(
         "session_id": session_id,
         "branch_name": branch_name,
         "wt_path": effective_wt_path,
+        "deploy": deploy_info,
         "token_usage": token_usage,
         "token_summary": token_str,
         "summary": summary_text,
@@ -509,8 +715,9 @@ async def execute_burn_task(
     timestamp_slug = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     session_id = f"burn-{task_id}-{timestamp_slug}"
 
-    # 시작 전 주간/5시간 쿼터 잔여율 측정 및 작업 강도 자동 조절
+    # 시작 전 주간/5시간 쿼터 잔여율 측정·캐시 동기화 및 작업 범위 자동 조절
     init_usage_data, _ = await get_agy_usage_data()
+    _sync_quota_cache_file(init_usage_data)
     snap = _extract_quota_snapshot(init_usage_data)
     initial_weekly_pct = snap.get("weekly_pct")
     if initial_weekly_pct is None:
@@ -590,7 +797,8 @@ async def execute_burn_task(
     if workdir_type == "repo":
         wrapped_prompt += (
             f"이 디렉토리는 안전하게 분리된 Git 워크트리(브랜치: {branch_name})입니다.\n"
-            f"작업을 완료한 후 코드/테스트가 정상 동작하는지 직접 검증하고, 변경사항을 커밋해주세요.\n"
+            f"완료 후 반드시 단위 테스트(`PYTHONPATH=src .venv/bin/python3 -m unittest discover -s tests`) 통과를 확인하고 변경사항을 커밋하세요.\n"
+            f"커밋된 결과는 러너가 자동으로 main 병합 → git push origin main → 서비스 재시작(android/ 변경 시 OTA 포함)까지 배포합니다.\n"
             f"절대 main 브랜치나 워크트리 외부를 직접 수정하지 마세요.\n\n"
         )
     wrapped_prompt += f"[개선 목표]\n{prompt}\n\n[결과 보고]\n작업한 상세 내역과 변경된 파일 목록을 정리해 주세요."
@@ -1005,6 +1213,7 @@ async def run_burn_drain(
     reason = "max_iterations"
     while iterations < max_iterations:
         usage, _ = await get_agy_usage_data()
+        _sync_quota_cache_file(usage)
         pct = _extract_bucket_pct(usage, weekly=True)
         if pct is None:
             reason = "usage_unavailable"
