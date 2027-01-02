@@ -401,6 +401,112 @@ process.stdout.write(JSON.stringify({
         self.assertTrue(data["bodyDownRes"]["wasDragging"])
         self.assertFalse(data["afterBodyDownOpen"])
 
+    def test_thread_earlier_details_preserves_open_state_across_rerender(self):
+        """이전 대화 N건 접이식 상태가 폴링/스트리밍 리렌더 후에도 유지되는지 검증."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node 실행 파일 없음")
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+
+const body = { innerHTML: '', scrollHeight: 400, scrollTop: 0, clientHeight: 400, querySelectorAll: () => [] };
+const rooms = {
+  'room-1': {
+    id: 'room-1',
+    title: '하위 작업 1',
+    isRunning: true,
+    messages: [
+      { role: 'user', text: '이전 질문' },
+      { role: 'assistant', text: '이전 답변' },
+      { role: 'user', text: '현재 질문' },
+    ],
+  },
+  'room-2': {
+    id: 'room-2',
+    title: '하위 작업 2',
+    isRunning: true,
+    messages: [
+      { role: 'user', text: '다른 이전 질문' },
+      { role: 'assistant', text: '다른 이전 답변' },
+      { role: 'user', text: '다른 현재 질문' },
+    ],
+  },
+};
+
+const sandbox = {
+  console, Date, Map, Array, Number, String, Boolean, Object, Math, Set,
+  window: {},
+  document: {
+    getElementById: (id) => id === 'thread-panel-body' ? body : null,
+    addEventListener: () => {},
+  },
+  escapeHtml: (s) => String(s || ''),
+  getRoomById: (id) => rooms[id] || null,
+  roomLiveStates: {
+    'room-1': { isRunning: true, steps: [] },
+    'room-2': { isRunning: true, steps: [] },
+  },
+};
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+
+const hasOpen = () => /<details class="thread-earlier-details"\s+open>/.test(body.innerHTML);
+const hasDetails = () => /<details class="thread-earlier-details"[^>]*>/.test(body.innerHTML);
+
+// 1) 초기 닫힘
+vm.runInContext("currentThreadRoomId = 'room-1';", sandbox);
+sandbox.renderThreadPanelBody();
+const r1InitialHasDetails = hasDetails();
+const r1InitialOpen = hasOpen();
+
+// 2) 토글 클릭 -> preventDefault 호출 및 펼침
+let prevented = false;
+sandbox.toggleThreadEarlierSection({ preventDefault: () => { prevented = true; } });
+const r1AfterToggleOpen = hasOpen();
+
+// 3) 폴링/스트리밍 리렌더 반복 -> 여전히 펼침 유지
+sandbox.renderThreadPanelBody();
+const r1AfterRerenderOpen = hasOpen();
+
+// 4) 다른 방으로 이동 -> room-2는 닫힘, room-1 복귀 시 다시 펼침 유지
+vm.runInContext("currentThreadRoomId = 'room-2';", sandbox);
+sandbox.renderThreadPanelBody();
+const r2InitialOpen = hasOpen();
+
+vm.runInContext("currentThreadRoomId = 'room-1';", sandbox);
+sandbox.renderThreadPanelBody();
+const r1ReturnedOpen = hasOpen();
+
+// 5) 다시 토글 -> 닫힘 및 리렌더 후 닫힘 유지
+sandbox.toggleThreadEarlierSection({ preventDefault: () => {} });
+sandbox.renderThreadPanelBody();
+const r1AfterCloseOpen = hasOpen();
+
+console.log(JSON.stringify({
+  r1InitialHasDetails,
+  r1InitialOpen,
+  prevented,
+  r1AfterToggleOpen,
+  r1AfterRerenderOpen,
+  r2InitialOpen,
+  r1ReturnedOpen,
+  r1AfterCloseOpen,
+}));
+"""
+        res = subprocess.run([node, "-e", script, self.thread_js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
+        data = json.loads(res.stdout)
+        self.assertTrue(data["r1InitialHasDetails"])
+        self.assertFalse(data["r1InitialOpen"])
+        self.assertTrue(data["prevented"])
+        self.assertTrue(data["r1AfterToggleOpen"])
+        self.assertTrue(data["r1AfterRerenderOpen"])
+        self.assertFalse(data["r2InitialOpen"])
+        self.assertTrue(data["r1ReturnedOpen"])
+        self.assertFalse(data["r1AfterCloseOpen"])
+
 
 if __name__ == "__main__":
     unittest.main()

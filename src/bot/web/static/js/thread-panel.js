@@ -5,6 +5,7 @@ let _threadReqCounter = 0;
 let _threadViewMode = 'overview'; // 'overview' | 'prompt'
 const _threadProcessExpandedByRoom = new Map();
 const _threadStepGroupExpandedByRoom = new Map();
+const _threadEarlierExpandedByRoom = new Map();
 
 function _safeFormatThreadTime(ts) {
   if (!ts) return '';
@@ -92,6 +93,14 @@ function toggleThreadStepGroup() {
   const key = currentThreadRoomId || '__default__';
   const cur = _threadStepGroupExpandedByRoom.has(key) ? _threadStepGroupExpandedByRoom.get(key) : false;
   _threadStepGroupExpandedByRoom.set(key, !cur);
+  renderThreadPanelBody();
+}
+
+function toggleThreadEarlierSection(ev) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  const key = currentThreadRoomId || '__default__';
+  const cur = _threadEarlierExpandedByRoom.has(key) ? _threadEarlierExpandedByRoom.get(key) : false;
+  _threadEarlierExpandedByRoom.set(key, !cur);
   renderThreadPanelBody();
 }
 
@@ -1070,7 +1079,10 @@ function renderThreadPanelBody() {
         const name = role === 'user' ? '이전 지시' : (m.agentName || (room ? room.title : '하위 전문가'));
         return `<div class="thread-msg-item ${role}"><div class="thread-msg-header"><span class="thread-msg-role">${escapeHtml(name)}</span>${time ? `<span class="thread-msg-time">${time}</span>` : ''}</div><div class="thread-msg-bubble ${role === 'assistant' ? 'md md-compact' : ''}">${body}</div></div>`;
       }).join('');
-      html.push(`<details class="thread-earlier-details"><summary class="thread-sec-title" style="cursor:pointer;">이전 대화 ${earlierMsgs.length}건</summary><div class="thread-earlier-list">${earlierItems}</div></details>`);
+      const isEarlierExpanded = _threadEarlierExpandedByRoom.has(roomKey)
+        ? _threadEarlierExpandedByRoom.get(roomKey)
+        : false;
+      html.push(`<details class="thread-earlier-details"${isEarlierExpanded ? ' open' : ''}><summary class="thread-sec-title" style="cursor:pointer;" onclick="toggleThreadEarlierSection(event)">이전 대화 ${earlierMsgs.length}건</summary><div class="thread-earlier-list">${earlierItems}</div></details>`);
     }
 
     html.push('</div>');
