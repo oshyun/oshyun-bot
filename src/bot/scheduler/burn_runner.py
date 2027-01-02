@@ -21,60 +21,62 @@ from bot.core.paths import BURN_STATE_FILE, JOBS_DIR, ROOT_DIR, WORKDIR
 
 logger = logging.getLogger("oshyun-bot.burn_runner")
 
-# 토큰 버닝 기본 제한시간: 1시간 (3600초)
+# 토큰 버닝 기본 제한시간: 1시간 (3600초) · 기본 모델(상위 모델 고정)
 DEFAULT_BURN_TIMEOUT = int(os.getenv("BURN_TIMEOUT", "3600"))
+DEFAULT_BURN_MODEL = os.getenv("BURN_MODEL", "gemini-4-neon")
 
 # 트리거 및 0% 고갈 방지 안전 기준
 MIN_WEEKLY_PCT_PER_HOUR = float(os.getenv("BURN_MIN_PCT_PER_HOUR", "1.0"))
 WEEKLY_SAFETY_FLOOR_PCT = int(os.getenv("BURN_WEEKLY_SAFETY_FLOOR_PCT", "10"))
 FIVE_HOUR_SAFETY_FLOOR_PCT = int(os.getenv("BURN_5H_SAFETY_FLOOR_PCT", "15"))
-BURN_COOLDOWN_SECONDS = int(os.getenv("BURN_COOLDOWN_SECONDS", "3000"))
+# BURN_COOLDOWN_SECONDS 를 명시 지정하면 티어별 동적 쿨다운 대신 해당 값을 사용
+_ENV_COOLDOWN_OVERRIDE = os.getenv("BURN_COOLDOWN_SECONDS")
+BURN_COOLDOWN_SECONDS = int(_ENV_COOLDOWN_OVERRIDE) if _ENV_COOLDOWN_OVERRIDE is not None else 0
 
 _INTENSITY_CONFIG: dict[str, dict[str, Any]] = {
     "light": {
-        "label": "경량(안전)",
-        "timeout": 900,
-        "effort_rank": "low",
+        "label": "경량 범위(저빈도)",
+        "timeout": 600,           # 10분
+        "cooldown_seconds": 10800,  # 3시간
+        "max_tasks": 1,
+        "max_files": 1,
         "scope_directive": (
-            "잔여 주간 쿼터 보호를 위한 경량(light) 모드입니다. "
-            "단일 파일·소규모 범위의 저위험 개선(미사용 코드 정리, 작은 테스트 보강, 문서/주석 보완 등) "
-            "1건만 빠르게 완료·검증·커밋하고 즉시 종료하세요. 대규모 탐색이나 광범위한 리팩토링은 금지합니다."
+            "잔여 주간 쿼터 보호를 위한 경량 난이도(light) 범위입니다(모델·에포트는 최상위 품질 유지). "
+            "과제 1건·단일 파일(최대 1개 파일) 범위의 저위험 개선(미사용 코드 1곳 정리, 단위 테스트 1건 보강, 문서/주석 보완 등)만 "
+            "정확하게 완료·검증·커밋하고 즉시 종료하세요. 다중 파일 수정이나 대규모 탐색·리팩토링은 금지합니다."
         ),
     },
     "medium": {
-        "label": "표준(균형)",
-        "timeout": 1800,
-        "effort_rank": "medium",
+        "label": "표준 범위(중빈도)",
+        "timeout": 1500,          # 25분
+        "cooldown_seconds": 5400,  # 1시간 30분
+        "max_tasks": 1,
+        "max_files": 3,
         "scope_directive": (
-            "잔여 주간 쿼터 균형을 고려한 표준(medium) 모드입니다. "
-            "1~3개 파일 범위의 중간 규모 개선(단위 테스트 보강, 함수 분리, 예외 처리 개선 등)을 수행하고 "
-            "검증 후 커밋하세요. 불필요한 전체 코드베이스 전수 탐색은 지양하세요."
+            "잔여 주간 쿼터 균형을 고려한 표준 난이도(medium) 범위입니다(모델·에포트는 최상위 품질 유지). "
+            "과제 1건·1~3개 파일 범위의 중간 난이도 개선(단위 테스트 확충, 함수 분리, 예외 처리 개선 등)을 "
+            "높은 품질로 완료·검증·커밋하세요. 불필요한 전체 코드베이스 전수 탐색은 지양하세요."
         ),
     },
     "heavy": {
-        "label": "심층(고강도)",
-        "timeout": DEFAULT_BURN_TIMEOUT,
-        "effort_rank": "high",
+        "label": "심층 범위(고빈도)",
+        "timeout": DEFAULT_BURN_TIMEOUT,  # 60분
+        "cooldown_seconds": 3000,         # 50분 (매시 정각 허용)
+        "max_tasks": 2,
+        "max_files": 10,
         "scope_directive": (
-            "주간 잔여 쿼터가 충분한 심층(heavy) 모드입니다. "
-            "구조적 리팩토링, 테스트 커버리지 확충, 정적 감사 등 심층 개선을 수행하고 전체 검증 후 커밋하세요."
+            "주간 잔여 쿼터가 충분한 심층 난이도(heavy) 범위입니다(모델·에포트 최상위 품질 유지). "
+            "다중 파일 구조적 리팩토링, 테스트 커버리지 확충, 정적 감사 등 심층 개선을 수행하고 전체 검증 후 커밋하세요."
         ),
     },
 }
 
 
-def _pick_effort_for_rank(supported_efforts: tuple[str, ...] | list[str], rank: str) -> str:
-    """엔진/모델이 지원하는 effort 목록에서 등급(low/medium/high)에 맞는 값을 선택한다."""
+def _pick_top_effort(supported_efforts: tuple[str, ...] | list[str] | None) -> str:
+    """low/medium 강도를 사용하지 않고 모델이 지원하는 최상위 강도(high/max 등)를 반환한다."""
     if not supported_efforts:
-        return rank
-    effs = list(supported_efforts)
-    if rank in effs:
-        return rank
-    if rank == "low":
-        return effs[0]
-    if rank == "medium":
-        return effs[len(effs) // 2]
-    return effs[-1]
+        return "high"
+    return list(supported_efforts)[-1]
 
 
 def compute_burn_profile(
@@ -85,7 +87,11 @@ def compute_burn_profile(
     supported_efforts: tuple[str, ...] | list[str] | None = None,
     default_timeout: int = DEFAULT_BURN_TIMEOUT,
 ) -> dict[str, Any]:
-    """남은 주간/5시간 쿼터와 시간당 잔여율을 바탕으로 0% 고갈을 방지하는 작업 강도 프로필을 산출한다."""
+    """남은 주간/5시간 쿼터와 시간당 잔여율을 바탕으로 작업 범위·난이도·쿨다운 프로필을 산출한다.
+
+    모델과 에포트는 low/medium으로 하향하지 않고 항상 최상위 품질을 유지하며,
+    작업 범위(파일 수·과제 수)·난이도(light/medium/heavy)·타임아웃·실행 빈도(쿨다운)로 토큰 소모량을 조절한다.
+    """
     if weekly_pct is None:
         tier = "light"
     else:
@@ -101,15 +107,19 @@ def compute_burn_profile(
             tier = "heavy"
 
     cfg = _INTENSITY_CONFIG[tier]
-    eff_list = list(supported_efforts) if supported_efforts else []
-    effort = _pick_effort_for_rank(eff_list, cfg["effort_rank"])
+    effort = _pick_top_effort(supported_efforts)
     base_timeout = int(cfg["timeout"])
     timeout = min(int(default_timeout), base_timeout) if default_timeout > 0 else base_timeout
+    cooldown_sec = BURN_COOLDOWN_SECONDS if BURN_COOLDOWN_SECONDS > 0 else int(cfg["cooldown_seconds"])
     return {
         "intensity": tier,
         "label": cfg["label"],
+        "model": DEFAULT_BURN_MODEL,
         "effort": effort,
         "timeout": timeout,
+        "cooldown_seconds": cooldown_sec,
+        "max_tasks": int(cfg["max_tasks"]),
+        "max_files": int(cfg["max_files"]),
         "scope_directive": cfg["scope_directive"],
         "safety_floor_pct": WEEKLY_SAFETY_FLOOR_PCT,
     }
@@ -274,24 +284,9 @@ def evaluate_burn_condition(
             meta,
         )
 
-    # 5. 진행 중 작업 및 쿨다운 검사 (24시간 상시 운영 시 중복 실행 방지)
+    # 5. 진행 중 작업 및 티어별 동적 쿨다운 검사 (잔여량이 적을수록 실행 빈도 자동 감소)
     if any(t.get("status") == "running" for t in burn_todo.list_all()):
         return False, "이미 실행 중인 토큰 버닝 작업이 있습니다.", meta
-
-    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
-    state = _get_burn_state()
-    last_run_raw = state.get("last_run_at")
-    if last_run_raw and BURN_COOLDOWN_SECONDS > 0:
-        try:
-            last_dt = datetime.datetime.fromisoformat(str(last_run_raw).strip().replace("Z", "+00:00"))
-            if last_dt.tzinfo is None:
-                last_dt = last_dt.replace(tzinfo=datetime.timezone.utc)
-            elapsed = (now - last_dt.astimezone(datetime.timezone.utc)).total_seconds()
-            if 0 <= elapsed < BURN_COOLDOWN_SECONDS:
-                remain_min = max(1, int((BURN_COOLDOWN_SECONDS - elapsed + 59) // 60))
-                return False, f"직전 버닝 실행 후 쿨다운 중입니다 (약 {remain_min}분 후 재점검).", meta
-        except Exception:
-            pass
 
     profile = compute_burn_profile(
         weekly_pct,
@@ -300,12 +295,36 @@ def evaluate_burn_condition(
     )
     meta["intensity"] = profile["intensity"]
     meta["intensity_label"] = profile["label"]
+    meta["recommended_model"] = profile["model"]
     meta["recommended_effort"] = profile["effort"]
     meta["recommended_timeout"] = profile["timeout"]
+    meta["cooldown_seconds"] = profile["cooldown_seconds"]
+    meta["max_tasks"] = profile["max_tasks"]
+    meta["max_files"] = profile["max_files"]
+
+    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    state = _get_burn_state()
+    last_run_raw = state.get("last_run_at")
+    cooldown_sec = int(profile["cooldown_seconds"])
+    if last_run_raw and cooldown_sec > 0:
+        try:
+            last_dt = datetime.datetime.fromisoformat(str(last_run_raw).strip().replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=datetime.timezone.utc)
+            elapsed = (now - last_dt.astimezone(datetime.timezone.utc)).total_seconds()
+            if 0 <= elapsed < cooldown_sec:
+                remain_min = max(1, int((cooldown_sec - elapsed + 59) // 60))
+                return (
+                    False,
+                    f"직전 버닝 실행 후 동적 쿨다운({cooldown_sec // 60}분 · {profile['label']}) 중입니다 (약 {remain_min}분 후 재점검).",
+                    meta,
+                )
+        except Exception:
+            pass
 
     return (
         True,
-        f"남은 시간당 평균 {pct_per_hour:.2f}%/h (잔여 {weekly_pct}% / {hours_left:.1f}h) · 강도 {profile['label']} 조건 충족!",
+        f"남은 시간당 평균 {pct_per_hour:.2f}%/h (잔여 {weekly_pct}% / {hours_left:.1f}h) · {profile['label']} (최대 {profile['max_files']}파일 · 쿨다운 {cooldown_sec // 60}분) 조건 충족!",
         meta,
     )
 
@@ -473,7 +492,7 @@ async def execute_burn_task(
     workdir_type = task.get("workdir_type", "repo")
     prompt = task.get("prompt", "").strip()
 
-    effective_model = model or task.get("model") or get_model()
+    effective_model = model or task.get("model") or DEFAULT_BURN_MODEL or get_model()
     timestamp_slug = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     session_id = f"burn-{task_id}-{timestamp_slug}"
 
@@ -549,11 +568,11 @@ async def execute_burn_task(
         else f"안전 하한 {WEEKLY_SAFETY_FLOOR_PCT}% 준수 (0% 고갈 금지)"
     )
     wrapped_prompt = (
-        f"[토큰 버닝 자동 개선 지침 — 강도: {profile['label']}]\n"
+        f"[토큰 버닝 자동 개선 지침 — 난이도·범위: {profile['label']} | 최대 {profile['max_tasks']}과제 · {profile['max_files']}파일]\n"
         f"당신은 프로젝트를 점검하고 개선하는 시니어 엔지니어링 에이전트입니다.\n"
         f"현재 작업 디렉토리: {target_workdir}\n"
         f"{quota_note}\n"
-        f"[강도·범위 가드레일] {profile['scope_directive']}\n"
+        f"[범위·난이도 가드레일] {profile['scope_directive']}\n"
     )
     if workdir_type == "repo":
         wrapped_prompt += (
@@ -606,7 +625,7 @@ async def execute_burn_task(
         f"• **세션 ID**: `{session_id}` (PID: `{proc.pid}`)\n"
         f"• **작업공간**: `{'Git 워크트리 (' + (branch_name or '') + ')' if workdir_type == 'repo' else 'Obsidian 볼트'}`\n"
         f"{quota_line}"
-        f"• **적용 모델/강도**: `{effective_model}` · **{profile['label']}** (에포트: **{effective_effort.upper()}**)\n"
+        f"• **적용 모델/범위**: `{effective_model}` (에포트: **{effective_effort.upper()}** 고정) · **{profile['label']}** (최대 {profile['max_files']}파일)\n"
         f"• **제한 시간**: {effective_timeout // 60}분 ({effective_timeout}초)\n"
         f"• 백그라운드에서 개선을 수행합니다..."
     )

@@ -205,33 +205,43 @@ class TestBurnCondition(unittest.TestCase):
         self.assertFalse(should_burn)
         self.assertIn("안전 하한선", reason)
 
-    def test_compute_burn_profile_scales_intensity_and_protects_zero(self):
-        # 잔여량 적음(18%) -> light (low effort, 15분)
+    def test_compute_burn_profile_keeps_top_quality_and_scales_scope_and_cooldown(self):
+        # 잔여량 적음(18%) -> 모델/에포트는 최상위(high) 유지, 대신 light 범위(1파일·10분·3시간 쿨다운)로 조절
         p_light = burn_runner.compute_burn_profile(18, five_h_pct=80, pct_per_hour=2.0, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_light["intensity"], "light")
-        self.assertEqual(p_light["effort"], "low")
-        self.assertEqual(p_light["timeout"], 900)
+        self.assertEqual(p_light["model"], burn_runner.DEFAULT_BURN_MODEL)
+        self.assertEqual(p_light["effort"], "high")
+        self.assertEqual(p_light["timeout"], 600)
+        self.assertEqual(p_light["max_files"], 1)
+        self.assertEqual(p_light["cooldown_seconds"], 10800)
 
-        # 잔여량 중간(40%) -> medium (medium effort, 30분)
+        # 잔여량 중간(40%) -> 최상위 에포트 유지, medium 범위(3파일·25분·90분 쿨다운)
         p_med = burn_runner.compute_burn_profile(40, five_h_pct=80, pct_per_hour=2.0, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_med["intensity"], "medium")
-        self.assertEqual(p_med["effort"], "medium")
-        self.assertEqual(p_med["timeout"], 1800)
+        self.assertEqual(p_med["effort"], "high")
+        self.assertEqual(p_med["timeout"], 1500)
+        self.assertEqual(p_med["max_files"], 3)
+        self.assertEqual(p_med["cooldown_seconds"], 5400)
 
-        # 잔여량 충분(75%, 5h 80%, 3.5%/h) -> heavy (high effort, 60분)
+        # 잔여량 충분(75%, 5h 80%, 3.5%/h) -> 최상위 에포트 유지, heavy 범위(10파일·60분·50분 쿨다운)
         p_heavy = burn_runner.compute_burn_profile(75, five_h_pct=80, pct_per_hour=3.5, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_heavy["intensity"], "heavy")
         self.assertEqual(p_heavy["effort"], "high")
         self.assertEqual(p_heavy["timeout"], 3600)
+        self.assertEqual(p_heavy["max_files"], 10)
+        self.assertEqual(p_heavy["cooldown_seconds"], 3000)
 
-        # 주간 잔여 충분해도 5시간 한도 낮으면(25%) light로 자동 하향
+        # 주간 잔여 충분해도 5시간 한도 낮으면(25%) 에포트는 유지하되 범위·빈도만 light로 축소
         p_5h_cap = burn_runner.compute_burn_profile(75, five_h_pct=25, pct_per_hour=3.5, supported_efforts=("low", "medium", "high"))
         self.assertEqual(p_5h_cap["intensity"], "light")
-        self.assertEqual(p_5h_cap["effort"], "low")
+        self.assertEqual(p_5h_cap["effort"], "high")
+        self.assertEqual(p_5h_cap["max_files"], 1)
+        self.assertEqual(p_5h_cap["cooldown_seconds"], 10800)
 
-    def test_burn_cooldown_prevents_rapid_duplicate_run(self):
+    def test_burn_cooldown_scales_dynamically_with_remaining_quota(self):
         now = datetime.datetime(2027, 1, 2, 14, 0, 0, tzinfo=datetime.timezone.utc)
         reset_time = (now + datetime.timedelta(hours=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # 잔여 40% (medium -> 90분 쿨다운)
         mock_usage = {
             "command": {
                 "data": {
@@ -247,15 +257,17 @@ class TestBurnCondition(unittest.TestCase):
                 }
             }
         }
-        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=20)).isoformat()})
+        # 60분 경과 -> medium 쿨다운(90분) 내이므로 보류
+        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=60)).isoformat()})
         ok, reason, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
         self.assertFalse(ok)
         self.assertIn("쿨다운", reason)
 
-        # 60분 경과 시 동일 주기여도 다시 실행 가능
-        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=60)).isoformat()})
-        ok2, reason2, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
+        # 95분 경과 -> medium 쿨다운(90분) 통과하여 실행 가능
+        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=95)).isoformat()})
+        ok2, reason2, meta2 = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
         self.assertTrue(ok2, reason2)
+        self.assertEqual(meta2["recommended_effort"], "high")
 
     def test_recover_stuck_tasks(self):
         import asyncio
