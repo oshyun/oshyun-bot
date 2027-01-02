@@ -525,6 +525,8 @@ def _serialize_live_run_entry(r_key: str) -> dict[str, Any] | None:
             "startedAt": int(snap.get("startedAt") or int(start_ts * 1000)),
             "userCreatedAt": snap.get("userCreatedAt"),
             "elapsedSeconds": max(0, int(now_ts - start_ts)),
+            "lastActivityTime": snap.get("lastActivityTime"),
+            "streamLen": len(stream_txt),
             "feed": raw_feed if is_dev else format_simple_loading_feed(raw_feed, is_streaming=bool(stream_txt)),
             "steps": filter_dev_steps(snap.get("steps"), is_dev_task=is_dev),
             "streamText": stream_txt,

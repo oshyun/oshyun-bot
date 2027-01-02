@@ -836,6 +836,36 @@ class TestMasterMemoryTiers(unittest.TestCase):
         self.assertEqual(cleared_all["totalItems"], 0)
         self.assertEqual(master_memory.build_memory_prompt_context(), "")
 
+    def test_reconcile_ignores_timer_suffix_and_accepts_activity_heartbeat(self):
+        """단순 경과 타이머 '(Ns)' 변경은 정체를 리셋하지 않고, 실제 lastActivityTime 갱신은 피드 불변이어도 활성으로 인정한다."""
+        now = 10_000.0
+        t_spin = {
+            "id": "mt-spin",
+            "roomId": "r-spin",
+            "status": "running",
+            "feed": "생각하는 중… (10s)",
+            "stepCount": 0,
+            "lastActivityAt": now - 950.0,
+            "updatedAt": now - 950.0,
+        }
+        t_stream = {
+            "id": "mt-stream",
+            "roomId": "r-stream",
+            "status": "running",
+            "feed": "답변 작성 중…",
+            "stepCount": 0,
+            "lastActivityAt": now - 950.0,
+            "updatedAt": now - 950.0,
+        }
+        live_runs = [
+            {"roomId": "r-spin", "feed": "생각하는 중… (950s)", "steps": []},
+            {"roomId": "r-stream", "feed": "답변 작성 중…", "steps": [], "lastActivityTime": now - 5.0},
+        ]
+        changes = dict(master_supervisor.reconcile_tasks([t_spin, t_stream], live_runs, now=now, stall_seconds=900))
+        self.assertEqual(changes["mt-spin"]["status"], "stalled")
+        self.assertNotIn("status", changes["mt-stream"])
+        self.assertGreaterEqual(changes["mt-stream"]["lastActivityAt"], now - 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -329,11 +329,17 @@ class _TailContext:
         await self.current_broadcast(payload)
 
 
+def _touch_live_activity(ctx: _TailContext) -> None:
+    """실제 진행 이벤트(스트리밍·도구 호출/결과·thinking·트랜스크립트 변화) 시각을 스냅샷에 기록한다."""
+    ctx.live_snapshot["lastActivityTime"] = time.time()
+
+
 async def _apply_extracted_stream_events(ctx: _TailContext, text_line: str) -> None:
     """stream-json 단일 줄에서 추출된 tool_call/thinking/tool_result 이벤트를 상태와 WS에 반영한다."""
     for step_item in extract_stream_events_from_line(text_line):
         kind = step_item.get("kind")
         if kind == "tool_call":
+            _touch_live_activity(ctx)
             step_item["elapsedSeconds"] = int(time.time() - ctx.start_timestamp)
             ctx.collected_steps.append(step_item)
             if ctx.dev_task:
@@ -354,6 +360,7 @@ async def _apply_extracted_stream_events(ctx: _TailContext, text_line: str) -> N
             if ctx.collected_steps and ctx.collected_steps[-1].get("kind") == "thinking":
                 if ctx.collected_steps[-1].get("detail") == detail_txt:
                     continue
+                _touch_live_activity(ctx)
                 ctx.collected_steps[-1]["detail"] = detail_txt
                 await ctx.broadcast({
                     "type": "agent_step_update",
@@ -363,6 +370,7 @@ async def _apply_extracted_stream_events(ctx: _TailContext, text_line: str) -> N
                     "step": ctx.collected_steps[-1],
                 })
                 continue
+            _touch_live_activity(ctx)
             step_item["elapsedSeconds"] = int(time.time() - ctx.start_timestamp)
             step_item["status"] = "done"
             ctx.collected_steps.append(step_item)
@@ -377,6 +385,7 @@ async def _apply_extracted_stream_events(ctx: _TailContext, text_line: str) -> N
                 "elapsedSeconds": step_item["elapsedSeconds"],
             })
         elif kind == "tool_result" and ctx.collected_steps:
+            _touch_live_activity(ctx)
             last_idx = len(ctx.collected_steps) - 1
             last_step = ctx.collected_steps[last_idx]
             last_step["status"] = "done"
@@ -407,6 +416,7 @@ async def _apply_step_update_event(ctx: _TailContext, ev_obj: dict[str, Any]) ->
         ctx.reset_stream_on_next = True
 
     if st == "tool" and state in ("DONE", "ERROR") and ctx.collected_steps:
+        _touch_live_activity(ctx)
         s_idx = su.get("step_index")
         target_i = len(ctx.collected_steps) - 1
         if s_idx is not None:
@@ -445,6 +455,7 @@ async def _apply_step_update_event(ctx: _TailContext, ev_obj: dict[str, Any]) ->
     if st == "agent_response" and state in ("ACTIVE", "DONE"):
         delta = su.get("text_delta") or ""
         if delta:
+            _touch_live_activity(ctx)
             _room_live_feeds[ctx.room_key] = "답변 작성 중…"
             ctx.live_snapshot["feed"] = "답변 작성 중…"
             if ctx.reset_stream_on_next:
@@ -487,11 +498,13 @@ async def _process_transcript_line(ctx: _TailContext, t_line: str) -> None:
 
     # 새 사용자 입력(USER_INPUT) 감지 시 이전 턴 스트림 텍스트 즉시 초기화
     if t_obj.get("type") == "USER_INPUT":
+        _touch_live_activity(ctx)
         ctx.live_snapshot["streamText"] = ""
 
     if t_obj.get("source") == "MODEL" and t_obj.get("type") == "PLANNER_RESPONSE":
         c_txt = t_obj.get("content") or ""
         if isinstance(c_txt, str) and c_txt.strip() and "<SYSTEM_MESSAGE>" not in c_txt:
+            _touch_live_activity(ctx)
             prev_stream = (ctx.live_snapshot.get("streamText") or "").strip()
             ctx.live_snapshot["streamText"] = c_txt
             _room_live_feeds[ctx.room_key] = "답변 작성 중…"
@@ -508,6 +521,7 @@ async def _process_transcript_line(ctx: _TailContext, t_line: str) -> None:
     if ctx.dev_task and t_obj.get("source") == "MODEL":
         thinking_str = str(t_obj.get("thinking") or "")
         if thinking_str.strip():
+            _touch_live_activity(ctx)
             t_step = {
                 "kind": "thinking",
                 "title": "thinking",

@@ -469,6 +469,7 @@ class TestStreamWatchTailLoop(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(delta_payloads), 1)
             self.assertEqual(delta_payloads[0]["delta"], "둘째줄")
             self.assertEqual(live_snapshot["streamText"], "첫줄 둘째줄")
+            self.assertIsInstance(live_snapshot.get("lastActivityTime"), float)
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
