@@ -159,6 +159,13 @@ async function openThreadPanel(taskId, roomId, title = '') {
     closeNoteViewer({ skipHistoryBack: true });
   }
 
+  const wasAlreadyOpen = panel.classList.contains('open');
+  resetThreadSheetDragStyles(panel);
+  if (!wasAlreadyOpen) {
+    panel.classList.remove('is-fullscreen');
+  }
+  initThreadSheetDragGesture();
+
   // 1. 패널과 백드롭을 최우선으로 즉시 열어서 시각적 반응 보장!
   panel.classList.add('open');
   if (backdrop) backdrop.classList.add('open');
@@ -371,13 +378,376 @@ function closeThreadPanel(options = {}) {
   _threadViewMode = 'overview';
   const panel = document.getElementById('thread-slide-panel');
   const backdrop = document.getElementById('thread-drawer-backdrop');
-  if (panel) panel.classList.remove('open');
+  if (panel) {
+    resetThreadSheetDragStyles(panel);
+    panel.classList.remove('open', 'is-fullscreen');
+  }
   if (backdrop) backdrop.classList.remove('open');
   currentThreadRoomId = null;
   currentThreadTaskId = null;
   if (!(options && options.fromManager) && typeof OverlayHistoryManager !== 'undefined') {
     OverlayHistoryManager.close('thread-panel', options);
   }
+}
+
+// ─── 태스크 상세 바텀 시트 드래그 제스처 (아래로 닫기 · 위로 전체화면 확장) ───
+const THREAD_SHEET_DRAG_DEADZONE_PX = 8;
+const THREAD_SHEET_DRAG_ANGLE_RATIO = 1.2;
+
+function resetThreadSheetDragStyles(panel) {
+  const target = panel || (typeof document !== 'undefined' ? document.getElementById('thread-slide-panel') : null);
+  if (!target) return;
+  target.classList.remove('is-dragging');
+  target.style.transform = '';
+  target.style.height = '';
+  target.style.maxHeight = '';
+  target.style.borderRadius = '';
+}
+
+function setThreadPanelFullscreen(fullscreen) {
+  const panel = typeof document !== 'undefined' ? document.getElementById('thread-slide-panel') : null;
+  if (!panel) return;
+  resetThreadSheetDragStyles(panel);
+  panel.classList.toggle('is-fullscreen', Boolean(fullscreen));
+}
+
+function computeThreadSheetDragFrame({ wasFullscreen, dy, startHeight, viewportHeight }) {
+  const vh = Math.max(320, Number(viewportHeight) || 800);
+  const normalMaxHeight = Math.min(vh * 0.88, 760);
+  const sheetHeight = Math.max(160, Number(startHeight) || normalMaxHeight);
+
+  if (!wasFullscreen) {
+    if (dy >= 0) {
+      return {
+        transform: `translate3d(0, ${Math.round(dy)}px, 0)`,
+        height: '',
+        maxHeight: '',
+        borderRadius: '',
+      };
+    }
+    const upDist = -dy;
+    const nextH = Math.min(vh, Math.round(sheetHeight + upDist));
+    const expandSpan = Math.max(1, vh - sheetHeight);
+    const progress = Math.max(0, Math.min(1, upDist / expandSpan));
+    const radius = Math.round(22 * (1 - progress));
+    return {
+      transform: 'translate3d(0, 0, 0)',
+      height: `${nextH}px`,
+      maxHeight: `${nextH}px`,
+      borderRadius: `${radius}px ${radius}px 0 0`,
+    };
+  }
+
+  if (dy <= 0) {
+    return {
+      transform: 'translate3d(0, 0, 0)',
+      height: `${vh}px`,
+      maxHeight: `${vh}px`,
+      borderRadius: '0px',
+    };
+  }
+
+  const collapseSpan = Math.max(80, vh - normalMaxHeight);
+  if (dy <= collapseSpan) {
+    const nextH = Math.max(Math.round(normalMaxHeight), Math.round(vh - dy));
+    const ratio = Math.max(0, Math.min(1, dy / collapseSpan));
+    const radius = Math.round(22 * ratio);
+    return {
+      transform: 'translate3d(0, 0, 0)',
+      height: `${nextH}px`,
+      maxHeight: `${nextH}px`,
+      borderRadius: `${radius}px ${radius}px 0 0`,
+    };
+  }
+
+  const extraY = Math.round(dy - collapseSpan);
+  const normalH = Math.round(normalMaxHeight);
+  return {
+    transform: `translate3d(0, ${extraY}px, 0)`,
+    height: `${normalH}px`,
+    maxHeight: `${normalH}px`,
+    borderRadius: '22px 22px 0 0',
+  };
+}
+
+function evaluateThreadSheetDragOutcome({ wasFullscreen, dy, velocityY, startHeight, viewportHeight }) {
+  const vh = Math.max(320, Number(viewportHeight) || 800);
+  const normalMaxHeight = Math.min(vh * 0.88, 760);
+  const sheetHeight = Math.max(160, Number(startHeight) || normalMaxHeight);
+  const vy = Number(velocityY) || 0;
+
+  if (!wasFullscreen) {
+    if (dy > 0) {
+      const dismissThreshold = Math.min(140, Math.max(84, sheetHeight * 0.24));
+      if (dy >= dismissThreshold || (dy >= 36 && vy >= 0.45)) return 'close';
+      return 'normal';
+    }
+    if (dy < 0) {
+      const upDist = -dy;
+      const expandSpan = Math.max(60, vh - sheetHeight);
+      const expandThreshold = Math.min(72, Math.max(40, expandSpan * 0.35));
+      if (upDist >= expandThreshold || (upDist >= 24 && vy <= -0.4)) return 'fullscreen';
+      return 'normal';
+    }
+    return 'normal';
+  }
+
+  if (dy > 0) {
+    const collapseSpan = Math.max(80, vh - normalMaxHeight);
+    const directCloseThreshold = collapseSpan + Math.min(120, Math.max(72, normalMaxHeight * 0.22));
+    if (dy >= directCloseThreshold || (dy >= collapseSpan + 40 && vy >= 0.65)) return 'close';
+    const collapseThreshold = Math.min(72, Math.max(44, collapseSpan * 0.35));
+    if (dy >= collapseThreshold || (dy >= 28 && vy >= 0.45)) return 'normal';
+    return 'fullscreen';
+  }
+  return 'fullscreen';
+}
+
+function _hasScrolledVerticalAncestor(targetEl, stopEl) {
+  let el = targetEl && targetEl.nodeType === 1 ? targetEl : (targetEl && targetEl.parentElement);
+  while (el) {
+    if (el.scrollHeight > el.clientHeight + 2 && el.scrollTop > 1) {
+      return true;
+    }
+    if (el === stopEl) break;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function initThreadSheetDragGesture() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const panel = document.getElementById('thread-slide-panel');
+  if (!panel || panel.dataset.sheetDragBound === '1') return;
+  panel.dataset.sheetDragBound = '1';
+
+  const bodyEl = document.getElementById('thread-panel-body');
+  const handleEl = panel.querySelector('.rt-sheet-handle-wrap');
+
+  let eligible = false;
+  let isDragging = false;
+  let axisLock = null; // null | 'x' | 'y'
+  let startedInBody = false;
+  let bodyCanScroll = false;
+  let wasFullscreen = false;
+  let startX = 0;
+  let startY = 0;
+  let lastY = 0;
+  let lastTime = 0;
+  let velocityY = 0;
+  let startHeight = 0;
+  let viewportHeight = 800;
+
+  function isBottomSheetViewport() {
+    return window.innerWidth <= 1024;
+  }
+
+  function applyFrame(dy) {
+    const frame = computeThreadSheetDragFrame({
+      wasFullscreen,
+      dy,
+      startHeight,
+      viewportHeight,
+    });
+    panel.style.transform = frame.transform;
+    panel.style.height = frame.height;
+    panel.style.maxHeight = frame.maxHeight;
+    panel.style.borderRadius = frame.borderRadius;
+  }
+
+  function finishDrag(cancelled) {
+    const active = isDragging;
+    const finalDy = lastY - startY;
+    const finalVy = velocityY;
+    const prevFullscreen = wasFullscreen;
+    const prevHeight = startHeight;
+    const prevVh = viewportHeight;
+
+    eligible = false;
+    isDragging = false;
+    axisLock = null;
+
+    if (!active) return;
+
+    resetThreadSheetDragStyles(panel);
+    if (cancelled) {
+      panel.classList.toggle('is-fullscreen', prevFullscreen);
+      return;
+    }
+
+    const outcome = evaluateThreadSheetDragOutcome({
+      wasFullscreen: prevFullscreen,
+      dy: finalDy,
+      velocityY: finalVy,
+      startHeight: prevHeight,
+      viewportHeight: prevVh,
+    });
+
+    if (outcome === 'close') {
+      closeThreadPanel();
+    } else if (outcome === 'fullscreen') {
+      panel.classList.add('is-fullscreen');
+    } else {
+      panel.classList.remove('is-fullscreen');
+    }
+  }
+
+  function beginSession(clientX, clientY, targetEl, forceHandle = false) {
+    eligible = false;
+    isDragging = false;
+    axisLock = null;
+
+    if (!isBottomSheetViewport() || !panel.classList.contains('open')) return false;
+    const el = targetEl && targetEl.nodeType === 1 ? targetEl : (targetEl && targetEl.parentElement);
+    if (!el) return false;
+    if (el.closest('.rt-more-popover, input, textarea, select, [contenteditable="true"]')) return false;
+
+    const inHandle = forceHandle || Boolean(el.closest('.rt-sheet-handle-wrap'));
+    const inHeader = Boolean(el.closest('.rt-sheet-header'));
+    const inBody = !inHandle && !inHeader && Boolean(el.closest('#thread-panel-body'));
+
+    if (!inHandle && !inHeader && !inBody) return false;
+
+    if (inBody && _hasScrolledVerticalAncestor(el, bodyEl)) {
+      return false;
+    }
+
+    startedInBody = inBody;
+    bodyCanScroll = Boolean(bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 2);
+    wasFullscreen = panel.classList.contains('is-fullscreen');
+    startX = clientX;
+    startY = clientY;
+    lastY = clientY;
+    lastTime = Date.now();
+    velocityY = 0;
+    viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+    startHeight = panel.getBoundingClientRect().height || Math.min(viewportHeight * 0.88, 760);
+    eligible = true;
+    return true;
+  }
+
+  function updateSession(clientX, clientY, ev) {
+    if (!eligible) return;
+    const dx = clientX - startX;
+    const dy = clientY - startY;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+
+    if (!axisLock) {
+      if (absDx >= THREAD_SHEET_DRAG_DEADZONE_PX && absDx > absDy * 1.15) {
+        axisLock = 'x';
+        eligible = false;
+        return;
+      }
+      if (absDy >= THREAD_SHEET_DRAG_DEADZONE_PX && absDy > absDx * THREAD_SHEET_DRAG_ANGLE_RATIO) {
+        if (startedInBody) {
+          if (bodyEl && bodyEl.scrollTop > 1) {
+            eligible = false;
+            return;
+          }
+          if (dy < 0 && (wasFullscreen || bodyCanScroll)) {
+            eligible = false;
+            return;
+          }
+        }
+        if (wasFullscreen && dy < 0) {
+          eligible = false;
+          return;
+        }
+        axisLock = 'y';
+        isDragging = true;
+        panel.classList.add('is-dragging');
+        closeThreadMoreMenu();
+      } else {
+        return;
+      }
+    }
+
+    if (!isDragging) return;
+    if (ev && ev.cancelable) ev.preventDefault();
+
+    const now = Date.now();
+    const dt = now - lastTime;
+    if (dt > 0) {
+      const instVy = (clientY - lastY) / dt;
+      velocityY = velocityY * 0.35 + instVy * 0.65;
+    }
+    lastY = clientY;
+    lastTime = now;
+
+    applyFrame(dy);
+  }
+
+  // 1) 모바일/터치 제스처
+  panel.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length !== 1) {
+      if (isDragging) finishDrag(true);
+      eligible = false;
+      return;
+    }
+    beginSession(e.touches[0].clientX, e.touches[0].clientY, e.target, false);
+  }, { passive: true });
+
+  panel.addEventListener('touchmove', (e) => {
+    if (!eligible) return;
+    if (!e.touches || e.touches.length !== 1) {
+      finishDrag(true);
+      return;
+    }
+    updateSession(e.touches[0].clientX, e.touches[0].clientY, e);
+  }, { passive: false });
+
+  panel.addEventListener('touchend', () => {
+    finishDrag(false);
+  }, { passive: true });
+
+  panel.addEventListener('touchcancel', () => {
+    finishDrag(true);
+  }, { passive: true });
+
+  // 2) 좁은 데스크톱 창(<=1024px) 마우스 핸들 드래그 및 클릭 토글
+  if (handleEl) {
+    let mouseTracking = false;
+    let suppressNextHandleClick = false;
+
+    handleEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !isBottomSheetViewport()) return;
+      if (!beginSession(e.clientX, e.clientY, handleEl, true)) return;
+      mouseTracking = true;
+      suppressNextHandleClick = false;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!mouseTracking) return;
+      updateSession(e.clientX, e.clientY, e);
+      if (isDragging) suppressNextHandleClick = true;
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!mouseTracking) return;
+      mouseTracking = false;
+      finishDrag(false);
+    });
+
+    handleEl.addEventListener('click', (e) => {
+      if (suppressNextHandleClick) {
+        suppressNextHandleClick = false;
+        e.preventDefault();
+        return;
+      }
+      if (!isBottomSheetViewport() || !panel.classList.contains('open')) return;
+      setThreadPanelFullscreen(!panel.classList.contains('is-fullscreen'));
+    });
+  }
+
+  // 3) 데스크톱 뷰포트(>1024px)로 리사이즈 시 시트 전용 클래스·인라인 스타일 초기화
+  window.addEventListener('resize', () => {
+    if (!isBottomSheetViewport()) {
+      if (isDragging) finishDrag(true);
+      resetThreadSheetDragStyles(panel);
+      panel.classList.remove('is-fullscreen');
+    }
+  }, { passive: true });
 }
 
 function expandThreadToFullRoom() {
