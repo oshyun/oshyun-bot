@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
+import tempfile
+import threading
+from datetime import datetime
 from typing import Any
 
 import bot.core.agent_configs as agent_configs
@@ -40,35 +44,83 @@ _BUILTIN_TITLES: dict[str, str] = {
 }
 
 
+_hidden_rooms_lock = threading.RLock()
+
+_ROOM_STATUS_PRIORITY: dict[str, int] = {
+    "idle": 0,
+    "done": 1,
+    "completed": 1,
+    "cancelled": 2,
+    "error": 3,
+    "pending": 4,
+    "queued": 5,
+    "running": 6,
+}
+
+
 def _get_hidden_file() -> str:
     return _get_mod_attr("HIDDEN_ROOMS_FILE", HIDDEN_ROOMS_FILE)
 
 
+def _write_hidden_rooms_atomic(hidden_file: str, hidden: set[str]) -> bool:
+    """숨김 대화방 목록을 고유 임시 파일+fsync+os.replace로 원자적 저장한다."""
+    parent_dir = os.path.dirname(os.path.abspath(hidden_file))
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent_dir,
+            prefix=".hidden_rooms.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_f:
+            tmp_path = tmp_f.name
+            json.dump(sorted(hidden), tmp_f, ensure_ascii=False, indent=2)
+            tmp_f.flush()
+            try:
+                os.fsync(tmp_f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, hidden_file)
+        return True
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("숨김 대화방 원자적 저장 실패 (%s): %s", hidden_file, exc)
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        return False
+
+
 def _load_hidden_rooms() -> set[str]:
     """사용자가 삭제(숨김) 처리한 대화방/세션 ID 집합을 반환한다 (마스터 및 전문가 ID는 자동 자정 정화)."""
-    hidden_file = _get_hidden_file()
-    hidden: set[str] = set()
-    if os.path.isfile(hidden_file):
-        try:
-            with open(hidden_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
+    with _hidden_rooms_lock:
+        hidden_file = _get_hidden_file()
+        hidden: set[str] = set()
+        if os.path.isfile(hidden_file):
+            try:
+                with open(hidden_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
                 if isinstance(data, list):
-                    hidden = set(str(x) for x in data if x)
-        except Exception:
-            pass
+                    for x in data:
+                        if x is not None:
+                            cleaned_id = str(x).strip()
+                            if cleaned_id:
+                                hidden.add(cleaned_id)
+                else:
+                    logger.warning("숨김 대화방 파일 형식 오류(리스트 아님): %s", hidden_file)
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                logger.warning("숨김 대화방 파일 로드 실패 (%s): %s", hidden_file, exc)
 
-    all_orch_ids = _all_orchestrator_room_ids()
-    if any(orch_id in hidden for orch_id in all_orch_ids):
-        for orch_id in all_orch_ids:
-            hidden.discard(orch_id)
-        try:
-            tmp_path = f"{hidden_file}.tmp.{os.getpid()}"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(sorted(list(hidden)), f, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, hidden_file)
-        except Exception:
-            pass
-    return hidden
+        all_orch_ids = _all_orchestrator_room_ids()
+        if any(orch_id in hidden for orch_id in all_orch_ids):
+            for orch_id in all_orch_ids:
+                hidden.discard(orch_id)
+            _write_hidden_rooms_atomic(hidden_file, hidden)
+        return hidden
 
 
 def _save_hidden_rooms(room_ids: list[str] | set[str]) -> None:
@@ -77,24 +129,13 @@ def _save_hidden_rooms(room_ids: list[str] | set[str]) -> None:
     cleaned = [str(r).strip() for r in room_ids if r and str(r).strip() and str(r).strip() not in all_orch_ids]
     if not cleaned:
         return
-    hidden = _load_hidden_rooms()
-    hidden.update(cleaned)
-    for orch_id in all_orch_ids:
-        hidden.discard(orch_id)
-    hidden_file = _get_hidden_file()
-    os.makedirs(os.path.dirname(hidden_file), exist_ok=True)
-    tmp_path = f"{hidden_file}.tmp.{os.getpid()}"
-    try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(sorted(list(hidden)), f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, hidden_file)
-    except Exception as exc:
-        logger.warning("숨김 대화방 저장 실패 (%s): %s", cleaned, exc)
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+    with _hidden_rooms_lock:
+        hidden = _load_hidden_rooms()
+        hidden.update(cleaned)
+        for orch_id in all_orch_ids:
+            hidden.discard(orch_id)
+        hidden_file = _get_hidden_file()
+        _write_hidden_rooms_atomic(hidden_file, hidden)
 
 
 def _save_hidden_room(room_id: str) -> None:
@@ -112,9 +153,9 @@ def _get_room_chat_file(room_id: str) -> str:
 
 def _append_room_message(room_id: str, msg_record: dict) -> int | None:
     """대화방 전용 SQLite DB(chat_db)에 메시지 레코드를 추가하고 생성된 메시지 ID를 반환한다 (단일 SSOT)."""
-    if not room_id:
+    clean_rid = str(room_id or "").strip()
+    if not clean_rid or not isinstance(msg_record, dict):
         return None
-    clean_rid = str(room_id).strip()
     sid = str(msg_record.get("sessionId") or "").strip() or None
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
@@ -153,7 +194,7 @@ def _append_room_message(room_id: str, msg_record: dict) -> int | None:
             raw_prompt=raw_prompt,
             created_at=msg_record.get("createdAt"),
         )
-        return msg_id if isinstance(msg_id, int) and msg_id > 0 else None
+        return msg_id if isinstance(msg_id, int) and not isinstance(msg_id, bool) and msg_id > 0 else None
     except Exception as exc:
         logger.warning("[chat_db] SQLite 메시지 저장 실패 (%s): %s", clean_rid, exc)
         return None
@@ -166,6 +207,8 @@ def _attach_delegated_subagents(room_id: str, msgs: list[dict], current_chat_db:
     try:
         import bot.web.orchestrator as web_orchestrator
         for m in msgs:
+            if not isinstance(m, dict):
+                continue
             if m.get("role") == "assistant" or m.get("sender") == "assistant":
                 chips = web_orchestrator.extract_delegated_subagents(
                     m.get("steps"),
@@ -180,9 +223,9 @@ def _attach_delegated_subagents(room_id: str, msgs: list[dict], current_chat_db:
 
 def _load_room_messages(room_id: str) -> list[dict]:
     """특정 대화방의 메시지 히스토리를 오직 SQLite DB(chat_db)에서만 반환한다 (단일 SSOT)."""
-    if not room_id:
+    clean_rid = str(room_id or "").strip()
+    if not clean_rid:
         return []
-    clean_rid = str(room_id).strip()
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
 
@@ -190,6 +233,8 @@ def _load_room_messages(room_id: str) -> list[dict]:
         return []
     try:
         msgs = current_chat_db.get_messages(clean_rid)
+        if not isinstance(msgs, list):
+            return []
         _attach_delegated_subagents(clean_rid, msgs, current_chat_db)
         return msgs
     except Exception as exc:
@@ -198,16 +243,34 @@ def _load_room_messages(room_id: str) -> list[dict]:
 
 
 def _normalize_room_ts(ts: Any) -> float:
-    """타임스탬프(초/밀리초/문자열)를 초 단위 float로 정규화한다."""
-    if ts is None:
+    """타임스탬프(초/밀리초/마이크로초/ISO 문자열/datetime)를 유효한 초 단위 float로 정규화한다."""
+    if ts is None or isinstance(ts, bool):
         return 0.0
+    if isinstance(ts, datetime):
+        val = ts.timestamp()
+        return val if math.isfinite(val) and val >= 0 else 0.0
     try:
         val = float(ts)
-        if val > 1e11:
-            val = val / 1000.0
-        return val
     except (ValueError, TypeError):
+        if isinstance(ts, str):
+            raw = ts.strip()
+            if not raw:
+                return 0.0
+            try:
+                val = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return 0.0
+        else:
+            return 0.0
+    if not math.isfinite(val) or val < 0:
         return 0.0
+    if val > 1e17:
+        val = val / 1e9
+    elif val > 1e14:
+        val = val / 1e6
+    elif val > 1e11:
+        val = val / 1000.0
+    return val
 
 
 def _cluster_raw_rooms(
@@ -215,9 +278,10 @@ def _cluster_raw_rooms(
     hidden: set[str],
     all_orch_ids: tuple[str, ...],
 ) -> dict[str, list[tuple[dict, str, str | None]]]:
-    """Disjoint-Set Union으로 동일 roomId/sessionId 레코드를 단일 클러스터로 병합한다."""
+    """Disjoint-Set Union으로 동일 roomId/sessionId 레코드를 단일 클러스터로 병합하고 숨김 클러스터를 일괄 제외한다."""
     parsed_records: list[tuple[dict, str, str | None]] = []
     parent: dict[str, str] = {}
+    all_orch_ids_set = set(all_orch_ids)
 
     def find(k: str) -> str:
         if parent.setdefault(k, k) != k:
@@ -234,17 +298,16 @@ def _cluster_raw_rooms(
             continue
         rid = str(r.get("id") or r.get("roomId") or "").strip()
         sid = str(r.get("sessionId") or "").strip() or None
-        if (rid and rid in hidden) or (sid and sid in hidden):
-            continue
         primary_k = rid or sid
         if not primary_k:
             continue
         find(primary_k)
         if rid and sid:
             union(rid, sid)
-        for orch_id in all_orch_ids:
-            if rid == orch_id or sid == orch_id:
-                union(primary_k, orch_id)
+        if rid in all_orch_ids_set:
+            union(primary_k, rid)
+        if sid and sid in all_orch_ids_set:
+            union(primary_k, sid)
         parsed_records.append((r, rid, sid))
 
     groups: dict[str, list[tuple[dict, str, str | None]]] = {}
@@ -252,15 +315,31 @@ def _cluster_raw_rooms(
         k = rid or sid
         if k:
             groups.setdefault(find(k), []).append((r, rid, sid))
-    return groups
+
+    if not hidden:
+        return groups
+
+    # 비오케스트레이터 클러스터 중 roomId 또는 연결된 sessionId 어느 하나라도 숨김 목록에 있으면
+    # 클러스터 전체를 제외해 숨김 방의 별칭(sessionId) 레코드가 좀비 방으로 노출되는 것을 차단한다.
+    visible_groups: dict[str, list[tuple[dict, str, str | None]]] = {}
+    for root, recs in groups.items():
+        cluster_keys = {k for _, rid, sid in recs for k in (rid, sid) if k}
+        if cluster_keys & all_orch_ids_set:
+            visible_groups[root] = recs
+            continue
+        if cluster_keys & hidden:
+            continue
+        visible_groups[root] = recs
+    return visible_groups
 
 
 def _resolve_canonical_id_and_title(
     root: str,
     recs: list[tuple[dict, str, str | None]],
     all_orch_ids: tuple[str, ...],
+    current_chat_db: Any = None,
 ) -> tuple[str, str | None, dict[str, Any] | None]:
-    """클러스터에서 정규 방 ID·세션 ID·에이전트 설정을 결정한다."""
+    """클러스터에서 정규 방 ID·최신 유효 세션 ID·에이전트 설정을 결정론적으로 선택한다."""
     group_rids = {r[1] for r in recs if r[1]}
     group_sids = {r[2] for r in recs if r[2]}
 
@@ -272,14 +351,25 @@ def _resolve_canonical_id_and_title(
         if room_prefix_ids:
             canonical_id = sorted(room_prefix_ids)[0]
         elif group_rids:
-            canonical_id = next(iter(group_rids))
+            canonical_id = sorted(group_rids)[0]
         elif group_sids:
-            canonical_id = next(iter(group_sids))
+            canonical_id = sorted(group_sids)[0]
         else:
             canonical_id = root
 
-    valid_sids = [s for s in group_sids if chat_db.is_valid_session_id(s, canonical_id)]
-    canonical_sid = valid_sids[0] if valid_sids else None
+    db_mod = current_chat_db if current_chat_db is not None else _get_mod_attr("chat_db", chat_db)
+    valid_sid_candidates: list[tuple[float, str]] = []
+    for rec, _, sid in recs:
+        if sid and db_mod.is_valid_session_id(sid, canonical_id):
+            ts = _normalize_room_ts(rec.get("updatedAt") or rec.get("createdAt"))
+            valid_sid_candidates.append((ts, sid))
+    if valid_sid_candidates:
+        # 최신 updatedAt 우선, 동률 시 사전순으로 결정론적 선택
+        valid_sid_candidates.sort(key=lambda item: (-item[0], item[1]))
+        canonical_sid = valid_sid_candidates[0][1]
+    else:
+        canonical_sid = None
+
     agent_cfg = agent_configs.get_agent_config(canonical_id) if canonical_id in set(all_orch_ids) else None
     return canonical_id, canonical_sid, agent_cfg
 
@@ -295,16 +385,19 @@ def _resolve_room_defaults(merged: dict, canonical_id: str, all_orch_ids_set: se
             merged["title"] = "새 대화"
 
     if not merged.get("workdir"):
+        curr_workdir = _get_mod_attr("WORKDIR", paths.WORKDIR)
+        curr_codedir = _get_mod_attr("CODEDIR", paths.CODEDIR)
+        child_wd = child_default_workdir(merged.get("parentAgentId"))
         if agent_cfg and agent_cfg.get("workdir"):
             merged["workdir"] = str(agent_cfg["workdir"]).strip()
         elif canonical_id == EXPERT_CODING_ROOM_ID:
-            merged["workdir"] = paths.CODEDIR or paths.WORKDIR
+            merged["workdir"] = curr_codedir or curr_workdir
         elif canonical_id in (CORE_ORCHESTRATOR_ROOM_ID, EXPERT_GENERAL_ROOM_ID, EXPERT_VAULT_ROOM_ID):
-            merged["workdir"] = paths.WORKDIR
-        elif child_default_workdir(merged.get("parentAgentId")):
-            merged["workdir"] = child_default_workdir(merged.get("parentAgentId"))
+            merged["workdir"] = curr_workdir
+        elif child_wd:
+            merged["workdir"] = child_wd
         else:
-            merged["workdir"] = paths.WORKDIR
+            merged["workdir"] = curr_workdir
 
     if merged.get("isOrchestratorChild") and not merged.get("parentAgentId"):
         merged["parentAgentId"] = CORE_ORCHESTRATOR_ROOM_ID
@@ -334,9 +427,12 @@ def _merge_room_cluster(
     recs: list[tuple[dict, str, str | None]],
     all_orch_ids: tuple[str, ...],
     all_orch_ids_set: set[str],
+    current_chat_db: Any = None,
 ) -> dict:
-    """동일 클러스터의 방 레코드들을 단일 방 딕셔너리로 병합한다."""
-    canonical_id, canonical_sid, agent_cfg = _resolve_canonical_id_and_title(root, recs, all_orch_ids)
+    """동일 클러스터의 방 레코드들을 최신 레코드 우선으로 단일 방 딕셔너리에 병합한다."""
+    canonical_id, canonical_sid, agent_cfg = _resolve_canonical_id_and_title(
+        root, recs, all_orch_ids, current_chat_db=current_chat_db
+    )
     merged: dict = {
         "id": canonical_id,
         "roomId": canonical_id,
@@ -368,7 +464,15 @@ def _merge_room_cluster(
     elif agent_cfg:
         merged["title"] = agent_cfg.get("title") or agent_cfg.get("name") or canonical_id
 
-    for r, _, _ in recs:
+    # 최신 updatedAt/createdAt 레코드를 먼저 순회해 스칼라 필드(model/workdir/title/preview 등)에서
+    # 오래된 중복 행이 최신 값을 덮어쓰지 않도록 보장한다.
+    ordered_recs = sorted(
+        recs,
+        key=lambda item: _normalize_room_ts(item[0].get("updatedAt") or item[0].get("createdAt")),
+        reverse=True,
+    )
+
+    for r, _, _ in ordered_recs:
         if r.get("isArchived"):
             merged["isArchived"] = True
         if r.get("parentAgentId") and not merged.get("parentAgentId"):
@@ -377,14 +481,23 @@ def _merge_room_cluster(
             merged["isOrchestratorChild"] = True
         for field in ("lastChannel", "workdir", "activeJobId", "containerId", "containerTitle"):
             if r.get(field) and not merged.get(field):
-                merged[field] = str(r[field]).strip() if field != "lastChannel" else str(r[field])
+                val = str(r[field]).strip() if field != "lastChannel" else str(r[field])
+                if val:
+                    merged[field] = val
         for field in ("model", "effort", "containerMeta"):
             if r.get(field) and not merged.get(field):
                 merged[field] = r[field]
-        if r.get("status") and (merged["status"] == "idle" or r.get("status") == "running"):
-            merged["status"] = r["status"]
-        if r.get("runUpdatedAt") and (not merged.get("runUpdatedAt") or r["runUpdatedAt"] > merged["runUpdatedAt"]):
-            merged["runUpdatedAt"] = r["runUpdatedAt"]
+
+        r_status = str(r.get("status") or "").strip().lower()
+        if r_status:
+            cur_prio = _ROOM_STATUS_PRIORITY.get(merged["status"], 2)
+            new_prio = _ROOM_STATUS_PRIORITY.get(r_status, 2)
+            if new_prio > cur_prio:
+                merged["status"] = r_status
+
+        run_ts = _normalize_room_ts(r.get("runUpdatedAt"))
+        if run_ts > 0 and (merged["runUpdatedAt"] is None or run_ts > merged["runUpdatedAt"]):
+            merged["runUpdatedAt"] = run_ts
 
         rtitle = str(r.get("title") or "").strip()
         if rtitle and rtitle not in ("새 대화", "대화방") and canonical_id not in all_orch_ids_set:
@@ -392,7 +505,7 @@ def _merge_room_cluster(
                 merged["title"] = rtitle
 
         rpreview = str(r.get("preview") or "").strip()
-        if len(rpreview) > len(merged["preview"]):
+        if rpreview and not merged["preview"]:
             merged["preview"] = rpreview
 
         rmsgs = r.get("messages")
@@ -400,7 +513,7 @@ def _merge_room_cluster(
             merged["messages"] = rmsgs
 
         mc = r.get("messageCount")
-        if isinstance(mc, int) and mc > merged["messageCount"]:
+        if isinstance(mc, int) and not isinstance(mc, bool) and mc > merged["messageCount"]:
             merged["messageCount"] = mc
 
         ru = _normalize_room_ts(r.get("updatedAt") or r.get("createdAt"))
@@ -425,7 +538,9 @@ def _load_chat_rooms_index() -> list[dict]:
     raw_rooms: list[dict] = []
 
     try:
-        raw_rooms.extend(current_chat_db.get_rooms(limit=100, include_hidden=False))
+        fetched = current_chat_db.get_rooms(limit=100, include_hidden=False)
+        if isinstance(fetched, list):
+            raw_rooms.extend(fetched)
     except Exception as exc:
         logger.warning("[chat_db] SQLite 대화방 목록 로드 실패: %s", exc)
 
@@ -433,7 +548,7 @@ def _load_chat_rooms_index() -> list[dict]:
     all_orch_ids_set = set(all_orch_ids)
     groups = _cluster_raw_rooms(raw_rooms, hidden, all_orch_ids)
     merged_rooms_list = [
-        _merge_room_cluster(root, recs, all_orch_ids, all_orch_ids_set)
+        _merge_room_cluster(root, recs, all_orch_ids, all_orch_ids_set, current_chat_db=current_chat_db)
         for root, recs in groups.items()
     ]
 
@@ -472,12 +587,13 @@ def _update_room_metadata(
     channel: str | None = None,
 ) -> None:
     """대화방 메타데이터를 오직 SQLite DB(chat_db)에만 갱신한다 (단일 SSOT)."""
-    if not room_id:
+    clean_rid = str(room_id or "").strip()
+    if not clean_rid:
         return
-    clean_rid = str(room_id).strip()
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     current_load_hidden = _get_mod_attr("_load_hidden_rooms", _load_hidden_rooms)
-    clean_sid = current_chat_db.sanitize_session_id(session_id, clean_rid) if session_id else None
+    raw_sid = str(session_id or "").strip()
+    clean_sid = current_chat_db.sanitize_session_id(raw_sid, clean_rid) if raw_sid else None
 
     is_orch = _is_orchestrator_room_id(clean_rid)
     if not is_orch:
