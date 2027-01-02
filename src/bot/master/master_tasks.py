@@ -138,12 +138,25 @@ def _prune(data: dict[str, Any]) -> None:
 
     batches = data.get("batches")
     if isinstance(batches, dict) and len(batches) > 100:
-        ordered_batches = sorted(
-            batches.items(),
+        def _is_batch_prunable(b: Any) -> bool:
+            if not isinstance(b, dict):
+                return True
+            if not b.get("allDone"):
+                return False
+            if b.get("aggregateOnComplete") and not b.get("aggregationTriggered"):
+                return False
+            return True
+
+        active_batches = {bid: b for bid, b in batches.items() if not _is_batch_prunable(b)}
+        prunable = sorted(
+            ((bid, b) for bid, b in batches.items() if _is_batch_prunable(b)),
             key=lambda kv: float((kv[1] or {}).get("updatedAt") or 0),
             reverse=True,
         )
-        data["batches"] = dict(ordered_batches[:100])
+        keep_budget = max(0, 100 - len(active_batches))
+        kept_batches = dict(active_batches)
+        kept_batches.update(dict(prunable[:keep_budget]))
+        data["batches"] = kept_batches
 
 
 def needs_attention(task: dict) -> bool:
@@ -264,6 +277,42 @@ def create_task(
     return dict(task)
 
 
+def _compute_batch_progress_unlocked(batch: dict[str, Any]) -> tuple[int, int, int, int, bool]:
+    """배치 레코드의 (total, completed, done_count, failed_count, all_done) 집계를 계산한다."""
+    task_ids = list(batch.get("taskIds") or [])
+    results = batch.get("results") if isinstance(batch.get("results"), dict) else {}
+    done_count = sum(1 for r in results.values() if isinstance(r, dict) and r.get("isSuccess"))
+    failed_count = sum(1 for r in results.values() if isinstance(r, dict) and not r.get("isSuccess"))
+    completed_count = len(results)
+    raw_expected = batch.get("expectedCount")
+    expected_count = int(raw_expected) if raw_expected is not None else None
+    is_sealed = bool(batch.get("sealed", True))
+    total_count = max(len(task_ids), expected_count) if expected_count is not None else len(task_ids)
+    all_done = (
+        is_sealed
+        and total_count > 0
+        and len(task_ids) >= total_count
+        and all(tid in results for tid in task_ids)
+    )
+    return total_count, completed_count, done_count, failed_count, all_done
+
+
+def _build_batch_snapshot_unlocked(batch: dict[str, Any]) -> dict[str, Any]:
+    """배치 레코드에서 진행률·집계 필드가 포함된 스냅샷 사본을 생성한다."""
+    total_count, completed_count, done_count, failed_count, all_done = _compute_batch_progress_unlocked(batch)
+    batch["allDone"] = all_done
+    results = batch.get("results") if isinstance(batch.get("results"), dict) else {}
+    return {
+        **dict(batch),
+        "results": dict(results),
+        "total": total_count,
+        "completed": completed_count,
+        "doneCount": done_count,
+        "failedCount": failed_count,
+        "allDone": all_done,
+    }
+
+
 def create_batch(
     batch_id: str,
     *,
@@ -319,6 +368,8 @@ def create_batch(
                 "updatedAt": now,
             }
             batches[clean_id] = batch
+        _, _, _, _, all_done = _compute_batch_progress_unlocked(batch)
+        batch["allDone"] = all_done
         _save(data)
         return dict(batch)
 
@@ -326,6 +377,25 @@ def create_batch(
 def get_batch(batch_id: str) -> dict[str, Any] | None:
     batch = (_load().get("batches") or {}).get(str(batch_id or "").strip())
     return dict(batch) if isinstance(batch, dict) else None
+
+
+def list_ready_aggregation_batches(*, batch_ids: list[str] | None = None) -> list[dict[str, Any]]:
+    """전원 완료(allDone=True)됐지만 아직 집계 Wake-up 이 트리거되지 않은 배치 스냅샷 목록을 반환한다."""
+    filter_ids = {str(b).strip() for b in batch_ids if str(b or "").strip()} if batch_ids is not None else None
+    ready: list[dict[str, Any]] = []
+    with _lock:
+        data = _load()
+        for bid, batch in (data.get("batches") or {}).items():
+            if not isinstance(batch, dict):
+                continue
+            if filter_ids is not None and bid not in filter_ids:
+                continue
+            if not batch.get("aggregateOnComplete") or batch.get("aggregationTriggered"):
+                continue
+            snap = _build_batch_snapshot_unlocked(batch)
+            if snap["allDone"]:
+                ready.append(snap)
+    return ready
 
 
 def record_batch_task_result(
@@ -355,45 +425,34 @@ def record_batch_task_result(
             task_ids.append(clean_tid)
             batch["taskIds"] = task_ids
         results = batch.setdefault("results", {})
-        results[clean_tid] = {
-            "taskId": clean_tid,
-            "roomId": room_id,
-            "roomTitle": room_title or room_id,
-            "status": status,
-            "isSuccess": bool(is_success),
-            "resultText": str(result_text or ""),
-            "errorText": str(error_text or ""),
-            "completedAt": now,
-        }
-        batch["updatedAt"] = now
-        done_count = sum(1 for r in results.values() if isinstance(r, dict) and r.get("isSuccess"))
-        failed_count = sum(1 for r in results.values() if isinstance(r, dict) and not r.get("isSuccess"))
-        completed_count = len(results)
-        raw_expected = batch.get("expectedCount")
-        expected_count = int(raw_expected) if raw_expected is not None else None
-        is_sealed = bool(batch.get("sealed", True))
-        total_count = max(len(task_ids), expected_count) if expected_count is not None else len(task_ids)
-        all_done = (
-            is_sealed
-            and total_count > 0
-            and len(task_ids) >= total_count
-            and all(tid in results for tid in task_ids)
+        prev_res = results.get(clean_tid)
+        # 이미 정상 완료(done)된 하위 결과를 뒤늦은 취소·대체·방삭제 신호가 덮어쓰지 않도록 보호한다.
+        preserve_done = (
+            isinstance(prev_res, dict)
+            and bool(prev_res.get("isSuccess"))
+            and prev_res.get("status") == "done"
+            and not is_success
+            and status in ("cancelled", "superseded", "closed")
         )
-        batch["allDone"] = all_done
+        if not preserve_done:
+            results[clean_tid] = {
+                "taskId": clean_tid,
+                "roomId": room_id,
+                "roomTitle": room_title or room_id,
+                "status": status,
+                "isSuccess": bool(is_success),
+                "resultText": str(result_text or ""),
+                "errorText": str(error_text or ""),
+                "completedAt": now,
+            }
+            batch["updatedAt"] = now
+        snap = _build_batch_snapshot_unlocked(batch)
         _save(data)
-        return {
-            **dict(batch),
-            "results": dict(results),
-            "total": total_count,
-            "completed": completed_count,
-            "doneCount": done_count,
-            "failedCount": failed_count,
-            "allDone": all_done,
-        }
+        return snap
 
 
 def claim_batch_aggregation(batch_id: str) -> bool:
-    """배치 Fan-in 마스터 집계 턴 트리거 권리를 원자적으로 선점한다(중복 Wake-up 차단)."""
+    """배치 Fan-in 마스터 집계 턴 트리거 권리를 원자적으로 선점한다(중복·조기 Wake-up 차단)."""
     clean_batch = str(batch_id or "").strip()
     if not clean_batch:
         return False
@@ -403,7 +462,9 @@ def claim_batch_aggregation(batch_id: str) -> bool:
         batch = (data.get("batches") or {}).get(clean_batch)
         if not isinstance(batch, dict):
             return False
-        if not batch.get("aggregateOnComplete") or batch.get("aggregationTriggered"):
+        _, _, _, _, all_done = _compute_batch_progress_unlocked(batch)
+        batch["allDone"] = all_done
+        if not batch.get("aggregateOnComplete") or batch.get("aggregationTriggered") or not all_done:
             return False
         batch["aggregationTriggered"] = True
         batch["aggregationTriggeredAt"] = now
@@ -708,26 +769,52 @@ def mark_room_reviewed(room_id: str) -> int:
 
 
 def handle_rooms_deleted(room_ids: list[str]) -> int:
-    """대화방이 삭제되었을 때 해당 방의 작업을 종결(closed)하고 요약본(`room_summaries`)도 정리한다."""
+    """대화방이 삭제되었을 때 해당 방의 작업을 종결(closed)하고 요약본·활성 배치도 정리한다."""
     if not room_ids:
         return 0
     room_set = set(str(rid).strip() for rid in room_ids if str(rid).strip())
     updated = 0
     removed_summaries = False
+    batches_updated = False
     now = _now()
     with _lock:
         data = _load()
+        batches = data.get("batches") if isinstance(data.get("batches"), dict) else {}
         for task in data["tasks"].values():
-            if str(task.get("roomId") or "").strip() in room_set:
-                if task.get("status") not in ("closed", "cancelled", "superseded"):
-                    task["status"] = "closed"
-                    task["reviewed"] = True
-                    task["notes"] = (task.get("notes") or [])[-MAX_NOTES + 1:] + [{
-                        "at": now,
-                        "text": "대화방 삭제로 인한 작업 자동 종결",
-                    }]
-                    task["updatedAt"] = now
-                    updated += 1
+            t_rid = str(task.get("roomId") or "").strip()
+            if t_rid not in room_set:
+                continue
+            prev_status = task.get("status")
+            if prev_status not in ("closed", "cancelled", "superseded"):
+                task["status"] = "closed"
+                task["reviewed"] = True
+                task["notes"] = (task.get("notes") or [])[-MAX_NOTES + 1:] + [{
+                    "at": now,
+                    "text": "대화방 삭제로 인한 작업 자동 종결",
+                }]
+                task["updatedAt"] = now
+                updated += 1
+            t_bid = str(task.get("batchId") or "").strip()
+            t_id = str(task.get("id") or "").strip()
+            if t_bid and t_id and isinstance(batches.get(t_bid), dict):
+                batch = batches[t_bid]
+                results = batch.setdefault("results", {})
+                if t_id not in results:
+                    was_done = prev_status == "done"
+                    results[t_id] = {
+                        "taskId": t_id,
+                        "roomId": t_rid,
+                        "roomTitle": str(task.get("title") or t_rid),
+                        "status": "done" if was_done else "closed",
+                        "isSuccess": was_done,
+                        "resultText": str(task.get("resultPreview") or "") if was_done else "",
+                        "errorText": "" if was_done else "대화방 삭제로 인한 작업 자동 종결",
+                        "completedAt": now,
+                    }
+                    _, _, _, _, all_done = _compute_batch_progress_unlocked(batch)
+                    batch["allDone"] = all_done
+                    batch["updatedAt"] = now
+                    batches_updated = True
         summaries = data.get("room_summaries") or {}
         deleted_rooms = list(data.get("deleted_rooms") or [])
         deleted_changed = False
@@ -740,7 +827,7 @@ def handle_rooms_deleted(room_ids: list[str]) -> int:
                 deleted_changed = True
         if deleted_changed:
             data["deleted_rooms"] = deleted_rooms
-        if updated or removed_summaries or deleted_changed:
+        if updated or removed_summaries or deleted_changed or batches_updated:
             _save(data)
     return updated
 

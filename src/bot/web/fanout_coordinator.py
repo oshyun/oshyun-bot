@@ -62,6 +62,70 @@ def build_fanout_wake_prompt(batch: dict[str, Any]) -> str:
     )
 
 
+def _resolve_target_session_id(target_room: str) -> str | None:
+    """집계 Wake-up 대상 오케스트레이터 방의 기존 AGY session_id 를 안전하게 조회한다."""
+    try:
+        from bot.engine.agent_engine import get_session
+        from bot.web.orchestrator_state import _resolve_agent_reset_meta
+        from bot.web.runtime_state import _room_session_ids
+
+        cached = _room_session_ids.get(target_room)
+        if cached:
+            return cached
+        ns, _, _ = _resolve_agent_reset_meta(target_room)
+        return get_session(ns=ns)
+    except Exception:
+        return None
+
+
+async def _trigger_aggregation_for_snapshot(snapshot: dict[str, Any]) -> bool:
+    """전원 완료된 aggregate 배치에 대해 마스터/전문가 집계 Wake-up 턴을 1회 트리거한다."""
+    batch_id = str(snapshot.get("batchId") or "").strip()
+    if not batch_id or not snapshot.get("allDone") or not snapshot.get("aggregateOnComplete"):
+        return False
+    if not master_tasks.claim_batch_aggregation(batch_id):
+        return False
+
+    target_room = str(snapshot.get("originRoomId") or snapshot.get("parentAgentId") or CORE_ORCHESTRATOR_ROOM_ID).strip()
+    if not _is_orchestrator_room_id(target_room):
+        target_room = CORE_ORCHESTRATOR_ROOM_ID
+    wake_prompt = build_fanout_wake_prompt(snapshot)
+    target_sid = _resolve_target_session_id(target_room)
+    try:
+        from bot.web.room_queue import enqueue_room_turn
+        enqueue_fn = _get_mod_attr("enqueue_room_turn", enqueue_room_turn)
+        enqueue_kwargs: dict[str, Any] = {
+            "room_id": target_room,
+            "user_text": wake_prompt,
+            "channel": "task_report",
+            "task_id": batch_id,
+        }
+        if target_sid:
+            enqueue_kwargs["client_session_id"] = target_sid
+        await enqueue_fn(**enqueue_kwargs)
+        logger.info(
+            "[fanout] 배치(%s) 전원 완료(%d건) -> %s 집계 턴 Wake-up 완료",
+            batch_id,
+            snapshot["total"],
+            target_room,
+        )
+        return True
+    except Exception as exc:
+        logger.error("[fanout] 배치(%s) 집계 턴 Wake-up 실패: %s", batch_id, exc)
+        master_tasks.release_batch_aggregation(batch_id)
+        return False
+
+
+async def trigger_ready_batch_aggregations(*, batch_ids: list[str] | None = None) -> int:
+    """방 삭제·봉인 전환 등으로 전원 완료된 aggregate 배치들의 집계 턴을 일괄 트리거한다."""
+    ready = master_tasks.list_ready_aggregation_batches(batch_ids=batch_ids)
+    triggered = 0
+    for snap in ready:
+        if await _trigger_aggregation_for_snapshot(snap):
+            triggered += 1
+    return triggered
+
+
 async def on_batch_child_completed(
     *,
     batch_id: str,
@@ -110,28 +174,6 @@ async def on_batch_child_completed(
             logger.debug("[fanout] 진행 이벤트 브로드캐스트 실패 (batch=%s): %s", batch_id, exc)
 
     if snapshot["allDone"] and snapshot.get("aggregateOnComplete"):
-        if master_tasks.claim_batch_aggregation(batch_id):
-            target_room = str(snapshot.get("originRoomId") or snapshot.get("parentAgentId") or CORE_ORCHESTRATOR_ROOM_ID).strip()
-            if not _is_orchestrator_room_id(target_room):
-                target_room = CORE_ORCHESTRATOR_ROOM_ID
-            wake_prompt = build_fanout_wake_prompt(snapshot)
-            try:
-                from bot.web.room_queue import enqueue_room_turn
-                enqueue_fn = _get_mod_attr("enqueue_room_turn", enqueue_room_turn)
-                await enqueue_fn(
-                    room_id=target_room,
-                    user_text=wake_prompt,
-                    channel="task_report",
-                    task_id=batch_id,
-                )
-                logger.info(
-                    "[fanout] 배치(%s) 전원 완료(%d건) -> %s 집계 턴 Wake-up 완료",
-                    batch_id,
-                    snapshot["total"],
-                    target_room,
-                )
-            except Exception as exc:
-                logger.error("[fanout] 배치(%s) 집계 턴 Wake-up 실패: %s", batch_id, exc)
-                master_tasks.release_batch_aggregation(batch_id)
+        await _trigger_aggregation_for_snapshot(snapshot)
 
     return snapshot

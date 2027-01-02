@@ -317,6 +317,14 @@ def cmd_spawn(args: argparse.Namespace) -> int:
     caller_origin = (getattr(args, "origin", None) or os.getenv("OSHYUN_AGENT_ROOM_ID", "")).strip()
     if caller_origin:
         payload["originRoomId"] = caller_origin
+    if getattr(args, "batch_id", None):
+        payload["batchId"] = str(args.batch_id).strip()
+    if getattr(args, "group_id", None):
+        payload["groupId"] = str(args.group_id).strip()
+    if getattr(args, "aggregate", False):
+        payload["aggregate"] = True
+    if getattr(args, "aggregate_prompt", None):
+        payload["aggregatePrompt"] = str(args.aggregate_prompt).strip()
 
     timeout = 30 if args.async_mode else 620
     res = _api_request("POST", "/api/orchestrator/dispatch", payload=payload, timeout=timeout)

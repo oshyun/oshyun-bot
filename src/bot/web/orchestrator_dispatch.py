@@ -30,6 +30,92 @@ from bot.web.orchestrator_state import (
 )
 from bot.web.runtime_state import _get_mod_attr
 
+_INFLIGHT_SPAWN_CLAIM_TTL = 30.0
+_inflight_spawn_claims: dict[str, float] = {}
+
+
+class _SpawnPreparationError(RuntimeError):
+    """신규 하위 채팅방 준비(DB 생성 등) 중 복구 불가 오류."""
+
+
+def _get_active_spawn_claims() -> set[str]:
+    """진행 중(미적재) spawn 대상 방 ID 집합을 반환하며 만료된 선점은 정리한다."""
+    now = time.monotonic()
+    expired = [rid for rid, ts in _inflight_spawn_claims.items() if (now - ts) > _INFLIGHT_SPAWN_CLAIM_TTL]
+    for rid in expired:
+        _inflight_spawn_claims.pop(rid, None)
+    return set(_inflight_spawn_claims.keys())
+
+
+def _claim_spawn_room(room_id: str | None) -> None:
+    """동시 spawn 요청 간 동일 유휴 방 이중 재사용을 막기 위해 방 ID를 일시 선점한다."""
+    rid = str(room_id or "").strip()
+    if rid:
+        _inflight_spawn_claims[rid] = time.monotonic()
+
+
+def _release_spawn_room(room_id: str | None) -> None:
+    """큐 적재 완료 또는 실패 시 일시 선점한 방 ID를 해제한다."""
+    rid = str(room_id or "").strip()
+    if rid:
+        _inflight_spawn_claims.pop(rid, None)
+
+
+def _rollback_failed_dispatch(
+    *,
+    task_id: str | None,
+    room_id: str,
+    room_title: str,
+    slot_msg_id: int | None,
+    reason: str,
+    current_chat_db: Any = None,
+) -> None:
+    """enqueue 실패 시 사전 생성된 슬롯 메시지와 작업 원장을 실패 상태로 롤백한다."""
+    now_ts = time.time()
+    clean_reason = str(reason or "작업 적재 실패")[:400]
+    db = current_chat_db or _get_mod_attr("chat_db", chat_db)
+    if isinstance(slot_msg_id, int) and slot_msg_id > 0 and db and hasattr(db, "update_message"):
+        try:
+            from bot.web.subagent_slots import _extract_existing_slot_meta
+
+            prev_meta = _extract_existing_slot_meta(db, slot_msg_id)
+            fail_step: dict[str, Any] = {
+                "kind": "subagent_bypass",
+                "tool": "bypass",
+                "isSlotPlaceholder": False,
+                "title": room_title or room_id,
+                "roomId": room_id,
+                "taskId": task_id,
+                "status": "error",
+                "reason": clean_reason,
+                "bypassedFromRoomId": room_id,
+                "completedAt": now_ts,
+            }
+            if prev_meta["agentName"]:
+                fail_step["agentName"] = prev_meta["agentName"]
+            if prev_meta["spawnedAt"] is not None:
+                fail_step["spawnedAt"] = prev_meta["spawnedAt"]
+            db.update_message(
+                slot_msg_id,
+                text=f"⚠️ **[{room_title or room_id}]** 하위 작업 적재에 실패했습니다: {clean_reason}",
+                steps=[fail_step],
+                created_at=now_ts,
+                update_preview=False,
+            )
+        except Exception as slot_err:
+            logger.debug("[orchestrator] 실패 슬롯(%s) 롤백 갱신 경고: %s", slot_msg_id, slot_err)
+    if task_id:
+        try:
+            master_tasks.update_task(
+                task_id,
+                status="failed",
+                finishedAt=now_ts,
+                error=clean_reason,
+                feed="적재 실패",
+            )
+        except Exception as task_err:
+            logger.debug("[orchestrator] 실패 태스크(%s) 롤백 갱신 경고: %s", task_id, task_err)
+
 
 def _merge_room_titles(existing_title: str, incoming_title: str, max_len: int = 36) -> str:
     """기존 방 제목과 새 요청 제목이 다를 경우 두 주제를 자연스럽게 아우르는 통합 제목을 생성한다."""
@@ -102,11 +188,15 @@ def _parse_dispatch_options(payload: dict[str, Any]) -> tuple[dict[str, Any] | N
     req_model = payload.get("model")
     clean_model = str(req_model).strip() if (isinstance(req_model, str) and req_model.strip()) else None
     req_effort = payload.get("effort")
-    clean_effort = str(req_effort).strip() if (isinstance(req_effort, str) and req_effort.strip()) else None
+    clean_effort = str(req_effort).strip().lower() if (isinstance(req_effort, str) and req_effort.strip()) else None
+
+    if clean_model or clean_effort:
+        import bot.engine.engine_drivers as engine_drivers
+    else:
+        engine_drivers = None  # type: ignore[assignment]
 
     if clean_model:
         import bot.core.child_error_report as child_error_report
-        import bot.engine.engine_drivers as engine_drivers
         import bot.engine.engine_settings as engine_settings
         clean_model = engine_drivers._LEGACY_AGY_MODEL_ALIASES.get(clean_model, clean_model)
         known = engine_settings.get_all_model_labels()
@@ -122,8 +212,20 @@ def _parse_dispatch_options(payload: dict[str, Any]) -> tuple[dict[str, Any] | N
                 status=400,
             )
         clean_model = norm_model
-        if clean_effort is None:
-            clean_effort = norm_effort
+        if clean_effort is None and norm_effort:
+            clean_effort = norm_effort.strip().lower()
+
+    if clean_effort is not None:
+        allowed_efforts = getattr(engine_drivers, "EFFORT_LEVELS", ("low", "medium", "high", "xhigh", "max"))
+        if clean_effort not in allowed_efforts:
+            return None, web.json_response(
+                {
+                    "ok": False,
+                    "error": f"지원하지 않는 effort입니다: {clean_effort} (허용값: {', '.join(allowed_efforts)})",
+                    "allowedEfforts": list(allowed_efforts),
+                },
+                status=400,
+            )
 
     explicit_model = clean_model
     explicit_effort = clean_effort
@@ -227,13 +329,18 @@ async def _prepare_spawn_target(
     room_title = (raw_title or message.splitlines()[0].strip())[:36] or "새 에이전트 세션"
 
     matched_room = None
+    sim_score = 0.0
+    combined_exclude = _get_active_spawn_claims()
+    if exclude_room_ids:
+        combined_exclude |= set(exclude_room_ids)
+
     if not opts["force_new"]:
         find_similar = _get_mod_attr("_find_similar_orchestrator_room", _find_similar_orchestrator_room)
         matched_room, sim_score = find_similar(
             room_title,
             message,
             parent_agent_id=parent_agent_id,
-            exclude_room_ids=exclude_room_ids,
+            exclude_room_ids=combined_exclude or None,
         )
 
     if matched_room is not None:
@@ -242,6 +349,7 @@ async def _prepare_spawn_target(
         room_id, session_id, existing_room_title = _bind_existing_room_for_dispatch(
             matched_room, current_chat_db, explicit_model, explicit_effort
         )
+        _claim_spawn_room(room_id)
         reused_model = explicit_model if explicit_model is not None else (matched_room.get("model") or None)
         reused_effort = explicit_effort if explicit_effort is not None else (matched_room.get("effort") or None)
         merged_title = _merge_room_titles(existing_room_title, room_title)
@@ -302,32 +410,37 @@ async def _prepare_spawn_target(
             parent_agent_id=parent_agent_id,
         )
     except Exception as exc:
-        logger.warning("[orchestrator] 새 대화방 DB 생성 실패: %s", exc)
+        logger.error("[orchestrator] 새 대화방 DB 생성 실패 (%s): %s", room_id, exc)
+        raise _SpawnPreparationError(f"새 대화방 생성에 실패했습니다: {exc}") from exc
+    _claim_spawn_room(room_id)
     user_msg_id = _append_dispatch_user_message(room_id, effective_message, room_title, message)
-    await current_broadcast({
-        "type": "room_created",
-        "room": {
-            "id": room_id,
-            "roomId": room_id,
-            "title": room_title,
-            "preview": message[:60],
-            "messageCount": 1,
-            "updatedAt": time.time(),
-            "sessionId": None,
-            "isNewSession": True,
-            "model": clean_model,
-            "effort": clean_effort,
-            "workdir": workdir,
+    try:
+        await current_broadcast({
+            "type": "room_created",
+            "room": {
+                "id": room_id,
+                "roomId": room_id,
+                "title": room_title,
+                "preview": message[:60],
+                "messageCount": 1,
+                "updatedAt": time.time(),
+                "sessionId": None,
+                "isNewSession": True,
+                "model": clean_model,
+                "effort": clean_effort,
+                "workdir": workdir,
+                "byOrchestrator": True,
+                "isOrchestratorChild": True,
+                "parentAgentId": parent_agent_id,
+                "containerId": None,
+                "containerTitle": None,
+                "containerMeta": None,
+                "channel": "orchestrator",
+            },
             "byOrchestrator": True,
-            "isOrchestratorChild": True,
-            "parentAgentId": parent_agent_id,
-            "containerId": None,
-            "containerTitle": None,
-            "containerMeta": None,
-            "channel": "orchestrator",
-        },
-        "byOrchestrator": True,
-    })
+        })
+    except Exception as bcast_err:
+        logger.warning("[orchestrator] room_created 브로드캐스트 경고 (%s): %s", room_id, bcast_err)
     return {
         "room_id": room_id,
         "session_id": None,
@@ -361,7 +474,7 @@ async def _prepare_send_target(
 
     if _is_orchestrator_room_id(target):
         if payload.get("allowCore") or payload.get("channel") in ("task_report", "master_patrol", "schedule_trigger"):
-            return None, await handle_orchestrator_notify(request)
+            return None, await handle_orchestrator_notify(request, payload_override=payload)
         can_delegate_to_expert = (
             target != CORE_ORCHESTRATOR_ROOM_ID
             and bool(origin_room_id)
@@ -606,6 +719,8 @@ def _create_dispatch_slot_and_task(
     return {
         "task_id": task_id,
         "slot_msg_id": slot_msg_id,
+        "initial_slot_status": slot_status,
+        "initial_slot_reason": slot_reason,
         "is_busy_now": is_busy_now,
         "effective_delivery_mode": effective_delivery_mode,
         "delivery_reason": delivery_reason,
@@ -622,6 +737,7 @@ async def _finalize_dispatch_response(
     current_broadcast: Any,
     *,
     defer_broadcast: bool = False,
+    current_chat_db: Any = None,
 ) -> web.Response:
     """대상 방 큐에 턴을 적재하고 이벤트를 브로드캐스트한 뒤 즉시/대기 HTTP 응답을 반환한다."""
     wait_for_result = opts["wait_for_result"]
@@ -651,7 +767,23 @@ async def _finalize_dispatch_response(
     if opts["delivery_mode_req"] != "auto" or ctx["is_busy_now"]:
         enqueue_kwargs["delivery_mode"] = opts["delivery_mode_req"]
 
-    enqueue_result = await current_enqueue(**enqueue_kwargs)
+    db = current_chat_db or _get_mod_attr("chat_db", chat_db)
+    try:
+        enqueue_result = await current_enqueue(**enqueue_kwargs)
+    except Exception as enqueue_err:
+        _release_spawn_room(tgt["room_id"])
+        _rollback_failed_dispatch(
+            task_id=ctx["task_id"],
+            room_id=tgt["room_id"],
+            room_title=tgt["room_title"],
+            slot_msg_id=ctx["slot_msg_id"],
+            reason=f"턴 큐 적재 실패: {enqueue_err}",
+            current_chat_db=db,
+        )
+        raise
+    else:
+        _release_spawn_room(tgt["room_id"])
+
     is_already_running = enqueue_result["already_running"]
     q_size = enqueue_result["queue_size"]
     actual_mode = enqueue_result.get("delivery_mode") or ctx["effective_delivery_mode"]
@@ -680,12 +812,38 @@ async def _finalize_dispatch_response(
         if isinstance(first_step, dict):
             first_step["status"] = final_slot_status
             first_step["reason"] = final_slot_reason
+            if superseded_task_id:
+                first_step["supersededTaskId"] = superseded_task_id
     if superseded_task_id:
         from bot.web.room_queue import build_superseded_slot_fields
         dispatch_event["supersededTaskId"] = superseded_task_id
         dispatch_event.update(build_superseded_slot_fields(superseded_task_id))
+
+    # enqueue 확정 결과(queued/running/steer/superseded)가 사전 예측과 다르면 DB 슬롯도 동기화한다.
+    slot_msg_id = ctx.get("slot_msg_id")
+    slot_drifted = (
+        ("initial_slot_status" in ctx and final_slot_status != ctx["initial_slot_status"])
+        or ("initial_slot_reason" in ctx and final_slot_reason != ctx["initial_slot_reason"])
+        or bool(superseded_task_id)
+    )
+    if (
+        slot_drifted
+        and isinstance(slot_msg_id, int)
+        and slot_msg_id > 0
+        and db
+        and hasattr(db, "update_message")
+        and isinstance(dispatch_event.get("slotSteps"), list)
+    ):
+        try:
+            db.update_message(slot_msg_id, steps=dispatch_event["slotSteps"], update_preview=False)
+        except Exception as sync_err:
+            logger.debug("[orchestrator] 사전 슬롯(%s) 확정 상태 DB 동기화 경고: %s", slot_msg_id, sync_err)
+
     if not defer_broadcast:
-        await current_broadcast(dispatch_event)
+        try:
+            await current_broadcast(dispatch_event)
+        except Exception as bcast_err:
+            logger.warning("[orchestrator] orchestrator_dispatch 브로드캐스트 경고 (%s): %s", tgt["room_id"], bcast_err)
 
     # 기존 클라이언트가 참조하는 방 컨테이너 필드는 비활성화 후에도 null로 응답한다.
     common = {
@@ -728,8 +886,10 @@ async def _finalize_dispatch_response(
         return web.json_response(resp_body)
 
     try:
-        turn_res = await result_future
+        turn_res = await asyncio.shield(result_future)
     except asyncio.CancelledError:
+        if not result_future.done():
+            raise
         return web.json_response(
             {
                 "ok": False,
@@ -789,18 +949,35 @@ async def handle_orchestrator_dispatch(request: web.Request) -> web.Response:
     dispatch_client_msg_id = f"orch-{uuid.uuid4().hex[:12]}"
 
     action = opts["action"]
-    if action == "spawn":
-        tgt = await _prepare_spawn_target(payload, opts, current_chat_db, current_broadcast)
-    elif action in ("send", "delegate"):
-        tgt, send_err = await _prepare_send_target(request, payload, opts, current_chat_db)
-        if send_err is not None:
-            return send_err
-        assert tgt is not None
-    else:
-        return web.json_response({"ok": False, "error": f"지원하지 않는 action입니다: {action}"}, status=400)
+    claimed_room_id: str | None = None
+    try:
+        if action == "spawn":
+            try:
+                tgt = await _prepare_spawn_target(payload, opts, current_chat_db, current_broadcast)
+            except _SpawnPreparationError as prep_exc:
+                return web.json_response({"ok": False, "error": str(prep_exc)}, status=500)
+            claimed_room_id = tgt["room_id"]
+        elif action in ("send", "delegate"):
+            tgt, send_err = await _prepare_send_target(request, payload, opts, current_chat_db)
+            if send_err is not None:
+                return send_err
+            assert tgt is not None
+        else:
+            return web.json_response({"ok": False, "error": f"지원하지 않는 action입니다: {action}"}, status=400)
 
-    ctx = _create_dispatch_slot_and_task(opts, tgt, current_chat_db, dispatch_client_msg_id)
-    return await _finalize_dispatch_response(opts, tgt, ctx, dispatch_client_msg_id, current_enqueue, current_broadcast)
+        ctx = _create_dispatch_slot_and_task(opts, tgt, current_chat_db, dispatch_client_msg_id)
+        return await _finalize_dispatch_response(
+            opts,
+            tgt,
+            ctx,
+            dispatch_client_msg_id,
+            current_enqueue,
+            current_broadcast,
+            current_chat_db=current_chat_db,
+        )
+    finally:
+        if claimed_room_id:
+            _release_spawn_room(claimed_room_id)
 
 
 from bot.web.orchestrator_fanout import handle_orchestrator_fanout  # noqa: E402, F401

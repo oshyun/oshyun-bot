@@ -8,7 +8,6 @@ from typing import Any
 
 from aiohttp import web
 
-import bot.core.agent_configs as agent_configs
 import bot.core.chat_db as chat_db
 import bot.master.master_memory as master_memory
 import bot.master.master_tasks as master_tasks
@@ -17,11 +16,9 @@ from bot.engine.agent_engine import get_session
 from bot.engine.agy_wrapper import cap_summary_text
 from bot.web.orchestrator_state import (
     CORE_ORCHESTRATOR_ROOM_ID,
-    EXPERT_CODING_ROOM_ID,
-    EXPERT_GENERAL_ROOM_ID,
-    EXPERT_VAULT_ROOM_ID,
     _is_orchestrator_room_id,
     _record_master_state_event,
+    _resolve_agent_reset_meta,
     parse_json_dict,
 )
 from bot.web.runtime_state import _get_mod_attr, get_master_supervisor
@@ -36,12 +33,21 @@ def _resolve_mod_attr(name: str, default: Any = None) -> Any:
     return _get_mod_attr(name, default)
 
 
-async def handle_orchestrator_notify(request: web.Request) -> web.Response:
+async def handle_orchestrator_notify(
+    request: web.Request,
+    *,
+    payload_override: dict[str, Any] | None = None,
+) -> web.Response:
     """POST /api/orchestrator/notify — 하위 작업 완료 또는 상태 변경 시 마스터 에이전트(__core__)에게 보고 턴을 전달하여 후속 작업을 트리거."""
-    payload, err = await parse_json_dict(request)
-    if err is not None:
-        return err
-    assert payload is not None
+    if payload_override is not None:
+        if not isinstance(payload_override, dict):
+            return web.json_response({"ok": False, "error": "JSON 객체가 필요합니다."}, status=400)
+        payload = payload_override
+    else:
+        payload, err = await parse_json_dict(request)
+        if err is not None:
+            return err
+        assert payload is not None
 
     message = str(payload.get("message") or payload.get("prompt") or payload.get("text") or "").strip()
     req_parent = payload.get("parentAgentId") or payload.get("parent_agent_id") or payload.get("parent")
@@ -56,7 +62,10 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
     room_id = str(payload.get("roomId") or payload.get("room_id") or "").strip() or None
     channel = str(payload.get("channel") or "task_report").strip()
 
-    from bot.web.agent_reporting import is_room_completion_recently_reported
+    from bot.web.agent_reporting import (
+        is_room_completion_recently_reported,
+        mark_room_completion_reported,
+    )
     from bot.web.room_queue import enqueue_room_turn
     from bot.web.runtime_state import _room_session_ids, broadcast_ws_json
 
@@ -71,18 +80,7 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
     current_enqueue = _resolve_mod_attr("enqueue_room_turn", enqueue_room_turn)
     current_broadcast = _resolve_mod_attr("broadcast_ws_json", broadcast_ws_json)
 
-    parent_cfg = agent_configs.get_agent_config(parent_agent_id)
-    default_ns = {
-        CORE_ORCHESTRATOR_ROOM_ID: "core_",
-        EXPERT_GENERAL_ROOM_ID: "general_",
-        EXPERT_VAULT_ROOM_ID: "vault_",
-        EXPERT_CODING_ROOM_ID: "coding_",
-    }.get(parent_agent_id, "coding_")
-    parent_ns = (
-        str(parent_cfg.get("sessionNamespace"))
-        if parent_cfg and parent_cfg.get("sessionNamespace")
-        else default_ns
-    )
+    parent_ns, _, _ = _resolve_agent_reset_meta(parent_agent_id)
     target_sid = _room_session_ids.get(parent_agent_id) or get_session(ns=parent_ns)
 
     try:
@@ -99,19 +97,26 @@ async def handle_orchestrator_notify(request: web.Request) -> web.Response:
         if claimed_report and task_id:
             master_tasks.release_report(task_id)
         raise
+
+    if not task_id and channel == "task_report" and room_id:
+        mark_room_completion_reported(room_id, content=message)
+
     is_already_running = enqueue_result["already_running"]
     q_size = enqueue_result["queue_size"]
 
     _record_notify_memory(parent_agent_id, channel, room_id, task_id, message)
 
-    await current_broadcast({
-        "type": "orchestrator_notify",
-        "roomId": parent_agent_id,
-        "taskId": task_id,
-        "sourceRoomId": room_id,
-        "text": message[:120],
-        "queueSize": q_size,
-    })
+    try:
+        await current_broadcast({
+            "type": "orchestrator_notify",
+            "roomId": parent_agent_id,
+            "taskId": task_id,
+            "sourceRoomId": room_id,
+            "text": message[:120],
+            "queueSize": q_size,
+        })
+    except Exception as bcast_err:
+        logger.warning("[orchestrator] orchestrator_notify 브로드캐스트 경고 (parent=%s): %s", parent_agent_id, bcast_err)
 
     logger.info("[orchestrator] 부모 에이전트(%s) 완료보고 턴 적재 (taskId=%s, sourceRoom=%s, q_size=%s)", parent_agent_id, task_id, room_id, q_size)
     return web.json_response({
@@ -309,23 +314,23 @@ async def handle_task_events_callback(request: web.Request) -> web.Response:
         "pointers": pointers,
         "updated_at": now_ts,
     }
-    _record_master_state_event(event_record)
-
-    if master_tasks.get_task(task_id) is None:
-        master_tasks.create_task(
-            room_id=CORE_ORCHESTRATOR_ROOM_ID,
-            instruction=summary or task_id,
-            title=f"Wrapper:{task_id}",
-            origin="wrapper",
-            task_id=task_id,
-        )
-
-    ledger_fields = _build_task_event_ledger_fields(event_type, attempt, summary, missing_reason, now_ts)
-    note_text = f"[{event_type} #{attempt}] {summary[:200]}" if summary else f"[{event_type} #{attempt}]"
-    master_tasks.update_task(task_id, note=note_text, **ledger_fields)
-
     claimed_report = False
     try:
+        _record_master_state_event(event_record)
+
+        if master_tasks.get_task(task_id) is None:
+            master_tasks.create_task(
+                room_id=CORE_ORCHESTRATOR_ROOM_ID,
+                instruction=summary or task_id,
+                title=f"Wrapper:{task_id}",
+                origin="wrapper",
+                task_id=task_id,
+            )
+
+        ledger_fields = _build_task_event_ledger_fields(event_type, attempt, summary, missing_reason, now_ts)
+        note_text = f"[{event_type} #{attempt}] {summary[:200]}" if summary else f"[{event_type} #{attempt}]"
+        master_tasks.update_task(task_id, note=note_text, **ledger_fields)
+
         if event_type == "COMPLETED" and not requires_intervention:
             if not master_tasks.claim_report(task_id):
                 return web.json_response({
@@ -388,18 +393,21 @@ async def handle_task_events_callback(request: web.Request) -> web.Response:
             master_tasks.release_report(task_id)
         raise
 
-    await current_broadcast({
-        "type": "orchestrator_task_event",
-        "roomId": CORE_ORCHESTRATOR_ROOM_ID,
-        "taskId": task_id,
-        "eventType": event_type,
-        "verdict": verdict,
-        "attempt": attempt,
-        "summary": summary,
-        "pointers": pointers,
-        "requiresMasterIntervention": requires_intervention,
-        "queueSize": q_size,
-    })
+    try:
+        await current_broadcast({
+            "type": "orchestrator_task_event",
+            "roomId": CORE_ORCHESTRATOR_ROOM_ID,
+            "taskId": task_id,
+            "eventType": event_type,
+            "verdict": verdict,
+            "attempt": attempt,
+            "summary": summary,
+            "pointers": pointers,
+            "requiresMasterIntervention": requires_intervention,
+            "queueSize": q_size,
+        })
+    except Exception as bcast_err:
+        logger.warning("[orchestrator] orchestrator_task_event 브로드캐스트 경고 (task=%s): %s", task_id, bcast_err)
 
     supervisor = get_master_supervisor()
     if supervisor is not None:
