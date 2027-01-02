@@ -466,6 +466,9 @@ function _bootstrapWebApp() {
     runSafeInit('bindRoomLongPressEvents', () => bindRoomLongPressEvents());
     runSafeInit('bindMessageLongPressEvents', () => bindMessageLongPressEvents());
     runSafeInit('initMobileSwipeGestures', () => initMobileSwipeGestures());
+    if (typeof initThreadSheetDragGesture === 'function') {
+      runSafeInit('initThreadSheetDragGesture', () => initThreadSheetDragGesture());
+    }
     runSafeInit('initPullToRefresh', () => initPullToRefresh());
     runSafeInit('initPinchZoomFontSize', () => initPinchZoomFontSize());
     runSafeInit('initVisualViewportHandler', () => initVisualViewportHandler());

@@ -75,7 +75,7 @@ function initMobileSwipeGestures() {
 
     const targetEl = _asGestureElement(e.target);
     // 텍스트 입력창, 슬라이더, 코드 블록, 가로 테이블/칩, 모달, 대화방 스와이프 삭제 영역 및 상단 헤더 영역에서는 드로어 스와이프 배제
-    if (targetEl && targetEl.closest && targetEl.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .user-nav-rail, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
+    if (targetEl && targetEl.closest && targetEl.closest('textarea, input, select, pre, code, .chat-input, [contenteditable="true"], .horizontal-scroll, .table-wrap, .composer-attachments, .settings-tabs-bar, .agent-cfg-selector-bar, .prompt-tabs-bar, .msb-agent-tabs, .msb-mem-card, .user-nav-rail, .room-item-wrap, [data-no-swipe], .topbar, #topbar, .topbar-actions-scroll, .rt-sheet-handle-wrap, .rt-task-switcher, .image-lightbox, .modal-overlay, .modal-backdrop, .auto-modal-backdrop, [role="dialog"]')) {
       isEligible = false;
       return;
     }
@@ -99,6 +99,12 @@ function initMobileSwipeGestures() {
 
   window.addEventListener('touchmove', (e) => {
     if (!isEligible) return;
+    const threadPanel = document.getElementById('thread-slide-panel');
+    if (threadPanel && threadPanel.classList.contains('is-dragging')) {
+      isEligible = false;
+      axisLocked = null;
+      return;
+    }
     if (!e.touches || e.touches.length !== 1) {
       isEligible = false;
       axisLocked = null;
@@ -155,6 +161,7 @@ function initMobileSwipeGestures() {
       const masterSidebar = document.getElementById('master-sidebar');
       const isRightOpen = masterSidebar ? masterSidebar.classList.contains('open') : false;
       const threadPanel = document.getElementById('thread-slide-panel');
+      if (threadPanel && threadPanel.classList.contains('is-dragging')) return;
       const isThreadOpen = threadPanel ? threadPanel.classList.contains('open') : false;
       const noteViewer = document.getElementById('note-viewer-panel');
       const isNoteOpen = noteViewer ? noteViewer.classList.contains('open') : false;
