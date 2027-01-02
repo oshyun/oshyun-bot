@@ -23,11 +23,55 @@ class TestBurnStateAndAutonomousTask(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
         self.orig_state_file = burn_runner.BURN_STATE_FILE
+        self.orig_lock_file = burn_runner.BURN_LOCK_FILE
         burn_runner.BURN_STATE_FILE = os.path.join(self.test_dir, "burn_state.json")
+        burn_runner.BURN_LOCK_FILE = os.path.join(self.test_dir, "burn.lock")
 
     def tearDown(self):
         burn_runner.BURN_STATE_FILE = self.orig_state_file
+        burn_runner.BURN_LOCK_FILE = self.orig_lock_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    def test_atomic_lock_mutual_exclusion_owner_release_and_concurrency(self):
+        import concurrent.futures
+
+        # 1. 동시 다중 스레드 경합 시 정확히 1개만 획득 성공
+        def _try_acquire(idx: int):
+            ok, meta = burn_runner.acquire_burn_lock(owner=f"worker-{idx}")
+            return ok, meta.get("owner")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+            results = list(ex.map(_try_acquire, range(10)))
+        winners = [owner for ok, owner in results if ok]
+        self.assertEqual(len(winners), 1)
+        winner = winners[0]
+        self.assertTrue(burn_runner.is_burn_running())
+        self.assertTrue(burn_runner.get_burn_lock_status()["locked"])
+
+        # 2. 타 소유자는 락 해제 불가, 본인 소유자만 해제 가능
+        self.assertFalse(burn_runner.release_burn_lock("wrong-owner"))
+        self.assertTrue(burn_runner.get_burn_lock_status()["locked"])
+        self.assertTrue(burn_runner.release_burn_lock(winner))
+        self.assertFalse(burn_runner.get_burn_lock_status()["locked"])
+
+    def test_atomic_lock_reclaims_dead_pid_and_expired_ttl_stale_locks(self):
+        # 1. 죽은 PID stale 락 안전 회수
+        with open(burn_runner.BURN_LOCK_FILE, "w", encoding="utf-8") as f:
+            json.dump({"owner": "dead-owner", "pid": 99999999, "acquired_at": 1.0, "max_ttl": 3600}, f)
+        self.assertTrue(burn_runner.get_burn_lock_status()["stale"])
+        ok, meta = burn_runner.acquire_burn_lock(owner="fresh-1")
+        self.assertTrue(ok)
+        self.assertEqual(meta["owner"], "fresh-1")
+        self.assertTrue(burn_runner.release_burn_lock("fresh-1"))
+
+        # 2. 살아있는 PID여도 TTL 만료 시 stale 회수
+        with open(burn_runner.BURN_LOCK_FILE, "w", encoding="utf-8") as f:
+            json.dump({"owner": "expired-owner", "pid": os.getpid(), "acquired_at": 1.0, "max_ttl": 10}, f)
+        self.assertTrue(burn_runner.get_burn_lock_status()["stale"])
+        ok2, meta2 = burn_runner.acquire_burn_lock(owner="fresh-2")
+        self.assertTrue(ok2)
+        self.assertEqual(meta2["owner"], "fresh-2")
+        self.assertTrue(burn_runner.release_burn_lock("fresh-2"))
 
     def test_active_job_lock_and_history_in_burn_state(self):
         self.assertFalse(burn_runner.is_burn_running())
@@ -66,8 +110,10 @@ class TestBurnCondition(unittest.TestCase):
         self.test_dir = tempfile.mkdtemp()
         self.orig_burn_state_file = paths.BURN_STATE_FILE
         self.orig_runner_state_file = burn_runner.BURN_STATE_FILE
+        self.orig_runner_lock_file = burn_runner.BURN_LOCK_FILE
         paths.BURN_STATE_FILE = os.path.join(self.test_dir, "test_burn_state.json")
         burn_runner.BURN_STATE_FILE = paths.BURN_STATE_FILE
+        burn_runner.BURN_LOCK_FILE = os.path.join(self.test_dir, "test_burn.lock")
         self._env_patch = patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"})
         self._env_patch.start()
 
@@ -75,6 +121,7 @@ class TestBurnCondition(unittest.TestCase):
         self._env_patch.stop()
         paths.BURN_STATE_FILE = self.orig_burn_state_file
         burn_runner.BURN_STATE_FILE = self.orig_runner_state_file
+        burn_runner.BURN_LOCK_FILE = self.orig_runner_lock_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def test_force_execution(self):
@@ -342,6 +389,7 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
             patch.object(burn_runner, "execute_burn_task", fake_exec),
             patch.object(burn_runner, "_get_burn_state", lambda: dict(state)),
             patch.object(burn_runner, "_save_burn_state", lambda s: state.update(s)),
+            patch.object(burn_runner, "BURN_LOCK_FILE", os.path.join(tempfile.mkdtemp(), "drain.lock")),
         ]
 
     async def test_stops_at_floor_and_consecutive_failures(self):
@@ -577,6 +625,23 @@ class TestTokenBurnSkill(unittest.TestCase):
 
         ok, _, _ = self.skill.evaluate_cached_condition(None, burn_state_file=state_file, force=True, now_utc=now)
         self.assertTrue(ok)
+
+        # 살아있는 원자적 락이 있으면 CLI 선제 점검도 즉시 차단(force 포함), 죽은 PID stale 락은 통과
+        lock_file = os.path.join(self.test_dir, "burn.lock")
+        with open(lock_file, "w", encoding="utf-8") as f:
+            json.dump({"owner": "live-proc", "pid": os.getpid(), "acquired_at": 9999999999.0, "max_ttl": 3600}, f)
+        ok_locked, reason_locked, _ = self.skill.evaluate_cached_condition(
+            quota_ok, burn_state_file=state_file, lock_file=lock_file, force=True, now_utc=now
+        )
+        self.assertFalse(ok_locked)
+        self.assertIn("원자적 락", reason_locked)
+
+        with open(lock_file, "w", encoding="utf-8") as f:
+            json.dump({"owner": "dead-proc", "pid": 99999999, "acquired_at": 1.0, "max_ttl": 3600}, f)
+        ok_stale, _, _ = self.skill.evaluate_cached_condition(
+            quota_ok, burn_state_file=state_file, lock_file=lock_file, ignore_cooldown=True, now_utc=now
+        )
+        self.assertTrue(ok_stale)
 
     def test_load_quota_data_force_refresh_bypasses_fresh_cache(self):
         from unittest.mock import MagicMock, patch

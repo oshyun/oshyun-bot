@@ -106,7 +106,7 @@ def ensure_default_burn_schedule() -> dict | None:
         "chat_id": 0,
         "cron": "0 * * * *",
         "prompt": "token-burning 스킬을 실행해.",
-        "description": "🔥 자동 토큰 버닝 (매시 정각 · token-burning 스킬 트리거)",
+        "description": "🔥 자동 토큰 버닝 (매시 정각 · token-burning 스킬 · 원자적 락)",
         "enabled": True,
         "target_agent": "__expert_coding__",
         "created": datetime.now().astimezone().isoformat(timespec="seconds"),

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import json
 import logging
 import os
 import time
@@ -17,7 +18,7 @@ from typing import Any
 
 from bot.engine.agent_engine import detached_pid_alive, format_token_usage, get_agy_usage_data, get_engine, get_model, get_supported_efforts, spawn_agent, watch_agent
 from bot.core.json_store import read_json, write_json_atomic
-from bot.core.paths import BURN_STATE_FILE, JOBS_DIR, ROOT_DIR, WORKDIR
+from bot.core.paths import BURN_LOCK_FILE, BURN_STATE_FILE, JOBS_DIR, ROOT_DIR, WORKDIR
 
 logger = logging.getLogger("oshyun-bot.burn_runner")
 
@@ -188,6 +189,182 @@ def _save_burn_state(state: dict[str, Any]) -> None:
     write_json_atomic(BURN_STATE_FILE, state, indent=2)
 
 
+# 원자적 실행 락 기본 TTL (기본 버닝 타임아웃 + 10분 여유) 및 손상 락 회수 유예(초)
+BURN_LOCK_MAX_TTL = int(os.getenv("BURN_LOCK_MAX_TTL", str(max(DEFAULT_BURN_TIMEOUT + 600, 4200))))
+_CORRUPT_LOCK_GRACE_SEC = 5.0
+
+
+def _is_pid_alive(pid: Any) -> bool:
+    """PID가 현재 OS에서 살아있는 프로세스인지 판별한다."""
+    try:
+        p = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if p <= 0:
+        return False
+    try:
+        os.kill(p, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
+
+
+def _read_lock_file(lock_file: str) -> dict[str, Any] | None:
+    try:
+        with open(lock_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _is_lock_stale(
+    lock_file: str,
+    info: dict[str, Any] | None,
+    *,
+    now_ts: float | None = None,
+    max_ttl: int = BURN_LOCK_MAX_TTL,
+) -> tuple[bool, str]:
+    """기존 락 파일이 회수 가능한 stale 상태인지 판정한다."""
+    now = time.time() if now_ts is None else now_ts
+    if not isinstance(info, dict):
+        try:
+            mtime = os.path.getmtime(lock_file)
+            if now - mtime < _CORRUPT_LOCK_GRACE_SEC:
+                return False, "initializing"
+        except FileNotFoundError:
+            return True, "missing"
+        return True, "corrupted"
+
+    pid = info.get("pid")
+    if not _is_pid_alive(pid):
+        return True, f"dead_pid({pid})"
+
+    acquired_at = info.get("acquired_at")
+    eff_ttl = int(info.get("max_ttl") or max_ttl)
+    if isinstance(acquired_at, (int, float)) and eff_ttl > 0 and (now - float(acquired_at)) >= eff_ttl:
+        return True, f"ttl_expired({int(now - float(acquired_at))}s >= {eff_ttl}s)"
+
+    return False, "live"
+
+
+def _reclaim_stale_lock_atomic(lock_file: str) -> bool:
+    """stale 락 파일을 원자적 rename 후 삭제하여 경합 없이 안전 회수한다."""
+    stale_tmp = f"{lock_file}.stale.{os.getpid()}.{time.time_ns()}"
+    try:
+        os.rename(lock_file, stale_tmp)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+    try:
+        os.unlink(stale_tmp)
+    except OSError:
+        pass
+    return True
+
+
+def get_burn_lock_status(
+    *,
+    lock_file: str | None = None,
+    now_ts: float | None = None,
+    max_ttl: int = BURN_LOCK_MAX_TTL,
+) -> dict[str, Any]:
+    """현재 버닝 원자적 락 상태를 조회한다 (live / stale / unlocked)."""
+    path = lock_file or BURN_LOCK_FILE
+    if not os.path.exists(path):
+        return {"locked": False, "stale": False, "reason": "unlocked"}
+    info = _read_lock_file(path)
+    stale, reason = _is_lock_stale(path, info, now_ts=now_ts, max_ttl=max_ttl)
+    now = time.time() if now_ts is None else now_ts
+    age_sec = (
+        max(0, int(now - float(info["acquired_at"])))
+        if isinstance(info, dict) and isinstance(info.get("acquired_at"), (int, float))
+        else None
+    )
+    return {
+        "locked": not stale,
+        "stale": stale,
+        "reason": reason,
+        "owner": info.get("owner") if isinstance(info, dict) else None,
+        "pid": info.get("pid") if isinstance(info, dict) else None,
+        "session_id": info.get("session_id") if isinstance(info, dict) else None,
+        "age_sec": age_sec,
+    }
+
+
+def acquire_burn_lock(
+    *,
+    owner: str | None = None,
+    session_id: str | None = None,
+    lock_file: str | None = None,
+    max_ttl: int = BURN_LOCK_MAX_TTL,
+) -> tuple[bool, dict[str, Any]]:
+    """POSIX O_CREAT|O_EXCL 기반 원자적 락을 획득한다.
+
+    - 동시 실행 요청이 몰려도 커널 수준에서 단 1개만 성공한다.
+    - 죽은 PID·TTL 만료·손상된 stale 락은 원자적 rename으로 안전 회수 후 재시도한다.
+    반환값: (획득여부, 락정보dict)
+    """
+    path = lock_file or BURN_LOCK_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    owner_id = owner or f"burn-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    now = time.time()
+    payload = {
+        "owner": owner_id,
+        "pid": os.getpid(),
+        "session_id": session_id or owner_id,
+        "acquired_at": now,
+        "acquired_at_iso": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "max_ttl": int(max_ttl),
+    }
+
+    for _attempt in range(3):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            existing = _read_lock_file(path)
+            stale, stale_reason = _is_lock_stale(path, existing, max_ttl=max_ttl)
+            if not stale:
+                return False, (existing if isinstance(existing, dict) else {"reason": stale_reason})
+            if _reclaim_stale_lock_atomic(path):
+                logger.warning("[burn_lock] stale 락 안전 회수 완료: %s (%s)", path, stale_reason)
+            continue
+
+        try:
+            raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+            os.write(fd, raw)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True, payload
+
+    existing = _read_lock_file(path) or {}
+    return False, existing
+
+
+def release_burn_lock(owner: str, *, lock_file: str | None = None) -> bool:
+    """소유자(owner) 일치 검증 후 원자적 락을 해제한다."""
+    path = lock_file or BURN_LOCK_FILE
+    if not owner or not os.path.exists(path):
+        return False
+    info = _read_lock_file(path)
+    if not isinstance(info, dict) or info.get("owner") != owner:
+        return False
+    try:
+        os.unlink(path)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        logger.warning("[burn_lock] 락 해제 실패: %s", exc)
+        return False
+
+
 def get_active_burn_job() -> dict[str, Any] | None:
     """burn_state.json 에 기록된 현재 실행 중(running) 버닝 작업 상태를 반환한다."""
     job = _get_burn_state().get("active_job")
@@ -197,8 +374,10 @@ def get_active_burn_job() -> dict[str, Any] | None:
 
 
 def is_burn_running() -> bool:
-    """현재 실행 중인 토큰 버닝 작업이 있는지 여부를 반환한다."""
-    return get_active_burn_job() is not None
+    """현재 실행 중인 토큰 버닝 작업(active_job 또는 활성 원자적 락)이 있는지 여부를 반환한다."""
+    if get_active_burn_job() is not None:
+        return True
+    return bool(get_burn_lock_status().get("locked"))
 
 
 def _set_active_burn_job(job: dict[str, Any] | None) -> None:
@@ -770,8 +949,9 @@ async def execute_burn_task(
     vault_log=None,
     timeout: int = DEFAULT_BURN_TIMEOUT,
     force: bool = False,
+    lock_owner: str | None = None,
 ) -> dict[str, Any]:
-    """선정된 개선 작업을 분리 세션(spawn_agent)으로 실행하고 세션/PID 기록 후 결과를 보고한다."""
+    """선정된 개선 작업을 원자적 락 보호 하에 분리 세션(spawn_agent)으로 실행하고 결과를 보고한다."""
     task_id = task["id"]
     title = task.get("title", task_id)
     workdir_type = task.get("workdir_type", "repo")
@@ -780,6 +960,56 @@ async def execute_burn_task(
     effective_model = model or task.get("model") or DEFAULT_BURN_MODEL or get_model()
     timestamp_slug = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     session_id = f"burn-{task_id}-{timestamp_slug}"
+
+    acquired_here = False
+    active_lock_owner = lock_owner
+    if not active_lock_owner:
+        ok_lock, lock_meta = acquire_burn_lock(session_id=session_id)
+        if not ok_lock:
+            logger.info("[burn_lock] 이미 다른 버닝 프로세스가 락 보유 중 — 이중 실행 차단: %s", lock_meta)
+            return {"status": "skipped", "reason": "burn_lock_held", "lock": lock_meta}
+        acquired_here = True
+        active_lock_owner = str(lock_meta["owner"])
+
+    try:
+        return await _execute_burn_task_locked(
+            task,
+            task_id=task_id,
+            title=title,
+            workdir_type=workdir_type,
+            prompt=prompt,
+            effective_model=effective_model,
+            timestamp_slug=timestamp_slug,
+            session_id=session_id,
+            bot=bot,
+            chat_id=chat_id,
+            send_to_chat=send_to_chat,
+            vault_log=vault_log,
+            timeout=timeout,
+            force=force,
+        )
+    finally:
+        if acquired_here and active_lock_owner:
+            release_burn_lock(active_lock_owner)
+
+
+async def _execute_burn_task_locked(
+    task: dict[str, Any],
+    *,
+    task_id: str,
+    title: str,
+    workdir_type: str,
+    prompt: str,
+    effective_model: str,
+    timestamp_slug: str,
+    session_id: str,
+    bot,
+    chat_id: int,
+    send_to_chat,
+    vault_log=None,
+    timeout: int = DEFAULT_BURN_TIMEOUT,
+    force: bool = False,
+) -> dict[str, Any]:
 
     # 시작 전 주간/5시간 쿼터 잔여율 측정·캐시 동기화 및 작업 범위 자동 조절
     init_usage_data, _ = await get_agy_usage_data()
@@ -1269,50 +1499,64 @@ async def run_burn_drain(
     eff_model = model or DRAIN_MODEL_DEFAULT
     floor = max(DRAIN_MIN_FLOOR_PCT, min(50, int(floor_pct)))
     now_iso = lambda: datetime.datetime.now().astimezone().isoformat(timespec="seconds")  # noqa: E731
+
+    ok_lock, lock_meta = acquire_burn_lock(session_id="burn-drain")
+    if not ok_lock:
+        return "lock_held"
+    drain_lock_owner = str(lock_meta["owner"])
+
     _mark_drain(
         active=True, started_at=now_iso(), finished_at=None, floor_pct=floor, model=eff_model,
         prompt=prompt, iterations=0, stopped_reason=None,
     )
     iterations = failures = waits = 0
     reason = "max_iterations"
-    while iterations < max_iterations:
-        usage, _ = await get_agy_usage_data()
-        _sync_quota_cache_file(usage)
-        pct = _extract_bucket_pct(usage, weekly=True)
-        if pct is None:
-            reason = "usage_unavailable"
-            break
-        _mark_drain(last_pct=pct, iterations=iterations)
-        if pct <= floor:
-            reason = f"weekly_floor({pct}% <= {floor}%)"
-            break
-
-        five_pct = _extract_bucket_pct(usage, weekly=False)
-        busy = is_burn_running()
-        if busy or (five_pct is not None and five_pct < DRAIN_5H_MIN_PCT):
-            waits += 1
-            if waits > DRAIN_MAX_WAITS:
-                reason = "wait_timeout"
+    try:
+        while iterations < max_iterations:
+            usage, _ = await get_agy_usage_data()
+            _sync_quota_cache_file(usage)
+            pct = _extract_bucket_pct(usage, weekly=True)
+            if pct is None:
+                reason = "usage_unavailable"
                 break
-            await asyncio.sleep(DRAIN_WAIT_SEC if not busy else 60)
-            continue
+            _mark_drain(last_pct=pct, iterations=iterations)
+            if pct <= floor:
+                reason = f"weekly_floor({pct}% <= {floor}%)"
+                break
 
-        iterations += 1
-        task = build_autonomous_burn_task(prompt=prompt, iteration=iterations)
-        ok = False
-        try:
-            res = await execute_burn_task(
-                task, bot=bot, chat_id=chat_id, send_to_chat=send_to_chat, model=eff_model, vault_log=vault_log,
-            )
-            ok = isinstance(res, dict) and res.get("status") == "completed"
-        except Exception:
-            logger.exception("[burn_drain] 작업 실행 예외: %s", task.get("id"))
-        failures = 0 if ok else failures + 1
-        if failures >= DRAIN_MAX_FAILURES:
-            reason = "consecutive_failures"
-            break
+            five_pct = _extract_bucket_pct(usage, weekly=False)
+            busy = get_active_burn_job() is not None
+            if busy or (five_pct is not None and five_pct < DRAIN_5H_MIN_PCT):
+                waits += 1
+                if waits > DRAIN_MAX_WAITS:
+                    reason = "wait_timeout"
+                    break
+                await asyncio.sleep(DRAIN_WAIT_SEC if not busy else 60)
+                continue
 
-    _mark_drain(active=False, finished_at=now_iso(), iterations=iterations, stopped_reason=reason)
+            iterations += 1
+            task = build_autonomous_burn_task(prompt=prompt, iteration=iterations)
+            ok = False
+            try:
+                res = await execute_burn_task(
+                    task,
+                    bot=bot,
+                    chat_id=chat_id,
+                    send_to_chat=send_to_chat,
+                    model=eff_model,
+                    vault_log=vault_log,
+                    lock_owner=drain_lock_owner,
+                )
+                ok = isinstance(res, dict) and res.get("status") == "completed"
+            except Exception:
+                logger.exception("[burn_drain] 작업 실행 예외: %s", task.get("id"))
+            failures = 0 if ok else failures + 1
+            if failures >= DRAIN_MAX_FAILURES:
+                reason = "consecutive_failures"
+                break
+    finally:
+        release_burn_lock(drain_lock_owner)
+        _mark_drain(active=False, finished_at=now_iso(), iterations=iterations, stopped_reason=reason)
     try:
         await send_to_chat(
             bot, chat_id,

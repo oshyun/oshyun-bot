@@ -148,6 +148,7 @@ CHAT_ROOMS_FILE = os.path.join(STATE_DIR, "chat_rooms.json")
 CHAT_DB_FILE = os.environ.get("CHAT_DB_FILE") or os.path.join(STATE_DIR, "chat.db")
 # 주간 잔여 쿼터 토큰 버닝 실행 상태(락·복구·이력·드레인)
 BURN_STATE_FILE = os.path.join(STATE_DIR, "burn_state.json")
+BURN_LOCK_FILE = os.path.join(STATE_DIR, "burn.lock")
 # 마스터 에이전트 작업 원장(Task Ledger) — 하위 채팅에 위임한 작업과 정기 점검(patrol) 상태.
 MASTER_TASKS_FILE = os.environ.get("MASTER_TASKS_FILE") or os.path.join(STATE_DIR, "master_tasks.json")
 # 마스터 에이전트 서브 태스크 이벤트 및 콜백 상태(master_state.json).

@@ -271,7 +271,8 @@ async def handle_burn_status(_request: web.Request) -> web.Response:
     usage_data, _ = await burn_runner.get_agy_usage_data()
     eligible, reason, meta = burn_runner.evaluate_burn_condition(usage_data, force=False)
     active_job = burn_runner.get_active_burn_job()
-    is_running = active_job is not None
+    lock_info = burn_runner.get_burn_lock_status()
+    is_running = burn_runner.is_burn_running()
     state = burn_runner._get_burn_state()
     history = state.get("history") if isinstance(state.get("history"), list) else []
 
@@ -296,6 +297,7 @@ async def handle_burn_status(_request: web.Request) -> web.Response:
         "isRunning": is_running,
         "canRun": not is_running,
         "activeJob": active_job,
+        "lock": lock_info,
         "history": history[-10:],
     })
 
