@@ -919,6 +919,81 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.assertEqual(data2["Gemini Models"]["Weekly Limit Remaining"]["pct"], 42.0)
         mock_run.assert_called_once()
 
+    def test_build_detached_cmd_uses_venv_and_forwards_flags(self):
+        import argparse
+        from unittest.mock import patch
+
+        args = argparse.Namespace(
+            force=True,
+            no_refresh=False,
+            force_refresh=True,
+            once=True,
+            max_iterations=5,
+            prompt="개선 지시",
+            title="테스트",
+            workdir_type="vault",
+        )
+        with patch.object(self.skill, "_resolve_python_executable", return_value="/fake/.venv/bin/python3"):
+            cmd = self.skill._build_detached_cmd(args)
+        self.assertEqual(cmd[0], "/fake/.venv/bin/python3")
+        self.assertEqual(cmd[1], "-u")
+        self.assertIn("--force", cmd)
+        self.assertIn("--force-refresh", cmd)
+        self.assertIn("--once", cmd)
+        self.assertNotIn("--detach", cmd)
+        self.assertIn("--max-iterations", cmd)
+        self.assertIn("5", cmd)
+        self.assertIn("--prompt", cmd)
+        self.assertIn("개선 지시", cmd)
+        self.assertIn("--workdir-type", cmd)
+        self.assertIn("vault", cmd)
+
+    def test_run_burn_loop_refreshes_lock_and_triggers_pending_restart(self):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        import bot.scheduler.burn_runner as burn_runner
+
+        events: list[str] = []
+
+        def _fake_refresh(owner):
+            events.append(f"refresh:{owner}")
+            return True
+
+        def _fake_release(owner):
+            events.append(f"release:{owner}")
+            return True
+
+        async def _fake_exec(*_args, **_kwargs):
+            events.append("exec")
+            return {"status": "completed", "pending_restart": "all"}
+
+        async def _fake_restart(target, **_kwargs):
+            events.append(f"restart:{target}")
+            return True
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(burn_runner, "acquire_burn_lock", return_value=(True, {"owner": "own-1", "pid": 123})))
+            stack.enter_context(patch.object(burn_runner, "refresh_burn_lock", side_effect=_fake_refresh))
+            stack.enter_context(patch.object(burn_runner, "release_burn_lock", side_effect=_fake_release))
+            stack.enter_context(patch.object(burn_runner, "execute_burn_task", side_effect=_fake_exec))
+            stack.enter_context(patch.object(burn_runner, "_trigger_service_restart", side_effect=_fake_restart))
+            stack.enter_context(patch.object(burn_runner, "_get_burn_state", return_value={}))
+            stack.enter_context(patch.object(burn_runner, "_save_burn_state"))
+            stack.enter_context(patch.object(self.skill, "load_quota_data", return_value=({}, "refreshed")))
+            rc = self.skill._run_burn_loop(
+                force=True,
+                prompt=None,
+                title="테스트",
+                workdir_type="repo",
+                initial_meta={},
+                once=False,
+                max_iterations=3,
+            )
+
+        self.assertEqual(rc, 0)
+        # 하트비트 갱신 -> 실행 -> 락 해제 -> all 재시작 순서 보장
+        self.assertEqual(events, ["refresh:own-1", "exec", "release:own-1", "restart:all"])
+
 
 if __name__ == "__main__":
     unittest.main()
