@@ -600,19 +600,70 @@ function onChatInput() {
   }
 }
 
-const SLASH_COMMANDS = [
-  { cmd: '/npay', alias: '/네이버페이', desc: '네이버페이 복붙 내역 선파싱·집계 (토큰 절약)' },
-  { cmd: '/네이버페이', alias: '/npay', desc: '네이버페이 수입·지출 복붙 내역 선파싱·집계' },
+const DEFAULT_SLASH_COMMANDS = [
+  { cmd: '/npay', name: 'npay', alias: '/네이버페이', desc: '네이버페이 복붙 내역 선파싱·집계 (토큰 절약)', source: '내장', category: 'builtin' },
+  { cmd: '/네이버페이', name: '네이버페이', alias: '/npay', desc: '네이버페이 수입·지출 복붙 내역 선파싱·집계', source: '내장', category: 'builtin' },
 ];
+let _slashCommands = DEFAULT_SLASH_COMMANDS.slice();
+let _slashCommandsLoadedAt = 0;
+let _slashCommandsPromise = null;
+const SLASH_COMMANDS_TTL_MS = 60000;
 let _slashMenuIndex = 0;
+let _slashMenuForceAll = false;
 
-function getMatchingSlashCommands(typed) {
+async function fetchSlashCommands(force = false) {
+  const now = Date.now();
+  if (!force && _slashCommandsLoadedAt && (now - _slashCommandsLoadedAt) < SLASH_COMMANDS_TTL_MS) {
+    return _slashCommands;
+  }
+  if (_slashCommandsPromise) return _slashCommandsPromise;
+  const url = force ? '/api/skills?refresh=1' : '/api/skills';
+  _slashCommandsPromise = fetch(url, { credentials: 'same-origin' })
+    .then(resp => (resp.ok ? resp.json() : null))
+    .then(data => {
+      if (data && data.ok && Array.isArray(data.skills) && data.skills.length > 0) {
+        _slashCommands = data.skills;
+        _slashCommandsLoadedAt = Date.now();
+      }
+      return _slashCommands;
+    })
+    .catch(() => _slashCommands)
+    .finally(() => {
+      _slashCommandsPromise = null;
+    });
+  return _slashCommandsPromise;
+}
+
+function getMatchingSlashCommands(typed, forceAll = _slashMenuForceAll) {
   const s = (typed || '').trimStart();
+  if (forceAll && !s.startsWith('/')) {
+    return _slashCommands.slice();
+  }
   if (!s.startsWith('/') || /\s/.test(s)) return [];
   const q = s.toLowerCase();
-  return SLASH_COMMANDS.filter(item =>
-    item.cmd.toLowerCase().startsWith(q) || item.alias.toLowerCase().startsWith(q)
-  );
+  if (q === '/') return _slashCommands.slice();
+  const qPlain = q.slice(1);
+  const prefixMatches = [];
+  const subMatches = [];
+  for (const item of _slashCommands) {
+    const cmd = (item.cmd || '').toLowerCase();
+    const alias = (item.alias || '').toLowerCase();
+    const name = (item.name || '').toLowerCase();
+    const desc = (item.desc || '').toLowerCase();
+    if (cmd.startsWith(q) || (alias && alias.startsWith(q)) || (name && name.startsWith(qPlain))) {
+      prefixMatches.push(item);
+    } else if (cmd.includes(qPlain) || (alias && alias.includes(qPlain)) || desc.includes(qPlain)) {
+      subMatches.push(item);
+    }
+  }
+  return prefixMatches.concat(subMatches);
+}
+
+function _setSlashButtonState(isOpen) {
+  const btn = document.getElementById('btn-slash');
+  if (!btn) return;
+  btn.classList.toggle('is-active', Boolean(isOpen));
+  btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
 }
 
 function hideSlashCommandMenu() {
@@ -622,19 +673,19 @@ function hideSlashCommandMenu() {
     menu.innerHTML = '';
   }
   _slashMenuIndex = 0;
+  _slashMenuForceAll = false;
+  _setSlashButtonState(false);
 }
 
-function selectSlashCommand(cmd) {
-  const input = document.getElementById('chat-input');
-  if (!input) return;
-  setChatInputText(`${cmd} `);
-  hideSlashCommandMenu();
-  updateSendButtonState();
-  if (typeof focusChatInput === 'function') focusChatInput();
-  // 커서를 텍스트 끝으로 이동
+function _moveChatInputCursorToEnd(input) {
   try {
+    if (input.tagName === 'TEXTAREA') {
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+      return;
+    }
     const sel = window.getSelection();
-    if (sel && input.tagName !== 'TEXTAREA') {
+    if (sel) {
       const range = document.createRange();
       range.selectNodeContents(input);
       range.collapse(false);
@@ -644,27 +695,109 @@ function selectSlashCommand(cmd) {
   } catch (_) {}
 }
 
+function selectSlashCommand(cmd) {
+  const input = document.getElementById('chat-input');
+  if (!input || !cmd) return;
+  const raw = getRawChatInputTypedText(input);
+  const trimmedStart = raw.trimStart();
+  let nextText = `${cmd} `;
+  if (trimmedStart.startsWith('/')) {
+    const afterCmd = trimmedStart.replace(/^\/\S*\s*/, '');
+    nextText = afterCmd ? `${cmd} ${afterCmd}` : `${cmd} `;
+  } else if (raw.trim()) {
+    nextText = `${cmd} ${trimmedStart}`;
+  }
+  setChatInputText(nextText);
+  hideSlashCommandMenu();
+  updateSendButtonState();
+  if (typeof focusChatInput === 'function') focusChatInput();
+  _moveChatInputCursorToEnd(input);
+}
+
+function _renderSlashCommandMenu(matches) {
+  const menu = document.getElementById('slash-command-menu');
+  if (!menu) return;
+  if (_slashMenuIndex >= matches.length) _slashMenuIndex = 0;
+  menu.innerHTML = matches.map((item, idx) => {
+    const isActive = idx === _slashMenuIndex;
+    const isBuiltin = item.category === 'builtin';
+    const srcLabel = item.source ? `<span class="slash-command-source${isBuiltin ? ' is-builtin' : ''}">${escapeHtml(item.source)}</span>` : '';
+    const aliasLabel = item.alias ? `<span class="slash-command-alias">${escapeHtml(item.alias)}</span>` : '';
+    return `
+    <div class="slash-command-item${isActive ? ' active' : ''}" role="option" aria-selected="${isActive}" data-cmd="${escapeHtml(item.cmd)}" onpointerdown="event.preventDefault(); selectSlashCommand(this.dataset.cmd)">
+      <div class="slash-command-left">
+        <span class="slash-command-name">${escapeHtml(item.cmd)}</span>
+        ${aliasLabel}
+        ${srcLabel}
+      </div>
+      <span class="slash-command-desc">${escapeHtml(item.desc || '')}</span>
+    </div>`;
+  }).join('');
+  menu.style.display = 'flex';
+  _setSlashButtonState(true);
+  const activeEl = menu.querySelector('.slash-command-item.active');
+  if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+    activeEl.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 function updateSlashCommandMenu() {
   const menu = document.getElementById('slash-command-menu');
   const input = document.getElementById('chat-input');
   if (!menu || !input) return;
   const typed = getRawChatInputTypedText(input);
+  const s = (typed || '').trimStart();
+  if (s.startsWith('/') && _slashMenuForceAll) {
+    _slashMenuForceAll = false;
+  }
   const matches = getMatchingSlashCommands(typed);
   if (!matches.length) {
     hideSlashCommandMenu();
     return;
   }
-  if (_slashMenuIndex >= matches.length) _slashMenuIndex = 0;
-  menu.innerHTML = matches.map((item, idx) => `
-    <div class="slash-command-item${idx === _slashMenuIndex ? ' active' : ''}" role="option" aria-selected="${idx === _slashMenuIndex}" onpointerdown="event.preventDefault(); selectSlashCommand('${item.cmd}')">
-      <div>
-        <span class="slash-command-name">${escapeHtml(item.cmd)}</span>
-        <span class="slash-command-alias">${escapeHtml(item.alias)}</span>
-      </div>
-      <span class="slash-command-desc">${escapeHtml(item.desc)}</span>
-    </div>
-  `).join('');
-  menu.style.display = 'flex';
+  _renderSlashCommandMenu(matches);
+  if (!_slashCommandsLoadedAt || (Date.now() - _slashCommandsLoadedAt) >= SLASH_COMMANDS_TTL_MS) {
+    fetchSlashCommands().then(() => {
+      const stillMatches = getMatchingSlashCommands(getRawChatInputTypedText(input));
+      if (stillMatches.length && (menu.style.display !== 'none' || getRawChatInputTypedText(input).trimStart().startsWith('/') || _slashMenuForceAll)) {
+        _renderSlashCommandMenu(stillMatches);
+      }
+    });
+  }
+}
+
+function toggleSlashCommandMenu() {
+  const menu = document.getElementById('slash-command-menu');
+  const input = document.getElementById('chat-input');
+  if (!menu || !input) return;
+  const isOpen = menu.style.display !== 'none' && menu.style.display !== '';
+  if (isOpen) {
+    hideSlashCommandMenu();
+    return;
+  }
+  const raw = getRawChatInputTypedText(input);
+  if (!raw.trim()) {
+    _slashMenuForceAll = false;
+    setChatInputText('/');
+    updateSendButtonState();
+    if (typeof focusChatInput === 'function') focusChatInput();
+    _moveChatInputCursorToEnd(input);
+  } else {
+    _slashMenuForceAll = !raw.trimStart().startsWith('/');
+    if (typeof focusChatInput === 'function') focusChatInput();
+  }
+  _slashMenuIndex = 0;
+  updateSlashCommandMenu();
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('pointerdown', (e) => {
+    const menu = document.getElementById('slash-command-menu');
+    if (!menu || menu.style.display === 'none' || menu.style.display === '') return;
+    if (menu.contains(e.target)) return;
+    if (e.target.closest && e.target.closest('#btn-slash, #chat-input')) return;
+    hideSlashCommandMenu();
+  });
 }
 
 function updateSendButtonState() {
@@ -1084,13 +1217,13 @@ function handleInputKeyDown(e) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         _slashMenuIndex = (_slashMenuIndex + 1) % matches.length;
-        updateSlashCommandMenu();
+        _renderSlashCommandMenu(matches);
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
         _slashMenuIndex = (_slashMenuIndex - 1 + matches.length) % matches.length;
-        updateSlashCommandMenu();
+        _renderSlashCommandMenu(matches);
         return;
       }
       if (e.key === 'Escape') {

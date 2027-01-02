@@ -54,6 +54,9 @@
   left: 24px;
   right: 24px;
   bottom: calc(100% + 6px);
+  max-height: min(320px, 42vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--bg-card, var(--bg));
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -80,6 +83,12 @@
 .slash-command-item.active {
   background: var(--bg-hover, var(--bg-subtle));
 }
+.slash-command-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 0;
+}
 .slash-command-name {
   font-weight: 600;
   color: var(--accent, #10B981);
@@ -89,6 +98,23 @@
   font-size: 11px;
   color: var(--text-3);
   margin-left: 6px;
+  white-space: nowrap;
+}
+.slash-command-source {
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 999px;
+  margin-left: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.slash-command-source.is-builtin {
+  background: var(--accent-soft);
+  color: var(--accent-strong, var(--accent));
+  border-color: transparent;
 }
 .slash-command-desc {
   color: var(--text-2);
@@ -97,6 +123,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+.slash-command-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-3);
+  text-align: center;
+}
+.composer .slash-trigger-btn {
+  font-size: 16px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.composer .slash-trigger-btn:hover,
+.composer .slash-trigger-btn.is-active {
+  color: var(--accent, #10B981);
+  background: var(--accent-soft);
 }
 .composer {
   max-width: var(--thread-w); margin: 0 auto;

@@ -10,6 +10,7 @@ from bot.web.app_update import register_app_update_routes
 from bot.web.fcm import register_fcm_routes
 from bot.web.prompt_suggestions import register_prompt_suggestions_routes
 from bot.web.push import register_push_routes
+from bot.web.skills_api import register_skills_routes
 from bot.web.widget import register_widget_routes
 
 
@@ -71,6 +72,7 @@ def register_api_routes(web_app: web.Application, handlers: Any) -> None:
     r.add_post("/api/prompts/save", h.handle_prompt_save)
     r.add_post("/api/prompts/reset", h.handle_prompt_reset)
     register_prompt_suggestions_routes(web_app)
+    register_skills_routes(web_app)
 
     # 총괄 에이전트 (Core Orchestrator) 모니터 REST API
     r.add_get("/api/orchestrator/agents", h.handle_orchestrator_agents_get)
