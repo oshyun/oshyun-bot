@@ -12,6 +12,7 @@ web_runtime_state 의 mutable 전역을 참조만 하고 절대 재바인딩하�
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 import json
 import os
 import re
@@ -220,23 +221,360 @@ def extract_stream_events_from_line(raw_line: str) -> list[dict]:
 
     return extracted
 
+def _read_new_complete_lines(
+    file_path: str | None,
+    offset: int,
+    read_buffer: bytes,
+) -> tuple[list[str], int, bytes, bool]:
+    """파일의 offset 이후 신규 바이트를 읽어 개행 단위로 완결된 줄 목록만 반환한다.
+
+    쓰기 도중 잘린 마지막 줄·멀티바이트 UTF-8 경계는 read_buffer 에 보존하고,
+    파일이 잘리거나 재생성(size < offset)된 경우 오프셋과 버퍼를 초기화한다.
+    """
+    if not file_path or not os.path.exists(file_path):
+        return [], offset, read_buffer, False
+    try:
+        with open(file_path, "rb") as stream_file:
+            file_size = os.fstat(stream_file.fileno()).st_size
+            if file_size < offset:
+                offset = 0
+                read_buffer = b""
+            stream_file.seek(offset)
+            new_bytes = stream_file.read()
+            offset += len(new_bytes)
+    except OSError as read_err:
+        logger.debug("[stream_watch] 스트림 파일 읽기 경고 (%s): %s", file_path, read_err)
+        return [], offset, read_buffer, False
+
+    if not new_bytes:
+        return [], offset, read_buffer, False
+
+    read_buffer += new_bytes
+    parts = read_buffer.split(b"\n")
+    read_buffer = parts.pop()
+    lines: list[str] = []
+    for raw_part in parts:
+        text_line = raw_part.decode("utf-8", "replace").strip()
+        if text_line:
+            lines.append(text_line)
+    return lines, offset, read_buffer, True
+
+
 def _prescan_agy_transcript(conv_id: str | None, seen_step_indices: set[int]) -> int:
-    """AGY transcript.jsonl 의 기존 step_index 를 기록하고 현재 파일 끝 오프셋을 반환한다."""
+    """AGY transcript.jsonl 의 기존 완결 줄 step_index 를 기록하고 완결 바이트 오프셋을 반환한다."""
     t_path = get_agy_transcript_path(conv_id)
     if not t_path or not os.path.exists(t_path):
         return 0
+    complete_offset = 0
     try:
-        with open(t_path, "r", encoding="utf-8", errors="replace") as pre_tf:
-            for p_line in pre_tf:
+        with open(t_path, "rb") as pre_tf:
+            for raw_line in pre_tf:
+                if not raw_line.endswith(b"\n"):
+                    break
+                complete_offset += len(raw_line)
                 try:
-                    p_obj = json.loads(p_line)
-                    if "step_index" in p_obj:
+                    p_obj = json.loads(raw_line.decode("utf-8", "replace"))
+                    if isinstance(p_obj, dict) and "step_index" in p_obj:
                         seen_step_indices.add(p_obj["step_index"])
-                except Exception:
-                    pass
-            return pre_tf.tell()
-    except Exception:
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    continue
+        return complete_offset
+    except OSError as scan_err:
+        logger.debug("[stream_watch] AGY transcript 선행 스캔 경고 (%s): %s", t_path, scan_err)
         return 0
+
+
+async def stop_stream_tail(
+    stop_ev: asyncio.Event | None,
+    t_task: asyncio.Task[Any] | None,
+) -> None:
+    """실행 중인 스트림 tail 루프 태스크를 안전하게 중단·정리한다."""
+    if stop_ev is not None:
+        stop_ev.set()
+    if t_task is not None:
+        t_task.cancel()
+        try:
+            await t_task
+        except asyncio.CancelledError:
+            pass
+        except Exception as stop_err:
+            logger.debug("[stream_watch] 스트림 tail 종료 정리 경고: %s", stop_err)
+
+
+@dataclass
+class _TailContext:
+    """단일 스트림 tail 루프가 이벤트 적용·DB 증분 커밋·하트비트 간에 공유하는 컨텍스트."""
+
+    dev_task: bool
+    room_key: str
+    room_id: str | None
+    job_id: str
+    asst_msg_id: int | None
+    start_timestamp: float
+    collected_steps: list[dict]
+    live_snapshot: dict[str, Any]
+    current_broadcast: Any
+    current_chat_db: Any
+    active_task_id: str | None = None
+    seen_step_indices: set[int] = field(default_factory=set)
+    reset_stream_on_next: bool = False
+    last_step_count: int = 0
+    last_stream_len: int = 0
+    last_db_commit_ts: float = 0.0
+    last_progress_heartbeat_ts: float = 0.0
+
+    async def broadcast(self, payload: dict[str, Any]) -> None:
+        if self.active_task_id and "taskId" not in payload:
+            payload["taskId"] = self.active_task_id
+        await self.current_broadcast(payload)
+
+
+async def _apply_extracted_stream_events(ctx: _TailContext, text_line: str) -> None:
+    """stream-json 단일 줄에서 추출된 tool_call/thinking/tool_result 이벤트를 상태와 WS에 반영한다."""
+    for step_item in extract_stream_events_from_line(text_line):
+        kind = step_item.get("kind")
+        if kind == "tool_call":
+            step_item["elapsedSeconds"] = int(time.time() - ctx.start_timestamp)
+            ctx.collected_steps.append(step_item)
+            if ctx.dev_task:
+                feed_txt = step_item.get("title") or "도구 실행 중…"
+                _room_live_feeds[ctx.room_key] = feed_txt
+                ctx.live_snapshot["feed"] = feed_txt
+                await ctx.broadcast({
+                    "type": "agent_step",
+                    "jobId": ctx.job_id,
+                    "roomId": ctx.room_id,
+                    "step": step_item,
+                    "elapsedSeconds": step_item["elapsedSeconds"],
+                })
+        elif kind == "thinking":
+            if not ctx.dev_task:
+                continue
+            detail_txt = step_item.get("detail") or ""
+            if ctx.collected_steps and ctx.collected_steps[-1].get("kind") == "thinking":
+                if ctx.collected_steps[-1].get("detail") == detail_txt:
+                    continue
+                ctx.collected_steps[-1]["detail"] = detail_txt
+                await ctx.broadcast({
+                    "type": "agent_step_update",
+                    "jobId": ctx.job_id,
+                    "roomId": ctx.room_id,
+                    "stepIndex": len(ctx.collected_steps) - 1,
+                    "step": ctx.collected_steps[-1],
+                })
+                continue
+            step_item["elapsedSeconds"] = int(time.time() - ctx.start_timestamp)
+            step_item["status"] = "done"
+            ctx.collected_steps.append(step_item)
+            feed_txt = step_item.get("title") or "thinking"
+            _room_live_feeds[ctx.room_key] = feed_txt
+            ctx.live_snapshot["feed"] = feed_txt
+            await ctx.broadcast({
+                "type": "agent_step",
+                "jobId": ctx.job_id,
+                "roomId": ctx.room_id,
+                "step": step_item,
+                "elapsedSeconds": step_item["elapsedSeconds"],
+            })
+        elif kind == "tool_result" and ctx.collected_steps:
+            last_idx = len(ctx.collected_steps) - 1
+            last_step = ctx.collected_steps[last_idx]
+            last_step["status"] = "done"
+            res_detail = step_item.get("detail") or ""
+            if res_detail:
+                last_step["detail"] = (
+                    (last_step.get("detail") or "") + f"\n결과: {res_detail[:300]}"
+                ).strip()
+            if ctx.dev_task:
+                await ctx.broadcast({
+                    "type": "agent_step_update",
+                    "jobId": ctx.job_id,
+                    "roomId": ctx.room_id,
+                    "stepIndex": last_idx,
+                    "step": last_step,
+                })
+
+
+async def _apply_step_update_event(ctx: _TailContext, ev_obj: dict[str, Any]) -> bool:
+    """AGY step_update(도구 종료·응답 델타) 이벤트를 적용하고 delta 브로드캐스트 여부를 반환한다."""
+    if ev_obj.get("event") != "step_update":
+        return False
+
+    su = ev_obj.get("step_update") or {}
+    st = su.get("step_type")
+    state = su.get("state")
+    if st in ("tool", "thought") and (ctx.live_snapshot.get("streamText") or "").strip():
+        ctx.reset_stream_on_next = True
+
+    if st == "tool" and state in ("DONE", "ERROR") and ctx.collected_steps:
+        s_idx = su.get("step_index")
+        target_i = len(ctx.collected_steps) - 1
+        if s_idx is not None:
+            for idx_c in range(len(ctx.collected_steps) - 1, -1, -1):
+                if ctx.collected_steps[idx_c].get("stepIndex") == s_idx:
+                    target_i = idx_c
+                    break
+        target_step = ctx.collected_steps[target_i]
+        target_step["status"] = "error" if state == "ERROR" else "done"
+        dur = su.get("duration_seconds")
+        if dur is not None:
+            try:
+                dur_f = float(dur)
+                target_step["durationSeconds"] = round(dur_f, 2)
+                target_step["elapsedSeconds"] = f"{dur_f:.2f}" if dur_f < 1 else f"{dur_f:.1f}"
+            except (ValueError, TypeError):
+                pass
+        t_info = su.get("tool_info") or {}
+        out_str = str(t_info.get("output") or "").strip()
+        if out_str:
+            line_c = len(out_str.splitlines())
+            p_view = out_str[:500] + ("…" if len(out_str) > 500 else "")
+            target_step["detail"] = (
+                (target_step.get("detail") or "") + f"\n결과 ({line_c}줄): {p_view}"
+            ).strip()
+        if ctx.dev_task:
+            await ctx.broadcast({
+                "type": "agent_step_update",
+                "jobId": ctx.job_id,
+                "roomId": ctx.room_id,
+                "stepIndex": target_i,
+                "step": target_step,
+            })
+        return False
+
+    if st == "agent_response" and state in ("ACTIVE", "DONE"):
+        delta = su.get("text_delta") or ""
+        if delta:
+            _room_live_feeds[ctx.room_key] = "답변 작성 중…"
+            ctx.live_snapshot["feed"] = "답변 작성 중…"
+            if ctx.reset_stream_on_next:
+                if delta.strip():
+                    ctx.live_snapshot["streamText"] = delta
+                    ctx.reset_stream_on_next = False
+                    await ctx.broadcast({
+                        "type": "stream_chunk",
+                        "jobId": ctx.job_id,
+                        "roomId": ctx.room_id,
+                        "text": delta,
+                        "isCumulative": True,
+                    })
+            else:
+                ctx.live_snapshot["streamText"] = (ctx.live_snapshot.get("streamText") or "") + delta
+                await ctx.broadcast({
+                    "type": "stream_delta",
+                    "jobId": ctx.job_id,
+                    "roomId": ctx.room_id,
+                    "delta": delta,
+                })
+            return True
+    return False
+
+
+async def _process_transcript_line(ctx: _TailContext, t_line: str) -> None:
+    """AGY transcript.jsonl 단일 완결 줄에서 PLANNER_RESPONSE/thinking 이벤트를 반영한다."""
+    try:
+        t_obj = json.loads(t_line)
+    except (json.JSONDecodeError, ValueError):
+        return
+    if not isinstance(t_obj, dict):
+        return
+
+    s_idx = t_obj.get("step_index")
+    if s_idx is not None and s_idx in ctx.seen_step_indices:
+        return
+    if s_idx is not None:
+        ctx.seen_step_indices.add(s_idx)
+
+    # 새 사용자 입력(USER_INPUT) 감지 시 이전 턴 스트림 텍스트 즉시 초기화
+    if t_obj.get("type") == "USER_INPUT":
+        ctx.live_snapshot["streamText"] = ""
+
+    if t_obj.get("source") == "MODEL" and t_obj.get("type") == "PLANNER_RESPONSE":
+        c_txt = t_obj.get("content") or ""
+        if isinstance(c_txt, str) and c_txt.strip() and "<SYSTEM_MESSAGE>" not in c_txt:
+            prev_stream = (ctx.live_snapshot.get("streamText") or "").strip()
+            ctx.live_snapshot["streamText"] = c_txt
+            _room_live_feeds[ctx.room_key] = "답변 작성 중…"
+            # out_file의 text_delta 스트리밍이 전혀 없었던 경우(비동기 지연 등)에만 transcript 최종 텍스트로 보완 브로드캐스트
+            if not prev_stream:
+                await ctx.broadcast({
+                    "type": "stream_chunk",
+                    "jobId": ctx.job_id,
+                    "roomId": ctx.room_id,
+                    "text": c_txt,
+                    "isCumulative": True,
+                })
+
+    if ctx.dev_task and t_obj.get("source") == "MODEL":
+        thinking_str = str(t_obj.get("thinking") or "")
+        if thinking_str.strip():
+            t_step = {
+                "kind": "thinking",
+                "title": "thinking",
+                "detail": thinking_str.strip(),
+                "status": "done",
+                "elapsedSeconds": int(time.time() - ctx.start_timestamp),
+            }
+            ctx.collected_steps.append(t_step)
+            _room_live_feeds[ctx.room_key] = "thinking"
+            ctx.live_snapshot["feed"] = "thinking"
+            await ctx.broadcast({
+                "type": "agent_step",
+                "jobId": ctx.job_id,
+                "roomId": ctx.room_id,
+                "step": t_step,
+                "elapsedSeconds": t_step["elapsedSeconds"],
+            })
+
+
+def _flush_incremental_db_commit(ctx: _TailContext) -> None:
+    """누적 스텝 변화 또는 1초 이상 스트림 변동 시 DB 메시지에 증분 커밋한다."""
+    now_ts = time.time()
+    cur_step_cnt = len(ctx.collected_steps)
+    cur_txt_len = len(ctx.live_snapshot.get("streamText") or "")
+    if (cur_step_cnt == ctx.last_step_count) and not (cur_txt_len != ctx.last_stream_len and now_ts - ctx.last_db_commit_ts >= 1.0):
+        return
+    if ctx.asst_msg_id and ctx.current_chat_db:
+        try:
+            ctx.current_chat_db.update_message(
+                ctx.asst_msg_id,
+                text=ctx.live_snapshot.get("streamText") or "",
+                steps=filter_dev_steps(ctx.collected_steps, is_dev_task=ctx.dev_task),
+                update_preview=False,
+            )
+        except Exception as db_err:
+            logger.debug("[stream_watch] 증분 DB 커밋 경고 (msg_id=%s): %s", ctx.asst_msg_id, db_err)
+    ctx.last_step_count = cur_step_cnt
+    ctx.last_stream_len = cur_txt_len
+    ctx.last_db_commit_ts = now_ts
+
+
+async def _maybe_broadcast_waiting_heartbeat(ctx: _TailContext) -> None:
+    """답변 생성 전 대기 구간에서 매초 경과 피드를 브로드캐스트하여 체감 지연을 해소한다."""
+    now_ts = time.time()
+    if now_ts - ctx.last_progress_heartbeat_ts < 1.0:
+        return
+    ctx.last_progress_heartbeat_ts = now_ts
+    if (ctx.live_snapshot.get("streamText") or "").strip():
+        return
+    elapsed = int(now_ts - ctx.start_timestamp)
+    if elapsed < 1:
+        return
+    feed_txt = f"생각하는 중… ({elapsed}s)" if ctx.dev_task else format_simple_loading_feed(None, is_streaming=False)
+    _room_live_feeds[ctx.room_key] = feed_txt
+    ctx.live_snapshot["feed"] = feed_txt
+    try:
+        await ctx.broadcast({
+            "type": "progress",
+            "jobId": ctx.job_id,
+            "roomId": ctx.room_id,
+            "feed": feed_txt,
+            "text": feed_txt,
+            "elapsedSeconds": elapsed,
+            "stepCount": len(ctx.collected_steps) if ctx.dev_task else 0,
+        })
+    except Exception as hb_err:
+        logger.debug("[stream_watch] 대기 하트비트 브로드캐스트 경고 (room=%s): %s", ctx.room_key, hb_err)
 
 
 async def _run_stream_tail_loop(
@@ -257,298 +595,208 @@ async def _run_stream_tail_loop(
     is_dev_task: bool | None = None,
 ) -> None:
     """out_file_path 및 AGY transcript.jsonl 을 tail 하며 실시간 이벤트 브로드캐스트 및 DB 증분 커밋을 수행한다."""
-    dev_task = is_dev_task if is_dev_task is not None else is_dev_task_room(room_id or room_key)
-    seen_step_indices: set[int] = set()
-    agy_transcript_offset = _prescan_agy_transcript(agy_conv_id, seen_step_indices) if agy_conv_id else 0
-
+    now_init = time.time()
+    ctx = _TailContext(
+        dev_task=is_dev_task if is_dev_task is not None else is_dev_task_room(room_id or room_key),
+        room_key=room_key,
+        room_id=room_id,
+        job_id=job_id,
+        asst_msg_id=asst_msg_id,
+        start_timestamp=start_timestamp,
+        collected_steps=collected_steps,
+        live_snapshot=live_snapshot,
+        current_broadcast=current_broadcast,
+        current_chat_db=current_chat_db,
+        active_task_id=live_snapshot.get("taskId") or None,
+        last_step_count=len(collected_steps),
+        last_stream_len=len(live_snapshot.get("streamText") or ""),
+        last_db_commit_ts=now_init,
+        last_progress_heartbeat_ts=now_init,
+    )
+    agy_transcript_offset = _prescan_agy_transcript(agy_conv_id, ctx.seen_step_indices) if agy_conv_id else 0
+    transcript_read_buffer = b""
     offset = max(0, int(initial_offset))
     read_buffer = b""
-    last_db_commit_ts = time.time()
-    last_step_count = len(collected_steps)
-    last_stream_len = len(live_snapshot.get("streamText") or "")
-    last_activity_ts = time.time()
-    last_progress_heartbeat_ts = time.time()
-    active_task_id = live_snapshot.get("taskId") or None
-    reset_stream_on_next = False
-
-    async def _bcast_live(payload: dict[str, Any]) -> None:
-        if active_task_id and "taskId" not in payload:
-            payload["taskId"] = active_task_id
-        await current_broadcast(payload)
+    last_activity_ts = now_init
 
     while not tail_stop_event.is_set():
         had_data = False
-        if out_file_path and os.path.exists(out_file_path):
-            try:
-                with open(out_file_path, "rb") as stream_file:
-                    stream_file.seek(offset)
-                    new_bytes = stream_file.read()
-                    offset += len(new_bytes)
-                    if new_bytes:
-                        had_data = True
-                        last_activity_ts = time.time()
-                        read_buffer += new_bytes
-                        parts = read_buffer.split(b"\n")
-                        read_buffer = parts.pop()
-                        for raw_part in parts:
-                            text_line = raw_part.decode("utf-8", "replace").strip()
-                            if not text_line:
-                                continue
-                            extracted = extract_stream_events_from_line(text_line)
-                            for step_item in extracted:
-                                kind = step_item.get("kind")
-                                if kind == "tool_call":
-                                    step_item["elapsedSeconds"] = int(time.time() - start_timestamp)
-                                    collected_steps.append(step_item)
-                                    if dev_task:
-                                        feed_txt = step_item.get("title") or "도구 실행 중…"
-                                        _room_live_feeds[room_key] = feed_txt
-                                        live_snapshot["feed"] = feed_txt
-                                        await _bcast_live({
-                                            "type": "agent_step",
-                                            "jobId": job_id,
-                                            "roomId": room_id,
-                                            "step": step_item,
-                                            "elapsedSeconds": step_item["elapsedSeconds"],
-                                        })
-                                elif kind == "thinking":
-                                    if not dev_task:
-                                        continue
-                                    detail_txt = step_item.get("detail") or ""
-                                    if collected_steps and collected_steps[-1].get("kind") == "thinking":
-                                        if collected_steps[-1].get("detail") == detail_txt:
-                                            continue
-                                        collected_steps[-1]["detail"] = detail_txt
-                                        await _bcast_live({
-                                            "type": "agent_step_update",
-                                            "jobId": job_id,
-                                            "roomId": room_id,
-                                            "stepIndex": len(collected_steps) - 1,
-                                            "step": collected_steps[-1],
-                                        })
-                                        continue
-                                    step_item["elapsedSeconds"] = int(time.time() - start_timestamp)
-                                    step_item["status"] = "done"
-                                    collected_steps.append(step_item)
-                                    feed_txt = step_item.get("title") or "thinking"
-                                    _room_live_feeds[room_key] = feed_txt
-                                    live_snapshot["feed"] = feed_txt
-                                    await _bcast_live({
-                                        "type": "agent_step",
-                                        "jobId": job_id,
-                                        "roomId": room_id,
-                                        "step": step_item,
-                                        "elapsedSeconds": step_item["elapsedSeconds"],
-                                    })
-                                elif kind == "tool_result" and collected_steps:
-                                    last_idx = len(collected_steps) - 1
-                                    last_step = collected_steps[last_idx]
-                                    last_step["status"] = "done"
-                                    res_detail = step_item.get("detail") or ""
-                                    if res_detail:
-                                        last_step["detail"] = (
-                                            (last_step.get("detail") or "") + f"\n결과: {res_detail[:300]}"
-                                        ).strip()
-                                    if dev_task:
-                                        await _bcast_live({
-                                            "type": "agent_step_update",
-                                            "jobId": job_id,
-                                            "roomId": room_id,
-                                            "stepIndex": last_idx,
-                                            "step": last_step,
-                                        })
-                            try:
-                                ev_obj = json.loads(text_line)
-                            except json.JSONDecodeError:
-                                ev_obj = None
-                            if isinstance(ev_obj, dict):
-                                c_id = ev_obj.get("conversation_id") or (ev_obj.get("step_update") or {}).get("conversation_id")
-                                if c_id and not agy_conv_id:
-                                    agy_conv_id = c_id
-                                    agy_transcript_offset = _prescan_agy_transcript(agy_conv_id, seen_step_indices)
-                            if isinstance(ev_obj, dict) and ev_obj.get("event") == "step_update":
-                                su = ev_obj.get("step_update") or {}
-                                st = su.get("step_type")
-                                state = su.get("state")
-                                if st in ("tool", "thought") and (live_snapshot.get("streamText") or "").strip():
-                                    reset_stream_on_next = True
-                                if st == "tool" and state in ("DONE", "ERROR") and collected_steps:
-                                    s_idx = su.get("step_index")
-                                    target_i = len(collected_steps) - 1
-                                    if s_idx is not None:
-                                        for idx_c in range(len(collected_steps) - 1, -1, -1):
-                                            if collected_steps[idx_c].get("stepIndex") == s_idx:
-                                                target_i = idx_c
-                                                break
-                                    target_step = collected_steps[target_i]
-                                    target_step["status"] = "error" if state == "ERROR" else "done"
-                                    dur = su.get("duration_seconds")
-                                    if dur is not None:
-                                        try:
-                                            dur_f = float(dur)
-                                            target_step["durationSeconds"] = round(dur_f, 2)
-                                            target_step["elapsedSeconds"] = (
-                                                f"{dur_f:.2f}" if dur_f < 1 else f"{dur_f:.1f}"
-                                            )
-                                        except (ValueError, TypeError):
-                                            pass
-                                    t_info = su.get("tool_info") or {}
-                                    out_str = str(t_info.get("output") or "").strip()
-                                    if out_str:
-                                        line_c = len(out_str.splitlines())
-                                        p_view = out_str[:500] + ("…" if len(out_str) > 500 else "")
-                                        target_step["detail"] = (
-                                            (target_step.get("detail") or "") + f"\n결과 ({line_c}줄): {p_view}"
-                                        ).strip()
-                                    if dev_task:
-                                        await _bcast_live({
-                                            "type": "agent_step_update",
-                                            "jobId": job_id,
-                                            "roomId": room_id,
-                                            "stepIndex": target_i,
-                                            "step": target_step,
-                                        })
-                                elif st == "agent_response" and (state in ("ACTIVE", "DONE")):
-                                    delta = su.get("text_delta") or ""
-                                    if delta:
-                                        had_data = True
-                                        last_activity_ts = time.time()
-                                        _room_live_feeds[room_key] = "답변 작성 중…"
-                                        live_snapshot["feed"] = "답변 작성 중…"
-                                        if reset_stream_on_next:
-                                            if delta.strip():
-                                                live_snapshot["streamText"] = delta
-                                                reset_stream_on_next = False
-                                                await _bcast_live({
-                                                    "type": "stream_chunk",
-                                                    "jobId": job_id,
-                                                    "roomId": room_id,
-                                                    "text": delta,
-                                                    "isCumulative": True,
-                                                })
-                                        else:
-                                            live_snapshot["streamText"] = (live_snapshot.get("streamText") or "") + delta
-                                            await _bcast_live({
-                                                "type": "stream_delta",
-                                                "jobId": job_id,
-                                                "roomId": room_id,
-                                                "delta": delta,
-                                            })
-                        now_ts = time.time()
-                        cur_step_cnt = len(collected_steps)
-                        cur_txt_len = len(live_snapshot.get("streamText") or "")
-                        if (cur_step_cnt != last_step_count) or (cur_txt_len != last_stream_len and now_ts - last_db_commit_ts >= 1.0):
-                            if asst_msg_id:
-                                try:
-                                    current_chat_db.update_message(
-                                        asst_msg_id,
-                                        text=live_snapshot.get("streamText") or "",
-                                        steps=filter_dev_steps(collected_steps, is_dev_task=dev_task),
-                                        update_preview=False,
-                                    )
-                                except Exception:
-                                    pass
-                            last_step_count = cur_step_cnt
-                            last_stream_len = cur_txt_len
-                            last_db_commit_ts = now_ts
-            except Exception:
-                pass
+        new_out_lines, offset, read_buffer, had_out_bytes = _read_new_complete_lines(
+            out_file_path, offset, read_buffer
+        )
+        if had_out_bytes:
+            had_data = True
+            last_activity_ts = time.time()
+            for text_line in new_out_lines:
+                try:
+                    await _apply_extracted_stream_events(ctx, text_line)
+                    try:
+                        ev_obj = json.loads(text_line)
+                    except json.JSONDecodeError:
+                        ev_obj = None
+                    if isinstance(ev_obj, dict):
+                        c_id = ev_obj.get("conversation_id") or (ev_obj.get("step_update") or {}).get("conversation_id")
+                        if c_id and not agy_conv_id:
+                            agy_conv_id = c_id
+                            agy_transcript_offset = _prescan_agy_transcript(agy_conv_id, ctx.seen_step_indices)
+                            transcript_read_buffer = b""
+                        if await _apply_step_update_event(ctx, ev_obj):
+                            had_data = True
+                            last_activity_ts = time.time()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as line_err:
+                    logger.debug("[stream_watch] out_file 단일 라인 처리 경고 (job=%s): %s", job_id, line_err)
+            _flush_incremental_db_commit(ctx)
 
         if agy_conv_id:
             t_path = get_agy_transcript_path(agy_conv_id)
-            if t_path and os.path.exists(t_path):
-                try:
-                    with open(t_path, "r", encoding="utf-8", errors="replace") as tf:
-                        tf.seek(agy_transcript_offset)
-                        new_t_lines = tf.readlines()
-                        agy_transcript_offset = tf.tell()
-                        if new_t_lines:
-                            had_data = True
-                            last_activity_ts = time.time()
-                        for t_line in new_t_lines:
-                            t_line = t_line.strip()
-                            if not t_line:
-                                continue
-                            try:
-                                t_obj = json.loads(t_line)
-                            except Exception:
-                                continue
-                            s_idx = t_obj.get("step_index")
-                            if s_idx is not None and s_idx in seen_step_indices:
-                                continue
-                            if s_idx is not None:
-                                seen_step_indices.add(s_idx)
-
-                            # 새 사용자 입력(USER_INPUT) 감지 시 이전 턴 스트림 텍스트 즉시 초기화
-                            if t_obj.get("type") == "USER_INPUT":
-                                live_snapshot["streamText"] = ""
-
-                            if t_obj.get("source") == "MODEL" and t_obj.get("type") == "PLANNER_RESPONSE":
-                                c_txt = t_obj.get("content") or ""
-                                if isinstance(c_txt, str) and c_txt.strip() and "<SYSTEM_MESSAGE>" not in c_txt:
-                                    prev_stream = (live_snapshot.get("streamText") or "").strip()
-                                    live_snapshot["streamText"] = c_txt
-                                    _room_live_feeds[room_key] = "답변 작성 중…"
-                                    # out_file의 text_delta 스트리밍이 전혀 없었던 경우(비동기 지연 등)에만 transcript 최종 텍스트로 보완 브로드캐스트
-                                    if not prev_stream:
-                                        await _bcast_live({
-                                            "type": "stream_chunk",
-                                            "jobId": job_id,
-                                            "roomId": room_id,
-                                            "text": c_txt,
-                                            "isCumulative": True,
-                                        })
-
-                            if dev_task and t_obj.get("source") == "MODEL":
-                                thinking_str = str(t_obj.get("thinking") or "")
-                                if thinking_str.strip():
-                                    t_step = {
-                                        "kind": "thinking",
-                                        "title": "thinking",
-                                        "detail": thinking_str.strip(),
-                                        "status": "done",
-                                        "elapsedSeconds": int(time.time() - start_timestamp),
-                                    }
-                                    collected_steps.append(t_step)
-                                    feed_txt = "thinking"
-                                    _room_live_feeds[room_key] = feed_txt
-                                    live_snapshot["feed"] = feed_txt
-                                    await _bcast_live({
-                                        "type": "agent_step",
-                                        "jobId": job_id,
-                                        "roomId": room_id,
-                                        "step": t_step,
-                                        "elapsedSeconds": t_step["elapsedSeconds"],
-                                    })
-                except Exception:
-                    pass
-
-        # 답변 생성 전 대기 구간에서 매초 경과 피드를 브로드캐스트하여 멈춤 현상(체감 지연) 해소
-        now_ts = time.time()
-        if now_ts - last_progress_heartbeat_ts >= 1.0:
-            last_progress_heartbeat_ts = now_ts
-            if not (live_snapshot.get("streamText") or "").strip():
-                elapsed = int(now_ts - start_timestamp)
-                if elapsed >= 1:
-                    feed_txt = f"생각하는 중… ({elapsed}s)" if dev_task else format_simple_loading_feed(None, is_streaming=False)
-                    _room_live_feeds[room_key] = feed_txt
-                    live_snapshot["feed"] = feed_txt
+            new_t_lines, agy_transcript_offset, transcript_read_buffer, had_t_bytes = _read_new_complete_lines(
+                t_path, agy_transcript_offset, transcript_read_buffer
+            )
+            if had_t_bytes:
+                had_data = True
+                last_activity_ts = time.time()
+                for t_line in new_t_lines:
                     try:
-                        await _bcast_live({
-                            "type": "progress",
-                            "jobId": job_id,
-                            "roomId": room_id,
-                            "feed": feed_txt,
-                            "text": feed_txt,
-                            "elapsedSeconds": elapsed,
-                            "stepCount": len(collected_steps) if dev_task else 0,
-                        })
-                    except Exception:
-                        pass
+                        await _process_transcript_line(ctx, t_line)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as t_err:
+                        logger.debug("[stream_watch] transcript 단일 라인 처리 경고 (job=%s): %s", job_id, t_err)
+
+        await _maybe_broadcast_waiting_heartbeat(ctx)
 
         # 활성 스트리밍 중이거나 최근 0.5초 이내에 데이터가 유입되었으면 초고속(20ms), 유휴 시 80ms
         poll_delay = 0.02 if (had_data or (time.time() - last_activity_ts < 0.5)) else 0.08
         await asyncio.sleep(poll_delay)
+
+
+def _resolve_reattached_reply_text(
+    agent_output: dict[str, Any],
+    live_snapshot: dict[str, Any],
+    resolved_session_id: str | None,
+    steps: list[dict],
+) -> str:
+    """재부착 감시 종료 결과에서 스트림·transcript 폴백을 거쳐 최종 응답 텍스트를 결정한다."""
+    reply_text = str(agent_output.get("result") or "").strip()
+    if not reply_text or reply_text in (
+        _EMPTY_OUTPUT_TEXT,
+        _NO_RESULT_TEXT,
+        "(결과 없음)",
+        "(빈 출력)",
+        "⚠️ 작업이 중단되었습니다.",
+        "(작업이 완료되었습니다)",
+    ):
+        curr_stream = (live_snapshot.get("streamText") or "").strip()
+        if curr_stream:
+            reply_text = curr_stream
+        elif resolved_session_id:
+            t_resp = extract_agy_transcript_final_response(resolved_session_id)
+            if t_resp:
+                reply_text = t_resp
+
+    if not reply_text or reply_text in (_EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, "(결과 없음)", "(빈 출력)"):
+        return "(작업이 완료되었습니다)" if steps else "⚠️ 작업이 중단되었습니다."
+    if agent_output.get("interrupted") and not extract_agy_transcript_final_response(resolved_session_id):
+        return f"{reply_text}\n\n⚠️ 작업이 중단되었습니다."
+    return reply_text
+
+
+def _persist_reattached_message(
+    *,
+    current_chat_db: Any,
+    msg_id: int | None,
+    room_id: str,
+    reply_text: str,
+    filtered_steps: list[dict],
+    job_model: str | None,
+    job_effort: str | None,
+    cost: Any,
+    resolved_session_id: str | None,
+    group_id: str | None,
+    completed_at: float,
+    reattach_channel: str,
+    update_room_metadata_fn: Any,
+) -> None:
+    """재부착 완료 메시지를 DB와 방 메타데이터에 영속화한다."""
+    if not msg_id:
+        return
+    try:
+        current_chat_db.update_message(
+            msg_id,
+            text=reply_text,
+            steps=filtered_steps,
+            model=job_model,
+            effort=job_effort,
+            cost=cost,
+            session_id=resolved_session_id,
+            group_id=group_id,
+            created_at=completed_at,
+            update_preview=True,
+        )
+        update_room_metadata_fn(
+            room_id,
+            preview=reply_text[:60],
+            delta_msgs=1,
+            session_id=resolved_session_id,
+            channel=reattach_channel,
+        )
+    except Exception as db_err:
+        logger.warning("[web_jobs] 재부착 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
+
+
+def _build_reattach_result_payload(
+    *,
+    job_id: str,
+    msg_id: int | None,
+    rec: dict[str, Any],
+    room_id: str,
+    reply_text: str,
+    filtered_steps: list[dict],
+    resolved_session_id: str | None,
+    job_model: str | None,
+    job_effort: str | None,
+    agent_output: dict[str, Any],
+    started_at: float,
+    completed_at: float,
+    reattach_channel: str,
+    reattach_turn_type: str,
+    reattach_notify_level: str,
+    reattach_silent: bool,
+    reattach_delegated: list[dict],
+) -> dict[str, Any]:
+    """재부착 완료 시 웹소켓 클라이언트에 전달할 result 페이로드를 구성한다."""
+    payload: dict[str, Any] = {
+        "type": "result",
+        "jobId": job_id,
+        "msgId": msg_id,
+        "userMsgId": rec.get("user_msg_id"),
+        "clientMsgId": rec.get("client_msg_id"),
+        "roomId": room_id,
+        "text": reply_text,
+        "result": reply_text,
+        "speechText": clean_text_for_speech(reply_text),
+        "steps": filtered_steps,
+        "sessionId": resolved_session_id,
+        "groupId": rec.get("group_id"),
+        "model": job_model,
+        "effort": job_effort,
+        "engine": get_engine(),
+        "cost": agent_output.get("cost"),
+        "elapsedSeconds": int(time.time() - started_at),
+        "createdAt": completed_at,
+        "voiceMode": bool(rec.get("voice_mode", False)),
+        "channel": reattach_channel,
+        "interrupted": bool(agent_output.get("interrupted")),
+        "turnType": reattach_turn_type,
+        "notifyLevel": reattach_notify_level,
+        "silentNotification": reattach_silent,
+    }
+    if reattach_delegated:
+        payload["delegatedRooms"] = reattach_delegated
+    return payload
+
 
 async def _watch_and_finish_web_job(
     job_id: str,
@@ -626,8 +874,8 @@ async def _watch_and_finish_web_job(
                 "elapsedSeconds": elapsed_seconds,
                 "stepCount": visible_step_count,
             })
-        except Exception:
-            pass
+        except Exception as bcast_err:
+            logger.debug("[web_jobs] 재부착 진행상황 브로드캐스트 경고 (job=%s): %s", job_id, bcast_err)
         if task_id:
             try:
                 master_tasks.update_task(
@@ -636,8 +884,8 @@ async def _watch_and_finish_web_job(
                     stepCount=visible_step_count,
                     lastActivityAt=time.time(),
                 )
-            except Exception:
-                pass
+            except Exception as task_err:
+                logger.debug("[web_jobs] 재부착 태스크 원장 갱신 경고 (task=%s): %s", task_id, task_err)
         poke_master_supervisor()
 
     should_cleanup_job = True
@@ -651,39 +899,12 @@ async def _watch_and_finish_web_job(
             err_file=err_file,
             session_id=session_id,
         )
-        reply_text = str(agent_output.get("result") or "").strip()
         resolved_session_id = agent_output.get("session_id") or session_id
         if resolved_session_id:
-            _sync_global_session_if_needed(
-                room_id, session_id, resolved_session_id, session_namespace
-            )
+            _sync_global_session_if_needed(room_id, session_id, resolved_session_id, session_namespace)
             _room_session_ids[room_id] = resolved_session_id
 
-        if not reply_text or reply_text in (
-            _EMPTY_OUTPUT_TEXT,
-            _NO_RESULT_TEXT,
-            "(결과 없음)",
-            "(빈 출력)",
-            "⚠️ 작업이 중단되었습니다.",
-            "(작업이 완료되었습니다)",
-        ):
-            curr_stream = (live_snapshot.get("streamText") or "").strip()
-            if curr_stream:
-                reply_text = curr_stream
-            elif resolved_session_id:
-                t_resp = extract_agy_transcript_final_response(resolved_session_id)
-                if t_resp:
-                    reply_text = t_resp
-
-        if not reply_text or reply_text in (_EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, "(결과 없음)", "(빈 출력)"):
-            if steps:
-                reply_text = "(작업이 완료되었습니다)"
-            else:
-                reply_text = "⚠️ 작업이 중단되었습니다."
-        elif agent_output.get("interrupted"):
-            if not extract_agy_transcript_final_response(resolved_session_id):
-                reply_text = f"{reply_text}\n\n⚠️ 작업이 중단되었습니다."
-
+        reply_text = _resolve_reattached_reply_text(agent_output, live_snapshot, resolved_session_id, steps)
         hidden = _load_hidden_rooms()
         is_room_deleted = (
             not is_orchestrator
@@ -694,29 +915,22 @@ async def _watch_and_finish_web_job(
         job_effort = rec.get("effort") or get_effort()
         completed_at = time.time()
         filtered_steps = filter_dev_steps(steps, is_dev_task=is_dev_task)
-        if msg_id and not is_room_deleted:
-            try:
-                current_chat_db.update_message(
-                    msg_id,
-                    text=reply_text,
-                    steps=filtered_steps,
-                    model=job_model,
-                    effort=job_effort,
-                    cost=agent_output.get("cost"),
-                    session_id=resolved_session_id,
-                    group_id=rec.get("group_id"),
-                    created_at=completed_at,
-                    update_preview=True,
-                )
-                _update_room_metadata(
-                    room_id,
-                    preview=reply_text[:60],
-                    delta_msgs=1,
-                    session_id=resolved_session_id,
-                    channel=reattach_channel,
-                )
-            except Exception as db_err:
-                logger.warning("[web_jobs] 재부착 DB 갱신 경고 (msg_id=%s): %s", msg_id, db_err)
+        if not is_room_deleted:
+            _persist_reattached_message(
+                current_chat_db=current_chat_db,
+                msg_id=msg_id,
+                room_id=room_id,
+                reply_text=reply_text,
+                filtered_steps=filtered_steps,
+                job_model=job_model,
+                job_effort=job_effort,
+                cost=agent_output.get("cost"),
+                resolved_session_id=resolved_session_id,
+                group_id=rec.get("group_id"),
+                completed_at=completed_at,
+                reattach_channel=reattach_channel,
+                update_room_metadata_fn=_update_room_metadata,
+            )
 
         is_user_cancelled_reply = is_user_cancelled_reply_text(reply_text)
         is_success = bool(
@@ -734,8 +948,8 @@ async def _watch_and_finish_web_job(
             try:
                 final_watch_st = "completed" if is_success else "failed"
                 current_chat_db.update_room_status(room_id, final_watch_st, active_job_id=None, run_updated_at=completed_at)
-            except Exception:
-                pass
+            except Exception as st_err:
+                logger.debug("[web_jobs] 재부착 방 상태 DB 갱신 경고 (room=%s): %s", room_id, st_err)
         _remove_web_job(job_id)
         _remove_job_files(out_file, err_file)
         should_cleanup_job = False
@@ -778,54 +992,48 @@ async def _watch_and_finish_web_job(
 
         poke_master_supervisor()
 
-        reattach_payload: dict[str, Any] = {
-            "type": "result",
-            "jobId": job_id,
-            "msgId": msg_id,
-            "userMsgId": rec.get("user_msg_id"),
-            "clientMsgId": rec.get("client_msg_id"),
-            "roomId": room_id,
-            "text": reply_text,
-            "result": reply_text,
-            "speechText": clean_text_for_speech(reply_text),
-            "steps": filtered_steps,
-            "sessionId": resolved_session_id,
-            "groupId": rec.get("group_id"),
-            "model": job_model,
-            "effort": job_effort,
-            "engine": get_engine(),
-            "cost": agent_output.get("cost"),
-            "elapsedSeconds": int(time.time() - started_at),
-            "createdAt": completed_at,
-            "voiceMode": bool(rec.get("voice_mode", False)),
-            "channel": reattach_channel,
-            "interrupted": bool(agent_output.get("interrupted")),
-            "turnType": reattach_turn_type,
-            "notifyLevel": reattach_notify_level,
-            "silentNotification": reattach_silent,
-        }
-        if reattach_delegated:
-            reattach_payload["delegatedRooms"] = reattach_delegated
+        reattach_payload = _build_reattach_result_payload(
+            job_id=job_id,
+            msg_id=msg_id,
+            rec=rec,
+            room_id=room_id,
+            reply_text=reply_text,
+            filtered_steps=filtered_steps,
+            resolved_session_id=resolved_session_id,
+            job_model=job_model,
+            job_effort=job_effort,
+            agent_output=agent_output,
+            started_at=started_at,
+            completed_at=completed_at,
+            reattach_channel=reattach_channel,
+            reattach_turn_type=reattach_turn_type,
+            reattach_notify_level=reattach_notify_level,
+            reattach_silent=reattach_silent,
+            reattach_delegated=reattach_delegated,
+        )
         try:
             await current_broadcast(reattach_payload)
             build_status_fn = _get_mod_attr("build_status_payload", None)
             if build_status_fn:
                 await current_broadcast(build_status_fn())
+        except Exception as bcast_err:
+            logger.debug("[web_jobs] 재부착 완료 브로드캐스트 경고 (job=%s): %s", job_id, bcast_err)
+        try:
             schedule_agy_quota_refresh_debounced()
-        except Exception:
-            pass
+        except Exception as quota_err:
+            logger.debug("[web_jobs] 재부착 쿼터 갱신 예약 경고 (job=%s): %s", job_id, quota_err)
 
         try:
             from bot.web.idle_compact import record_room_activity
             record_room_activity(room_id, ts=completed_at)
-        except Exception:
-            pass
+        except Exception as act_err:
+            logger.debug("[web_jobs] 유휴 컴팩트 활동 기록 경고 (room=%s): %s", room_id, act_err)
         if resolved_session_id:
             try:
                 current_update_last_activity = _get_mod_attr("update_last_activity", update_last_activity)
                 current_update_last_activity(ns=session_namespace)
-            except Exception:
-                pass
+            except Exception as sess_err:
+                logger.debug("[web_jobs] 세션 활동시각 갱신 경고 (ns=%s): %s", session_namespace, sess_err)
 
         logger.info("[web_jobs] 백그라운드 재부착 완료: %s (room=%s, msg_id=%s, task=%s)", job_id, room_id, msg_id, task_id)
     except asyncio.CancelledError:
@@ -864,18 +1072,13 @@ async def _watch_and_finish_web_job(
             if task_id:
                 try:
                     master_tasks.update_task(task_id, feed="서버 재시작 중 (백그라운드 유지)…")
-                except Exception:
-                    pass
+                except Exception as task_err:
+                    logger.debug("[web_jobs] 재시작 detach 태스크 갱신 경고 (task=%s): %s", task_id, task_err)
         raise
     except Exception as exc:
         logger.error("[web_jobs] 백그라운드 재부착 중 에러 (%s): %s", job_id, exc)
     finally:
-        tail_stop_event.set()
-        tail_task.cancel()
-        try:
-            await tail_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await stop_stream_tail(tail_stop_event, tail_task)
         clear_room_live_runtime(room_id, job_id=job_id, pid=pid)
         if should_cleanup_job:
             _remove_web_job(job_id)

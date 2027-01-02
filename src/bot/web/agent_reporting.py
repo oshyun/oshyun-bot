@@ -553,8 +553,8 @@ async def _sync_child_followup_to_parent(
                         msg_id=asst_msg_id if isinstance(asst_msg_id, int) and asst_msg_id > 0 else None,
                         sync_key=fallback_key,
                     )
-                except Exception:
-                    pass
+                except Exception as rel_err:
+                    logger.debug("[agent_reporting] 후속 대화 동기화 선점 해제 경고 (room=%s): %s", rid, rel_err)
             raise
 
 def _resolve_bypass_target_context(
@@ -595,8 +595,8 @@ def _resolve_bypass_target_context(
                 fb_rid = str(fallback_slot.get("roomId") or "").strip()
                 if not origin_room_id and fb_rid and _is_orchestrator_room_id(fb_rid):
                     origin_room_id = fb_rid
-        except Exception:
-            pass
+        except Exception as slot_err:
+            logger.debug("[agent_reporting] 미하이드레이션 슬롯 탐색 경고 (room=%s, task=%s): %s", room_id, task_id, slot_err)
 
     target_ui_room_id = (
         origin_room_id if (origin_room_id and _is_orchestrator_room_id(origin_room_id)) else target_parent_id
@@ -615,10 +615,11 @@ def _resolve_bypass_target_context(
                     if isinstance(rt, str) and rt.strip():
                         room_title = rt.strip()
                     break
-        except Exception:
-            pass
+        except Exception as idx_err:
+            logger.debug("[agent_reporting] 방 인덱스 제목 조회 경고 (room=%s): %s", room_id, idx_err)
 
-    parent_cfg = agent_configs.get_agent_config(raw_parent) if raw_parent else None
+    stripped_parent = raw_parent.strip() if isinstance(raw_parent, str) and raw_parent.strip() else None
+    parent_cfg = agent_configs.get_agent_config(stripped_parent) if stripped_parent else None
     parent_label = (
         str(parent_cfg.get("name")).strip()
         if parent_cfg and parent_cfg.get("name")
@@ -680,8 +681,8 @@ def _record_bypass_memories(
                 topic=room_title[:24] if room_title else "",
                 upsert_by_topic=True,
             )
-    except Exception:
-        pass
+    except Exception as mem_err:
+        logger.debug("[agent_reporting] 바이패스 메모리 기록 생략 (room=%s, task=%s): %s", room_id, task_id, mem_err)
 
 
 def _persist_bypass_message(
@@ -794,8 +795,8 @@ async def _dispatch_child_error_report(
         if task_id:
             try:
                 master_tasks.update_task(task_id, errorReportedAt=time.time())
-            except Exception:
-                pass
+            except Exception as err_ts_exc:
+                logger.debug("[agent_reporting] errorReportedAt 기록 경고 (task=%s): %s", task_id, err_ts_exc)
         logger.info("[web_jobs] %s 에이전트(%s)에게 오류 보고 전달 완료 (task_id=%s, room=%s)", parent_label, target_parent_id, task_id, room_id)
     except Exception as exc:
         logger.error("[web_jobs] %s 에이전트 오류 보고 전달 실패: %s", parent_label, exc)
@@ -843,7 +844,7 @@ async def _notify_master_agent(
         )
         if not unhydrated_slot and not needs_error_retry:
             return
-        already_reported = True if task_rec is not None else False
+        already_reported = isinstance(raw_task_rec, dict)
     error_claimed = False
     if not is_success and not task_id:
         if not child_error_report.claim_error_report(room_id, result_text):
@@ -994,8 +995,8 @@ async def _notify_master_agent(
             try:
                 master_tasks.update_task(task_id, bypassedAt=completed_at)
                 bypass_done = True
-            except Exception:
-                pass
+            except Exception as bp_err:
+                logger.debug("[agent_reporting] bypassedAt 기록 경고 (task=%s): %s", task_id, bp_err)
 
     if not is_success and not error_report_done and not (batch_id and batch_aggregates):
         await _dispatch_child_error_report(

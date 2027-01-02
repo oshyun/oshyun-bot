@@ -148,8 +148,8 @@ def _record_notify_memory(
                 r_info = current_chat_db.get_room(room_id)
                 if r_info and r_info.get("title"):
                     notify_title = str(r_info["title"]).strip()
-            except Exception:
-                pass
+            except Exception as title_err:
+                logger.debug("[orchestrator] 보고 대상 방 제목 조회 생략 (room=%s): %s", room_id, title_err)
         if not notify_title:
             notify_title = f"보고: {task_id or room_id}" if (task_id or room_id) else "하위보고"
         _, notify_action = master_memory._compact_prompt_tag(notify_summary)
@@ -166,8 +166,8 @@ def _record_notify_memory(
             topic=topic_str,
             upsert_by_topic=bool(topic_str),
         )
-    except Exception:
-        pass
+    except Exception as mem_err:
+        logger.debug("[orchestrator] 부모 보고 메모리 기록 생략 (parent=%s, task=%s): %s", parent_agent_id, task_id, mem_err)
 
 
 def _build_task_event_ledger_fields(
@@ -245,6 +245,11 @@ def _claim_task_event_idempotency(task_id: str, event_type: str, attempt: int) -
     return True
 
 
+def _release_task_event_idempotency(task_id: str, event_type: str, attempt: int) -> None:
+    """콜백 처리 실패 시 선점한 멱등 키를 해제해 래퍼 재전송이 중복으로 차단되지 않게 한다."""
+    _seen_task_event_keys.pop((task_id, event_type, attempt), None)
+
+
 async def handle_task_events_callback(request: web.Request) -> web.Response:
     """POST /v1/callbacks/task-events — `agy_wrapper.py` 가 보내는 서브 태스크 보고를 수신한다."""
     payload, err = await parse_json_dict(request)
@@ -319,61 +324,69 @@ async def handle_task_events_callback(request: web.Request) -> web.Response:
     note_text = f"[{event_type} #{attempt}] {summary[:200]}" if summary else f"[{event_type} #{attempt}]"
     master_tasks.update_task(task_id, note=note_text, **ledger_fields)
 
-    if event_type == "COMPLETED" and not requires_intervention:
-        if not master_tasks.claim_report(task_id):
-            return web.json_response({
-                "ok": True,
-                "status": "duplicate",
-                "task_id": task_id,
-                "event_type": event_type,
-                "attempt": attempt,
-            })
-
+    claimed_report = False
     try:
-        event_summary = master_memory.format_task_event_memory(
-            event_type=event_type,
-            verdict=verdict or "-",
-            task_id=task_id,
-            summary=summary or task_id,
-            missing_reason=missing_reason,
-        )
-        master_memory.add_memory(
-            event_summary,
-            title=f"Task:{task_id}",
-            kind="task_event",
-            task_id=task_id,
-            summarize=True,
-        )
+        if event_type == "COMPLETED" and not requires_intervention:
+            if not master_tasks.claim_report(task_id):
+                return web.json_response({
+                    "ok": True,
+                    "status": "duplicate",
+                    "task_id": task_id,
+                    "event_type": event_type,
+                    "attempt": attempt,
+                })
+            claimed_report = True
+
+        try:
+            event_summary = master_memory.format_task_event_memory(
+                event_type=event_type,
+                verdict=verdict or "-",
+                task_id=task_id,
+                summary=summary or task_id,
+                missing_reason=missing_reason,
+            )
+            master_memory.add_memory(
+                event_summary,
+                title=f"Task:{task_id}",
+                kind="task_event",
+                task_id=task_id,
+                summarize=True,
+            )
+        except Exception as mem_err:
+            logger.debug("[orchestrator] 태스크 이벤트 메모리 기록 생략 (task=%s): %s", task_id, mem_err)
+
+        from bot.web.room_queue import enqueue_room_turn
+        from bot.web.runtime_state import _room_session_ids, broadcast_ws_json
+
+        current_enqueue = _resolve_mod_attr("enqueue_room_turn", enqueue_room_turn)
+        current_broadcast = _resolve_mod_attr("broadcast_ws_json", broadcast_ws_json)
+
+        should_enqueue = not (event_type == "INTERIM_REPORT_AND_RETRY" and not requires_intervention)
+        is_already_running = False
+        q_size = 0
+
+        if should_enqueue:
+            system_prompt = _build_task_event_prompt(
+                task_id, event_type, attempt, verdict, summary,
+                missing_reason, next_action_taken, pointers, requires_intervention,
+            )
+            core_sid = _room_session_ids.get(CORE_ORCHESTRATOR_ROOM_ID) or get_session(ns="core_")
+            enqueue_result = await current_enqueue(
+                room_id=CORE_ORCHESTRATOR_ROOM_ID,
+                user_text=system_prompt,
+                is_voice_mode=False,
+                client_session_id=core_sid,
+                is_new_session=False,
+                channel="task_report",
+                task_id=task_id,
+            )
+            is_already_running = enqueue_result["already_running"]
+            q_size = enqueue_result["queue_size"]
     except Exception:
-        pass
-
-    from bot.web.room_queue import enqueue_room_turn
-    from bot.web.runtime_state import _room_session_ids, broadcast_ws_json
-
-    current_enqueue = _resolve_mod_attr("enqueue_room_turn", enqueue_room_turn)
-    current_broadcast = _resolve_mod_attr("broadcast_ws_json", broadcast_ws_json)
-
-    should_enqueue = not (event_type == "INTERIM_REPORT_AND_RETRY" and not requires_intervention)
-    is_already_running = False
-    q_size = 0
-
-    if should_enqueue:
-        system_prompt = _build_task_event_prompt(
-            task_id, event_type, attempt, verdict, summary,
-            missing_reason, next_action_taken, pointers, requires_intervention,
-        )
-        core_sid = _room_session_ids.get(CORE_ORCHESTRATOR_ROOM_ID) or get_session(ns="core_")
-        enqueue_result = await current_enqueue(
-            room_id=CORE_ORCHESTRATOR_ROOM_ID,
-            user_text=system_prompt,
-            is_voice_mode=False,
-            client_session_id=core_sid,
-            is_new_session=False,
-            channel="task_report",
-            task_id=task_id,
-        )
-        is_already_running = enqueue_result["already_running"]
-        q_size = enqueue_result["queue_size"]
+        _release_task_event_idempotency(task_id, event_type, attempt)
+        if claimed_report:
+            master_tasks.release_report(task_id)
+        raise
 
     await current_broadcast({
         "type": "orchestrator_task_event",
