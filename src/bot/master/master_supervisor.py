@@ -126,6 +126,27 @@ def _live_index(live_runs: list[dict]) -> dict[str, dict]:
     return idx
 
 
+import re as _re
+
+_TIMER_FEED_SUFFIX_RE = _re.compile(r"\s*\(\d+s\)\s*$")
+
+
+def _normalize_progress_feed(feed: str) -> str:
+    """단순 경과 타이머 '(12s)' 접미사를 제거해 실질적 피드 상태 변화만 비교한다."""
+    return _TIMER_FEED_SUFFIX_RE.sub("", str(feed or "")).strip()
+
+
+def _extract_run_activity_ts(run: dict[str, Any]) -> float:
+    raw = run.get("lastActivityTime")
+    try:
+        val = float(raw) if raw is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    if val <= 0.0:
+        return 0.0
+    return val / 1000.0 if val > 1e12 else val
+
+
 def reconcile_tasks(
     tasks: list[dict],
     live_runs: list[dict],
@@ -160,18 +181,25 @@ def reconcile_tasks(
             upd: dict[str, Any] = {}
             feed = str(run.get("feed") or "")
             step_count = len(run.get("steps") or [])
-            progressed = feed != (task.get("feed") or "") or step_count != int(task.get("stepCount") or 0)
+            norm_feed = _normalize_progress_feed(feed)
+            norm_prev_feed = _normalize_progress_feed(task.get("feed") or "")
+            prior_wall = float(task.get("lastActivityAt") or task.get("updatedAt") or now)
+            run_act_ts = _extract_run_activity_ts(run)
+            heartbeat_progressed = run_act_ts > prior_wall + 0.5
+            feed_changed = norm_feed != norm_prev_feed
+            step_changed = step_count != int(task.get("stepCount") or 0)
+            progressed = feed_changed or step_changed or heartbeat_progressed
             if progressed:
-                upd.update(feed=feed, stepCount=step_count, lastActivityAt=now)
+                effective_act = max(now, run_act_ts) if heartbeat_progressed else now
+                upd.update(feed=feed, stepCount=step_count, lastActivityAt=effective_act)
                 if mono_now is not None and activity_mono is not None:
                     activity_mono[tid] = mono_now
             if mono_now is not None and activity_mono is not None:
                 if tid not in activity_mono:
-                    prior_wall = float(task.get("lastActivityAt") or task.get("updatedAt") or now)
                     activity_mono[tid] = mono_now - max(0.0, now - prior_wall)
                 idle_elapsed = 0.0 if progressed else (mono_now - activity_mono[tid])
             else:
-                last_act = now if progressed else float(task.get("lastActivityAt") or task.get("updatedAt") or now)
+                last_act = (max(now, run_act_ts) if heartbeat_progressed else now) if progressed else prior_wall
                 idle_elapsed = now - last_act
             if status == "stalled" and progressed:
                 upd["status"] = "running"

@@ -411,6 +411,37 @@ class TestZombieSessionReaper(unittest.IsolatedAsyncioTestCase):
         self.assertIn("활성 최대 실행 시간 초과", texts_by_msg[202])
         self.assertIn("최대 실행 시간 초과", texts_by_msg[203])
 
+    async def test_stream_len_and_step_count_growth_prevent_false_inactive_reap(self) -> None:
+        """lastActivityTime 없이도 실제 streamText 길이 또는 steps 개수가 증가하면 오탐 회수하지 않는다."""
+        from bot.web import job_recovery
+
+        room_id = "test-room-state-growth"
+        now = time.time()
+        start_ts = now - 800.0
+        web_execution._room_live_snapshots[room_id] = {
+            "roomId": room_id,
+            "pid": 88888,
+            "startTimestamp": start_ts,
+            "startedAt": int(start_ts * 1000),
+            "streamText": "a",
+            "steps": [],
+        }
+        web_execution._active_agent_pids[room_id] = 88888
+
+        with patch("bot.web.execution.detached_pid_alive", return_value=True):
+            # 1차 체크: 아직 800s (< 900s) — 기준 상태 저장
+            reaped1 = await web_execution.reap_zombie_sessions(max_inactive_seconds=900, max_elapsed_seconds=1800)
+            self.assertEqual(reaped1, [])
+
+            # 이후 시간이 200s 흘러 총 1000s(> 900s)가 됐지만, streamText가 성장함 -> 활성으로 유지!
+            web_execution._room_live_snapshots[room_id]["streamText"] = "abcdef"
+            tr = job_recovery._zombie_mono_tracker[room_id]
+            with patch("bot.web.job_recovery.time.time", return_value=now + 200.0), \
+                 patch("bot.web.job_recovery.time.monotonic", return_value=tr["last_act_mono"] + 1000.0):
+                reaped2 = await web_execution.reap_zombie_sessions(max_inactive_seconds=900, max_elapsed_seconds=1800)
+            self.assertEqual(reaped2, [])
+            self.assertIn(room_id, web_execution._room_live_snapshots)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -803,6 +803,9 @@ def _evaluate_zombie_status(
     wall_inactive = max(0.0, now - last_activity_time)
 
     # wall-clock 점프(NTP 역행/급점프) 방어: monotonic 기준 경과·비활동 추적
+    # 작업명/플래그 분기 없이 실제 스트림 길이·스텝 수 증가도 보편적 활성 신호로 반영한다.
+    cur_stream_len = len(str(snap.get("streamText") or "")) if snap else 0
+    cur_step_count = len(snap.get("steps") or []) if snap else 0
     track_key = f"{job_id or ''}:{pid or ''}:{int(started_at)}"
     tr = _zombie_mono_tracker.get(room_id)
     if tr is None or tr.get("key") != track_key:
@@ -812,12 +815,20 @@ def _evaluate_zombie_status(
             "last_act_mono": now_mono - wall_inactive,
             "last_wall_act": last_activity_time,
             "last_wall_now": now,
+            "last_stream_len": cur_stream_len,
+            "last_step_count": cur_step_count,
         }
         _zombie_mono_tracker[room_id] = tr
     else:
-        if last_activity_time > tr["last_wall_act"] + 0.001:
-            tr["last_wall_act"] = last_activity_time
+        state_progressed = (
+            cur_stream_len != tr.get("last_stream_len", cur_stream_len)
+            or cur_step_count != tr.get("last_step_count", cur_step_count)
+        )
+        if last_activity_time > tr["last_wall_act"] + 0.001 or state_progressed:
+            tr["last_wall_act"] = max(tr["last_wall_act"], last_activity_time)
             tr["last_act_mono"] = now_mono
+        tr["last_stream_len"] = cur_stream_len
+        tr["last_step_count"] = cur_step_count
         tr["last_wall_now"] = now
 
     mono_elapsed = max(0.0, now_mono - tr["base_mono"])
