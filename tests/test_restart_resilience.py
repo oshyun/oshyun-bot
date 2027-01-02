@@ -141,6 +141,7 @@ class TestWebJobReattachment(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(web_execution._active_agent_pids.get("room-alive"), 99999)
             snap = web_execution._room_live_snapshots.get("room-alive")
             self.assertIsNotNone(snap)
+            self.assertEqual(snap.get("pid"), 99999)
             self.assertEqual(snap.get("taskId"), task_id)
             self.assertEqual(snap.get("feed"), "실행 중 (재부착됨)…")
 
@@ -499,6 +500,304 @@ class TestWebJobReattachment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_kwargs["user_text"], "대기 중이던 후속 지시")
         self.assertEqual(call_kwargs["task_id"], "mt-q1")
         self.assertFalse(os.path.exists(web_execution._get_web_pending_turns_file()))
+
+    async def test_persist_and_restore_pending_attachment_only_turn(self):
+        """텍스트가 비어 있고 첨부파일만 있는 대기열 턴도 영속화·복원 시 누락되지 않는다."""
+        q = asyncio.Queue()
+        await q.put({
+            "room_id": "room-attach-only",
+            "user_text": "",
+            "attached_files": ["/tmp/receipt.png"],
+            "attachments": [{"name": "receipt.png", "path": "/tmp/receipt.png"}],
+            "channel": "web",
+        })
+        web_execution._room_queues["room-attach-only"] = q
+
+        count = web_execution.persist_pending_room_turns()
+        self.assertEqual(count, 1)
+
+        mock_enqueue = AsyncMock(return_value=(False, 1))
+        with patch.object(web_execution, "enqueue_room_turn", mock_enqueue):
+            await web_execution._restore_pending_room_turns()
+
+        mock_enqueue.assert_awaited_once()
+        call_kwargs = mock_enqueue.call_args.kwargs
+        self.assertEqual(call_kwargs["room_id"], "room-attach-only")
+        self.assertEqual(call_kwargs["user_text"], "")
+        self.assertEqual(call_kwargs["attached_files"], ["/tmp/receipt.png"])
+        self.assertEqual(len(call_kwargs["attachments"]), 1)
+
+    async def test_recover_single_web_job_interrupted_no_duplicate_notice_and_single_transcript_read(self):
+        """중단 안내 문구가 이미 포함된 복구 결과는 중복 덧붙이지 않고 트랜스크립트를 최대 1회만 조회한다."""
+        task = master_tasks.create_task(room_id="room-dup-notice", instruction="중복 방지 확인")
+        task_id = task["id"]
+
+        dummy_out = os.path.join(self.tmp_dir, "dup-notice.jsonl")
+        with open(dummy_out, "w", encoding="utf-8") as f:
+            f.write("")
+
+        real_msg_id = chat_db.add_message(
+            room_id="room-dup-notice",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+        rec = {
+            "job_id": "job-dup-1",
+            "room_id": "room-dup-notice",
+            "msg_id": real_msg_id,
+            "pid": None,
+            "out_file": dummy_out,
+            "err_file": None,
+            "started_at": time.time() - 15,
+            "session_id": "sess-dup-1",
+            "task_id": task_id,
+            "user_text": "중복 방지 확인",
+        }
+        fake_output = {
+            "result": "⚠️ 서버 재시작으로 답변이 중단되었습니다.",
+            "session_id": "sess-dup-1",
+            "interrupted": True,
+        }
+        mock_transcript = MagicMock(return_value=None)
+        mock_notify = AsyncMock()
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=False), \
+             patch.object(web_execution, "watch_agent", new_callable=AsyncMock, return_value=fake_output), \
+             patch.object(web_execution, "extract_agy_transcript_final_response", mock_transcript), \
+             patch.object(web_execution, "_notify_master_agent", mock_notify):
+            await web_execution._recover_single_web_job("job-dup-1", rec)
+
+        mock_transcript.assert_called_once_with("sess-dup-1")
+        msg_row = chat_db.get_message(real_msg_id, db_path=self.db_path)
+        self.assertEqual(msg_row["text"], "⚠️ 서버 재시작으로 답변이 중단되었습니다.")
+        self.assertEqual(master_tasks.get_task(task_id)["status"], "failed")
+
+    async def test_recover_single_web_job_transcript_fallback_recovers_interrupted_success(self):
+        """interrupted=True 여도 트랜스크립트에 최종 응답이 남아 있으면 단발 조회로 정상 복구(done)한다."""
+        chat_db.get_or_create_room("room-tr-ok", title="트랜스크립트 복구", db_path=self.db_path)
+        chat_db.update_room_status("room-tr-ok", "running", active_job_id="job-tr-1", db_path=self.db_path)
+        task = master_tasks.create_task(room_id="room-tr-ok", instruction="트랜스크립트 복구 확인")
+        task_id = task["id"]
+
+        dummy_out = os.path.join(self.tmp_dir, "tr-ok.jsonl")
+        with open(dummy_out, "w", encoding="utf-8") as f:
+            f.write("")
+
+        real_msg_id = chat_db.add_message(
+            room_id="room-tr-ok",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+        rec = {
+            "job_id": "job-tr-1",
+            "room_id": "room-tr-ok",
+            "msg_id": real_msg_id,
+            "pid": None,
+            "out_file": dummy_out,
+            "err_file": None,
+            "started_at": time.time() - 15,
+            "session_id": "sess-tr-1",
+            "group_id": "grp-tr-1",
+            "task_id": task_id,
+            "user_text": "트랜스크립트 복구 확인",
+        }
+        fake_output = {
+            "result": "(결과 없음)",
+            "session_id": "sess-tr-1",
+            "interrupted": True,
+        }
+        mock_transcript = MagicMock(return_value="트랜스크립트에서 복구된 최종 답변입니다.")
+        mock_notify = AsyncMock()
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=False), \
+             patch.object(web_execution, "watch_agent", new_callable=AsyncMock, return_value=fake_output), \
+             patch.object(web_execution, "extract_agy_transcript_final_response", mock_transcript), \
+             patch.object(web_execution, "_notify_master_agent", mock_notify):
+            await web_execution._recover_single_web_job("job-tr-1", rec)
+
+        mock_transcript.assert_called_once_with("sess-tr-1")
+        msg_row = chat_db.get_message(real_msg_id, db_path=self.db_path)
+        self.assertEqual(msg_row["text"], "트랜스크립트에서 복구된 최종 답변입니다.")
+        self.assertEqual(msg_row["groupId"], "grp-tr-1")
+        self.assertEqual(master_tasks.get_task(task_id)["status"], "done")
+        self.assertEqual(chat_db.get_room("room-tr-ok", db_path=self.db_path)["status"], "completed")
+        mock_notify.assert_awaited_once_with(
+            "room-tr-ok", task_id, "트랜스크립트에서 복구된 최종 답변입니다.", is_success=True
+        )
+
+    async def test_recover_single_web_job_user_cancelled_reply_not_marked_success(self):
+        """사용자 취소 응답 문구는 interrupted=False 여도 completed 나 자식 성공 동기화로 오판하지 않는다."""
+        chat_db.get_or_create_room("room-user-cancel", title="취소 방", db_path=self.db_path)
+        chat_db.update_room_status("room-user-cancel", "running", active_job_id="job-uc-1", db_path=self.db_path)
+        real_msg_id = chat_db.add_message(
+            room_id="room-user-cancel",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+        dummy_out = os.path.join(self.tmp_dir, "user-cancel.jsonl")
+        with open(dummy_out, "w", encoding="utf-8") as f:
+            f.write("")
+
+        rec = {
+            "job_id": "job-uc-1",
+            "room_id": "room-user-cancel",
+            "msg_id": real_msg_id,
+            "pid": None,
+            "out_file": dummy_out,
+            "err_file": None,
+            "started_at": time.time() - 10,
+            "session_id": "sess-uc-1",
+            "user_text": "취소될 요청",
+        }
+        fake_output = {
+            "result": "🛑 사용자에 의해 실행이 중단되었습니다.",
+            "session_id": "sess-uc-1",
+            "interrupted": False,
+            "is_error": False,
+        }
+        mock_sync = AsyncMock()
+        mock_notify = AsyncMock()
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=False), \
+             patch.object(web_execution, "watch_agent", new_callable=AsyncMock, return_value=fake_output), \
+             patch.object(web_execution, "_sync_child_followup_to_parent", mock_sync), \
+             patch.object(web_execution, "_notify_master_agent", mock_notify):
+            await web_execution._recover_single_web_job("job-uc-1", rec)
+
+        room_after = chat_db.get_room("room-user-cancel", db_path=self.db_path)
+        self.assertEqual(room_after["status"], "failed")
+        self.assertIsNone(room_after["activeJobId"])
+        mock_sync.assert_not_awaited()
+        mock_notify.assert_not_awaited()
+
+    async def test_recover_single_web_job_aborted_task_cleans_placeholder_and_files(self):
+        """이미 취소된 태스크의 잔여 job 복구 시 빈 플레이스홀더를 취소 문구로 채우고 상태/파일을 정리한다."""
+        chat_db.get_or_create_room("room-aborted", title="중단된 방", db_path=self.db_path)
+        chat_db.update_room_status("room-aborted", "running", active_job_id="job-aborted-1", db_path=self.db_path)
+        real_msg_id = chat_db.add_message(
+            room_id="room-aborted",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+        task = master_tasks.create_task(room_id="room-aborted", instruction="이미 취소됨")
+        master_tasks.update_task(task["id"], status="cancelled", user_cancelled=True)
+
+        out_file = os.path.join(self.tmp_dir, "aborted.jsonl")
+        err_file = os.path.join(self.tmp_dir, "aborted.err")
+        for p in (out_file, err_file):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("residual\n")
+
+        rec = {
+            "job_id": "job-aborted-1",
+            "room_id": "room-aborted",
+            "msg_id": real_msg_id,
+            "pid": 44444,
+            "out_file": out_file,
+            "err_file": err_file,
+            "started_at": time.time() - 5,
+            "task_id": task["id"],
+        }
+        web_execution._save_web_job("job-aborted-1", rec)
+        mock_kill = MagicMock()
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=True), \
+             patch.object(web_execution, "kill_job", mock_kill):
+            await web_execution._recover_single_web_job("job-aborted-1", rec)
+
+        mock_kill.assert_called_once_with(44444)
+        msg_row = chat_db.get_message(real_msg_id, db_path=self.db_path)
+        self.assertEqual(msg_row["text"], "🛑 사용자에 의해 실행이 중단되었습니다.")
+        self.assertEqual(chat_db.get_room("room-aborted", db_path=self.db_path)["status"], "failed")
+        self.assertNotIn("job-aborted-1", web_execution._load_web_jobs())
+        self.assertFalse(os.path.exists(out_file))
+        self.assertFalse(os.path.exists(err_file))
+
+    async def test_recover_single_web_job_missing_out_file_cleans_err_file_and_status(self):
+        """출력 파일이 유실된 job 복구 시 잔여 err_file·프로세스·방 running 상태를 함께 정리한다."""
+        chat_db.get_or_create_room("room-missing-out", title="유실 방", db_path=self.db_path)
+        chat_db.update_room_status("room-missing-out", "running", active_job_id="job-miss-1", db_path=self.db_path)
+        real_msg_id = chat_db.add_message(
+            room_id="room-missing-out",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+        err_file = os.path.join(self.tmp_dir, "missing.err")
+        with open(err_file, "w", encoding="utf-8") as f:
+            f.write("stderr\n")
+
+        rec = {
+            "job_id": "job-miss-1",
+            "room_id": "room-missing-out",
+            "msg_id": real_msg_id,
+            "pid": 55555,
+            "out_file": os.path.join(self.tmp_dir, "nonexistent.jsonl"),
+            "err_file": err_file,
+            "started_at": time.time() - 5,
+        }
+        web_execution._save_web_job("job-miss-1", rec)
+        mock_kill = MagicMock()
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=True), \
+             patch.object(web_execution, "kill_job", mock_kill):
+            await web_execution._recover_single_web_job("job-miss-1", rec)
+
+        mock_kill.assert_called_once_with(55555)
+        self.assertFalse(os.path.exists(err_file))
+        self.assertNotIn("job-miss-1", web_execution._load_web_jobs())
+        self.assertEqual(chat_db.get_room("room-missing-out", db_path=self.db_path)["status"], "failed")
+        self.assertEqual(
+            chat_db.get_message(real_msg_id, db_path=self.db_path)["text"],
+            "⚠️ 서버 재시작으로 답변이 중단되었습니다.",
+        )
+
+    async def test_recover_single_web_job_preserves_group_id_and_steps_on_recovery(self):
+        """다운타임 복구 저장 시 group_id 와 추출된 도구 steps 가 손실 없이 DB에 영속화된다."""
+        chat_db.get_or_create_room("room-group-rec", title="그룹 복구 방", db_path=self.db_path)
+        real_msg_id = chat_db.add_message(
+            room_id="room-group-rec",
+            role="assistant",
+            text="",
+            db_path=self.db_path,
+        )
+        dummy_out = os.path.join(self.tmp_dir, "group-rec.jsonl")
+        with open(dummy_out, "w", encoding="utf-8") as f:
+            f.write(
+                '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"read_file","input":{"Path":"/tmp/x"}}]}}\n'
+            )
+
+        rec = {
+            "job_id": "job-group-rec-1",
+            "room_id": "room-group-rec",
+            "msg_id": real_msg_id,
+            "pid": None,
+            "out_file": dummy_out,
+            "err_file": None,
+            "started_at": time.time() - 10,
+            "session_id": "sess-group-rec",
+            "group_id": "grp-preserve-42",
+            "user_text": "그룹 보존 확인",
+        }
+        fake_output = {
+            "result": "정상 답변입니다.",
+            "session_id": "sess-group-rec",
+            "interrupted": False,
+        }
+
+        with patch.object(web_execution, "detached_pid_alive", return_value=False), \
+             patch.object(web_execution, "watch_agent", new_callable=AsyncMock, return_value=fake_output), \
+             patch.object(web_execution, "_sync_child_followup_to_parent", AsyncMock()):
+            await web_execution._recover_single_web_job("job-group-rec-1", rec)
+
+        msg_row = chat_db.get_message(real_msg_id, db_path=self.db_path)
+        self.assertEqual(msg_row["text"], "정상 답변입니다.")
+        self.assertEqual(len(msg_row["steps"]), 1)
+        self.assertEqual(msg_row["groupId"], "grp-preserve-42")
 
     async def test_detach_active_tasks_cancels_workers_and_watchers_cleanly(self):
         """detach_active_tasks 는 활성 워커와 감시 태스크를 중복 없이 취소하고 종료를 대기한다."""

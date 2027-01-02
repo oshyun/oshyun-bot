@@ -6,10 +6,11 @@ import asyncio
 import os
 import time
 import unittest
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import bot.core.chat_db as chat_db
 import bot.web.execution as web_execution
+import bot.web.runtime_state as runtime_state
 
 
 class TestZombieSessionReaper(unittest.IsolatedAsyncioTestCase):
@@ -191,6 +192,98 @@ class TestZombieSessionReaper(unittest.IsolatedAsyncioTestCase):
             update_preview=True,
         )
         self.assertIsInstance(mock_db.update_message.call_args.kwargs["created_at"], float)
+
+    async def test_reap_user_aborted_zombie_preserves_cancel_notice_without_error_broadcast(self) -> None:
+        """사용자가 취소한 세션이 회수될 때는 비정상 종료 오류 문구/에러 토스트 대신 취소 상태를 유지한다."""
+        fake_room_id = "test-room-user-aborted"
+        fake_pid = 77777777
+        mock_db = MagicMock()
+        mock_broadcast = AsyncMock()
+        mock_notify = AsyncMock()
+        mock_update_task = MagicMock()
+
+        web_execution._room_live_snapshots[fake_room_id] = {
+            "jobId": "job-user-aborted",
+            "roomId": fake_room_id,
+            "asstMsgId": 55,
+            "taskId": "mt-aborted-z1",
+            "pid": fake_pid,
+            "startTimestamp": time.time() - 30.0,
+            "startedAt": int((time.time() - 30.0) * 1000),
+            "feed": "취소 처리 중…",
+            "streamText": "",
+        }
+        web_execution._active_agent_pids[fake_room_id] = fake_pid
+        runtime_state.mark_job_cancelled("job-user-aborted", "user_cancel", room_key=fake_room_id)
+
+        with patch("bot.web.execution._get_mod_attr") as mock_attr, \
+             patch("bot.web.execution.detached_pid_alive", return_value=False), \
+             patch("bot.master.master_tasks.get_task", return_value={"id": "mt-aborted-z1", "status": "running"}), \
+             patch("bot.master.master_tasks.update_task", mock_update_task), \
+             patch("bot.web.execution._notify_master_agent", mock_notify):
+            def side_effect(name, fallback):
+                if name == "chat_db":
+                    return mock_db
+                if name == "broadcast_ws_json":
+                    return mock_broadcast
+                return fallback
+            mock_attr.side_effect = side_effect
+
+            reaped = await web_execution.reap_zombie_sessions()
+
+        self.assertIn(fake_room_id, reaped)
+        mock_db.update_message.assert_called_once()
+        updated_text = mock_db.update_message.call_args.kwargs.get("text", "")
+        self.assertEqual(updated_text, "🛑 사용자에 의해 실행이 중단되었습니다.")
+        self.assertNotIn("비정상 종료 감지", updated_text)
+
+        mock_update_task.assert_called_once()
+        self.assertEqual(mock_update_task.call_args.kwargs.get("status"), "cancelled")
+        mock_notify.assert_not_awaited()
+
+        broadcast_types = [c.args[0].get("type") for c in mock_broadcast.await_args_list]
+        self.assertNotIn("error", broadcast_types)
+        self.assertIn("active_runs", broadcast_types)
+
+    async def test_reap_inactive_timeout_formats_custom_minutes(self) -> None:
+        """사용자 정의 무응답 한계 시간이 하드코딩('15분')이 아닌 실제 분 단위로 표시된다."""
+        fake_room_id = "test-room-custom-timeout"
+        fake_pid = 24680
+        now = time.time()
+        start_ts = now - 400.0  # 400초 비활동
+
+        mock_db = MagicMock()
+        mock_kill = MagicMock()
+        web_execution._room_live_snapshots[fake_room_id] = {
+            "roomId": fake_room_id,
+            "asstMsgId": 88,
+            "pid": fake_pid,
+            "startTimestamp": start_ts,
+            "startedAt": int(start_ts * 1000),
+            "feed": "실행 중…",
+            "streamText": "",
+        }
+        web_execution._active_agent_pids[fake_room_id] = fake_pid
+
+        with patch("bot.web.execution._get_mod_attr") as mock_attr, \
+             patch("bot.web.execution.detached_pid_alive", return_value=True):
+            def side_effect(name, fallback):
+                if name == "chat_db":
+                    return mock_db
+                if name == "kill_job":
+                    return mock_kill
+                return fallback
+            mock_attr.side_effect = side_effect
+
+            reaped = await web_execution.reap_zombie_sessions(
+                max_inactive_seconds=300,
+                max_elapsed_seconds=3600,
+            )
+
+        self.assertIn(fake_room_id, reaped)
+        mock_kill.assert_called_once_with(fake_pid)
+        _, kwargs = mock_db.update_message.call_args
+        self.assertIn("5분 무응답 타임아웃", kwargs.get("text", ""))
 
 
 if __name__ == "__main__":
