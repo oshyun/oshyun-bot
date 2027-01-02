@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import ipaddress
 import json
 import re
@@ -48,6 +49,45 @@ from bot.web.room_queue import enqueue_room_turn
 from bot.web.speech import AVAILABLE_TTS_VOICES, DEFAULT_TTS_VOICE, VALID_TTS_MODES, VALID_TTS_VOICE_IDS
 
 
+def _parse_burn_started_at_ms(active_job: dict[str, Any] | None, lock_info: dict[str, Any] | None) -> int:
+    """활성 버닝 작업/락 메타데이터에서 시작 시각(ms)을 추출한다."""
+    raw_iso = str((active_job or {}).get("started_at") or (lock_info or {}).get("acquired_at_iso") or "").strip()
+    if raw_iso:
+        try:
+            dt = datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
+            return int(dt.timestamp() * 1000)
+        except ValueError:
+            pass
+    raw_ts = (lock_info or {}).get("acquired_at")
+    if isinstance(raw_ts, (int, float)) and raw_ts > 0:
+        return int(raw_ts * 1000)
+    return 0
+
+
+def _build_active_burn_payload() -> dict[str, Any] | None:
+    """실행 중인 토큰 버닝 백그라운드 작업(burn.lock/burn_state.json) 요약 페이로드를 반환한다."""
+    try:
+        from bot.scheduler import burn_runner
+
+        if not burn_runner.is_burn_running():
+            return None
+        active_job = burn_runner.get_active_burn_job() or {}
+        lock_info = burn_runner.get_burn_lock_status() or {}
+        return {
+            "id": str(active_job.get("id") or "burn-cli-loop"),
+            "title": str(active_job.get("title") or "토큰 버닝 자율 개선"),
+            "sessionId": str(active_job.get("session_id") or lock_info.get("session_id") or ""),
+            "status": "running",
+            "startedAt": _parse_burn_started_at_ms(active_job, lock_info),
+            "branchName": str(active_job.get("branch_name") or ""),
+            "pid": active_job.get("pid") or lock_info.get("pid"),
+            "isLocked": bool(lock_info.get("locked")),
+        }
+    except Exception as exc:
+        logger.debug("[system_handlers] activeBurnJob 조회 실패: %s", exc)
+        return None
+
+
 def build_status_payload() -> dict:
     """현재 에이전트·모델·세션·TTS 음성 목록 상태를 담은 단일 페이로드를 생성한다."""
     current_engine = _get_mod_attr("get_engine", get_engine)()
@@ -91,6 +131,7 @@ def build_status_payload() -> dict:
             {"id": "always", "label": "항상 낭독 (텍스트 및 음성 모두)"},
         ],
         "activeRuns": _get_mod_attr("build_active_runs_payload", build_active_runs_payload)(),
+        "activeBurnJob": _build_active_burn_payload(),
         "usage": _get_mod_attr("get_cached_agy_usage", get_cached_agy_usage)(allow_refresh=True),
         "agents": cur_agent_configs.list_agent_configs(),
         "orchestratorRoomIds": list(cur_agent_configs.get_orchestrator_room_ids()),

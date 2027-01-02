@@ -182,10 +182,17 @@ function updateTopbarRunningPill() {
   barEl.classList.add('is-visible');
 }
 
+function getActiveBurnJob() {
+  const job = (typeof serverStatus !== 'undefined' && serverStatus) ? serverStatus.activeBurnJob : null;
+  if (!job || typeof job !== 'object') return null;
+  if (job.status && job.status !== 'running') return null;
+  return job;
+}
+
 function _tickRunningTasksTimers() {
   if (typeof document === 'undefined') return;
   const entries = getRunningTaskEntries();
-  const hasAny = entries.length > 0;
+  const hasAny = entries.length > 0 || Boolean(getActiveBurnJob());
 
   document.querySelectorAll('[data-rt-timer-room]').forEach((el) => {
     const rid = el.getAttribute('data-rt-timer-room') || '';
@@ -207,7 +214,7 @@ function _tickRunningTasksTimers() {
 
 function ensureRunningTasksTimer() {
   const entries = getRunningTaskEntries();
-  if (entries.length > 0) {
+  if (entries.length > 0 || Boolean(getActiveBurnJob())) {
     if (!_rtTimerInterval && typeof setInterval === 'function') {
       _rtTimerInterval = setInterval(_tickRunningTasksTimers, 1000);
     }

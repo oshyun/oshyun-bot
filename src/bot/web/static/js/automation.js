@@ -4,6 +4,7 @@
   let scheduleNlMode = true;
   let cachedSchedules = [];
   let cachedModels = [];
+  let cachedBurnStatus = null;
   let editingScheduleId = null;
   let filterAgentId = '';
 
@@ -80,8 +81,13 @@
     if (!root) return;
     root.innerHTML = `<div id="auto-body" class="auto-empty">불러오는 중…</div>`;
     try {
-      const [data] = await Promise.all([apiJson('/api/schedules'), ensureModelsLoaded()]);
+      const [data, burnData] = await Promise.all([
+        apiJson('/api/schedules'),
+        apiJson('/api/burn/status').catch(() => null),
+        ensureModelsLoaded(),
+      ]);
       cachedSchedules = data.items || [];
+      cachedBurnStatus = burnData;
       renderSchedules(cachedSchedules);
     } catch (err) {
       const body = document.getElementById('auto-body');
@@ -187,6 +193,26 @@
     return `<div class="auto-agent-filter-bar" data-no-swipe role="tablist" aria-label="에이전트별 스케줄 필터">${allBtn}${agentBtns}</div>`;
   }
 
+  function renderActiveBurnBanner() {
+    if (!cachedBurnStatus || !cachedBurnStatus.isRunning) return '';
+    const job = cachedBurnStatus.activeJob || {};
+    const title = esc(job.title || '토큰 버닝 자율 개선');
+    const sessionId = esc(job.session_id || (cachedBurnStatus.lock && cachedBurnStatus.lock.session_id) || '');
+    const pid = job.pid || (cachedBurnStatus.lock && cachedBurnStatus.lock.pid) || '';
+    const weekly = cachedBurnStatus.weeklyPct != null ? `주간 잔여 ${cachedBurnStatus.weeklyPct}%` : '';
+    const meta = [sessionId ? `세션 ${sessionId}` : '', pid ? `PID ${pid}` : '', weekly].filter(Boolean).join(' · ');
+    return `
+      <div class="auto-card" style="margin-bottom: 12px; border-color: var(--selection-border, var(--accent)); background: var(--bg-card);">
+        <div class="auto-row auto-info">
+          <span class="auto-badge on">토큰 버닝 실행 중</span>
+          ${cachedBurnStatus.hoursLeftLabel ? `<span class="auto-mono">${esc(cachedBurnStatus.hoursLeftLabel)}</span>` : ''}
+        </div>
+        <div class="auto-title">${title}</div>
+        ${meta ? `<div class="auto-sub">${esc(meta)}</div>` : ''}
+      </div>
+    `;
+  }
+
   function renderSchedules(items) {
     const body = document.getElementById('auto-body');
     if (!body) return;
@@ -195,6 +221,7 @@
       ? items.filter(s => (String(s.targetAgent || '__core__').trim() || '__core__') === filterAgentId)
       : items;
     body.innerHTML = `
+      ${renderActiveBurnBanner()}
       <div class="auto-header">
         <span class="auto-title">스케줄 (${filtered.length}건${filterAgentId ? ` / 전체 ${items.length}건` : ''})</span>
         <span style="flex:1"></span>

@@ -78,6 +78,11 @@ function applyStatusPayload(data) {
   if (Array.isArray(data.activeRuns)) {
     applyActiveRunsSnapshot(data.activeRuns, true);
   }
+  if ('activeBurnJob' in data) {
+    if (typeof renderRoomList === 'function') renderRoomList();
+    if (typeof setAgentAvatarStatus === 'function') setAgentAvatarStatus('ok');
+    if (typeof syncRunningTasksUi === 'function') syncRunningTasksUi();
+  }
   if ('usage' in data) {
     updateAvatarUsageBadge(data.usage);
   }

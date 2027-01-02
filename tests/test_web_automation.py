@@ -213,6 +213,35 @@ class TestWebAutomationEndpoints(AioHTTPTestCase):
             self.assertIsNone(data["activeJob"])
             self.assertEqual(data["history"], [])
 
+    async def test_status_payload_includes_active_burn_job(self):
+        from bot.web import system_handlers
+
+        fake_job = {
+            "id": "auto-cb2d34",
+            "title": "실측 기반 자율 개선 #2",
+            "session_id": "burn-auto-cb2d34-20270102-1534",
+            "branch_name": "auto-burn-auto-cb2d34",
+            "pid": 12345,
+            "started_at": "2027-01-02T15:34:06.560649+09:00",
+        }
+        fake_lock = {"locked": True, "pid": 38575, "session_id": "burn-cli-loop", "acquired_at": 1798871882.0}
+        with patch("bot.scheduler.burn_runner.is_burn_running", return_value=True), \
+             patch("bot.scheduler.burn_runner.get_active_burn_job", return_value=fake_job), \
+             patch("bot.scheduler.burn_runner.get_burn_lock_status", return_value=fake_lock):
+            payload = system_handlers.build_status_payload()
+            burn = payload.get("activeBurnJob")
+            self.assertIsNotNone(burn)
+            self.assertEqual(burn["id"], "auto-cb2d34")
+            self.assertEqual(burn["title"], "실측 기반 자율 개선 #2")
+            self.assertEqual(burn["status"], "running")
+            self.assertEqual(burn["sessionId"], "burn-auto-cb2d34-20270102-1534")
+            self.assertTrue(burn["isLocked"])
+            self.assertGreater(burn["startedAt"], 0)
+
+        with patch("bot.scheduler.burn_runner.is_burn_running", return_value=False):
+            payload_idle = system_handlers.build_status_payload()
+            self.assertIsNone(payload_idle.get("activeBurnJob"))
+
 
 if __name__ == "__main__":
     unittest.main()

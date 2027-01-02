@@ -453,6 +453,8 @@ function renderMasterSubtaskTree(masterChildRooms) {
   const runningRooms = Array.isArray(masterChildRooms)
     ? masterChildRooms.filter(isRoomRunning).sort(compareRooms)
     : [];
+  const activeBurnJob = (typeof getActiveBurnJob === 'function') ? getActiveBurnJob() : null;
+  const totalRunningCount = runningRooms.length + (activeBurnJob ? 1 : 0);
   const peekEl = document.getElementById('sb-running-peek-list');
 
   // 실행 중 트레이가 DOM에 있으면 실행 중인 대화는 최상단 '실행 중' 영역에 즉시 노출하고 최근 목록과 중복 제거
@@ -460,15 +462,41 @@ function renderMasterSubtaskTree(masterChildRooms) {
     ? filteredRooms.filter(r => !isRoomRunning(r))
     : filteredRooms;
 
+  const burnItemHtml = activeBurnJob ? (() => {
+    const bTitle = escapeHtml(activeBurnJob.title || '토큰 버닝 자율 개선');
+    const bStartMs = Number(activeBurnJob.startedAt || 0);
+    const bElapsedHtml = (bStartMs > 0 && typeof formatTaskElapsed === 'function')
+      ? `<span class="sb-running-elapsed" data-rt-timer-room="__burn__" data-rt-start="${bStartMs}">${escapeHtml(formatTaskElapsed(bStartMs))}</span>`
+      : '';
+    const bSub = activeBurnJob.sessionId ? escapeHtml(activeBurnJob.sessionId) : '백그라운드 실행 중';
+    return `
+      <div class="room-item-wrap" data-burn-job-id="${escapeHtml(activeBurnJob.id || 'burn')}">
+        <div class="room-item sb-tree-row in-running-tray" onclick="if (typeof closeRoomDrawer === 'function') closeRoomDrawer({ skipHistoryBack: true }); if (typeof switchView === 'function') switchView('automation');" title="${bTitle} (${bSub})">
+          <div class="sb-tree-main">
+            <div class="sb-tree-row-top">
+              <span class="sb-tree-title">${bTitle}</span>
+              <span class="sb-tree-right">
+                <span class="rt-pulse-dot" role="status" aria-label="실행 중"></span>
+                ${bElapsedHtml}
+              </span>
+            </div>
+            <div class="sb-tree-meta"><span class="sb-inline-agent-tag" style="color:var(--accent-text);">토큰 버닝</span></div>
+          </div>
+        </div>
+      </div>
+    `;
+  })() : '';
+
   if (peekEl) {
-    if (runningRooms.length > 0) {
+    if (totalRunningCount > 0) {
       peekEl.innerHTML = `
         <div class="sb-running-header">
           <span class="sb-running-title"><span class="sb-live-pulse-dot" aria-hidden="true"></span>실행 중</span>
-          <span class="sb-running-count">${runningRooms.length}</span>
+          <span class="sb-running-count">${totalRunningCount}</span>
         </div>
         <div class="sb-running-items">
           ${runningRooms.map(r => renderRoomItemHtml(r, { inRunningTray: true })).join('')}
+          ${burnItemHtml}
         </div>
       `;
       peekEl.style.display = 'flex';
@@ -480,12 +508,12 @@ function renderMasterSubtaskTree(masterChildRooms) {
 
   const visibleRooms = [...listSourceRooms].sort(compareRooms).slice(0, 80);
   if (typeof applySidebarAuxHistoryUi === 'function') {
-    applySidebarAuxHistoryUi(runningRooms.length, listSourceRooms.length);
+    applySidebarAuxHistoryUi(totalRunningCount, listSourceRooms.length);
   }
 
   if (visibleRooms.length === 0) {
     const hasRunningInScope = Boolean(
-      peekEl && runningRooms.length > 0 &&
+      peekEl && totalRunningCount > 0 &&
       (activeFilter === '__all__' || runningRooms.some(r => resolveOwnerId(r) === activeFilter))
     );
     listEl.innerHTML = hasRunningInScope

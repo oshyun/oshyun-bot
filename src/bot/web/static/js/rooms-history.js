@@ -612,10 +612,15 @@ function setAgentAvatarStatus(state, snippet) {
     if (snippetEl) snippetEl.innerText = snippet || '재연결 중…';
     return;
   }
-  const runningCount = Object.values(roomLiveStates).filter(s => s && s.isRunning).length;
+  const activeBurnJob = (typeof getActiveBurnJob === 'function') ? getActiveBurnJob() : null;
+  const runningCount = Object.values(roomLiveStates).filter(s => s && s.isRunning).length + (activeBurnJob ? 1 : 0);
   if (runningCount > 0) {
     if (dot) dot.className = 'status-dot working';
-    if (snippetEl) snippetEl.innerText = `${runningCount}개 세션 실행 중`;
+    if (snippetEl) {
+      snippetEl.innerText = activeBurnJob && runningCount === 1
+        ? '토큰 버닝 실행 중'
+        : `${runningCount}개 세션 실행 중`;
+    }
   } else {
     if (dot) dot.className = 'status-dot idle';
     if (snippetEl) snippetEl.innerText = '대기 중';
