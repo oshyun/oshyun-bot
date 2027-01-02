@@ -72,22 +72,21 @@ class TestBurnTodo(unittest.TestCase):
 
 class TestBurnCondition(unittest.TestCase):
     def setUp(self):
+        from unittest.mock import patch
+
         self.test_dir = tempfile.mkdtemp()
         self.orig_burn_file = paths.BURN_TODO_FILE
         self.orig_burn_state_file = paths.BURN_STATE_FILE
         self.orig_runner_state_file = burn_runner.BURN_STATE_FILE
-        self._orig_env = {k: os.environ.pop(k, None) for k in ("BURN__ENABLED", "BURN_ENABLED")}
         paths.BURN_TODO_FILE = os.path.join(self.test_dir, "test_burn_todo.json")
         burn_todo.BURN_TODO_FILE = paths.BURN_TODO_FILE
         paths.BURN_STATE_FILE = os.path.join(self.test_dir, "test_burn_state.json")
         burn_runner.BURN_STATE_FILE = paths.BURN_STATE_FILE
+        self._env_patch = patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"})
+        self._env_patch.start()
 
     def tearDown(self):
-        for k, v in self._orig_env.items():
-            if v is not None:
-                os.environ[k] = v
-            else:
-                os.environ.pop(k, None)
+        self._env_patch.stop()
         paths.BURN_TODO_FILE = self.orig_burn_file
         burn_todo.BURN_TODO_FILE = self.orig_burn_file
         paths.BURN_STATE_FILE = self.orig_burn_state_file
@@ -103,10 +102,10 @@ class TestBurnCondition(unittest.TestCase):
         should_burn, reason, _ = evaluate_burn_condition(None, force=False)
         self.assertFalse(should_burn)
 
-    def test_burn_condition_matching(self):
-        now = datetime.datetime.now(datetime.timezone.utc)
-        # 3시간 뒤 리셋 (6시간 미만)
-        reset_time = (now + datetime.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def test_burn_condition_matching_anytime_when_pct_per_hour_ge_1(self):
+        now = datetime.datetime(2027, 1, 2, 14, 0, 0, tzinfo=datetime.timezone.utc)
+        # 24시간 뒤 리셋(새벽 아님/6시간 초과), 잔여 36% -> 1.5%/h >= 1.0%/h -> 발동
+        reset_time = (now + datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         mock_usage = {
             "command": {
@@ -120,14 +119,14 @@ class TestBurnCondition(unittest.TestCase):
                                     "id": "gemini-weekly",
                                     "name": "Weekly Limit Remaining",
                                     "window": "weekly",
-                                    "remaining_fraction": 0.50,  # 50% 남음
+                                    "remaining_fraction": 0.36,
                                     "reset_time": reset_time,
                                 },
                                 {
                                     "id": "gemini-5h",
                                     "name": "Five Hour Limit Remaining",
                                     "window": "5h",
-                                    "remaining_fraction": 0.80,  # 80% 남음
+                                    "remaining_fraction": 0.80,
                                 },
                             ],
                         }
@@ -136,15 +135,17 @@ class TestBurnCondition(unittest.TestCase):
             }
         }
 
-        should_burn, reason, meta = evaluate_burn_condition(mock_usage, force=False)
-        self.assertTrue(should_burn)
-        self.assertEqual(meta["weekly_pct"], 50)
-        self.assertAlmostEqual(meta["hours_left"], 3.0, delta=0.1)
+        should_burn, reason, meta = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
+        self.assertTrue(should_burn, reason)
+        self.assertEqual(meta["weekly_pct"], 36)
+        self.assertAlmostEqual(meta["hours_left"], 24.0, delta=0.05)
+        self.assertAlmostEqual(meta["pct_per_hour"], 1.5, delta=0.05)
+        self.assertEqual(meta["intensity"], "medium")
 
-    def test_burn_condition_not_matching_when_time_too_far(self):
-        now = datetime.datetime.now(datetime.timezone.utc)
-        # 12시간 뒤 리셋 (> 6시간)
-        reset_time = (now + datetime.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def test_burn_condition_not_matching_when_pct_per_hour_below_1(self):
+        now = datetime.datetime(2027, 1, 2, 14, 0, 0, tzinfo=datetime.timezone.utc)
+        # 50시간 뒤 리셋, 잔여 40% -> 0.80%/h < 1.0%/h -> 미발동
+        reset_time = (now + datetime.timedelta(hours=50)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         mock_usage = {
             "command": {
@@ -158,7 +159,7 @@ class TestBurnCondition(unittest.TestCase):
                                     "id": "gemini-weekly",
                                     "name": "Weekly Limit Remaining",
                                     "window": "weekly",
-                                    "remaining_fraction": 0.60,
+                                    "remaining_fraction": 0.40,
                                     "reset_time": reset_time,
                                 }
                             ],
@@ -168,13 +169,14 @@ class TestBurnCondition(unittest.TestCase):
             }
         }
 
-        should_burn, reason, _ = evaluate_burn_condition(mock_usage, force=False)
+        should_burn, reason, meta = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
         self.assertFalse(should_burn)
-        self.assertIn("6시간 이하", reason)
+        self.assertIn("1.0%/h", reason)
+        self.assertLess(meta["pct_per_hour"], 1.0)
 
-    def test_burn_condition_not_matching_when_quota_exhausted(self):
-        now = datetime.datetime.now(datetime.timezone.utc)
-        # 2시간 뒤 리셋이지만 잔여 쿼터 10% (< 30%)
+    def test_burn_condition_not_matching_when_below_safety_floor(self):
+        now = datetime.datetime(2027, 1, 2, 14, 0, 0, tzinfo=datetime.timezone.utc)
+        # 2시간 뒤 리셋(5%/h >= 1%/h)이지만 잔여 10% 이하 -> 0% 고갈 방지 안전 하한선으로 보류
         reset_time = (now + datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         mock_usage = {
@@ -199,9 +201,61 @@ class TestBurnCondition(unittest.TestCase):
             }
         }
 
-        should_burn, reason, _ = evaluate_burn_condition(mock_usage, force=False)
+        should_burn, reason, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
         self.assertFalse(should_burn)
-        self.assertIn("부족", reason)
+        self.assertIn("안전 하한선", reason)
+
+    def test_compute_burn_profile_scales_intensity_and_protects_zero(self):
+        # 잔여량 적음(18%) -> light (low effort, 15분)
+        p_light = burn_runner.compute_burn_profile(18, five_h_pct=80, pct_per_hour=2.0, supported_efforts=("low", "medium", "high"))
+        self.assertEqual(p_light["intensity"], "light")
+        self.assertEqual(p_light["effort"], "low")
+        self.assertEqual(p_light["timeout"], 900)
+
+        # 잔여량 중간(40%) -> medium (medium effort, 30분)
+        p_med = burn_runner.compute_burn_profile(40, five_h_pct=80, pct_per_hour=2.0, supported_efforts=("low", "medium", "high"))
+        self.assertEqual(p_med["intensity"], "medium")
+        self.assertEqual(p_med["effort"], "medium")
+        self.assertEqual(p_med["timeout"], 1800)
+
+        # 잔여량 충분(75%, 5h 80%, 3.5%/h) -> heavy (high effort, 60분)
+        p_heavy = burn_runner.compute_burn_profile(75, five_h_pct=80, pct_per_hour=3.5, supported_efforts=("low", "medium", "high"))
+        self.assertEqual(p_heavy["intensity"], "heavy")
+        self.assertEqual(p_heavy["effort"], "high")
+        self.assertEqual(p_heavy["timeout"], 3600)
+
+        # 주간 잔여 충분해도 5시간 한도 낮으면(25%) light로 자동 하향
+        p_5h_cap = burn_runner.compute_burn_profile(75, five_h_pct=25, pct_per_hour=3.5, supported_efforts=("low", "medium", "high"))
+        self.assertEqual(p_5h_cap["intensity"], "light")
+        self.assertEqual(p_5h_cap["effort"], "low")
+
+    def test_burn_cooldown_prevents_rapid_duplicate_run(self):
+        now = datetime.datetime(2027, 1, 2, 14, 0, 0, tzinfo=datetime.timezone.utc)
+        reset_time = (now + datetime.timedelta(hours=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        mock_usage = {
+            "command": {
+                "data": {
+                    "groups": [{
+                        "name": "Gemini Models",
+                        "buckets": [{
+                            "window": "weekly",
+                            "name": "Weekly Limit Remaining",
+                            "remaining_fraction": 0.40,
+                            "reset_time": reset_time,
+                        }],
+                    }]
+                }
+            }
+        }
+        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=20)).isoformat()})
+        ok, reason, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
+        self.assertFalse(ok)
+        self.assertIn("쿨다운", reason)
+
+        # 60분 경과 시 동일 주기여도 다시 실행 가능
+        burn_runner._save_burn_state({"last_run_at": (now - datetime.timedelta(minutes=60)).isoformat()})
+        ok2, reason2, _ = evaluate_burn_condition(mock_usage, force=False, now_utc=now)
+        self.assertTrue(ok2, reason2)
 
     def test_recover_stuck_tasks(self):
         import asyncio
@@ -324,11 +378,12 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
 
         state: dict = {}
-        with patch.object(burn_runner, "_get_burn_state", lambda: dict(state)), \
+        with patch.dict("os.environ", {"BURN__ENABLED": "1", "BURN_ENABLED": "1"}), \
+             patch.object(burn_runner, "_get_burn_state", lambda: dict(state)), \
              patch.object(burn_runner, "_save_burn_state", lambda s: state.update(s)), \
              patch.object(burn_runner, "start_burn_drain", return_value=True) as start:
             past = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=1)).isoformat()
-            burn_runner.schedule_burn_drain(past, model="gemini-4-neon", floor_pct=2)
+            burn_runner.schedule_burn_drain(past, model="gemini-4-neon", floor_pct=10)
             self.assertTrue(await burn_runner.maybe_start_scheduled_drain(bot=None, chat_id=0, send_to_chat=AsyncMock()))
             self.assertFalse(await burn_runner.maybe_start_scheduled_drain(bot=None, chat_id=0, send_to_chat=AsyncMock()))
             self.assertEqual(start.call_count, 1)
@@ -361,13 +416,15 @@ class TestBurnDrainAndDisabled(unittest.IsolatedAsyncioTestCase):
 class TestTokenBurnSkill(unittest.TestCase):
     def setUp(self):
         import importlib.util
+        from unittest.mock import patch
         import bot.core.schedules as schedules
 
         self._schedules = schedules
         self.test_dir = tempfile.mkdtemp()
         self.orig_sched_file = schedules.SCHEDULES_FILE
-        self._orig_env = {k: os.environ.pop(k, None) for k in ("BURN__ENABLED", "BURN_ENABLED")}
         schedules.SCHEDULES_FILE = os.path.join(self.test_dir, "schedules.json")
+        self._env_patch = patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"})
+        self._env_patch.start()
         skill_path = os.path.join(
             os.getenv("AGENT_WORKDIR", "/Users/user/obsidian/oshyun"),
             "_agents/skills/token-burn/scripts/burn_check_and_run.py",
@@ -379,11 +436,7 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.skill = mod
 
     def tearDown(self):
-        for k, v in self._orig_env.items():
-            if v is not None:
-                os.environ[k] = v
-            else:
-                os.environ.pop(k, None)
+        self._env_patch.stop()
         self._schedules.SCHEDULES_FILE = self.orig_sched_file
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
@@ -406,24 +459,29 @@ class TestTokenBurnSkill(unittest.TestCase):
                 "Five Hour Limit Remaining": {"pct": 90.0, "window": "5h"},
             }}
 
-        ok, reason, _ = self.skill.evaluate_cached_condition(_q(80.0, "2026-11-18T22:00:00Z"), burn_state_file=state_file, now_utc=now)
+        # 50시간 남음, 잔여 40% -> 0.8%/h < 1.0%/h -> 미달
+        ok, reason, _ = self.skill.evaluate_cached_condition(_q(40.0, "2026-11-20T14:00:00Z"), burn_state_file=state_file, now_utc=now)
         self.assertFalse(ok)
-        self.assertIn("6시간 미만", reason)
+        self.assertIn("1.0%/h", reason)
 
-        ok, reason, _ = self.skill.evaluate_cached_condition(_q(20.0, "2026-11-18T15:00:00Z"), burn_state_file=state_file, now_utc=now)
+        # 3시간 남음(3.3%/h)이지만 잔여 10% 이하 -> 안전 하한선으로 보류
+        ok, reason, _ = self.skill.evaluate_cached_condition(_q(10.0, "2026-11-18T15:00:00Z"), burn_state_file=state_file, now_utc=now)
         self.assertFalse(ok)
-        self.assertIn("부족", reason)
+        self.assertIn("안전 하한선", reason)
 
-        quota_ok = _q(55.0, "2026-11-18T15:00:00Z")
+        # 20시간 남음, 잔여 55% -> 2.75%/h >= 1.0%/h -> 충족(medium)
+        quota_ok = _q(55.0, "2026-11-19T08:00:00Z")
         ok, _, meta = self.skill.evaluate_cached_condition(quota_ok, burn_state_file=state_file, now_utc=now)
         self.assertTrue(ok)
         self.assertEqual(meta["weekly_pct"], 55.0)
+        self.assertEqual(meta["intensity"], "medium")
 
+        # 쿨다운 내 재실행 차단
         with open(state_file, "w", encoding="utf-8") as f:
-            json.dump({"last_burned_cycle": "2026-11-18T15:00:00Z"}, f)
+            json.dump({"last_run_at": (now - datetime.timedelta(minutes=15)).isoformat()}, f)
         ok, reason, _ = self.skill.evaluate_cached_condition(quota_ok, burn_state_file=state_file, now_utc=now)
         self.assertFalse(ok)
-        self.assertIn("이미 버닝", reason)
+        self.assertIn("쿨다운", reason)
 
         ok, _, _ = self.skill.evaluate_cached_condition(None, burn_state_file=state_file, force=True, now_utc=now)
         self.assertTrue(ok)

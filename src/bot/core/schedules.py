@@ -106,7 +106,7 @@ def ensure_default_burn_schedule() -> dict | None:
         "chat_id": 0,
         "cron": "0 * * * *",
         "prompt": "토큰 버닝 점검 및 실행",
-        "description": "🔥 자동 토큰 버닝 (매시 정각 조건 점검)",
+        "description": "🔥 자동 토큰 버닝 (매시 정각 · 시간당 잔여 1%↑ 자동 강도 조절)",
         "enabled": True,
         "created": datetime.now().astimezone().isoformat(timespec="seconds"),
     }

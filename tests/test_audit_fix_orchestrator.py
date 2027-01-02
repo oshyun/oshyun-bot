@@ -393,7 +393,7 @@ class TestItem12BurnResetTimeAndItem13RecentReported(unittest.TestCase):
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         target_dt = (now_utc + datetime.timedelta(hours=3)).replace(second=15, microsecond=0)
         reset_z = target_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        same_min_offset = target_dt.replace(second=45).isoformat()
+        recent_run_iso = (now_utc - datetime.timedelta(minutes=10)).isoformat()
         usage = {
             "command": {
                 "data": {
@@ -408,10 +408,10 @@ class TestItem12BurnResetTimeAndItem13RecentReported(unittest.TestCase):
                 }
             }
         }
-        with patch.object(burn_runner, "_get_burn_state", return_value={"last_burned_cycle": same_min_offset}):
+        with patch.object(burn_runner, "_get_burn_state", return_value={"last_run_at": recent_run_iso}):
             ok, reason, _ = burn_runner.evaluate_burn_condition(usage)
         self.assertFalse(ok)
-        self.assertIn("이미 버닝을 완료", reason)
+        self.assertIn("쿨다운", reason)
 
     def test_recent_reported_distinguishes_different_content(self):
         agent_reporting._recent_reported_rooms.clear()

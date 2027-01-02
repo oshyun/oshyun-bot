@@ -1,7 +1,8 @@
 """burn_runner — 주간 잔여 쿼터 토큰 버닝 개선 실행기.
 
-주간 리셋 6시간 미만 & 잔여 쿼터 30% 이상일 때, 또는 사용자의 수동 트리거(/burn run) 시
-burn_todo 에 등록된 개선 작업을 격리된 Git 워크트리에서 실행하고 결과를 웹 채팅으로 보고한다.
+다음 주간 리셋 시각 기준 남은 시간당 평균 주간 토큰이 1.0%/h 이상이고 안전 하한선(>10%)을
+초과할 때(또는 수동 트리거 시) 남은 토큰량에 맞춰 작업 강도(light/medium/heavy)를
+자동 조절해 격리된 Git 워크트리에서 개선 작업을 실행하고 결과를 웹 채팅으로 보고한다.
 """
 
 from __future__ import annotations
@@ -22,6 +23,147 @@ logger = logging.getLogger("oshyun-bot.burn_runner")
 
 # 토큰 버닝 기본 제한시간: 1시간 (3600초)
 DEFAULT_BURN_TIMEOUT = int(os.getenv("BURN_TIMEOUT", "3600"))
+
+# 트리거 및 0% 고갈 방지 안전 기준
+MIN_WEEKLY_PCT_PER_HOUR = float(os.getenv("BURN_MIN_PCT_PER_HOUR", "1.0"))
+WEEKLY_SAFETY_FLOOR_PCT = int(os.getenv("BURN_WEEKLY_SAFETY_FLOOR_PCT", "10"))
+FIVE_HOUR_SAFETY_FLOOR_PCT = int(os.getenv("BURN_5H_SAFETY_FLOOR_PCT", "15"))
+BURN_COOLDOWN_SECONDS = int(os.getenv("BURN_COOLDOWN_SECONDS", "3000"))
+
+_INTENSITY_CONFIG: dict[str, dict[str, Any]] = {
+    "light": {
+        "label": "경량(안전)",
+        "timeout": 900,
+        "effort_rank": "low",
+        "scope_directive": (
+            "잔여 주간 쿼터 보호를 위한 경량(light) 모드입니다. "
+            "단일 파일·소규모 범위의 저위험 개선(미사용 코드 정리, 작은 테스트 보강, 문서/주석 보완 등) "
+            "1건만 빠르게 완료·검증·커밋하고 즉시 종료하세요. 대규모 탐색이나 광범위한 리팩토링은 금지합니다."
+        ),
+    },
+    "medium": {
+        "label": "표준(균형)",
+        "timeout": 1800,
+        "effort_rank": "medium",
+        "scope_directive": (
+            "잔여 주간 쿼터 균형을 고려한 표준(medium) 모드입니다. "
+            "1~3개 파일 범위의 중간 규모 개선(단위 테스트 보강, 함수 분리, 예외 처리 개선 등)을 수행하고 "
+            "검증 후 커밋하세요. 불필요한 전체 코드베이스 전수 탐색은 지양하세요."
+        ),
+    },
+    "heavy": {
+        "label": "심층(고강도)",
+        "timeout": DEFAULT_BURN_TIMEOUT,
+        "effort_rank": "high",
+        "scope_directive": (
+            "주간 잔여 쿼터가 충분한 심층(heavy) 모드입니다. "
+            "구조적 리팩토링, 테스트 커버리지 확충, 정적 감사 등 심층 개선을 수행하고 전체 검증 후 커밋하세요."
+        ),
+    },
+}
+
+
+def _pick_effort_for_rank(supported_efforts: tuple[str, ...] | list[str], rank: str) -> str:
+    """엔진/모델이 지원하는 effort 목록에서 등급(low/medium/high)에 맞는 값을 선택한다."""
+    if not supported_efforts:
+        return rank
+    effs = list(supported_efforts)
+    if rank in effs:
+        return rank
+    if rank == "low":
+        return effs[0]
+    if rank == "medium":
+        return effs[len(effs) // 2]
+    return effs[-1]
+
+
+def compute_burn_profile(
+    weekly_pct: float | int | None,
+    *,
+    five_h_pct: float | int | None = None,
+    pct_per_hour: float | None = None,
+    supported_efforts: tuple[str, ...] | list[str] | None = None,
+    default_timeout: int = DEFAULT_BURN_TIMEOUT,
+) -> dict[str, Any]:
+    """남은 주간/5시간 쿼터와 시간당 잔여율을 바탕으로 0% 고갈을 방지하는 작업 강도 프로필을 산출한다."""
+    if weekly_pct is None:
+        tier = "light"
+    else:
+        w = float(weekly_pct)
+        f5 = float(five_h_pct) if five_h_pct is not None else 100.0
+        pph = float(pct_per_hour) if pct_per_hour is not None else 2.0
+
+        if w <= WEEKLY_SAFETY_FLOOR_PCT + 15 or f5 < 35.0 or pph < 1.5:
+            tier = "light"
+        elif w <= WEEKLY_SAFETY_FLOOR_PCT + 40 or f5 < 60.0 or pph < 3.0:
+            tier = "medium"
+        else:
+            tier = "heavy"
+
+    cfg = _INTENSITY_CONFIG[tier]
+    eff_list = list(supported_efforts) if supported_efforts else []
+    effort = _pick_effort_for_rank(eff_list, cfg["effort_rank"])
+    base_timeout = int(cfg["timeout"])
+    timeout = min(int(default_timeout), base_timeout) if default_timeout > 0 else base_timeout
+    return {
+        "intensity": tier,
+        "label": cfg["label"],
+        "effort": effort,
+        "timeout": timeout,
+        "scope_directive": cfg["scope_directive"],
+        "safety_floor_pct": WEEKLY_SAFETY_FLOOR_PCT,
+    }
+
+
+def _extract_quota_snapshot(
+    usage_data: dict[str, Any] | None,
+    *,
+    now_utc: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """AGY 사용량 데이터에서 대상 그룹의 주간/5시간 잔여율과 리셋 남은 시간을 추출한다."""
+    if not usage_data:
+        return {}
+    groups = usage_data.get("command", {}).get("data", {}).get("groups", [])
+    if not groups:
+        return {}
+
+    target_group = next((g for g in groups if "gemini" in g.get("name", "").lower()), None) or groups[0]
+    weekly_bucket = None
+    five_hour_bucket = None
+    for b in target_group.get("buckets", []):
+        w = str(b.get("window", "")).lower()
+        b_name = str(b.get("name", "")).lower()
+        if "weekly" in w or "weekly" in b_name:
+            weekly_bucket = b
+        elif ("5h" in w or "five hour" in b_name) and not b.get("disabled"):
+            five_hour_bucket = b
+
+    snap: dict[str, Any] = {"group_name": target_group.get("name")}
+    if weekly_bucket:
+        frac = weekly_bucket.get("remaining_fraction")
+        if frac is not None:
+            snap["weekly_pct"] = int(round(float(frac) * 100))
+        reset_raw = weekly_bucket.get("reset_time")
+        if reset_raw:
+            snap["reset_time"] = reset_raw
+            try:
+                reset_dt = datetime.datetime.fromisoformat(str(reset_raw).replace("Z", "+00:00"))
+                if reset_dt.tzinfo is None:
+                    reset_dt = reset_dt.replace(tzinfo=datetime.timezone.utc)
+                now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+                diff_sec = (reset_dt - now).total_seconds()
+                snap["diff_sec"] = diff_sec
+                snap["hours_left"] = diff_sec / 3600.0
+                if diff_sec > 0 and "weekly_pct" in snap:
+                    snap["pct_per_hour"] = round(snap["weekly_pct"] / snap["hours_left"], 2)
+            except Exception as exc:
+                snap["reset_parse_error"] = str(exc)
+
+    if five_hour_bucket:
+        frac5 = five_hour_bucket.get("remaining_fraction")
+        if frac5 is not None:
+            snap["5h_pct"] = int(round(float(frac5) * 100))
+    return snap
 
 
 def _get_burn_state() -> dict[str, Any]:
@@ -50,9 +192,17 @@ def is_burn_enabled() -> bool:
 
 
 def evaluate_burn_condition(
-    usage_data: dict[str, Any] | None, *, force: bool = False
+    usage_data: dict[str, Any] | None,
+    *,
+    force: bool = False,
+    now_utc: datetime.datetime | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
     """AGY 쿼터 상태를 분석하여 토큰 버닝 실행 조건 충족 여부를 판정한다.
+
+    트리거 기준:
+    1) 다음 주간 리셋 시각까지 남은 시간당 평균 주간 토큰 >= 1.0%/h (새벽 시간대 제한 없음)
+    2) 주간 잔여 쿼터 > 안전 하한선(10%) 및 5시간 한도 >= 15% (0% 고갈 방지)
+    3) 진행 중인 버닝 작업이 없고 직전 실행 쿨다운 경과
 
     반환값: (should_burn, reason, meta)
     """
@@ -65,112 +215,97 @@ def evaluate_burn_condition(
     if not usage_data:
         return False, "AGY 사용량 데이터가 없습니다.", {}
 
-    data = usage_data.get("command", {}).get("data", {})
-    groups = data.get("groups", [])
-    if not groups:
+    snap = _extract_quota_snapshot(usage_data, now_utc=now_utc)
+    if not snap:
         return False, "쿼터 그룹 정보를 찾을 수 없습니다.", {}
 
-    now_utc = datetime.datetime.now(datetime.timezone.utc)
-    state = _get_burn_state()
-    last_burned_cycle = state.get("last_burned_cycle")
-
-    # 대상 그룹 탐색 (Gemini Models 우선, 없으면 첫 번째 활성 그룹)
-    target_group = None
-    for g in groups:
-        if "gemini" in g.get("name", "").lower():
-            target_group = g
-            break
-    if not target_group and groups:
-        target_group = groups[0]
-
-    buckets = target_group.get("buckets", [])
-    weekly_bucket = None
-    five_hour_bucket = None
-    for b in buckets:
-        w = b.get("window", "").lower()
-        b_name = b.get("name", "").lower()
-        if "weekly" in w or "weekly" in b_name:
-            weekly_bucket = b
-        elif "5h" in w or "five hour" in b_name:
-            five_hour_bucket = b
-
-    if not weekly_bucket:
+    if "weekly_pct" not in snap:
         return False, "주간 한도 버킷을 찾을 수 없습니다.", {}
 
-    reset_raw = weekly_bucket.get("reset_time")
-    weekly_frac = weekly_bucket.get("remaining_fraction", 0.0)
-    weekly_pct = int(round(weekly_frac * 100))
-
+    reset_raw = snap.get("reset_time")
     if not reset_raw:
         return False, "리셋 시간 정보가 없습니다.", {}
 
-    try:
-        reset_dt = datetime.datetime.fromisoformat(reset_raw.replace("Z", "+00:00"))
-    except Exception as exc:
-        return False, f"리셋 시간 파싱 실패: {exc}", {}
+    if "reset_parse_error" in snap:
+        return False, f"리셋 시간 파싱 실패: {snap['reset_parse_error']}", {}
 
-    diff_sec = (reset_dt - now_utc).total_seconds()
-    hours_left = diff_sec / 3600.0
+    weekly_pct: int = snap["weekly_pct"]
+    diff_sec: float = snap["diff_sec"]
+    hours_left: float = snap["hours_left"]
+    five_h_pct: int | None = snap.get("5h_pct")
 
-    meta = {
-        "group_name": target_group.get("name"),
+    meta: dict[str, Any] = {
+        "group_name": snap.get("group_name"),
         "weekly_pct": weekly_pct,
         "hours_left": hours_left,
         "reset_time": reset_raw,
     }
+    if five_h_pct is not None:
+        meta["5h_pct"] = five_h_pct
 
-    # 1. 리셋 시간 검사: 0 < 남은시간 <= 6시간
+    # 1. 리셋 시간 검사
     if diff_sec <= 0:
         return False, "이미 리셋 시각이 지났습니다.", meta
-    if hours_left > 6.0:
+
+    pct_per_hour = weekly_pct / hours_left
+    meta["pct_per_hour"] = round(pct_per_hour, 2)
+
+    # 2. 주간 잔여 안전 하한선 검사 (0% 고갈 방지)
+    if weekly_pct <= WEEKLY_SAFETY_FLOOR_PCT:
         return (
             False,
-            f"리셋까지 {hours_left:.1f}시간 남아있습니다 (6시간 이하일 때 발동).",
+            f"주간 잔여 쿼터가 {weekly_pct}%로 안전 하한선({WEEKLY_SAFETY_FLOOR_PCT}%) 이하라 0% 고갈 방지를 위해 보류합니다.",
             meta,
         )
 
-    # 2. 주간 잔여 쿼터 검사: >= 30%
-    if weekly_pct < 30:
+    # 3. 남은 시간당 평균 주간 토큰 검사 (>= 1.0%/h)
+    if pct_per_hour < MIN_WEEKLY_PCT_PER_HOUR:
         return (
             False,
-            f"주간 잔여 쿼터가 {weekly_pct}% 로 부족합니다 (최소 30% 필요).",
+            f"남은 시간당 평균 주간 토큰이 {pct_per_hour:.2f}%/h (잔여 {weekly_pct}% / {hours_left:.1f}h)로 기준({MIN_WEEKLY_PCT_PER_HOUR:.1f}%/h 이상) 미만입니다.",
             meta,
         )
 
-    # 3. 5시간 한도 버퍼 검사 (있을 경우 최소 15% 이상 확보)
-    if five_hour_bucket and not five_hour_bucket.get("disabled"):
-        five_h_frac = five_hour_bucket.get("remaining_fraction", 1.0)
-        five_h_pct = int(round(five_h_frac * 100))
-        meta["5h_pct"] = five_h_pct
-        if five_h_pct < 15:
-            return (
-                False,
-                f"5시간 한도 잔여율이 {five_h_pct}% 로 부족하여 봇 기본 동작을 위해 보류합니다.",
-                meta,
-            )
+    # 4. 5시간 한도 버퍼 검사 (최소 15% 이상 확보)
+    if five_h_pct is not None and five_h_pct < FIVE_HOUR_SAFETY_FLOOR_PCT:
+        return (
+            False,
+            f"5시간 한도 잔여율이 {five_h_pct}%로 부족하여 봇 기본 동작을 위해 보류합니다.",
+            meta,
+        )
 
-    # 4. 동일 리셋 주기 중복 실행 방지 (UTC 분 단위 정규화 비교)
-    def _norm_reset_minute(raw_ts: str | None) -> int | None:
-        if not raw_ts:
-            return None
+    # 5. 진행 중 작업 및 쿨다운 검사 (24시간 상시 운영 시 중복 실행 방지)
+    if any(t.get("status") == "running" for t in burn_todo.list_all()):
+        return False, "이미 실행 중인 토큰 버닝 작업이 있습니다.", meta
+
+    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    state = _get_burn_state()
+    last_run_raw = state.get("last_run_at")
+    if last_run_raw and BURN_COOLDOWN_SECONDS > 0:
         try:
-            dt = datetime.datetime.fromisoformat(str(raw_ts).strip().replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=datetime.timezone.utc)
-            return int(dt.astimezone(datetime.timezone.utc).timestamp() // 60)
+            last_dt = datetime.datetime.fromisoformat(str(last_run_raw).strip().replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=datetime.timezone.utc)
+            elapsed = (now - last_dt.astimezone(datetime.timezone.utc)).total_seconds()
+            if 0 <= elapsed < BURN_COOLDOWN_SECONDS:
+                remain_min = max(1, int((BURN_COOLDOWN_SECONDS - elapsed + 59) // 60))
+                return False, f"직전 버닝 실행 후 쿨다운 중입니다 (약 {remain_min}분 후 재점검).", meta
         except Exception:
-            return None
+            pass
 
-    last_min = _norm_reset_minute(last_burned_cycle)
-    curr_min = _norm_reset_minute(reset_raw)
-    if (last_min is not None and curr_min is not None and last_min == curr_min) or (
-        last_burned_cycle and last_burned_cycle == reset_raw
-    ):
-        return False, f"이번 리셋 주기({reset_raw})에는 이미 버닝을 완료했습니다.", meta
+    profile = compute_burn_profile(
+        weekly_pct,
+        five_h_pct=five_h_pct,
+        pct_per_hour=pct_per_hour,
+    )
+    meta["intensity"] = profile["intensity"]
+    meta["intensity_label"] = profile["label"]
+    meta["recommended_effort"] = profile["effort"]
+    meta["recommended_timeout"] = profile["timeout"]
 
     return (
         True,
-        f"리셋까지 {hours_left:.1f}시간 남음, 주간 잔여 쿼터 {weekly_pct}% 로 버닝 조건 충족!",
+        f"남은 시간당 평균 {pct_per_hour:.2f}%/h (잔여 {weekly_pct}% / {hours_left:.1f}h) · 강도 {profile['label']} 조건 충족!",
         meta,
     )
 
@@ -330,6 +465,7 @@ async def execute_burn_task(
     model: str | None = None,
     vault_log=None,
     timeout: int = DEFAULT_BURN_TIMEOUT,
+    force: bool = False,
 ) -> dict[str, Any]:
     """선정된 개선 작업을 분리 세션(spawn_agent)으로 실행하고 세션/PID 기록 후 결과를 보고한다."""
     task_id = task["id"]
@@ -341,14 +477,35 @@ async def execute_burn_task(
     timestamp_slug = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     session_id = f"burn-{task_id}-{timestamp_slug}"
 
-    # 버닝에서는 모델/엔진이 지원하는 가장 높은 effort(max 또는 high)를 적용하여 심층 사고 및 토큰 소비 극대화
+    # 시작 전 주간/5시간 쿼터 잔여율 측정 및 작업 강도 자동 조절
+    init_usage_data, _ = await get_agy_usage_data()
+    snap = _extract_quota_snapshot(init_usage_data)
+    initial_weekly_pct = snap.get("weekly_pct")
+    if initial_weekly_pct is None:
+        initial_weekly_pct = _extract_weekly_pct(init_usage_data)
+    initial_5h_pct = snap.get("5h_pct")
+    pct_per_hour = snap.get("pct_per_hour")
+
+    # 0% 고갈 방지 안전 가드 (강제 실행이 아닐 때 안전 하한선 이하면 즉시 중단)
+    if not force and initial_weekly_pct is not None and initial_weekly_pct <= WEEKLY_SAFETY_FLOOR_PCT:
+        msg = (
+            f"🛡️ **[토큰 버닝 안전 중단]** 주간 잔여 쿼터({initial_weekly_pct}%)가 "
+            f"안전 하한선({WEEKLY_SAFETY_FLOOR_PCT}%) 이하라 0% 고갈 방지를 위해 실행을 중단했습니다."
+        )
+        await send_to_chat(bot, chat_id, msg)
+        return {"status": "skipped", "reason": "weekly_safety_floor", "weekly_pct": initial_weekly_pct}
+
     cur_engine = get_engine()
     supported_efforts = get_supported_efforts(cur_engine, effective_model)
-    effective_effort = supported_efforts[-1] if supported_efforts else "max"
-
-    # 시작 전 주간 쿼터 잔여율 측정
-    init_usage_data, _ = await get_agy_usage_data()
-    initial_weekly_pct = _extract_weekly_pct(init_usage_data)
+    profile = compute_burn_profile(
+        initial_weekly_pct,
+        five_h_pct=initial_5h_pct,
+        pct_per_hour=pct_per_hour,
+        supported_efforts=supported_efforts,
+        default_timeout=timeout,
+    )
+    effective_effort = profile["effort"]
+    effective_timeout = profile["timeout"]
 
     wt_path = None
     branch_name = None
@@ -385,11 +542,18 @@ async def execute_burn_task(
             )
             return {"status": "failed", "error": err_msg}
 
-    # 2. 에이전트 프롬프트 구성
+    # 2. 에이전트 프롬프트 구성 (남은 토큰량 기반 난이도·범위 안전 지침 주입)
+    quota_note = (
+        f"현재 주간 잔여 쿼터: {initial_weekly_pct}% (안전 하한 {WEEKLY_SAFETY_FLOOR_PCT}%, 0% 고갈 금지)"
+        if initial_weekly_pct is not None
+        else f"안전 하한 {WEEKLY_SAFETY_FLOOR_PCT}% 준수 (0% 고갈 금지)"
+    )
     wrapped_prompt = (
-        f"[토큰 버닝 자동 개선 지침]\n"
-        f"당신은 프로젝트를 심층적으로 점검하고 개선하는 시니어 엔지니어링 에이전트입니다.\n"
+        f"[토큰 버닝 자동 개선 지침 — 강도: {profile['label']}]\n"
+        f"당신은 프로젝트를 점검하고 개선하는 시니어 엔지니어링 에이전트입니다.\n"
         f"현재 작업 디렉토리: {target_workdir}\n"
+        f"{quota_note}\n"
+        f"[강도·범위 가드레일] {profile['scope_directive']}\n"
     )
     if workdir_type == "repo":
         wrapped_prompt += (
@@ -428,19 +592,27 @@ async def execute_burn_task(
         last_run=timestamp_slug,
     )
 
-    # 4. 사용자 알림: 버닝 작업 시작 (세션 ID 명시)
+    # 4. 사용자 알림: 버닝 작업 시작 (세션 ID 및 자동 강도 명시)
+    quota_line = (
+        f"• **잔여 쿼터**: 주간 {initial_weekly_pct}%"
+        + (f" ({pct_per_hour:.2f}%/h)" if pct_per_hour is not None else "")
+        + f" · 안전 하한 {WEEKLY_SAFETY_FLOOR_PCT}%\n"
+        if initial_weekly_pct is not None
+        else ""
+    )
     start_msg = (
         f"🔥 **[토큰 버닝] 프로젝트 개선 작업 시작**\n\n"
         f"• **과제**: {title}\n"
         f"• **세션 ID**: `{session_id}` (PID: `{proc.pid}`)\n"
         f"• **작업공간**: `{'Git 워크트리 (' + (branch_name or '') + ')' if workdir_type == 'repo' else 'Obsidian 볼트'}`\n"
-        f"• **적용 모델**: `{effective_model}` (에포트: **{effective_effort.upper()}** - 최대 사고 모드)\n"
-        f"• **제한 시간**: {timeout // 60}분 ({timeout}초)\n"
-        f"• 백그라운드에서 심층 개선을 수행합니다..."
+        f"{quota_line}"
+        f"• **적용 모델/강도**: `{effective_model}` · **{profile['label']}** (에포트: **{effective_effort.upper()}**)\n"
+        f"• **제한 시간**: {effective_timeout // 60}분 ({effective_timeout}초)\n"
+        f"• 백그라운드에서 개선을 수행합니다..."
     )
     await send_to_chat(bot, chat_id, start_msg)
     if vault_log:
-        vault_log("🔥 토큰버닝 시작", f"{title} (세션: {session_id}, PID: {proc.pid}) [{effective_effort}]")
+        vault_log("🔥 토큰버닝 시작", f"{title} (세션: {session_id}, PID: {proc.pid}) [{profile['intensity']}/{effective_effort}]")
 
     # 5. watch_agent 로 출력 파일 tail 및 결과 도출
     run_res = None
@@ -450,7 +622,7 @@ async def execute_burn_task(
             out_file,
             pid=proc.pid,
             start_ts=time.time(),
-            timeout=timeout,
+            timeout=effective_timeout,
             err_file=err_file,
             proc=proc,
         )
@@ -516,10 +688,11 @@ async def run_auto_burn_pipeline(
             )
         return False
 
-    # 리셋 주기 락 저장 (force 가 아닐 때만 주기 락 갱신)
-    if not force and meta.get("reset_time"):
+    # 최근 실행 시각 갱신 (force 가 아닐 때만 쿨다운 상태 기록)
+    if not force:
         state = _get_burn_state()
-        state["last_burned_cycle"] = meta["reset_time"]
+        if meta.get("reset_time"):
+            state["last_burned_cycle"] = meta["reset_time"]
         state["last_run_at"] = datetime.datetime.now().astimezone().isoformat()
         _save_burn_state(state)
 
@@ -531,6 +704,7 @@ async def run_auto_burn_pipeline(
             chat_id=chat_id,
             send_to_chat=send_to_chat,
             vault_log=vault_log,
+            force=force,
         )
     )
     return True
@@ -724,10 +898,11 @@ async def recover_stuck_burn_tasks(
 # ─── 드레인 모드: 주간 잔여 쿼터가 floor 이하가 될 때까지 개선 작업을 연속 실행 ───
 
 DRAIN_MODEL_DEFAULT = "gemini-4-neon"
-DRAIN_FLOOR_PCT = 2
+DRAIN_FLOOR_PCT = WEEKLY_SAFETY_FLOOR_PCT
+DRAIN_MIN_FLOOR_PCT = 5
 DRAIN_MAX_ITERATIONS = 200
 DRAIN_MAX_FAILURES = 3
-DRAIN_5H_MIN_PCT = 5
+DRAIN_5H_MIN_PCT = 15
 DRAIN_WAIT_SEC = 600
 DRAIN_MAX_WAITS = 60
 
@@ -779,7 +954,7 @@ async def run_burn_drain(
     반환값: 종료 사유 문자열.
     """
     eff_model = model or DRAIN_MODEL_DEFAULT
-    floor = max(0, min(50, int(floor_pct)))
+    floor = max(DRAIN_MIN_FLOOR_PCT, min(50, int(floor_pct)))
     now_iso = lambda: datetime.datetime.now().astimezone().isoformat(timespec="seconds")  # noqa: E731
     _mark_drain(
         active=True, started_at=now_iso(), finished_at=None, floor_pct=floor, model=eff_model,
