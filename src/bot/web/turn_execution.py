@@ -910,8 +910,12 @@ async def execute_chat_turn(
                 on_complete=on_complete,
                 current_chat_db=current_chat_db,
                 current_broadcast=current_broadcast,
+                active_temp_files=rt.active_temp_files,
+                model=rt.active_model,
+                effort=active_effort,
                 finalize_completion_fn=_finalize_orchestrator_completion,
                 remove_job_fn=_remove_web_job,
+                remove_job_files_fn=_remove_job_files,
                 get_mod_attr_fn=_get_mod_attr,
             )
 

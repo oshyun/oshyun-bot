@@ -123,16 +123,19 @@ def _recover_reply_text(
     resolved_session_id: str | None,
     collected_steps: list[dict],
 ) -> str:
-    if not reply_text or reply_text in _EMPTY_OR_PLACEHOLDER_REPLIES:
+    normalized = str(reply_text or "").strip()
+    if not normalized or normalized in _EMPTY_OR_PLACEHOLDER_REPLIES:
         curr_stream = (live_snapshot.get("streamText") or "").strip()
         if curr_stream:
             reply_text = curr_stream
+            normalized = curr_stream
         elif resolved_session_id:
             transcript_txt = extract_agy_transcript_final_response(resolved_session_id)
-            if transcript_txt:
-                reply_text = transcript_txt
+            if transcript_txt and str(transcript_txt).strip():
+                reply_text = str(transcript_txt)
+                normalized = reply_text.strip()
 
-    if not reply_text or reply_text in (_EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, "(결과 없음)", "(빈 출력)"):
+    if not normalized or normalized in (_EMPTY_OUTPUT_TEXT, _NO_RESULT_TEXT, "(결과 없음)", "(빈 출력)"):
         curr_stream = (live_snapshot.get("streamText") or "").strip()
         if curr_stream:
             return curr_stream
@@ -164,8 +167,8 @@ def _safe_update_room_status(chat_db_mod: Any, room_key: str, status: str, ts: f
     if chat_db_mod and hasattr(chat_db_mod, "update_room_status"):
         try:
             chat_db_mod.update_room_status(room_key, status, active_job_id=None, run_updated_at=ts)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[turn_finalize] 방(%s) 상태(%s) DB 갱신 경고: %s", room_key, status, exc)
 
 
 def _build_spawn_kwargs(
@@ -286,49 +289,59 @@ async def _try_handle_npay_direct_command(
             except Exception as db_err:
                 logger.warning("[turn_execution] /npay DB 메시지 갱신 실패: %s", db_err)
         remove_job_fn(job_id)
-        clear_room_live_runtime(room_key)
+        clear_room_live_runtime(room_key, job_id=job_id)
         _safe_update_room_status(current_chat_db, room_key, "completed", completed_at)
-        await finalize_completion_fn(
-            room_id=room_key,
-            task_id=task_id,
-            channel=channel,
-            is_orchestrator=is_orchestrator,
-            is_success=True,
-            result_text=reply_text,
-            status="done",
-            on_complete=on_complete,
-        )
+        try:
+            await finalize_completion_fn(
+                room_id=room_key,
+                task_id=task_id,
+                channel=channel,
+                is_orchestrator=is_orchestrator,
+                is_success=True,
+                result_text=reply_text,
+                status="done",
+                elapsed_seconds=int(elapsed_seconds),
+                on_complete=on_complete,
+                user_text=user_text,
+                asst_msg_id=asst_msg_id,
+            )
+        except Exception as fin_err:
+            logger.warning("[turn_finalize] /npay 완료 훅 실행 경고 (room=%s): %s", room_key, fin_err)
         final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
-        await current_broadcast({
-            "type": "result",
-            "jobId": job_id,
-            "msgId": asst_msg_id,
-            "userMsgId": actual_user_msg_id,
-            "clientMsgId": client_msg_id,
-            "roomId": room_id,
-            "text": reply_text,
-            "result": reply_text,
-            "speechText": reply_text[:300],
-            "steps": [],
-            "sessionId": current_session_id,
-            "groupId": final_group_id,
-            "rawPrompt": full_raw_prompt,
-            "model": "naverpay-parser",
-            "effort": "direct",
-            "engine": "naverpay-parser",
-            "cost": 0.0,
-            "elapsedSeconds": elapsed_seconds,
-            "createdAt": completed_at,
-            "voiceMode": is_voice_mode,
-            "channel": channel,
-            "interrupted": False,
-            "turnType": "direct_command",
-            "notifyLevel": "normal",
-            "silentNotification": False,
-        })
-        build_status_fn = get_mod_attr_fn("build_status_payload", None)
-        if build_status_fn:
-            await current_broadcast(build_status_fn())
+        try:
+            if current_broadcast:
+                await current_broadcast({
+                    "type": "result",
+                    "jobId": job_id,
+                    "msgId": asst_msg_id,
+                    "userMsgId": actual_user_msg_id,
+                    "clientMsgId": client_msg_id,
+                    "roomId": room_id,
+                    "text": reply_text,
+                    "result": reply_text,
+                    "speechText": reply_text[:300],
+                    "steps": [],
+                    "sessionId": current_session_id,
+                    "groupId": final_group_id,
+                    "rawPrompt": full_raw_prompt,
+                    "model": "naverpay-parser",
+                    "effort": "direct",
+                    "engine": "naverpay-parser",
+                    "cost": 0.0,
+                    "elapsedSeconds": elapsed_seconds,
+                    "createdAt": completed_at,
+                    "voiceMode": is_voice_mode,
+                    "channel": channel,
+                    "interrupted": False,
+                    "turnType": "direct_command",
+                    "notifyLevel": "normal",
+                    "silentNotification": False,
+                })
+                build_status_fn = get_mod_attr_fn("build_status_payload", None)
+                if build_status_fn:
+                    await current_broadcast(build_status_fn())
+        except Exception as bcast_err:
+            logger.warning("[turn_finalize] /npay 결과 브로드캐스트 경고 (room=%s): %s", room_key, bcast_err)
         return {
             "ok": True,
             "roomId": room_id,
@@ -356,47 +369,200 @@ async def _handle_spawn_failure(
     on_complete: Callable[[dict[str, Any]], Any] | None,
     current_chat_db: Any,
     current_broadcast: Any,
+    active_temp_files: list[str] | tuple[str, ...] = (),
+    model: str | None = None,
+    effort: str | None = None,
     finalize_completion_fn: Callable[..., Any] = _finalize_orchestrator_completion,
     remove_job_fn: Callable[[str], Any] = _remove_web_job,
+    remove_job_files_fn: Callable[..., Any] = _remove_job_files,
     get_mod_attr_fn: Callable[[str, Any], Any] = _get_mod_attr,
 ) -> dict[str, Any]:
-    """spawn_agent 기동 실패 시 DB·런타임·브로드캐스트를 원자적으로 마무리한다."""
+    """spawn_agent 기동 실패 시 DB·런타임·임시파일·브로드캐스트를 원자적으로 마무리한다."""
     logger.error("[voice-web] 에이전트 실행 실패: %s", exc)
     err_ts = time.time()
-    if asst_msg_id:
-        current_chat_db.update_message(
-            asst_msg_id,
-            text=f"⚠️ 에이전트 기동 실패: {exc}",
-            created_at=err_ts,
-            update_preview=True,
-        )
-    remove_job_fn(job_id)
+    if asst_msg_id and current_chat_db:
+        try:
+            current_chat_db.update_message(
+                asst_msg_id,
+                text=f"⚠️ 에이전트 기동 실패: {exc}",
+                created_at=err_ts,
+                update_preview=True,
+            )
+        except Exception as db_err:
+            logger.warning("[turn_finalize] 기동 실패 DB 메시지 갱신 오류 (msg=%s): %s", asst_msg_id, db_err)
+    try:
+        remove_job_fn(job_id)
+    except Exception as rm_err:
+        logger.debug("[turn_finalize] 기동 실패 job(%s) 제거 경고: %s", job_id, rm_err)
+    if active_temp_files:
+        try:
+            remove_job_files_fn(*tuple(dict.fromkeys(active_temp_files)))
+        except Exception as tmp_err:
+            logger.debug("[turn_finalize] 기동 실패 임시파일 정리 경고: %s", tmp_err)
     clear_room_live_runtime(room_key, job_id=job_id)
     _safe_update_room_status(current_chat_db, room_key, "failed", err_ts)
-    await finalize_completion_fn(
-        room_id=room_key,
-        task_id=task_id,
-        channel=channel,
-        is_orchestrator=is_orchestrator,
-        is_success=False,
-        result_text=f"에이전트 기동 실패: {exc}",
-        status="failed",
-        error_text=str(exc),
-        on_complete=on_complete,
-    )
+    try:
+        await finalize_completion_fn(
+            room_id=room_key,
+            task_id=task_id,
+            channel=channel,
+            is_orchestrator=is_orchestrator,
+            is_success=False,
+            result_text=f"에이전트 기동 실패: {exc}",
+            status="failed",
+            error_text=str(exc),
+            on_complete=on_complete,
+            model=model,
+            effort=effort,
+            asst_msg_id=asst_msg_id,
+        )
+    except Exception as fin_err:
+        logger.error("[turn_finalize] 기동 실패 완료 훅 실행 오류 (room=%s, task=%s): %s", room_key, task_id, fin_err)
     poke_master_supervisor()
-    await current_broadcast({
-        "type": "error",
-        "jobId": job_id,
-        "msgId": asst_msg_id,
-        "roomId": room_id,
-        "message": f"에이전트 기동 실패: {exc}",
-        "createdAt": err_ts,
-    })
-    build_status_fn = get_mod_attr_fn("build_status_payload", None)
-    if build_status_fn:
-        await current_broadcast(build_status_fn())
+    if current_broadcast:
+        try:
+            await current_broadcast({
+                "type": "error",
+                "jobId": job_id,
+                "msgId": asst_msg_id,
+                "roomId": room_id,
+                "message": f"에이전트 기동 실패: {exc}",
+                "createdAt": err_ts,
+            })
+            build_status_fn = get_mod_attr_fn("build_status_payload", None)
+            if build_status_fn:
+                await current_broadcast(build_status_fn())
+        except Exception as bcast_err:
+            logger.warning("[turn_finalize] 기동 실패 브로드캐스트 오류 (room=%s): %s", room_key, bcast_err)
     return {"ok": False, "error": str(exc), "roomId": room_id}
+
+
+def _persist_final_turn_message(
+    *,
+    room_key: str,
+    asst_msg_id: int | None,
+    reply_text: str,
+    filtered_steps: list[dict[str, Any]],
+    asst_model: str,
+    asst_effort: str | None,
+    cost: Any,
+    resolved_session_id: str | None,
+    final_group_id: str | None,
+    full_raw_prompt: str,
+    completed_at: float,
+    channel: str,
+    current_chat_db: Any,
+    append_room_message_fn: Any,
+    update_room_metadata_fn: Any,
+) -> int | None:
+    """완료된 어시스턴트 응답과 방 메타데이터를 DB에 영속화하고 최종 메시지 ID를 반환한다."""
+    persisted_msg_id = asst_msg_id
+    try:
+        if asst_msg_id:
+            current_chat_db.update_message(
+                asst_msg_id,
+                text=reply_text,
+                steps=filtered_steps,
+                model=asst_model,
+                effort=asst_effort,
+                cost=cost,
+                session_id=resolved_session_id,
+                group_id=final_group_id,
+                raw_prompt=full_raw_prompt,
+                created_at=completed_at,
+                update_preview=True,
+            )
+        else:
+            inserted_id = append_room_message_fn(room_key, {
+                "type": "assistant",
+                "role": "assistant",
+                "text": reply_text,
+                "channel": channel,
+                "steps": filtered_steps,
+                "model": asst_model,
+                "effort": asst_effort,
+                "cost": cost,
+                "sessionId": resolved_session_id,
+                "groupId": final_group_id,
+                "rawPrompt": full_raw_prompt,
+                "createdAt": completed_at,
+            })
+            if isinstance(inserted_id, int) and not isinstance(inserted_id, bool) and inserted_id > 0:
+                persisted_msg_id = inserted_id
+
+        update_room_metadata_fn(
+            room_key,
+            preview=reply_text[:60],
+            delta_msgs=1,
+            session_id=resolved_session_id,
+            channel=channel,
+        )
+    except Exception as db_err:
+        logger.error("[turn_finalize] 완료 응답 DB 영속화 오류 (room=%s, msg=%s): %s", room_key, asst_msg_id, db_err)
+    return persisted_msg_id
+
+
+def _build_turn_result_payload(
+    *,
+    job_id: str,
+    msg_id: int | None,
+    actual_user_msg_id: int | None,
+    client_msg_id: str | None,
+    room_id: str | None,
+    reply_text: str,
+    speech_text: str,
+    filtered_steps: list[dict[str, Any]],
+    resolved_session_id: str | None,
+    final_group_id: str | None,
+    full_raw_prompt: str,
+    asst_model: str,
+    asst_effort: str | None,
+    engine_name: str,
+    cost: Any,
+    elapsed_seconds: int,
+    completed_at: float,
+    is_voice_mode: bool,
+    channel: str,
+    is_interrupted: bool,
+    turn_type: str,
+    notify_level: str,
+    is_silent_notification: bool,
+    task_id: str | None,
+    delegated_subagents: list[Any],
+) -> dict[str, Any]:
+    """완료 턴 WS result 페이로드를 조립한다."""
+    payload: dict[str, Any] = {
+        "type": "result",
+        "jobId": job_id,
+        "msgId": msg_id,
+        "userMsgId": actual_user_msg_id,
+        "clientMsgId": client_msg_id,
+        "roomId": room_id,
+        "text": reply_text,
+        "result": reply_text,
+        "speechText": speech_text,
+        "steps": filtered_steps,
+        "sessionId": resolved_session_id,
+        "groupId": final_group_id,
+        "rawPrompt": full_raw_prompt,
+        "model": asst_model,
+        "effort": asst_effort,
+        "engine": engine_name,
+        "cost": cost,
+        "elapsedSeconds": elapsed_seconds,
+        "createdAt": completed_at,
+        "voiceMode": is_voice_mode,
+        "channel": channel,
+        "interrupted": is_interrupted,
+        "turnType": turn_type,
+        "notifyLevel": notify_level,
+        "silentNotification": is_silent_notification,
+    }
+    if task_id:
+        payload["taskId"] = task_id
+    if delegated_subagents:
+        payload["delegatedRooms"] = delegated_subagents
+    return payload
 
 
 async def _finalize_and_broadcast_turn_result(
@@ -443,7 +609,11 @@ async def _finalize_and_broadcast_turn_result(
 ) -> dict[str, Any]:
     """완료된 턴의 DB 반영·임시파일 정리·오케스트레이터 보고·메모리 기록·결과 브로드캐스트를 수행한다."""
     speech_text = clean_text_for_speech(reply_text)
-    hidden_now = load_hidden_rooms_fn()
+    try:
+        hidden_now = load_hidden_rooms_fn() or set()
+    except Exception as hid_err:
+        logger.debug("[turn_finalize] hidden_rooms 조회 경고 (room=%s): %s", room_key, hid_err)
+        hidden_now = set()
     is_protected_room = _is_orchestrator_room_id(room_key) or (
         room_key.startswith("__custom_") and room_key.endswith("__")
     )
@@ -457,85 +627,83 @@ async def _finalize_and_broadcast_turn_result(
     final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
     filtered_steps = filter_dev_steps(collected_steps, is_dev_task=is_dev_task)
 
+    persisted_asst_msg_id = asst_msg_id
     if not is_room_deleted:
-        if asst_msg_id:
-            current_chat_db.update_message(
-                asst_msg_id,
-                text=reply_text,
-                steps=filtered_steps,
-                model=asst_model,
-                effort=asst_effort,
-                cost=agent_output.get("cost"),
-                session_id=resolved_session_id,
-                group_id=final_group_id,
-                raw_prompt=full_raw_prompt,
-                created_at=completed_at,
-                update_preview=True,
-            )
-        else:
-            append_room_message_fn(room_key, {
-                "type": "assistant",
-                "role": "assistant",
-                "text": reply_text,
-                "channel": channel,
-                "steps": filtered_steps,
-                "model": asst_model,
-                "effort": asst_effort,
-                "cost": agent_output.get("cost"),
-                "sessionId": resolved_session_id,
-                "groupId": final_group_id,
-                "rawPrompt": full_raw_prompt,
-                "createdAt": completed_at,
-            })
-
-        update_room_metadata_fn(
-            room_key,
-            preview=reply_text[:60],
-            delta_msgs=1,
-            session_id=resolved_session_id,
+        persisted_asst_msg_id = _persist_final_turn_message(
+            room_key=room_key,
+            asst_msg_id=asst_msg_id,
+            reply_text=reply_text,
+            filtered_steps=filtered_steps,
+            asst_model=asst_model,
+            asst_effort=asst_effort,
+            cost=agent_output.get("cost"),
+            resolved_session_id=resolved_session_id,
+            final_group_id=final_group_id,
+            full_raw_prompt=full_raw_prompt,
+            completed_at=completed_at,
             channel=channel,
+            current_chat_db=current_chat_db,
+            append_room_message_fn=append_room_message_fn,
+            update_room_metadata_fn=update_room_metadata_fn,
         )
 
-    remove_job_fn(job_id)
-    remove_job_files_fn(*tuple(dict.fromkeys(active_temp_files)))
+    try:
+        remove_job_fn(job_id)
+    except Exception as rm_err:
+        logger.debug("[turn_finalize] 완료 job(%s) 제거 경고: %s", job_id, rm_err)
+    try:
+        remove_job_files_fn(*tuple(dict.fromkeys(active_temp_files)))
+    except Exception as tmp_err:
+        logger.debug("[turn_finalize] 완료 임시파일 정리 경고: %s", tmp_err)
 
     oneline_summary = " ".join(reply_text.split())
     log_tag = _resolve_log_tag(channel, is_orchestrator, room_key, is_voice_mode)
-    current_vault_log(log_tag, f"{user_text} → {oneline_summary[:300]}{fmt_cost(agent_output.get('cost'))}")
+    try:
+        if current_vault_log:
+            current_vault_log(log_tag, f"{user_text} → {oneline_summary[:300]}{fmt_cost(agent_output.get('cost'))}")
+    except Exception as vlog_err:
+        logger.debug("[turn_finalize] 볼트 로그 기록 경고 (room=%s): %s", room_key, vlog_err)
 
     is_interrupted = bool(agent_output.get("interrupted"))
     is_turn_error = is_interrupted or child_error_report.looks_like_error_reply(reply_text)
-    is_turn_success = bool(reply_text) and not is_turn_error
+    is_turn_success = bool(reply_text.strip()) and not is_turn_error
 
     clear_room_live_runtime(room_key, job_id=job_id, pid=current_pid)
     _safe_update_room_status(current_chat_db, room_key, "failed" if is_turn_error else "completed", completed_at)
 
-    await finalize_completion_fn(
-        room_id=room_key,
-        task_id=task_id,
-        channel=channel,
-        is_orchestrator=is_orchestrator,
-        is_success=is_turn_success,
-        result_text=reply_text,
-        status=("failed" if is_turn_error else "done"),
-        resolved_session_id=resolved_session_id,
-        elapsed_seconds=elapsed_seconds,
-        error_text=(reply_text if is_turn_error else None),
-        on_complete=on_complete,
-        model=asst_model,
-        effort=asst_effort,
-        user_text=user_text,
-        asst_msg_id=asst_msg_id,
-    )
+    try:
+        await finalize_completion_fn(
+            room_id=room_key,
+            task_id=task_id,
+            channel=channel,
+            is_orchestrator=is_orchestrator,
+            is_success=is_turn_success,
+            result_text=reply_text,
+            status=("failed" if is_turn_error else "done"),
+            resolved_session_id=resolved_session_id,
+            elapsed_seconds=elapsed_seconds,
+            error_text=(reply_text if is_turn_error else None),
+            on_complete=on_complete,
+            model=asst_model,
+            effort=asst_effort,
+            user_text=user_text,
+            asst_msg_id=persisted_asst_msg_id,
+        )
+    except Exception as fin_err:
+        logger.error("[turn_finalize] 완료 훅 실행 오류 (room=%s, task=%s): %s", room_key, task_id, fin_err)
 
-    from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
-    turn_type, notify_level, is_silent_notification, delegated_subagents = classify_turn_notification(
-        channel,
-        collected_steps,
-        reply_text or "",
-        chat_db_module=current_chat_db,
-        extract_fn=extract_delegated_subagents,
-    )
+    try:
+        from bot.web.orchestrator import classify_turn_notification, extract_delegated_subagents
+        turn_type, notify_level, is_silent_notification, delegated_subagents = classify_turn_notification(
+            channel,
+            collected_steps,
+            reply_text or "",
+            chat_db_module=current_chat_db,
+            extract_fn=extract_delegated_subagents,
+        )
+    except Exception as cls_err:
+        logger.debug("[turn_finalize] 턴 알림 분류 폴백 (room=%s): %s", room_key, cls_err)
+        turn_type, notify_level, is_silent_notification, delegated_subagents = ("final", "normal", False, [])
 
     if is_orchestrator:
         record_orchestrator_memory_if_needed(
@@ -558,49 +726,52 @@ async def _finalize_and_broadcast_turn_result(
     )
 
     final_group_id = str(turn_group_state.get("group_id") or active_group_id or "").strip() or active_group_id
-    result_payload: dict[str, Any] = {
-        "type": "result",
-        "jobId": job_id,
-        "msgId": asst_msg_id,
-        "userMsgId": actual_user_msg_id,
-        "clientMsgId": client_msg_id,
-        "roomId": room_id,
-        "text": reply_text,
-        "result": reply_text,
-        "speechText": speech_text,
-        "steps": filtered_steps,
-        "sessionId": resolved_session_id,
-        "groupId": final_group_id,
-        "rawPrompt": full_raw_prompt,
-        "model": asst_model,
-        "effort": asst_effort,
-        "engine": get_engine_fn(),
-        "cost": agent_output.get("cost"),
-        "elapsedSeconds": elapsed_seconds,
-        "createdAt": completed_at,
-        "voiceMode": is_voice_mode,
-        "channel": channel,
-        "interrupted": is_interrupted,
-        "turnType": turn_type,
-        "notifyLevel": notify_level,
-        "silentNotification": is_silent_notification,
-    }
-    if task_id:
-        result_payload["taskId"] = task_id
-    if delegated_subagents:
-        result_payload["delegatedRooms"] = delegated_subagents
+    result_payload = _build_turn_result_payload(
+        job_id=job_id,
+        msg_id=persisted_asst_msg_id,
+        actual_user_msg_id=actual_user_msg_id,
+        client_msg_id=client_msg_id,
+        room_id=room_id,
+        reply_text=reply_text,
+        speech_text=speech_text,
+        filtered_steps=filtered_steps,
+        resolved_session_id=resolved_session_id,
+        final_group_id=final_group_id,
+        full_raw_prompt=full_raw_prompt,
+        asst_model=asst_model,
+        asst_effort=asst_effort,
+        engine_name=get_engine_fn(),
+        cost=agent_output.get("cost"),
+        elapsed_seconds=elapsed_seconds,
+        completed_at=completed_at,
+        is_voice_mode=is_voice_mode,
+        channel=channel,
+        is_interrupted=is_interrupted,
+        turn_type=turn_type,
+        notify_level=notify_level,
+        is_silent_notification=is_silent_notification,
+        task_id=task_id,
+        delegated_subagents=delegated_subagents,
+    )
 
-    if final_group_id and not is_turn_error and reply_text.strip():
+    if not is_room_deleted and final_group_id and not is_turn_error and reply_text.strip():
         try:
             from bot.web.turn_title import schedule_turn_title_update
             schedule_turn_title_update(room_key, final_group_id, current_chat_db, current_broadcast)
-        except Exception:
-            pass
-    await current_broadcast(result_payload)
-    build_status_fn = get_mod_attr_fn("build_status_payload", None)
-    if build_status_fn:
-        await current_broadcast(build_status_fn())
-    schedule_quota_refresh_fn()
+        except Exception as title_err:
+            logger.debug("[turn_finalize] 턴 제목 갱신 스케줄 생략 (room=%s): %s", room_key, title_err)
+    if current_broadcast:
+        try:
+            await current_broadcast(result_payload)
+            build_status_fn = get_mod_attr_fn("build_status_payload", None)
+            if build_status_fn:
+                await current_broadcast(build_status_fn())
+        except Exception as bcast_err:
+            logger.error("[turn_finalize] 완료 결과 브로드캐스트 오류 (room=%s): %s", room_key, bcast_err)
+    try:
+        schedule_quota_refresh_fn()
+    except Exception as q_err:
+        logger.debug("[turn_finalize] 쿼터 리프레시 예약 생략: %s", q_err)
     _room_last_turn_times[room_key] = time.time()
     return {
         "ok": True,

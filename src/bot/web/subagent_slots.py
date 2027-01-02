@@ -50,11 +50,13 @@ def cancel_slot_message_for_task(
     reason: str = "사용자에 의해 취소되었습니다.",
     *,
     status: str = "cancelled",
+    notify_batch: bool = True,
 ) -> None:
     """하위 작업의 태스크 원장 및 발주처 슬롯 메시지(Pattern E)를 즉시 취소/전환 상태로 영속화한다."""
     if not task_id:
         return
     _rec = master_tasks.get_task(task_id) or {}
+    already_same_aborted = isinstance(_rec, dict) and _rec.get("status") == status
     _now_done = time.time()
     is_superseded = (status == "superseded")
     _slot_id = _rec.get("slotMsgId")
@@ -93,8 +95,8 @@ def cancel_slot_message_for_task(
                     created_at=_now_done,
                     update_preview=False,
                 )
-        except Exception:
-            pass
+        except Exception as slot_err:
+            logger.debug("[subagent_slots] 슬롯 메시지(%s) 취소 갱신 경고 (task=%s): %s", _slot_id, task_id, slot_err)
     task_fields: dict[str, Any] = {
         "status": status,
         "user_confirmed": True,
@@ -112,17 +114,17 @@ def cancel_slot_message_for_task(
                 master_memory.reconcile_task_statuses(
                     agent_id=master_memory.normalize_agent_id(aid_cand.strip())
                 )
-            except Exception:
-                pass
+            except Exception as mem_err:
+                logger.debug("[subagent_slots] 메모리 상태 정합화 생략 (agent=%s, task=%s): %s", aid_cand, task_id, mem_err)
     current_chat_db = _get_mod_attr("chat_db", chat_db)
     if current_chat_db and hasattr(current_chat_db, "update_room_status"):
         try:
             room_st = "completed" if is_superseded else "failed"
             current_chat_db.update_room_status(room_id, room_st, active_job_id=None, run_updated_at=_now_done)
-        except Exception:
-            pass
+        except Exception as st_err:
+            logger.debug("[subagent_slots] 방(%s) 취소 상태 DB 갱신 경고: %s", room_id, st_err)
     batch_id = str(_rec.get("batchId") or "").strip()
-    if batch_id:
+    if notify_batch and batch_id and not already_same_aborted:
         try:
             from bot.web.fanout_coordinator import on_batch_child_completed
 
@@ -197,72 +199,76 @@ async def finalize_cancelled_watch_turn(
         else "작업이 취소되었습니다."
     )
     from bot.web.agent_reporting import _finalize_orchestrator_completion
-    await _finalize_orchestrator_completion(
-        room_id=room_key,
-        task_id=task_id,
-        channel=channel,
-        is_orchestrator=is_orchestrator,
-        is_success=False,
-        result_text=cancel_reason,
-        status=cancel_status,
-        error_text=cancel_reason,
-        on_complete=on_complete,
-    )
-    poke_master_supervisor()
-
-    curr_txt = str(stream_text or "").strip()
-    suffix = (
-        "후속 지시(steer)로 방향이 전환되었습니다."
-        if is_steer_interrupt
-        else "🛑 사용자에 의해 실행이 중단되었습니다."
-    )
-    cancel_txt = f"{curr_txt}\n\n{suffix}" if curr_txt else suffix
-    cancel_ts = time.time()
-    step_list = list(steps or [])
-
-    if msg_id and db:
+    try:
         try:
-            db.update_message(
-                msg_id,
-                text=cancel_txt,
-                steps=step_list,
-                created_at=cancel_ts,
-                update_preview=True,
+            await _finalize_orchestrator_completion(
+                room_id=room_key,
+                task_id=task_id,
+                channel=channel,
+                is_orchestrator=is_orchestrator,
+                is_success=False,
+                result_text=cancel_reason,
+                status=cancel_status,
+                error_text=cancel_reason,
+                on_complete=on_complete,
             )
-        except Exception as db_err:
-            logger.debug("[agent_reporting] 취소 메시지 DB 갱신 경고 (%s): %s", msg_id, db_err)
+        except Exception as fin_err:
+            logger.warning("[subagent_slots] 취소 완료 훅 처리 오류 (room=%s, task=%s): %s", room_key, task_id, fin_err)
+        poke_master_supervisor()
 
-    if bcast:
-        payload: dict[str, Any] = {
-            "type": "cancelled",
-            "jobId": job_id,
-            "msgId": msg_id,
-            "userMsgId": user_msg_id,
-            "roomId": room_id if room_id is not None else room_key,
-            "text": cancel_txt,
-            "steps": step_list,
-            "model": model,
-            "effort": effort,
-            "createdAt": cancel_ts,
-            "steered": is_steer_interrupt,
-        }
-        if task_id:
-            payload["taskId"] = task_id
-        try:
-            await bcast(payload)
-            build_status_fn = _get_mod_attr("build_status_payload", None)
-            if build_status_fn:
-                await bcast(build_status_fn())
-        except Exception:
-            pass
+        curr_txt = str(stream_text or "").strip()
+        suffix = (
+            "후속 지시(steer)로 방향이 전환되었습니다."
+            if is_steer_interrupt
+            else "🛑 사용자에 의해 실행이 중단되었습니다."
+        )
+        cancel_txt = f"{curr_txt}\n\n{suffix}" if curr_txt else suffix
+        cancel_ts = time.time()
+        step_list = list(steps or [])
 
-    if remove_job_fn is not None and job_id:
-        try:
-            remove_job_fn(job_id)
-        except Exception:
-            pass
-    from bot.web.jobs import remove_job_files
-    remove_job_files(*temp_paths)
+        if msg_id and db:
+            try:
+                db.update_message(
+                    msg_id,
+                    text=cancel_txt,
+                    steps=step_list,
+                    created_at=cancel_ts,
+                    update_preview=True,
+                )
+            except Exception as db_err:
+                logger.debug("[agent_reporting] 취소 메시지 DB 갱신 경고 (%s): %s", msg_id, db_err)
+
+        if bcast:
+            payload: dict[str, Any] = {
+                "type": "cancelled",
+                "jobId": job_id,
+                "msgId": msg_id,
+                "userMsgId": user_msg_id,
+                "roomId": room_id if room_id is not None else room_key,
+                "text": cancel_txt,
+                "steps": step_list,
+                "model": model,
+                "effort": effort,
+                "createdAt": cancel_ts,
+                "steered": is_steer_interrupt,
+            }
+            if task_id:
+                payload["taskId"] = task_id
+            try:
+                await bcast(payload)
+                build_status_fn = _get_mod_attr("build_status_payload", None)
+                if build_status_fn:
+                    await bcast(build_status_fn())
+            except Exception as bcast_err:
+                logger.debug("[subagent_slots] 취소 이벤트 브로드캐스트 경고 (room=%s): %s", room_key, bcast_err)
+    finally:
+        if remove_job_fn is not None and job_id:
+            try:
+                remove_job_fn(job_id)
+            except Exception as rm_err:
+                logger.debug("[subagent_slots] 취소 job(%s) 제거 경고: %s", job_id, rm_err)
+        from bot.web.jobs import remove_job_files
+        remove_job_files(*temp_paths)
 
 
 def record_orchestrator_memory_if_needed(
@@ -291,7 +297,7 @@ def record_orchestrator_memory_if_needed(
         )
         if resolved_session_id:
             master_memory.commit_memory_prompt_checkpoint(resolved_session_id, agent_id=orch_agent)
-    except Exception:
-        pass
+    except Exception as mem_err:
+        logger.debug("[subagent_slots] 오케스트레이터 메모리 기록 생략 (room=%s): %s", room_id, mem_err)
 
 
