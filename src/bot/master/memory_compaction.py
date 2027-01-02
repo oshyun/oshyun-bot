@@ -55,6 +55,29 @@ def _tier_chars(items: list[dict[str, Any]]) -> int:
     return sum(len(str(it.get("text") or "")) for it in items)
 
 
+def _item_topic_or_title(item: dict[str, Any]) -> str:
+    """v6 항목의 topic을 우선 반환하고 레거시 title을 폴백으로 조회한다."""
+    return str(item.get("topic") or item.get("title") or "").strip()
+
+
+def _sync_item_topic(
+    item: dict[str, Any],
+    *,
+    clean_title: str,
+    text: str,
+    existing_topic: str,
+) -> str:
+    """비제네릭 제목으로 v6 topic을 갱신하거나 기존 topic/레거시 title을 보존한다."""
+    if clean_title and not _is_generic_report_title(clean_title):
+        new_topic = extract_clean_topic("", title=clean_title, text=text)
+        if new_topic:
+            item["topic"] = new_topic
+            return new_topic
+    if not item.get("topic") and existing_topic:
+        item["topic"] = existing_topic
+    return str(item.get("topic") or existing_topic or "").strip()
+
+
 def _demote_item_payload(
     item: dict[str, Any],
     *,
@@ -216,16 +239,22 @@ def _compact_and_dedup_unlocked(
                     keeper["updatedAt"] = max(float(keeper.get("updatedAt") or 0), float(it.get("updatedAt") or ts))
                     if len(task_id) > len(str(keeper.get("taskId") or "")):
                         keeper["taskId"] = task_id
-                    if not keeper.get("topic") and clean_topic:
+                    if (
+                        (not keeper.get("topic") or id(keeper) in generic_topic_items)
+                        and clean_topic
+                        and id(it) not in generic_topic_items
+                    ):
                         keeper["topic"] = clean_topic
+                        generic_topic_items.discard(id(keeper))
                     merged += 1
                     continue
 
                 for d_idx in range(len(seen_dispatch_by_task) - 1, -1, -1):
                     d_tid, d_rid, d_tier, d_it = seen_dispatch_by_task[d_idx]
                     if _task_ids_match(task_id, d_tid, room_id, d_rid):
-                        if not it.get("topic") and d_it.get("topic"):
+                        if (not it.get("topic") or id(it) in generic_topic_items) and d_it.get("topic"):
                             it["topic"] = d_it["topic"]
+                            generic_topic_items.discard(id(it))
                         target_list = new_items if d_tier == t else data["tiers"][d_tier]
                         if d_it in target_list:
                             target_list.remove(d_it)
@@ -236,12 +265,15 @@ def _compact_and_dedup_unlocked(
             if norm_key in seen_texts:
                 merged += 1
                 continue
+            is_recurring = _is_recurring_schedule_item(clean_topic or new_title, new_text) or (
+                bool(new_title) and _is_recurring_schedule_item(new_title, new_text)
+            )
             if (
                 t in ("hot", "warm")
                 and kind == "notify"
                 and room_id.startswith("room-")
                 and clean_topic
-                and not _is_recurring_schedule_item(new_title, new_text)
+                and not is_recurring
             ):
                 rt_key = (room_id, _norm_plain(clean_topic))
                 if rt_key[1] and rt_key in seen_room_topics:
@@ -253,7 +285,7 @@ def _compact_and_dedup_unlocked(
                 t in ("hot", "warm")
                 and kind == "notify"
                 and room_id.startswith("room-")
-                and _is_recurring_schedule_item(new_title, new_text)
+                and is_recurring
             ):
                 if room_id in seen_recurring_rooms:
                     merged += 1
@@ -357,7 +389,7 @@ def _try_merge_dispatch_unlocked(
                 continue
             cand_tid = str(cand.get("taskId") or "").strip()
             cand_rid = str(cand.get("roomId") or "").strip()
-            cand_title = str(cand.get("title") or "").strip()
+            cand_title = _item_topic_or_title(cand)
             same_task = bool(clean_task and cand_tid and _task_ids_match(cand_tid, clean_task, cand_rid, clean_room))
             same_room_topic = bool(
                 clean_room
@@ -379,8 +411,8 @@ def _try_merge_dispatch_unlocked(
                 cand["taskId"] = clean_task
             if clean_room:
                 cand["roomId"] = clean_room
-            if clean_title and (_is_generic_report_title(cand_title) or not _is_generic_report_title(clean_title)):
-                cand["title"] = clean_title
+            _sync_item_topic(cand, clean_title=clean_title, text=clean_text, existing_topic=cand_title)
+            _strip_legacy_item_fields(cand)
             if search_tier != target_tier:
                 items.pop(idx)
                 cand["tier"] = target_tier
@@ -411,7 +443,7 @@ def _dedup_recurring_and_burst_notify_unlocked(
                 cand = items[idx]
                 if cand.get("kind") != "notify" or str(cand.get("roomId") or "").strip() != clean_room:
                     continue
-                if _is_recurring_schedule_item(str(cand.get("topic") or cand.get("title") or ""), str(cand.get("text") or "")):
+                if _is_recurring_schedule_item(_item_topic_or_title(cand), str(cand.get("text") or "")):
                     items.pop(idx)
         return
 
@@ -426,7 +458,7 @@ def _dedup_recurring_and_burst_notify_unlocked(
         for idx, cand in enumerate(hot_items)
         if cand.get("kind") == "notify"
         and str(cand.get("roomId") or "").strip() == clean_room
-        and _norm_plain(str(cand.get("topic") or cand.get("title") or "")) == norm_title
+        and _norm_plain(_item_topic_or_title(cand)) == norm_title
     ]
     if len(same_topic_indices) >= 2:
         warm_lim = int(data["limits"]["warm"]["itemMaxChars"])
@@ -509,37 +541,67 @@ def _reconcile_task_statuses_unlocked(
             t_status = str(task.get("status") or "").strip().lower()
             rid = str(it.get("roomId") or task.get("roomId") or "").strip()
             goal = str(
-                it.get("taskGoal") or it.get("title") or _RE_DISPATCH_TAG_PREFIX.sub("", str(it.get("text") or ""))
+                it.get("taskGoal") or _item_topic_or_title(it) or _RE_DISPATCH_TAG_PREFIX.sub("", str(it.get("text") or ""))
             ).strip()
 
             def _apply_notify(status_label: str, result_text: str) -> None:
-                new_text = format_notify_memory(
+                tag_budget = len(rid) + len(tid) + 20
+                raw_notify = format_notify_memory(
                     status_label=status_label,
                     room_id=rid,
                     task_id=tid,
                     result_text=result_text,
-                    max_chars=item_limit,
+                    max_chars=item_limit + tag_budget,
                 )
+                clean_body = strip_memory_meta_tags(raw_notify)
+                if not clean_body:
+                    clean_body = str(result_text or goal or status_label).strip()
+                clean_body = _smart_clip(clean_body, item_limit)
                 it["kind"] = "notify"
                 it["status"] = status_label
-                it["text"] = new_text
-                it["chars"] = len(new_text)
+                it["category"] = normalize_category(
+                    str(it.get("category") or ""),
+                    kind="notify",
+                    text=clean_body,
+                    status=status_label,
+                )
+                existing_topic = _item_topic_or_title(it)
+                resolved_topic = extract_clean_topic(
+                    str(it.get("topic") or ""),
+                    title=existing_topic or goal,
+                    text=clean_body,
+                )
+                if resolved_topic:
+                    it["topic"] = resolved_topic
+                it["text"] = clean_body
+                it["chars"] = len(clean_body)
                 it["updatedAt"] = now
+                _strip_legacy_item_fields(it)
                 report_items_by_tid[tid] = it
                 if tier_name == "hot":
                     tier_items.append(tier_items.pop(idx))
 
+            existing_rep = report_items_by_tid.get(tid)
+            has_other_report = existing_rep is not None and existing_rep is not it
+
             if t_status == "done":
-                existing_rep = report_items_by_tid.get(tid)
-                if existing_rep is not None:
-                    if _is_generic_report_title(existing_rep.get("title") or "") and not _is_generic_report_title(str(it.get("title") or "")):
-                        existing_rep["title"] = it["title"]
+                if has_other_report:
+                    assert existing_rep is not None
+                    existing_topic = _item_topic_or_title(existing_rep)
+                    it_topic = _item_topic_or_title(it)
+                    if (
+                        (not existing_topic or _is_generic_report_title(existing_topic))
+                        and it_topic
+                        and not _is_generic_report_title(it_topic)
+                    ):
+                        existing_rep["topic"] = it_topic
+                        _strip_legacy_item_fields(existing_rep)
                     tier_items.pop(idx)
                 else:
                     _apply_notify("완료", str(task.get("resultPreview") or "").strip() or goal or "작업 완료")
                 changed = True
             elif t_status in ("failed", "aborted"):
-                if tid in report_items_by_tid:
+                if has_other_report:
                     tier_items.pop(idx)
                 else:
                     err_msg = str(task.get("error") or task.get("resultPreview") or "작업 중단됨").strip()
@@ -552,7 +614,7 @@ def _reconcile_task_statuses_unlocked(
                     changed = True
             elif t_status == "lost":
                 task_age = now - float(task.get("finishedAt") or task.get("updatedAt") or task.get("createdAt") or now)
-                if is_dispatch_like and (task_age > 3600 or tid in report_items_by_tid):
+                if is_dispatch_like and (task_age > 3600 or has_other_report):
                     tier_items.pop(idx)
                 else:
                     err_msg = str(task.get("error") or "실행 추적 유실").strip()
@@ -615,26 +677,38 @@ def _try_merge_report_unlocked(
                 continue
 
             if clean_kind == "task_event" and cand_kind == "task_event":
-                cand["text"] = clean_text
+                merged_text = clean_text
             else:
-                cand["text"] = _merge_texts(str(cand.get("text") or ""), clean_text, max_chars=summary_limit)
+                merged_text = _merge_texts(str(cand.get("text") or ""), clean_text, max_chars=summary_limit)
+            cand["status"] = _infer_item_status(cand_kind, merged_text, cand.get("status", ""))
+            stripped_merged = strip_memory_meta_tags(merged_text)
+            cand["text"] = _smart_clip(stripped_merged or merged_text, summary_limit)
             cand["chars"] = len(cand["text"])
-            cand["status"] = _infer_item_status(cand_kind, cand["text"], cand.get("status", ""))
             cand["updatedAt"] = now
             if len(clean_task) > len(str(cand.get("taskId") or "")):
                 cand["taskId"] = clean_task
-            if clean_title and (_is_generic_report_title(cand.get("title") or "") or not _is_generic_report_title(clean_title)):
-                cand["title"] = clean_title
+
+            cand_topic = _sync_item_topic(
+                cand,
+                clean_title=clean_title,
+                text=cand["text"],
+                existing_topic=_item_topic_or_title(cand),
+            )
 
             stale_disp = _pop_matching_dispatch_unlocked(data, clean_task=clean_task, clean_room=clean_room)
-            if stale_disp is not None and _is_generic_report_title(cand.get("title") or ""):
-                d_title = str(stale_disp.get("title") or "").strip()
-                if not _is_generic_report_title(d_title):
-                    cand["title"] = d_title
+            if stale_disp is not None and (not cand_topic or _is_generic_report_title(cand_topic)):
+                d_topic = _item_topic_or_title(stale_disp)
+                if d_topic and not _is_generic_report_title(d_topic):
+                    cand["topic"] = d_topic
+            _strip_legacy_item_fields(cand)
 
             if search_tier != target_tier and target_tier == "hot":
-                items.pop(idx)
+                # _pop_matching_dispatch_unlocked가 동일 티어 리스트(items)를 수정할 수 있으므로 객체 동일성으로 위치를 재확인
+                cur_idx = next((i for i, it in enumerate(items) if it is cand), None)
+                if cur_idx is not None:
+                    items.pop(cur_idx)
                 cand["tier"] = target_tier
+                cand["fromTier"] = search_tier
                 cand["movedAt"] = now
                 data["tiers"][target_tier].append(cand)
             return cand
@@ -643,8 +717,8 @@ def _try_merge_report_unlocked(
         disp = _pop_matching_dispatch_unlocked(data, clean_task=clean_task, clean_room=clean_room)
         if disp is not None:
             resolved_title = clean_title
-            d_title = str(disp.get("title") or "").strip()
-            if _is_generic_report_title(resolved_title) and not _is_generic_report_title(d_title):
+            d_title = _item_topic_or_title(disp)
+            if (not resolved_title or _is_generic_report_title(resolved_title)) and d_title and not _is_generic_report_title(d_title):
                 resolved_title = d_title
 
             final_text = clean_text
@@ -652,6 +726,8 @@ def _try_merge_report_unlocked(
                 m_tag = _RE_LEADING_BRACKET_TAG.match(final_text)
                 if m_tag:
                     final_text = _smart_clip(f"{m_tag.group(1)} {d_title} — {m_tag.group(2)}", summary_limit)
+                else:
+                    final_text = _smart_clip(f"{d_title} — {final_text}", summary_limit)
 
             clean_body = strip_memory_meta_tags(final_text)
             if not clean_body:
@@ -807,7 +883,7 @@ def _item_matches_deleted_context(
     it_rid = str(it.get("roomId") or "").strip()
     it_tid = str(it.get("taskId") or "").strip()
     it_text = str(it.get("text") or "")
-    it_title = str(it.get("title") or "")
+    it_title = _item_topic_or_title(it)
 
     # 1. taskId 직접 매칭 (항목 필드 또는 본문 내 태스크 ID)
     found_tids = {it_tid} if it_tid else set()
