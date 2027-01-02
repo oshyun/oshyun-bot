@@ -425,9 +425,8 @@ class TestTokenBurnSkill(unittest.TestCase):
         schedules.SCHEDULES_FILE = os.path.join(self.test_dir, "schedules.json")
         self._env_patch = patch.dict(os.environ, {"BURN__ENABLED": "1", "BURN_ENABLED": "1"})
         self._env_patch.start()
-        skill_path = os.path.join(
-            os.getenv("AGENT_WORKDIR", "/Users/user/obsidian/oshyun"),
-            "_agents/skills/token-burn/scripts/burn_check_and_run.py",
+        skill_path = os.path.expanduser(
+            "~/.agents/skills/token-burning/scripts/burn_check_and_run.py"
         )
         spec = importlib.util.spec_from_file_location("burn_check_and_run", skill_path)
         mod = importlib.util.module_from_spec(spec)
@@ -445,7 +444,8 @@ class TestTokenBurnSkill(unittest.TestCase):
         self.assertIsNotNone(entry)
         self.assertEqual(entry["id"], "burn-auto")
         self.assertEqual(entry["cron"], "0 * * * *")
-        self.assertEqual(entry["prompt"], "토큰 버닝 점검 및 실행")
+        self.assertEqual(entry["prompt"], "token-burning 스킬을 실행해.")
+        self.assertEqual(entry["target_agent"], "__expert_coding__")
         self.assertNotIn("kind", entry)
         self.assertIsNone(self._schedules.ensure_default_burn_schedule())
 

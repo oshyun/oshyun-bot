@@ -92,7 +92,7 @@ def update_schedule(sched_id: str, **fields) -> dict | None:
 
 
 def ensure_default_burn_schedule() -> dict | None:
-    """schedules.json 에 토큰 버닝 스케줄이 없으면 매시 정각(0 * * * *) 기본 일반 스케줄을 등록한다."""
+    """schedules.json 에 토큰 버닝 스케줄이 없으면 매시 정각(0 * * * *) token-burning 스킬 트리거 스케줄을 등록한다."""
     raw = os.getenv("BURN__ENABLED")
     if raw is None:
         raw = os.getenv("BURN_ENABLED")
@@ -105,9 +105,10 @@ def ensure_default_burn_schedule() -> dict | None:
         "id": "burn-auto",
         "chat_id": 0,
         "cron": "0 * * * *",
-        "prompt": "토큰 버닝 점검 및 실행",
-        "description": "🔥 자동 토큰 버닝 (매시 정각 · 시간당 잔여 1%↑ 자동 강도 조절)",
+        "prompt": "token-burning 스킬을 실행해.",
+        "description": "🔥 자동 토큰 버닝 (매시 정각 · token-burning 스킬 트리거)",
         "enabled": True,
+        "target_agent": "__expert_coding__",
         "created": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
     items.append(entry)
